@@ -22,13 +22,20 @@ import java.sql.DriverManager
  *
  * This replays the real Postgres history into a schema of its own - up to the
  * migration before V160, then a TEAMS connection with a credential and a header
- * on it, then V160 - and asserts the connection comes out the other side intact
- * rather than merely renamed.
+ * on it, then the rest of the history - and asserts the connection comes out the
+ * other side intact rather than merely renamed.
+ *
+ * It runs to the end rather than stopping at V160 because the type the row lands
+ * on went on to be renamed: V184 calls WEBHOOK what it always was, an HTTP
+ * endpoint, so a row that arrived here as TEAMS is an HTTP row by the end. That
+ * is the whole chain a real installation upgrading from before V160 walks, and
+ * it is the chain worth asserting - what matters is that the row is carried
+ * across every step of it rather than which name the step in the middle used.
  */
 class TeamsTypeMigrationTest {
 
     @Test
-    fun `a Teams connection comes through V160 as a Webhook connection with everything on it`() {
+    fun `a Teams connection comes through the removal with everything on it`() {
         val url = System.getProperty("spring.datasource.url").orEmpty()
         // The SQLite run has no numbered history to replay; its half of this
         // change is the baseline, which SqliteSchemaTest applies.
@@ -68,7 +75,7 @@ class TeamsTypeMigrationTest {
 
             connect(url, username, password).use { db ->
                 val migrated = read(db)
-                assertThat(migrated.type).describedAs("the row moved to the surviving type").isEqualTo("WEBHOOK")
+                assertThat(migrated.type).describedAs("the row moved to the surviving type").isEqualTo("HTTP")
 
                 // The point of the whole test: the conversion changes the name of
                 // the type and nothing else. The secret is stored encrypted, so a
@@ -98,7 +105,7 @@ class TeamsTypeMigrationTest {
                 // The admin default moved with it, so nothing inheriting it was
                 // orphaned by the type going away.
                 assertThat(single(db, "SELECT type FROM connection WHERE name = 'Teams default'"))
-                    .isEqualTo("WEBHOOK")
+                    .isEqualTo("HTTP")
 
                 // And the value cannot come back in through the front door.
                 assertThatThrownBy {
