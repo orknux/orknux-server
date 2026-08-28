@@ -22,15 +22,22 @@ import java.sql.DriverManager
  * surface documents, where GOOGLE_AI sent `x-goog-api-key` at OpenAI-shaped
  * paths that do not exist on the API that header belongs to.
  *
+ * V224 then removed CUSTOM in turn, for a reason of its own, and moved its rows
+ * to OPENAI. So a row that goes in as GOOGLE_AI comes out as OPENAI, having
+ * been CUSTOM in between. That second hop changes nothing about what is sent -
+ * CUSTOM was called as an OpenAI provider in every respect - so what this test
+ * asserts about the header is as true at the end of the history as it was at
+ * V170, and only the name of the surviving type has moved on.
+ *
  * This replays the real Postgres history into a schema of its own - up to the
  * migration before V170, then a Google provider with a key and a model
- * configured against it, then V170 - and asserts the provider comes out intact
- * rather than merely renamed, and that its models came with it.
+ * configured against it, then the rest of the history - and asserts the provider
+ * comes out intact rather than merely renamed, and that its models came with it.
  */
 class GoogleAiTypeMigrationTest {
 
     @Test
-    fun `a Google AI provider comes through V170 as a Custom provider with its models intact`() {
+    fun `a Google AI provider comes through the removals as an OpenAI provider with its models intact`() {
         val url = System.getProperty("spring.datasource.url").orEmpty()
         // The SQLite run has no numbered history to replay; its half of this
         // change is the baseline, which SqliteSchemaTest applies.
@@ -64,7 +71,7 @@ class GoogleAiTypeMigrationTest {
 
             connect(url, username, password).use { db ->
                 val migrated = read(db)
-                assertThat(migrated.type).describedAs("the row moved to the surviving type").isEqualTo("CUSTOM")
+                assertThat(migrated.type).describedAs("the row moved to the surviving type").isEqualTo("OPENAI")
 
                 // The point of the whole test: the conversion changes the name of
                 // the type and nothing else. The secret is stored encrypted, so a
