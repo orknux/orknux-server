@@ -160,7 +160,7 @@ class SlackThreads(
                     ThreadMessage(
                         ts = held.ts.orEmpty(),
                         user = held.user ?: held.botId,
-                        text = held.text.orEmpty(),
+                        text = SlackCards.said(held.text, held.attachments, held.blocks),
                         // The parent is the one whose own ts is the thread's.
                         parent = held.ts == threadTs,
                         // Absent rather than empty on a message with nothing

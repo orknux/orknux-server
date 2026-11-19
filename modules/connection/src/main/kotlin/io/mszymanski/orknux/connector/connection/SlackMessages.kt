@@ -111,7 +111,7 @@ class SlackMessages(
                 channel = pointed.channel,
                 ts = found.ts,
                 user = found.user,
-                text = found.text.orEmpty(),
+                text = SlackCards.said(found.text, found.attachments, found.blocks),
                 threadTs = found.threadTs,
             )
         } catch (failure: Exception) {

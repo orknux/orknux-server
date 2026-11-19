@@ -511,7 +511,7 @@ class SlackListener(
             connectionId = connectionId,
             workspaceId = workspaceId,
             action = IncomingAction.MENTION,
-            text = mention.text,
+            text = SlackCards.said(mention.text, mention.attachments, mention.blocks),
             context = buildMap {
                 mention.channel?.let { put("channel", it) }
                 mention.user?.let { put("user", it) }
@@ -729,7 +729,7 @@ class SlackListener(
         threadTs = message.threadTs,
         parentUserId = message.parentUserId,
         channelType = message.channelType,
-        text = message.text,
+        text = SlackCards.said(message.text, message.attachments, message.blocks),
         files = filesOf(message.files),
         botId = message.botId,
         fromBotProfile = message.botProfile != null,

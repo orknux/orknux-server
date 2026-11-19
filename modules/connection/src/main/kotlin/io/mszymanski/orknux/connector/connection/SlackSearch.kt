@@ -98,7 +98,7 @@ class SlackSearch(
                         channelName = match.channel?.name,
                         ts = match.ts,
                         user = match.user,
-                        text = match.text.orEmpty(),
+                        text = SlackCards.said(match.text, match.attachments, match.blocks),
                         permalink = match.permalink,
                     )
                 },
