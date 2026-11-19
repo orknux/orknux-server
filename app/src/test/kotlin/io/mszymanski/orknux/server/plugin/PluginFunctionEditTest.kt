@@ -1,5 +1,7 @@
 package io.mszymanski.orknux.server.plugin
 
+import io.mszymanski.orknux.server.condition.WorkflowConditionRepository
+import io.mszymanski.orknux.server.action.WorkflowActionRepository
 import io.mszymanski.orknux.server.action.WorkflowFunctionRepository
 import io.mszymanski.orknux.server.workspace.Workspace
 import io.mszymanski.orknux.server.workspace.WorkspaceAuditRepository
@@ -33,6 +35,8 @@ class PluginFunctionEditTest(
     @Autowired val graphQlTester: ExecutionGraphQlServiceTester,
     @Autowired val plugins: PluginRepository,
     @Autowired val functions: WorkflowFunctionRepository,
+    @Autowired val actions: WorkflowActionRepository,
+    @Autowired val conditions: WorkflowConditionRepository,
     @Autowired val declarations: PluginDeclarations,
     @Autowired val registry: PluginFunctionRegistry,
     @Autowired val runner: PluginRunner,
@@ -47,6 +51,9 @@ class PluginFunctionEditTest(
 
     @BeforeEach
     fun reset() {
+        // What other classes left pointing at a function goes first, or the delete trips its key in whichever order the suite runs.
+        actions.deleteAll()
+        conditions.deleteAll()
         functions.deleteAll()
         plugins.deleteAll()
         audit.deleteAll()

@@ -1,5 +1,7 @@
 package io.mszymanski.orknux.server.plugin
 
+import io.mszymanski.orknux.server.condition.WorkflowConditionRepository
+import io.mszymanski.orknux.server.action.WorkflowActionRepository
 import io.mszymanski.orknux.server.action.RunFunctionInput
 import io.mszymanski.orknux.server.action.FunctionAPI
 import io.mszymanski.orknux.server.action.FunctionArgumentInput
@@ -35,6 +37,8 @@ class PluginLibrariesTest(
     @Autowired val plugins: PluginRepository,
     @Autowired val libraries: PluginLibraryRepository,
     @Autowired val functions: WorkflowFunctionRepository,
+    @Autowired val actions: WorkflowActionRepository,
+    @Autowired val conditions: WorkflowConditionRepository,
     @Autowired val functionApi: FunctionAPI,
     @Autowired val workspaces: WorkspaceRepository,
     @Autowired val audit: WorkspaceAuditRepository,
@@ -45,6 +49,9 @@ class PluginLibrariesTest(
     @BeforeEach
     fun reset() {
         plugins.deleteAll()
+        // What other classes left pointing at a function goes first, or the delete trips its key in whichever order the suite runs.
+        actions.deleteAll()
+        conditions.deleteAll()
         functions.deleteAll()
         audit.deleteAll()
         workspaces.deleteAll()

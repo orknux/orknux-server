@@ -1,5 +1,7 @@
 package io.mszymanski.orknux.server.mcp
 
+import io.mszymanski.orknux.server.condition.WorkflowConditionRepository
+import io.mszymanski.orknux.server.action.WorkflowActionRepository
 import io.mszymanski.orknux.server.action.FunctionParam
 import io.mszymanski.orknux.server.action.ValueType
 import io.mszymanski.orknux.server.action.WorkflowFunction
@@ -32,6 +34,8 @@ import tools.jackson.databind.ObjectMapper
 class OrknuxFunctionToolsTest(
     @Autowired val tools: OrknuxTools,
     @Autowired val functions: WorkflowFunctionRepository,
+    @Autowired val actions: WorkflowActionRepository,
+    @Autowired val conditions: WorkflowConditionRepository,
     @Autowired val objects: WorkflowObjectRepository,
     @Autowired val workspaces: WorkspaceRepository,
     @Autowired val audit: WorkspaceAuditRepository,
@@ -53,6 +57,9 @@ class OrknuxFunctionToolsTest(
          */
         audit.deleteAll()
         workspaces.deleteAll()
+        // What other classes left pointing at a function goes first, or the delete trips its key in whichever order the suite runs.
+        actions.deleteAll()
+        conditions.deleteAll()
         functions.deleteAll()
         objects.deleteAll()
         workspaceId = requireNotNull(workspaces.save(Workspace(name = "support")).id)

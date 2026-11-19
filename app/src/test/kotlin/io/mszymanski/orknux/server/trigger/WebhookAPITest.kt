@@ -1,5 +1,7 @@
 package io.mszymanski.orknux.server.trigger
 
+import io.mszymanski.orknux.server.condition.WorkflowConditionRepository
+import io.mszymanski.orknux.server.action.WorkflowActionRepository
 import io.mszymanski.orknux.server.action.FunctionScope
 import io.mszymanski.orknux.server.action.WorkflowFunctionRepository
 import io.mszymanski.orknux.server.obj.WorkflowObjectRepository
@@ -59,6 +61,8 @@ class WebhookAPITest(
     @Autowired val firings: TriggerFiringRepository,
     @Autowired val objects: WorkflowObjectRepository,
     @Autowired val functions: WorkflowFunctionRepository,
+    @Autowired val actions: WorkflowActionRepository,
+    @Autowired val conditions: WorkflowConditionRepository,
     @Autowired val plugins: PluginRepository,
     @Autowired val registry: PluginFunctionRegistry,
     @Autowired val declarations: PluginDeclarations,
@@ -92,6 +96,9 @@ class WebhookAPITest(
 
         firings.deleteAll()
         triggers.deleteAll()
+        // What other classes left pointing at a function goes first, or the delete trips its key in whichever order the suite runs.
+        actions.deleteAll()
+        conditions.deleteAll()
         functions.deleteAll()
         plugins.deleteAll()
         logs.deleteAll()

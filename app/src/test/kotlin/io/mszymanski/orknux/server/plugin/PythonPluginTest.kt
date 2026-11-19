@@ -1,5 +1,7 @@
 package io.mszymanski.orknux.server.plugin
 
+import io.mszymanski.orknux.server.condition.WorkflowConditionRepository
+import io.mszymanski.orknux.server.action.WorkflowActionRepository
 import io.mszymanski.orknux.server.action.WorkflowFunctionRepository
 import io.mszymanski.orknux.server.agent.AgentRepository
 import io.mszymanski.orknux.server.agent.PluginToolCaller
@@ -34,6 +36,8 @@ class PythonPluginTest(
     @Autowired val upload: PluginUploadAPI,
     @Autowired val plugins: PluginRepository,
     @Autowired val functions: WorkflowFunctionRepository,
+    @Autowired val actions: WorkflowActionRepository,
+    @Autowired val conditions: WorkflowConditionRepository,
     @Autowired val agents: AgentRepository,
     @Autowired val pluginTools: PluginToolCaller,
     @Autowired val audit: WorkspaceAuditRepository,
@@ -45,6 +49,9 @@ class PythonPluginTest(
     @AfterEach
     fun clear() {
         agents.deleteAll()
+        // What other classes left pointing at a function goes first, or the delete trips its key in whichever order the suite runs.
+        actions.deleteAll()
+        conditions.deleteAll()
         functions.deleteAll()
         plugins.deleteAll()
         audit.deleteAll()

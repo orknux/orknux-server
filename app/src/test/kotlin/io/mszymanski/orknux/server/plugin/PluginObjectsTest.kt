@@ -1,5 +1,7 @@
 package io.mszymanski.orknux.server.plugin
 
+import io.mszymanski.orknux.server.condition.WorkflowConditionRepository
+import io.mszymanski.orknux.server.action.WorkflowActionRepository
 import io.mszymanski.orknux.server.action.ValueType
 import io.mszymanski.orknux.server.action.WorkflowFunctionRepository
 import io.mszymanski.orknux.server.obj.ObjectProperty
@@ -35,6 +37,8 @@ class PluginObjectsTest(
     @Autowired val plugins: PluginRepository,
     @Autowired val objects: WorkflowObjectRepository,
     @Autowired val functions: WorkflowFunctionRepository,
+    @Autowired val actions: WorkflowActionRepository,
+    @Autowired val conditions: WorkflowConditionRepository,
     @Autowired val declarations: PluginDeclarations,
     @Autowired val workspaces: WorkspaceRepository,
     @Autowired val audit: WorkspaceAuditRepository,
@@ -45,6 +49,9 @@ class PluginObjectsTest(
     @BeforeEach
     fun reset() {
         plugins.deleteAll()
+        // What other classes left pointing at a function goes first, or the delete trips its key in whichever order the suite runs.
+        actions.deleteAll()
+        conditions.deleteAll()
         functions.deleteAll()
         objects.deleteAll()
         audit.deleteAll()

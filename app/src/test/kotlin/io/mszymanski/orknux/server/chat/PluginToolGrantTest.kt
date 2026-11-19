@@ -1,5 +1,7 @@
 package io.mszymanski.orknux.server.chat
 
+import io.mszymanski.orknux.server.condition.WorkflowConditionRepository
+import io.mszymanski.orknux.server.action.WorkflowActionRepository
 import com.sun.net.httpserver.HttpServer
 import io.mszymanski.orknux.connector.model.ChatCompletion
 import io.mszymanski.orknux.connector.model.ChatTurn
@@ -51,6 +53,8 @@ class PluginToolGrantTest(
     @Autowired val agents: AgentRepository,
     @Autowired val sessions: ChatSessionRepository,
     @Autowired val functions: WorkflowFunctionRepository,
+    @Autowired val actions: WorkflowActionRepository,
+    @Autowired val conditions: WorkflowConditionRepository,
     @Autowired val plugins: PluginRepository,
     @Autowired val declarations: PluginDeclarations,
     @Autowired val registry: PluginFunctionRegistry,
@@ -69,6 +73,9 @@ class PluginToolGrantTest(
     fun reset() {
         sessions.deleteAll()
         agents.deleteAll()
+        // What other classes left pointing at a function goes first, or the delete trips its key in whichever order the suite runs.
+        actions.deleteAll()
+        conditions.deleteAll()
         functions.deleteAll()
         plugins.deleteAll()
         models.deleteAll()
