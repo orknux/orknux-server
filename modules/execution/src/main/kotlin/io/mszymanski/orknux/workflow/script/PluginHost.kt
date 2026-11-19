@@ -272,6 +272,23 @@ enum class PluginCapability(
      */
     CONNECTIONS_QUERY("List the workspace's connections - names, kinds and addresses, never a credential", forScripts = true),
 
+    /**
+     * Read a Kafka cluster's metadata - its brokers, topics, partitions and
+     * offsets, consumer groups and their lag - through a Kafka connection.
+     *
+     * Never a record: nothing behind it consumes, produces or changes
+     * anything, so the summary can say "never a message" and mean it. The
+     * server holds the client and the login, for the reason it holds Slack's:
+     * the sandbox has no socket, and Kafka's protocol is not HTTP, so
+     * `NETWORK_REQUEST` could not reach a broker even where it was granted.
+     *
+     * `forScripts` for the reason reading a thread is: only a connection the
+     * run's workspace owns, which the runner takes from the run, and only
+     * reads. Where a broker may be reached is still the proxy rules' to say -
+     * one a rule routes is refused, since Kafka's client cannot use a proxy.
+     */
+    KAFKA_READ_METADATA("Read a Kafka cluster's topics, partitions, offsets and consumer groups - never a message - through a connection it was given", forScripts = true),
+
     ;
 
     companion object {

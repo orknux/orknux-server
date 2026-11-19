@@ -717,6 +717,13 @@
             <artifactId>testcontainers-postgresql</artifactId>
             <scope>test</scope>
         </dependency>
+        <!-- A real broker for KafkaMetadataDoorTest: the door is Kafka's own
+             client, and only a cluster can say whether it was asked right. -->
+        <dependency>
+            <groupId>org.testcontainers</groupId>
+            <artifactId>testcontainers-kafka</artifactId>
+            <scope>test</scope>
+        </dependency>
         <!--
             TestDatabase is a LauncherSessionListener, and surefire only puts
             the launcher on the classpath to run with — compiling against it

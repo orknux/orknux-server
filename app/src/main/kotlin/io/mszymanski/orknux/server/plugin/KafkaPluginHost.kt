@@ -1,0 +1,63 @@
+package io.mszymanski.orknux.server.plugin
+
+import io.mszymanski.orknux.connector.connection.KafkaMetadata
+import io.mszymanski.orknux.connector.connection.KafkaRead
+import org.springframework.stereotype.Component
+import tools.jackson.databind.JsonNode
+import tools.jackson.databind.ObjectMapper
+
+/**
+ * `orknux.kafka.metadata`, on the server's side of the door.
+ *
+ * `[connection, { what, name?, query?, limit?, internal? }]` in, what the
+ * cluster says - or `{ error }` - out. Scoped like the Slack doors: [on] is the
+ * run's own workspace, and a connection of another reads as deleted.
+ */
+@Component
+class KafkaPluginHost(
+    private val kafka: KafkaMetadata,
+    private val mapper: ObjectMapper,
+) {
+
+    fun metadata(argument: String, on: Long?): String {
+        val given = runCatching { mapper.readTree(argument) }.getOrNull()
+            ?: return refusal("the arguments were not JSON")
+        if (!given.isArray || given.size() < 2) return refusal("kafka.metadata takes a connection, what to read, and its arguments")
+
+        val connection = given.get(0)?.let { id ->
+            when {
+                id.isNumber -> id.asLong()
+                id.isTextual -> id.asString().trim().toLongOrNull()
+                else -> null
+            }
+        } ?: return refusal("there is no Kafka connection to read through; pass one")
+
+        val asked = given.get(1)?.takeIf { it.isObject } ?: return refusal("what to read has to be an object")
+        val query = text(asked, "query").orEmpty()
+        val limit = asked.get("limit")?.takeIf { it.isNumber }?.asInt() ?: DEFAULT_LIMIT
+
+        val read = when (val what = text(asked, "what").orEmpty()) {
+            "cluster" -> kafka.cluster(connection, on)
+            "topics" -> kafka.topics(connection, query, asked.get("internal")?.asBoolean() == true, limit, on)
+            "topic" -> kafka.topic(connection, text(asked, "name")?.takeIf { it.isNotBlank() } ?: return refusal("which topic? pass its name"), on)
+            "groups" -> kafka.groups(connection, query, limit, on)
+            "group" -> kafka.group(connection, text(asked, "name")?.takeIf { it.isNotBlank() } ?: return refusal("which consumer group? pass its id as name"), on)
+            else -> return refusal("$what is not something this reads; it reads cluster, topics, topic, groups and group")
+        }
+        return when (read) {
+            is KafkaRead.Found -> mapper.writeValueAsString(read.answer)
+            is KafkaRead.NotPossible -> refusal(read.reason)
+            is KafkaRead.Refused -> refusal(read.reason)
+        }
+    }
+
+    private fun text(node: JsonNode, field: String): String? =
+        node.get(field)?.takeIf { it.isTextual }?.asString()
+
+    private fun refusal(why: String): String =
+        mapper.writeValueAsString(mapper.createObjectNode().put("error", why))
+
+    private companion object {
+        const val DEFAULT_LIMIT = 100
+    }
+}

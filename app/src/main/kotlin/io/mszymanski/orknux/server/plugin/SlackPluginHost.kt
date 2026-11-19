@@ -89,6 +89,8 @@ class SlackPluginHost(
      * credential among them. See [ConnectionsPluginHost]. Issue #597.
      */
     private val connectionList: ConnectionsPluginHost,
+    /** And the sixth: a Kafka cluster's metadata, never a record. See [KafkaPluginHost]. */
+    private val kafka: KafkaPluginHost,
 ) : PluginHost {
 
     private val log = LoggerFactory.getLogger(javaClass)
@@ -137,6 +139,9 @@ class SlackPluginHost(
          * whole of what decides what is answered.
          */
         PluginCapability.CONNECTIONS_QUERY -> connectionList.query(argument, on)
+
+        // Scoped like the Slack doors: a connection of another workspace reads as deleted.
+        PluginCapability.KAFKA_READ_METADATA -> kafka.metadata(argument, on)
     }
 
     /**

@@ -1126,6 +1126,11 @@ enum class Tunable(
         "The longest an agent's plugin tool waits out a service's rate limit",
         "When a service such as GitHub says when its limit lifts, the tool is run again then; a longer wait is told to the agent instead. 0 never waits.",
     ),
+    KAFKA_TIMEOUT_SECONDS(
+        ConnectionKnob.KAFKA_TIMEOUT_SECONDS, TuningSection.PLUGINS, TuningUnit.SECONDS,
+        "How long a Kafka metadata read waits for the cluster",
+        "A plugin reading a Kafka cluster's topics or consumer groups gives up on a broker that has not answered within this long, and says so. Each step of a read - finding the brokers, describing, listing offsets - has this long.",
+    ),
     PLUGIN_RATE_LIMIT_ATTEMPTS(
         "plugin.rate.limit.attempts", 2, 0, null, TuningSection.PLUGINS, TuningUnit.TIMES,
         "How many times a rate-limited plugin tool is run again",

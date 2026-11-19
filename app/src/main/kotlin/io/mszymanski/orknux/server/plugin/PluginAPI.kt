@@ -1900,6 +1900,25 @@ class PluginUploadAPI(
                 query(filter?: { type?: string; name?: string }): OrknuxConnectionList;
               };
 
+              kafka: {
+                /**
+                 * Reads a Kafka cluster's metadata through a Kafka connection
+                 * of the run's workspace - never a record. `cluster` answers
+                 * the brokers; `topics` the topics (`query` words, `internal`,
+                 * `limit`); `topic` one topic's partitions, offsets and
+                 * settings (`name`); `groups` the consumer groups (`query`,
+                 * `limit`); `group` one group's members and lag (`name`).
+                 *
+                 * Needs the `KAFKA_READ_METADATA` capability. A refusal is
+                 * `{ error }`, in words.
+                 */
+                metadata(
+                  connection: OrknuxConnection<ConnectionType> | number | string,
+                  what: 'cluster' | 'topics' | 'topic' | 'groups' | 'group',
+                  args?: { name?: string; query?: string; limit?: number; internal?: boolean },
+                ): Record<string, unknown> & { error?: string };
+              };
+
               /**
                * The AI session's own store, for a plugin that has to keep its
                * place between the calls of one conversation.

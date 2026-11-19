@@ -370,6 +370,48 @@ class PluginCapabilityTest {
         assertThat(asked).describedAs("the server was never asked").isEmpty()
     }
 
+    /**
+     * `orknux.kafka.metadata` is one helper in both sandboxes: the same call
+     * reaches the server as the same argument, and only the keys the door
+     * reads cross, each as the type it takes.
+     */
+    @Test
+    fun `a plugin gets the same Kafka helper a function does, and one not granted it is refused`() {
+        val seen = mutableListOf<Triple<PluginCapability, String, Long?>>()
+        val answering = PluginHost { capability, argument, on ->
+            seen += Triple(capability, argument, on)
+            """{"topics":[{"name":"orders"}],"total":1}"""
+        }
+        val call = "orknux.kafka.metadata({ id: 9 }, 'topics', { query: 'ord', limit: '5', internal: 'yes', secret: 'x' })"
+        val kafkaPlugin = """
+            export default class Reader extends OrknuxPlugin {
+              id() { return 'reader'; }
+              apiVersion() { return 1; }
+              capabilities() { return ['KAFKA_READ_METADATA']; }
+              functions() {
+                return [new OrknuxFunction({ name: 'read', params: [], returnType: 'map', run: () => $call })];
+              }
+            }
+        """.trimIndent()
+
+        val function = ScriptRunner(ScriptProperties(timeoutMillis = 10_000, statementLimit = 2_000_000), answering)
+            .call("export default function read() { return $call; }", "read", emptyList(), on = 12)
+        val plugin = PluginRunner(PluginProperties(timeoutMillis = 5_000, statementLimit = 2_000_000), answering).call(
+            kafkaPlugin, "read", emptyList(), capabilities = setOf(PluginCapability.KAFKA_READ_METADATA), on = 12,
+        )
+        val refused = runner.call(kafkaPlugin, "read", emptyList(), capabilities = emptySet(), on = 12)
+
+        assertThat((function as ScriptResult.Returned).json).contains("\"name\":\"orders\"")
+        assertThat((plugin as ScriptResult.Returned).json).isEqualTo(function.json)
+        assertThat(seen).hasSize(2).allSatisfy({ (capability, argument, on) ->
+            assertThat(capability).isEqualTo(PluginCapability.KAFKA_READ_METADATA)
+            assertThat(argument).isEqualTo("""[9,{"what":"topics","query":"ord","limit":5,"internal":false}]""")
+            assertThat(on).isEqualTo(12L)
+        })
+        assertThat((refused as ScriptResult.Returned).json).contains("was not granted KAFKA_READ_METADATA")
+        assertThat(asked).describedAs("the refused one never reached the server").isEmpty()
+    }
+
     /** What it declares is readable, so a person can be shown it before granting. */
     @Test
     fun `what a plugin asks the server for is read off it`() {

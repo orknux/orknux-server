@@ -17,6 +17,9 @@ have failed.
 
 ## Unreleased
 
+### ✨ Added
+- A plugin can read a Kafka cluster's metadata - brokers, topics, partitions and offsets, consumer groups and their lag, never a record - under the new `KAFKA_READ_METADATA` capability, through the server's own Kafka client. The Kafka plugin uses it; a broker one of the installation's proxy rules routes is refused, because Kafka's client cannot go through a proxy. How long a read waits is under Admin -> Settings -> Limits (`ORKNUX_TUNING_KAFKA_TIMEOUT_SECONDS`, 15 seconds).
+
 ### 🔧 Changed
 - An app's Slack message - an Opsgenie alert, a CI result, a poll - now reaches agents and triggers with its card: the attachment's title, fields and footer, the blocks' sections, and its buttons and menus said as `Buttons: [Acknowledge] [Close]`. Before, only its notification line arrived, which for most alerts was nothing. This applies to reading a thread, a linked message, a search result, and the text a Slack trigger matches against.
 

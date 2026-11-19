@@ -89,6 +89,35 @@
             <artifactId>spring-boot-starter-mail</artifactId>
         </dependency>
 
+        <!-- Kafka's own client, for the metadata a plugin reads through
+             KAFKA_READ_METADATA (KafkaMetadata). Only its Admin is used, which
+             never compresses or decompresses a record, so the three codec
+             libraries - one of them a native jar for every platform - are left
+             out rather than carried in both images for nothing. The version is
+             Boot's. -->
+        <dependency>
+            <groupId>org.apache.kafka</groupId>
+            <artifactId>kafka-clients</artifactId>
+            <exclusions>
+                <exclusion>
+                    <groupId>com.github.luben</groupId>
+                    <artifactId>zstd-jni</artifactId>
+                </exclusion>
+                <exclusion>
+                    <groupId>at.yawk.lz4</groupId>
+                    <artifactId>lz4-java</artifactId>
+                </exclusion>
+                <exclusion>
+                    <groupId>org.lz4</groupId>
+                    <artifactId>lz4-java</artifactId>
+                </exclusion>
+                <exclusion>
+                    <groupId>org.xerial.snappy</groupId>
+                    <artifactId>snappy-java</artifactId>
+                </exclusion>
+            </exclusions>
+        </dependency>
+
         <!-- Slack over Socket Mode: an outbound websocket, so no public URL and
              no inbound firewall rule for a development machine to arrange. -->
         <dependency>

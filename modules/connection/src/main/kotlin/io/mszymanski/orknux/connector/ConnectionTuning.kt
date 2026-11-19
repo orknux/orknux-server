@@ -26,6 +26,9 @@ enum class ConnectionKnob(val key: String, val fallback: Int, val least: Int, va
 
     /** How long fetching a picture a provider answered with by URL may take. */
     IMAGE_FETCH_SECONDS("model.image.fetch.seconds", 60, 1, null),
+
+    /** How long one Kafka metadata read may wait for the cluster, per step. */
+    KAFKA_TIMEOUT_SECONDS("kafka.timeout.seconds", 15, 1, null),
 }
 
 /**

@@ -1085,6 +1085,7 @@ orknux:
     task.model.retries: ${ORKNUX_TUNING_TASK_MODEL_RETRIES:6}
     task.model.retry.longest.seconds: ${ORKNUX_TUNING_TASK_MODEL_RETRY_LONGEST_SECONDS:300}
     plugin.rate.limit.wait.seconds: ${ORKNUX_TUNING_PLUGIN_RATE_LIMIT_WAIT_SECONDS:90}
+    kafka.timeout.seconds: ${ORKNUX_TUNING_KAFKA_TIMEOUT_SECONDS:15}
     plugin.rate.limit.attempts: ${ORKNUX_TUNING_PLUGIN_RATE_LIMIT_ATTEMPTS:2}
     library.mb: ${ORKNUX_TUNING_LIBRARY_MB:4}
     npm.archive.mb: ${ORKNUX_TUNING_NPM_ARCHIVE_MB:32}

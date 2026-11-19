@@ -247,6 +247,35 @@ internal object HostHelpers {
     """.trimIndent()
 
     /**
+     * `orknux.kafka`, as both a plugin and a function see it.
+     *
+     * `metadata(connection, what, args)` answers what the cluster says, or
+     * `{ error }`. `what` is one of `cluster`, `topics`, `topic`, `groups` and
+     * `group`; only the arguments those take are copied across, as strings,
+     * numbers and booleans, so nothing else a guest hands over crosses.
+     *
+     * @param absent what to say when this door is not wired.
+     */
+    fun kafka(absent: String): String = """
+        kafka: {
+          metadata(connection, what, args) {
+            const host = globalThis.__orknuxHost;
+            if (host === undefined || host.kafka_read_metadata === undefined) {
+              return { error: '$absent' };
+            }
+            const id = connection === null || typeof connection !== 'object' ? connection : connection.id;
+            const given = args === undefined || args === null || typeof args !== 'object' ? {} : args;
+            const asked = { what: String(what ?? '') };
+            if (given.name !== undefined && given.name !== null) asked.name = String(given.name);
+            if (given.query !== undefined && given.query !== null) asked.query = String(given.query);
+            if (given.limit !== undefined && given.limit !== null) asked.limit = Number(given.limit);
+            if (given.internal !== undefined && given.internal !== null) asked.internal = given.internal === true;
+            return JSON.parse(host.kafka_read_metadata(JSON.stringify([id, asked])));
+          },
+        },
+    """.trimIndent()
+
+    /**
      * `orknux.connections`, as both a plugin and a function see it. Issue #597.
      *
      * `query(filter)` answers `{ connections: [...] }` - the workspace's own,

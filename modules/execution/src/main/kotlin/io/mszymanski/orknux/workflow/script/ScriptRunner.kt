@@ -780,6 +780,7 @@ class ScriptRunner(
                 ).prependIndent("  "),
             )
             .replace("%HTTP%", HostHelpers.http("this installation cannot make requests from a function").prependIndent("  "))
+            .replace("%KAFKA%", HostHelpers.kafka("this installation cannot read Kafka from a function").prependIndent("  "))
             .replace(
                 "%CONNECTIONS%",
                 HostHelpers.connections("this installation cannot list connections from a function").prependIndent("  "),
@@ -1022,6 +1023,7 @@ class ScriptRunner(
 %SLACK%
 %HTTP%
 %CONNECTIONS%
+%KAFKA%
 %LOG%
 %STORE%
 %SCRATCHPAD%
