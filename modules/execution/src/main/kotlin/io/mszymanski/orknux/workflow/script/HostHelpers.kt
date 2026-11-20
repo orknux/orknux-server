@@ -276,6 +276,23 @@ internal object HostHelpers {
     """.trimIndent()
 
     /**
+     * `orknux.granted()`: the capabilities this guest was given, by name, sorted.
+     *
+     * Read off the door itself rather than told separately, so it cannot say a
+     * capability is there that a call would then be refused - each name is a
+     * member the host bound, and nothing else. It reads nothing and reaches
+     * nothing, which is why it needs no grant of its own: a plugin checking
+     * what it may do before it tries - and saying so to a person - is the use.
+     */
+    fun granted(): String = """
+        granted() {
+          const host = globalThis.__orknuxHost;
+          if (host === undefined || host === null) return [];
+          return Object.keys(host).map(function (name) { return String(name).toUpperCase(); }).sort();
+        },
+    """.trimIndent()
+
+    /**
      * `orknux.connections`, as both a plugin and a function see it. Issue #597.
      *
      * `query(filter)` answers `{ connections: [...] }` - the workspace's own,

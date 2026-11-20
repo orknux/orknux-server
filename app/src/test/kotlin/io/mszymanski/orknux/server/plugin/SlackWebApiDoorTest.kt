@@ -63,6 +63,9 @@ class SlackWebApiDoorTest(
     private val fetched = CopyOnWriteArrayList<String>()
 
     private val answers = ConcurrentHashMap<String, String>()
+
+    /** The `x-oauth-scopes` header a method is answered with, where it has one. */
+    private val scopes = ConcurrentHashMap<String, String>()
     private val files = ConcurrentHashMap<String, Pair<String, ByteArray>>()
 
     private var workspaceId: Long = 0
@@ -88,6 +91,7 @@ class SlackWebApiDoorTest(
             val form = urlEncoded(exchange.requestBody.readBytes().toString(StandardCharsets.UTF_8))
             called += method to form
             exchange.requestHeaders.getFirst("Authorization")?.removePrefix("Bearer ")?.let { tokens += it }
+            scopes[method]?.let { exchange.responseHeaders.add("X-OAuth-Scopes", it) }
             respond(exchange, answers[method] ?: """{"ok":true}""")
         }
         api.start()
@@ -149,6 +153,21 @@ class SlackWebApiDoorTest(
     }
 
     @Test
+    fun `the token's scopes come back beside the answer, and are absent where Slack sent none`() {
+        answers["auth.test"] = """{"ok":true,"user_id":"UB","team":"Acme"}"""
+        scopes["auth.test"] = "chat:write, channels:history,users:read"
+
+        val said = mapper.readTree(ask("""{"op":"api","method":"auth.test"}"""))
+        val listed = said.path("scopes")
+        assertThat((0 until listed.size()).map { listed.get(it).asString() })
+            .containsExactly("chat:write", "channels:history", "users:read")
+        assertThat(said.path("json").has("scopes")).describedAs("Slack's answer stays as Slack sent it").isFalse()
+
+        scopes.remove("auth.test")
+        assertThat(mapper.readTree(ask("""{"op":"api","method":"auth.test"}""")).has("scopes")).isFalse()
+    }
+
+    @Test
     fun `Slack's refusal comes back in its own words, with its whole answer`() {
         answers["users.list"] = """{"ok":false,"error":"missing_scope","needed":"users:read"}"""
 
@@ -164,7 +183,7 @@ class SlackWebApiDoorTest(
 
         assertThat(answer.path("error").asString())
             .contains("chat.delete is not a Slack method this reads")
-            .contains("auth.test, conversations.list, users.conversations, conversations.history, conversations.replies, conversations.members, users.list, users.lookupByEmail, files.info")
+            .contains("auth.test, conversations.list, users.conversations, conversations.history, conversations.replies, conversations.members, conversations.info, users.list, users.lookupByEmail, files.info")
         assertThat(called).isEmpty()
     }
 

@@ -96,6 +96,7 @@ class PluginRunner(
                 "%CONNECTIONS%",
                 HostHelpers.connections("this plugin was not granted CONNECTIONS_QUERY").prependIndent("  "),
             )
+            .replace("%GRANTED%", HostHelpers.granted().prependIndent("  "))
             .replace("%LOG%", HostHelpers.log(HostHelpers.threshold(properties.logLevel)).prependIndent("  "))
             .replace("%STORE%", HostHelpers.sessionStore().prependIndent("  "))
             .replace("%SCRATCHPAD%", HostHelpers.scratchpads().prependIndent("  "))
@@ -1746,6 +1747,7 @@ class PluginRunner(
 %HTTP%
 %CONNECTIONS%
 %KAFKA%
+%GRANTED%
 %LOG%
 %STORE%
 %SCRATCHPAD%

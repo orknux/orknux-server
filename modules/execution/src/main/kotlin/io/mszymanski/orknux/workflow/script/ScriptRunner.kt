@@ -785,6 +785,7 @@ class ScriptRunner(
                 "%CONNECTIONS%",
                 HostHelpers.connections("this installation cannot list connections from a function").prependIndent("  "),
             )
+            .replace("%GRANTED%", HostHelpers.granted().prependIndent("  "))
             .replace("%LOG%", HostHelpers.log(kept).prependIndent("  "))
             .replace("%STORE%", HostHelpers.sessionStore().prependIndent("  "))
             .replace("%SCRATCHPAD%", HostHelpers.scratchpads().prependIndent("  "))
@@ -1024,6 +1025,7 @@ class ScriptRunner(
 %HTTP%
 %CONNECTIONS%
 %KAFKA%
+%GRANTED%
 %LOG%
 %STORE%
 %SCRATCHPAD%

@@ -27,6 +27,7 @@ import io.mszymanski.orknux.workflow.script.PluginCapability
 import io.mszymanski.orknux.workflow.script.PluginHost
 import org.slf4j.LoggerFactory
 import org.springframework.stereotype.Component
+import tools.jackson.databind.JsonNode
 import tools.jackson.databind.ObjectMapper
 
 /**
@@ -710,7 +711,11 @@ class SlackPluginHost(
                 }
                 when (val read = webApi.read(connectionId, method, sent, asUser = text("as") == "user", on = on)) {
                     is SlackRead.Answered -> {
-                        mapper.writeValueAsString(mapper.createObjectNode().set("json", read.json))
+                        val answer = mapper.createObjectNode()
+                        answer.set("json", read.json)
+                        // Beside Slack's answer, not in it: the header is the token's, not the method's.
+                        read.scopes?.let { scopes -> answer.set("scopes", mapper.valueToTree<JsonNode>(scopes)) }
+                        mapper.writeValueAsString(answer)
                     }
                     is SlackRead.NotPossible -> refusal(read.reason)
                     is SlackRead.Refused -> {

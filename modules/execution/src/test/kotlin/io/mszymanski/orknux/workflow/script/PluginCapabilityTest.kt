@@ -106,6 +106,37 @@ class PluginCapabilityTest {
     }
 
     /**
+     * What a plugin may do, read off the doors it was bound - so a plugin can
+     * say so to a person before trying, and cannot be told of one it lacks.
+     */
+    @Test
+    fun `a plugin can read what it was granted, and only that`() {
+        val asking = """
+            export default class Asking extends OrknuxPlugin {
+              id() { return 'asking'; }
+              apiVersion() { return 1; }
+              capabilities() { return ['SLACK_READ_THREAD', 'SLACK_POST_MESSAGE', 'NETWORK_REQUEST']; }
+              functions() {
+                return [new OrknuxFunction({
+                  name: 'granted', params: [], returnType: 'map',
+                  run: () => ({ granted: orknux.granted() }),
+                })];
+              }
+            }
+        """.trimIndent()
+
+        val some = runner.call(
+            asking, "granted", emptyList(),
+            capabilities = setOf(PluginCapability.SLACK_POST_MESSAGE, PluginCapability.NETWORK_REQUEST),
+        )
+        val none = runner.call(asking, "granted", emptyList(), capabilities = emptySet())
+
+        assertThat((some as ScriptResult.Returned).json).isEqualTo("""{"granted":["NETWORK_REQUEST","SLACK_POST_MESSAGE"]}""")
+        assertThat((none as ScriptResult.Returned).json).isEqualTo("""{"granted":[]}""")
+        assertThat(asked).describedAs("reading the list asks the server nothing").isEmpty()
+    }
+
+    /**
      * Uploading is its own grant: a plugin that may post may not upload until
      * somebody accepted that too, and one that may upload reaches the same
      * door a function does, with the same JSON.

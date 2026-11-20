@@ -11,8 +11,14 @@ import tools.jackson.databind.ObjectMapper
 /** What came of one Slack Web API read made through a connection. */
 sealed interface SlackRead {
 
-    /** Slack's answer as it sent it, `ok: true` on it. */
-    data class Answered(val json: JsonNode) : SlackRead
+    /**
+     * Slack's answer as it sent it, `ok: true` on it.
+     *
+     * @param scopes what the token that asked was granted, from the
+     *   `x-oauth-scopes` header every Web API answer carries - null where Slack
+     *   sent none, which is not the same as a token granted nothing.
+     */
+    data class Answered(val json: JsonNode, val scopes: List<String>? = null) : SlackRead
 
     /** Nothing was asked: no such connection, no token, a method not on the list. */
     data class NotPossible(val reason: String) : SlackRead
@@ -145,7 +151,7 @@ class SlackWebApi(
                 val json = runCatching { mapper.readTree(body) }.getOrNull()?.takeIf { it.isObject }
                     ?: return SlackRead.Refused("Slack answered ${answer.code} to $method, and not in JSON")
                 when {
-                    json.path("ok").asBoolean(false) -> SlackRead.Answered(json)
+                    json.path("ok").asBoolean(false) -> SlackRead.Answered(json, scopesOf(answer.header("x-oauth-scopes")))
                     else -> SlackRead.Refused(
                         json.path("error").takeIf { it.isTextual }?.asString() ?: "Slack answered ${answer.code} to $method",
                         json,
@@ -157,6 +163,10 @@ class SlackWebApi(
             SlackRead.Refused(failure.message ?: "Slack could not be reached")
         }
     }
+
+    /** A comma-separated scope header as its scopes, or null where there was none. */
+    private fun scopesOf(header: String?): List<String>? =
+        header?.split(',')?.map { it.trim() }?.filter { it.isNotEmpty() }
 
     private sealed interface Held {
         data class Token(val token: String) : Held
@@ -230,6 +240,7 @@ class SlackWebApi(
             "conversations.history",
             "conversations.replies",
             "conversations.members",
+            "conversations.info",
             "users.list",
             "users.lookupByEmail",
             "files.info",
