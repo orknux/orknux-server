@@ -53,6 +53,7 @@ class BoxRecipeTest(
     @Autowired val recipes: BoxRecipeRepository,
     @Autowired val grants: BoxRecipeCatalogGrantRepository,
     @Autowired val marks: BoxRecipeMarkRepository,
+    @Autowired val service: BoxRecipes,
 ) {
 
     @TempDir
@@ -78,7 +79,7 @@ class BoxRecipeTest(
         marks.deleteAll()
         grants.deleteAll()
         recipes.deleteAll()
-        catalogs.deleteAll()
+        catalogs.deleteAll(catalogs.findAll().filterNot { it.isDefault })
         sessions.deleteAll()
         lines.deleteAll()
         agents.deleteAll()
@@ -209,6 +210,25 @@ class BoxRecipeTest(
     fun `only an administrator reads or writes recipes`() {
         graphQlTester.document("""query { boxRecipeCatalogs { id } }""").execute().errors().expect { true }
         graphQlTester.document("""mutation { createBoxRecipeCatalog(name: "Mine") { id } }""").execute().errors().expect { true }
-        assertThat(catalogs.findAll()).isEmpty()
+        assertThat(catalogs.findAll().filterNot { it.isDefault }).isEmpty()
+    }
+
+    @Test
+    fun `there is one default catalog, which can be renamed but not deleted, and a new box is given it`() {
+        val default = requireNotNull(catalogs.findFirstByIsDefaultTrue())
+        assertThat(default.name).isEqualTo("General")
+        graphQlTester.document("""query { boxRecipeCatalogs { name isDefault } }""").execute()
+            .path("boxRecipeCatalogs[?(@.isDefault == true)].name").entityList(String::class.java).containsExactly("General")
+
+        graphQlTester.document("""mutation { deleteBoxRecipeCatalog(id: ${default.id}) }""").execute()
+            .errors().expect { it.message?.contains("can be renamed but not deleted") == true }
+        assertThat(catalogs.findById(requireNotNull(default.id))).isPresent
+
+        graphQlTester.document("""mutation { renameBoxRecipeCatalog(id: ${default.id}, name: "Everywhere") { name isDefault } }""").execute()
+            .path("renameBoxRecipeCatalog.isDefault").entity(Boolean::class.java).isEqualTo(true)
+
+        service.welcomeBox("42")
+        assertThat(grants.findByBoxRef("42").map { it.catalogId }).containsExactly(default.id)
+        graphQlTester.document("""mutation { renameBoxRecipeCatalog(id: ${default.id}, name: "General") { name } }""").execute()
     }
 }

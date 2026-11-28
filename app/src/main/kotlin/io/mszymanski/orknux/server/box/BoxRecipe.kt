@@ -48,11 +48,21 @@ class BoxRecipeCatalog(
 
     @Column(name = "created_by", nullable = false, length = 255)
     val createdBy: String = "",
+
+    /**
+     * The one catalog that is always there, so a recipe can be written before
+     * anybody has set anything up, and every box is given it when it is made.
+     * A flag rather than a name: it can be renamed, and stays the default.
+     * It cannot be deleted.
+     */
+    @Column(name = "is_default", nullable = false)
+    val isDefault: Boolean = false,
 )
 
 interface BoxRecipeCatalogRepository : JpaRepository<BoxRecipeCatalog, Long> {
     fun findAllByOrderByNameAsc(): List<BoxRecipeCatalog>
     fun findByNameIgnoreCase(name: String): BoxRecipeCatalog?
+    fun findFirstByIsDefaultTrue(): BoxRecipeCatalog?
 }
 
 @Entity
@@ -224,6 +234,13 @@ class BoxRecipes(
         shown.firstOrNull { it.recipe.key.equals(wanted, ignoreCase = true) || it.recipe.name.equals(wanted, ignoreCase = true) }
             ?.let { return it }
         return shown.filter { SkillKeys.same(it.recipe.key, wanted) }.singleOrNull()
+    }
+
+    /** A new box starts with the default catalog, as every box had when the default was made. */
+    @Transactional
+    fun welcomeBox(boxRef: String) {
+        val default = catalogs.findFirstByIsDefaultTrue() ?: return
+        grants.save(BoxRecipeCatalogGrant(boxRef, requireNotNull(default.id)))
     }
 
     /** A box that is gone takes its grants and marks with it. */

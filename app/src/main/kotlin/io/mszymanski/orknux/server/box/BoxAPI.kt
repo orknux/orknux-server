@@ -182,6 +182,7 @@ class BoxAPI(
             ),
         )
         auditRecorder.record(null, WorkspaceAuditCategory.INTEGRATION, "Box $name added at $address")
+        recipes.welcomeBox(row.id.toString())
         return view(boxes.byId(row.id.toString())!!)
     }
 

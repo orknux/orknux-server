@@ -100,6 +100,7 @@ class BoxRecipeAPI(
     fun deleteBoxRecipeCatalog(@Argument id: Long): Boolean {
         access.requireAdmin()
         val catalog = catalogs.findByIdOrNull(id) ?: return false
+        if (catalog.isDefault) throw BoxRecipeCatalogNotRemovableException(catalog.name)
         val held = recipes.findByCatalogIdOrderByNameAsc(id)
         // Said in code as well as by the foreign keys, so neither engine is left to decide what goes first.
         held.forEach { recipe -> marks.deleteAll(marks.findByRecipeId(requireNotNull(recipe.id))) }
@@ -276,6 +277,11 @@ class BoxRecipeCatalogNotFoundException(val id: Long) : RuntimeException("There 
 
 class BoxRecipeNotFoundException(val id: Long) : RuntimeException("There is no recipe $id"), Refusal {
     override val arguments get() = mapOf("id" to id.toString())
+}
+
+class BoxRecipeCatalogNotRemovableException(val name: String) :
+    RuntimeException("$name is the default recipe catalog, which every box starts with; it can be renamed but not deleted."), Refusal {
+    override val arguments get() = mapOf("name" to name)
 }
 
 class BoxRecipeCatalogRequiredException : RuntimeException("A recipe is made in a catalog: say which.")

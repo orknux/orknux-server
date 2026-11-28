@@ -36,6 +36,8 @@ type BoxRecipeCatalog {
     grantedTo: [String!]!
     createdAt: String!
     createdBy: String!
+    "The catalog that is always there and every box starts with; renamed, never deleted."
+    isDefault: Boolean!
 }
 
 type BoxRecipe {

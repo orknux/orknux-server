@@ -37,6 +37,7 @@ class BoxExceptionResolver : DataFetcherExceptionResolverAdapter() {
             is BoxSessionIdleOutOfRangeException,
             is BoxRecipeCatalogRequiredException,
             is BoxRecipeCatalogNameTakenException,
+            is BoxRecipeCatalogNotRemovableException,
             is BoxRecipeNameInvalidException,
             is BoxRecipeKeyInvalidException,
             is BoxRecipeKeyTakenException,
