@@ -96,7 +96,7 @@ class StubOrkbox(private val token: String = "change-me") : AutoCloseable {
             {"name":"docker","available":true,"workdir":"/workspace","shell":["bash","-c"],"os":"linux",
              "images":["*"],"defaultImage":"orknux/orkbox-toolchain:latest",
              "defaultResources":{"cpus":2.0,"memoryMb":4096},"maxResources":{"cpus":8.0,"memoryMb":16384},
-             "diskLimitEnforced":false,"networkModes":["full","none"],"caches":["maven","npm"],"futureField":1}],
+             "diskLimitEnforced":false,"networkModes":["full","none"],"caches":["maven","npm"],"containerRuntime":"sysbox-runc","futureField":1}],
             "defaultTtlSeconds":7200,"maxTtlSeconds":86400,"defaultIdleTimeoutSeconds":900,"maxSessions":50}"""
 
         const val SESSION = """{"id":"ses_1","status":"ready","runtime":"docker","image":"img","workdir":"/workspace",

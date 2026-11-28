@@ -11,6 +11,7 @@ import io.mszymanski.orknux.orkbox.model.ExecutionDto
 import io.mszymanski.orknux.orkbox.model.FileEntry
 import io.mszymanski.orknux.orkbox.model.GitSource
 import io.mszymanski.orknux.orkbox.model.MoveRequest
+import io.mszymanski.orknux.orkbox.model.Resources
 import io.mszymanski.orknux.orkbox.model.SearchRequest
 import io.mszymanski.orknux.orkbox.model.SearchMatch
 import io.mszymanski.orknux.orkbox.model.SearchResult
@@ -199,6 +200,14 @@ class BoxTools(
                                         put("os", runtime.os)
                                         put("shell", runtime.shell.joinToString(" "))
                                         runtime.defaultImage?.let { put("defaultImage", it) }
+                                        // Which images a session may name; ["*"] is any.
+                                        runtime.images?.let { put("images", it) }
+                                        runtime.defaultResources?.let { put("defaultLimits", limitsOf(it)) }
+                                        runtime.maxResources?.let { put("maxLimits", limitsOf(it)) }
+                                        runtime.diskLimitEnforced?.let { put("diskLimitEnforced", it) }
+                                        // sysbox-runc is what lets a session run Docker of its own - a
+                                        // Testcontainers build - which an agent otherwise finds out by failing.
+                                        runtime.containerRuntime?.let { put("containerRuntime", it) }
                                         if (runtime.caches.isNotEmpty()) put("caches", runtime.caches)
                                         put("networkModes", runtime.networkModes)
                                     }
@@ -217,6 +226,13 @@ class BoxTools(
                 },
             ),
         )
+    }
+
+    private fun limitsOf(resources: Resources): Map<String, Any> = buildMap {
+        resources.cpus?.let { put("cpus", it) }
+        resources.memoryMb?.let { put("memoryMb", it) }
+        resources.diskMb?.let { put("diskMb", it) }
+        resources.pids?.let { put("pids", it) }
     }
 
     private fun open(agent: Agent, args: JsonNode, sessionId: Long?): String {
@@ -1332,7 +1348,9 @@ class BoxTools(
                 LIST,
                 "Lists the boxes you may use - sandboxes where you can open a session with its own workspace and run " +
                     "commands - with what each offers: its runtimes, their operating system and shell, default " +
-                    "image and limits, and freeSessions - how many more sessions may work on it now. Only sessions running a " +
+                    "image and the images a session may name, default and maximum limits (cpus, memoryMb, diskMb, pids), " +
+                    "the container runtime (sysbox-runc means a session can run Docker of its own, with an image that has it), " +
+                    "and freeSessions - how many more sessions may work on it now. Only sessions running a " +
                     "command count; with none free, orkbox_open and a command in an idle session are refused until one finishes. Call it first to choose where to open a session.",
             ),
             ToolSpec(

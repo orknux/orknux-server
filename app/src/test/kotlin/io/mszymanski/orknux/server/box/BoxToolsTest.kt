@@ -133,6 +133,24 @@ class BoxToolsTest(
         assertThat((0 until listed.size()).map { listed[it].path("label").stringValue() }).containsOnly("gpu")
     }
 
+    /** The tool's description promised limits, and the answer left them out. */
+    @Test
+    fun `a box is listed with its limits, its images and the container runtime its sessions start with`() {
+        StubOrkbox().use { stub ->
+            boxes.save(Box(name = "builder", label = "remote", address = stub.address, token = "change-me"))
+            agent.boxLabels = listOf("remote")
+            agents.save(agent)
+
+            val runtime = call("orkbox_list").path("boxes")[0].path("runtimes")[0]
+            assertThat(runtime.path("containerRuntime").stringValue()).describedAs(runtime.toString()).isEqualTo("sysbox-runc")
+            assertThat(runtime.path("images")[0].stringValue()).isEqualTo("*")
+            assertThat(runtime.path("defaultLimits").path("memoryMb").asLong()).isEqualTo(4096)
+            assertThat(runtime.path("maxLimits").path("cpus").asDouble()).isEqualTo(8.0)
+            assertThat(runtime.path("maxLimits").has("pids")).describedAs("a limit the box does not set is left out").isFalse()
+            assertThat(runtime.path("diskLimitEnforced").asBoolean()).isFalse()
+        }
+    }
+
     @Test
     fun `a command runs in a session and answers with its exit code and output`() {
         val listed = call("orkbox_list").path("boxes")
