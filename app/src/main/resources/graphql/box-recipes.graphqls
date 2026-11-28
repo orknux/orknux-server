@@ -1,0 +1,79 @@
+# Recipes: skills bound to boxes rather than agents. Installation-wide, as
+# boxes are, and an administrator's to write; see BoxRecipe.kt.
+
+extend type Query {
+    "Recipe catalogs, by name, each with what it holds."
+    boxRecipeCatalogs: [BoxRecipeCatalog!]!
+    "A catalog's recipes by name, or every recipe when `catalogId` is left out."
+    boxRecipes(catalogId: ID): [BoxRecipe!]!
+    boxRecipe(id: ID!): BoxRecipe
+    "What one box shows of the recipes: the catalogs it grants, and each recipe in them with its mark."
+    boxRecipeGrants(boxId: ID!): BoxRecipeGrants!
+}
+
+extend type Mutation {
+    createBoxRecipeCatalog(name: String!): BoxRecipeCatalog!
+    renameBoxRecipeCatalog(id: ID!, name: String!): BoxRecipeCatalog!
+    "Removes the catalog and every recipe in it; the boxes that granted it stop showing them."
+    deleteBoxRecipeCatalog(id: ID!): Boolean!
+    createBoxRecipe(input: BoxRecipeInput!): BoxRecipe!
+    updateBoxRecipe(id: ID!, input: BoxRecipeInput!): BoxRecipe!
+    setBoxRecipeEnabled(id: ID!, enabled: Boolean!): BoxRecipe!
+    deleteBoxRecipe(id: ID!): Boolean!
+    """
+    What a box shows of the recipes: the catalogs it grants, and the recipes it
+    marks Always or Hide. A recipe in a granted catalog that neither list names
+    is Offer. Replaces what the box held.
+    """
+    setBoxRecipeGrants(boxId: ID!, catalogIds: [ID!]!, always: [ID!]!, hidden: [ID!]!): BoxRecipeGrants!
+}
+
+type BoxRecipeCatalog {
+    id: ID!
+    name: String!
+    recipeCount: Int!
+    "The boxes granting it, by name."
+    grantedTo: [String!]!
+    createdAt: String!
+    createdBy: String!
+}
+
+type BoxRecipe {
+    id: ID!
+    catalogId: ID!
+    catalogName: String!
+    name: String!
+    "What orkbox_recipe takes; unique across the installation."
+    key: String!
+    description: String
+    "Markdown: what an agent reads."
+    content: String!
+    enabled: Boolean!
+    lastModifiedAt: String!
+    lastModifiedBy: String!
+}
+
+input BoxRecipeInput {
+    "Required on create; on update, a different catalog moves it."
+    catalogId: ID
+    name: String!
+    "Derived from the name when left out."
+    key: String
+    description: String
+    content: String
+}
+
+"How a box shows one recipe."
+enum RecipeVisibility { ALWAYS OFFER HIDE }
+
+type BoxRecipeGrants {
+    boxId: ID!
+    catalogIds: [ID!]!
+    "Every recipe in a granted catalog, enabled or not, with how the box shows it."
+    recipes: [BoxRecipeShown!]!
+}
+
+type BoxRecipeShown {
+    recipe: BoxRecipe!
+    visibility: RecipeVisibility!
+}

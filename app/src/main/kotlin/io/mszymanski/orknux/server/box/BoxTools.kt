@@ -89,6 +89,8 @@ class BoxTools(
     private val exposed: ExposedPorts,
     private val family: io.mszymanski.orknux.server.llm.SessionFamily,
     private val llmSessions: io.mszymanski.orknux.server.llm.LlmSessionRepository,
+    /** What each box shows of the recipes; see [BoxRecipes]. */
+    private val recipes: BoxRecipes,
 ) {
 
     /** Offered while the agent holds any box label. */
@@ -121,6 +123,8 @@ class BoxTools(
         return try {
             when (name) {
                 LIST -> list(agent)
+                RECIPES -> recipeList(agent, args)
+                RECIPE -> recipeRead(agent, args)
                 EXPOSE -> expose(agent, args, sessionId)
                 PORTS -> ports(agent, args, sessionId)
                 OPEN -> open(agent, args, sessionId)
@@ -299,8 +303,18 @@ class BoxTools(
             agent.name,
         )
         sessionLog.recordQuietly(row, client)
+        // Handed over with the session whatever the agent did first, so a box's Always recipes are read before any command is.
+        val always = recipes.alwaysOn(box.id)
         return answer(
             described(row, opened) + buildMap {
+                if (always.isNotEmpty() && opened.status != "failed") {
+                    put("recipes", always.map { mapOf("id" to it.recipe.key, "name" to it.recipe.name, "content" to it.recipe.content) })
+                    put(
+                        "recipesNote",
+                        "These are the recipes for ${box.name}: how work is done on this box. Follow them in this session " +
+                            "before you run anything; they win over what you would otherwise do.",
+                    )
+                }
                 if (opened.status == "failed") {
                     put("note", "The session failed to start: ${opened.failure ?: "no reason given"}. Nothing can be run in it.")
                 } else {
@@ -326,6 +340,68 @@ class BoxTools(
                 }
             },
         )
+    }
+
+    /**
+     * The recipes the boxes the agent may use show, or one box's, found by what
+     * they say: every word of `query` in the title, id, description or text, each
+     * with the lines holding a word. Without a query, all of them, without lines.
+     */
+    private fun recipeList(agent: Agent, args: JsonNode): String {
+        val asked = args.text("box")
+        val usable = boxes.usableBy(agent)
+        val inScope = if (asked == null) usable else {
+            listOf(usable.firstOrNull { it.name.equals(asked, ignoreCase = true) } ?: throw Refused("You may not use a box called $asked"))
+        }
+        val query = args.text("query").orEmpty()
+        val found = inScope.map { box -> box to recipes.search(recipes.shownOn(box.id), query) }.filter { it.second.isNotEmpty() }
+        if (found.isEmpty()) {
+            return answer(
+                mapOf(
+                    "boxes" to emptyList<Any>(),
+                    "note" to if (query.isBlank()) "No box you may use has recipes." else "No recipe on ${asked ?: "your boxes"} mentions all of: $query",
+                ),
+            )
+        }
+        return answer(
+            mapOf(
+                "boxes" to found.map { (box, matches) ->
+                    mapOf(
+                        "box" to box.name,
+                        "recipes" to matches.map { match ->
+                            buildMap {
+                                put("id", match.shown.recipe.key)
+                                put("name", match.shown.recipe.name)
+                                match.shown.recipe.description?.let { put("description", it) }
+                                put("catalog", match.shown.catalog)
+                                if (match.shown.visibility == RecipeVisibility.ALWAYS) put("always", true)
+                                if (match.lines.isNotEmpty()) put("lines", match.lines)
+                            }
+                        },
+                    )
+                },
+                "note" to "Read one in full with $RECIPE and its id.",
+            ),
+        )
+    }
+
+    private fun recipeRead(agent: Agent, args: JsonNode): String {
+        val wanted = args.text("name") ?: throw Refused("Say which recipe: name, its id from $RECIPES")
+        val asked = args.text("box")
+        val inScope = boxes.usableBy(agent).filter { asked == null || it.name.equals(asked, ignoreCase = true) }
+        for (box in inScope) {
+            val found = recipes.find(recipes.shownOn(box.id), wanted) ?: continue
+            return answer(
+                buildMap {
+                    put("id", found.recipe.key)
+                    put("name", found.recipe.name)
+                    put("box", box.name)
+                    put("catalog", found.catalog)
+                    put("content", found.recipe.content)
+                },
+            )
+        }
+        throw Refused("None of your boxes has a recipe called $wanted. Call $RECIPES to see which there are")
     }
 
     /**
@@ -1254,6 +1330,8 @@ class BoxTools(
         private val log = LoggerFactory.getLogger(BoxTools::class.java)
 
         const val LIST = "orkbox_list"
+        const val RECIPES = "orkbox_recipes"
+        const val RECIPE = "orkbox_recipe"
         const val OPEN = "orkbox_open"
 
         /** The sessions read on Orknux's own chat and task pages, whose call lines draw the Watch link themselves. */
@@ -1341,7 +1419,7 @@ class BoxTools(
          * write are left out, so a chat in plan mode reads a box session an
          * earlier turn opened and changes nothing in it. Issue #653.
          */
-        private val READING = setOf(LIST, SESSIONS, EXECUTION, OUTPUT, FILES, READ, STAT, SEARCH, LOG, PORTS)
+        private val READING = setOf(LIST, RECIPES, RECIPE, SESSIONS, EXECUTION, OUTPUT, FILES, READ, STAT, SEARCH, LOG, PORTS)
 
         val SPECS: List<ToolSpec> = listOf(
             ToolSpec(
@@ -1352,6 +1430,26 @@ class BoxTools(
                     "the container runtime (sysbox-runc means a session can run Docker of its own, with an image that has it), " +
                     "and freeSessions - how many more sessions may work on it now. Only sessions running a " +
                     "command count; with none free, orkbox_open and a command in an idle session are refused until one finishes. Call it first to choose where to open a session.",
+            ),
+            ToolSpec(
+                RECIPES,
+                "Finds the recipes of the boxes you may use - pages saying how work is done on a box: where its tools " +
+                    "are, how its builds run, what to avoid there. Give query to find the ones that mention what you " +
+                    "need, by title or by what they say: every word must appear, and each match shows the lines that " +
+                    "hold one. Without a query, lists them all. Read one with $RECIPE. A box's recipes marked always " +
+                    "are handed to you when you open a session on it.",
+                listOf(
+                    text("query", "Words to look for in the recipes' titles and text, such as testcontainers docker or maven proxy."),
+                    text("box", "Only this box's recipes, by name from orkbox_list; all your boxes' otherwise."),
+                ),
+            ),
+            ToolSpec(
+                RECIPE,
+                "Reads one box recipe in full, by the id $RECIPES gave it.",
+                listOf(
+                    text("name", "The recipe's id, or its name.", required = true),
+                    text("box", "The box it belongs to, where two of your boxes show recipes of that name."),
+                ),
             ),
             ToolSpec(
                 OPEN,

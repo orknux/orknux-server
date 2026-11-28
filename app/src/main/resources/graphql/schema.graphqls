@@ -646,8 +646,18 @@ type Query {
     the chat's history.
     """
     chatReplySuggestions(chatId: ID!): [String!]!
-    "The instruction sets a workspace's agents are guided by; one catalog's when `catalogId` names one."
-    workspaceSkills(workspaceId: ID!, catalogId: ID, page: Int = 0, size: Int = 20): SkillPage!
+    """
+    The instruction sets a workspace's agents are guided by; one catalog's when `catalogId` names one.
+    `order` is NAME, KEY, UPDATED or ENABLED; anything else, or none, is by name.
+    """
+    workspaceSkills(
+        workspaceId: ID!,
+        catalogId: ID,
+        page: Int = 0,
+        size: Int = 20,
+        order: String,
+        ascending: Boolean
+    ): SkillPage!
     "The workspace's skill catalogs, by name, each with what it holds."
     skillCatalogs(workspaceId: ID!): [SkillCatalog!]!
     """

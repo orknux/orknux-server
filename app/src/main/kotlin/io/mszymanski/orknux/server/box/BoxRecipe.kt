@@ -1,0 +1,240 @@
+package io.mszymanski.orknux.server.box
+
+import io.mszymanski.orknux.server.agent.Agent
+import io.mszymanski.orknux.server.agent.SkillKeys
+import jakarta.persistence.Column
+import jakarta.persistence.Entity
+import jakarta.persistence.EnumType
+import jakarta.persistence.Enumerated
+import jakarta.persistence.GeneratedValue
+import jakarta.persistence.GenerationType
+import jakarta.persistence.Id
+import jakarta.persistence.IdClass
+import jakarta.persistence.Table
+import org.springframework.data.jpa.repository.JpaRepository
+import org.springframework.stereotype.Service
+import org.springframework.transaction.annotation.Transactional
+import java.io.Serializable
+import java.time.OffsetDateTime
+
+/*
+ * Recipes: skills bound to boxes rather than agents.
+ *
+ * A skill says how a workspace goes about something, so it is the agent's. A
+ * recipe says how a *box* is to be worked in - which JDK is where, how its
+ * Docker is started, the one build command that works there - so it belongs
+ * to the box, and an agent meets it by being able to use the box rather than
+ * by being granted it. Installation-wide, as boxes are, and administered with
+ * them; kept in catalogs as skills and memories are.
+ *
+ * A box grants catalogs, and marks a recipe in one Always or Hide; every other
+ * recipe in a granted catalog is Offer. The exception is stored rather than
+ * the rule, as an agent's skill marks are, so a recipe added to a granted
+ * catalog later arrives at Offer without anybody revisiting the box.
+ */
+
+@Entity
+@Table(name = "box_recipe_catalog")
+class BoxRecipeCatalog(
+    @Id
+    @GeneratedValue(strategy = GenerationType.IDENTITY)
+    val id: Long? = null,
+
+    @Column(nullable = false, length = 120)
+    var name: String = "",
+
+    @Column(name = "created_at", nullable = false)
+    val createdAt: OffsetDateTime = OffsetDateTime.now(),
+
+    @Column(name = "created_by", nullable = false, length = 255)
+    val createdBy: String = "",
+)
+
+interface BoxRecipeCatalogRepository : JpaRepository<BoxRecipeCatalog, Long> {
+    fun findAllByOrderByNameAsc(): List<BoxRecipeCatalog>
+    fun findByNameIgnoreCase(name: String): BoxRecipeCatalog?
+}
+
+@Entity
+@Table(name = "box_recipe")
+class BoxRecipe(
+    @Id
+    @GeneratedValue(strategy = GenerationType.IDENTITY)
+    val id: Long? = null,
+
+    @Column(name = "catalog_id", nullable = false)
+    var catalogId: Long = 0,
+
+    @Column(nullable = false, length = 120)
+    var name: String = "",
+
+    /** What a tool call names it by; the skill rule, unique across the installation. */
+    @Column(name = "recipe_key", nullable = false, length = 120)
+    var key: String = "",
+
+    @Column(length = 500)
+    var description: String? = null,
+
+    /** Markdown: what an agent reads. */
+    @Column(nullable = false, columnDefinition = "TEXT")
+    var content: String = "",
+
+    @Column(nullable = false)
+    var enabled: Boolean = true,
+
+    @Column(name = "last_modified_at", nullable = false)
+    var lastModifiedAt: OffsetDateTime = OffsetDateTime.now(),
+
+    @Column(name = "last_modified_by", nullable = false, length = 255)
+    var lastModifiedBy: String = "",
+)
+
+interface BoxRecipeRepository : JpaRepository<BoxRecipe, Long> {
+    fun findByCatalogIdOrderByNameAsc(catalogId: Long): List<BoxRecipe>
+    fun findAllByOrderByNameAsc(): List<BoxRecipe>
+    fun findByKeyIgnoreCase(key: String): BoxRecipe?
+    fun countByCatalogId(catalogId: Long): Long
+    fun findByCatalogIdIn(catalogIds: Collection<Long>): List<BoxRecipe>
+}
+
+/** One box's grant of one catalog. `boxRef` is the box's id, or `local`. */
+@Entity
+@Table(name = "box_recipe_catalog_grant")
+@IdClass(BoxRecipeCatalogGrant.Key::class)
+class BoxRecipeCatalogGrant(
+    @Id
+    @Column(name = "box_ref", nullable = false, length = 40)
+    val boxRef: String = "",
+
+    @Id
+    @Column(name = "catalog_id", nullable = false)
+    val catalogId: Long = 0,
+) {
+    data class Key(val boxRef: String = "", val catalogId: Long = 0) : Serializable
+}
+
+interface BoxRecipeCatalogGrantRepository : JpaRepository<BoxRecipeCatalogGrant, BoxRecipeCatalogGrant.Key> {
+    fun findByBoxRef(boxRef: String): List<BoxRecipeCatalogGrant>
+    fun findByCatalogId(catalogId: Long): List<BoxRecipeCatalogGrant>
+}
+
+/** How a box shows a recipe it was not left to the default for. */
+enum class BoxRecipeMarkKind { ALWAYS, HIDE }
+
+@Entity
+@Table(name = "box_recipe_mark")
+@IdClass(BoxRecipeMark.Key::class)
+class BoxRecipeMark(
+    @Id
+    @Column(name = "box_ref", nullable = false, length = 40)
+    val boxRef: String = "",
+
+    @Id
+    @Column(name = "recipe_id", nullable = false)
+    val recipeId: Long = 0,
+
+    @Enumerated(EnumType.STRING)
+    @Column(nullable = false, length = 10)
+    var mark: BoxRecipeMarkKind = BoxRecipeMarkKind.ALWAYS,
+) {
+    data class Key(val boxRef: String = "", val recipeId: Long = 0) : Serializable
+}
+
+interface BoxRecipeMarkRepository : JpaRepository<BoxRecipeMark, BoxRecipeMark.Key> {
+    fun findByBoxRef(boxRef: String): List<BoxRecipeMark>
+    fun findByRecipeId(recipeId: Long): List<BoxRecipeMark>
+}
+
+/** How a box shows one recipe: in front of an agent before it opens a session, found when looked for, or not at all. */
+enum class RecipeVisibility { ALWAYS, OFFER, HIDE }
+
+/** A recipe as one box shows it. */
+data class BoxShownRecipe(val recipe: BoxRecipe, val catalog: String, val visibility: RecipeVisibility)
+
+/** A recipe a search found, with the lines of it that say what was asked. */
+data class BoxRecipeMatch(val shown: BoxShownRecipe, val lines: List<String>)
+
+/**
+ * What each box shows of the recipes, and the search an agent makes in them.
+ * The one place that turns a box's grants and marks into what an agent meets,
+ * so the briefing, orkbox_open and orkbox_recipes cannot disagree.
+ */
+@Service
+class BoxRecipes(
+    private val catalogs: BoxRecipeCatalogRepository,
+    private val recipes: BoxRecipeRepository,
+    private val grants: BoxRecipeCatalogGrantRepository,
+    private val marks: BoxRecipeMarkRepository,
+    private val boxes: Boxes,
+) {
+
+    /** Every enabled recipe in a catalog the box grants, with how it shows it; Hide included, for the box's own page. */
+    @Transactional(readOnly = true)
+    fun ofBox(boxRef: String): List<BoxShownRecipe> {
+        val granted = grants.findByBoxRef(boxRef).map { it.catalogId }.toSet()
+        if (granted.isEmpty()) return emptyList()
+        val names = catalogs.findAllById(granted).associate { requireNotNull(it.id) to it.name }
+        val marked = marks.findByBoxRef(boxRef).associate { it.recipeId to it.mark }
+        return recipes.findByCatalogIdIn(granted)
+            .filter { it.enabled }
+            .sortedWith(compareBy({ names[it.catalogId].orEmpty().lowercase() }, { it.name.lowercase() }))
+            .map { recipe ->
+                val visibility = when (marked[recipe.id]) {
+                    BoxRecipeMarkKind.ALWAYS -> RecipeVisibility.ALWAYS
+                    BoxRecipeMarkKind.HIDE -> RecipeVisibility.HIDE
+                    null -> RecipeVisibility.OFFER
+                }
+                BoxShownRecipe(recipe, names[recipe.catalogId].orEmpty(), visibility)
+            }
+    }
+
+    /** What an agent may meet on a box: everything but Hide. */
+    fun shownOn(boxRef: String): List<BoxShownRecipe> = ofBox(boxRef).filter { it.visibility != RecipeVisibility.HIDE }
+
+    fun alwaysOn(boxRef: String): List<BoxShownRecipe> = ofBox(boxRef).filter { it.visibility == RecipeVisibility.ALWAYS }
+
+    /** Each box the agent may use, with what it shows; boxes showing nothing are left out. */
+    fun forAgent(agent: Agent): List<Pair<KnownBox, List<BoxShownRecipe>>> =
+        boxes.usableBy(agent).map { it to shownOn(it.id) }.filter { it.second.isNotEmpty() }
+
+    /**
+     * Every recipe holding every word of [query] in its name, key, description
+     * or text, most lines matching first, each with the lines that hold a word -
+     * so an agent can tell which one it needs without reading them all.
+     */
+    fun search(shown: List<BoxShownRecipe>, query: String): List<BoxRecipeMatch> {
+        val words = query.lowercase().split(Regex("\\s+")).filter { it.isNotBlank() }
+        if (words.isEmpty()) return shown.map { BoxRecipeMatch(it, emptyList()) }
+        return shown.mapNotNull { one ->
+            val recipe = one.recipe
+            val whole = listOf(recipe.name, recipe.key, recipe.description.orEmpty(), recipe.content).joinToString("\n").lowercase()
+            if (words.any { it !in whole }) return@mapNotNull null
+            val lines = recipe.content.lines()
+                .map { it.trim() }
+                .filter { line -> line.isNotEmpty() && words.any { it in line.lowercase() } }
+                .take(MOST_LINES)
+                .map { if (it.length > MOST_LINE) it.take(MOST_LINE - 1) + "…" else it }
+            BoxRecipeMatch(one, lines)
+        }.sortedByDescending { it.lines.size }
+    }
+
+    /** By key or name, ignoring case; then by its letters alone where only one recipe answers. */
+    fun find(shown: List<BoxShownRecipe>, asked: String): BoxShownRecipe? {
+        val wanted = asked.trim()
+        shown.firstOrNull { it.recipe.key.equals(wanted, ignoreCase = true) || it.recipe.name.equals(wanted, ignoreCase = true) }
+            ?.let { return it }
+        return shown.filter { SkillKeys.same(it.recipe.key, wanted) }.singleOrNull()
+    }
+
+    /** A box that is gone takes its grants and marks with it. */
+    @Transactional
+    fun forgetBox(boxRef: String) {
+        grants.deleteAll(grants.findByBoxRef(boxRef))
+        marks.deleteAll(marks.findByBoxRef(boxRef))
+    }
+
+    companion object {
+        const val MOST_LINES = 6
+        const val MOST_LINE = 200
+    }
+}

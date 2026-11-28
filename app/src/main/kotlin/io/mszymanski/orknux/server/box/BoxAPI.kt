@@ -51,6 +51,7 @@ class BoxAPI(
     private val secrets: BoxSecrets,
     private val exposed: ExposedPorts,
     private val grants: BoxGrants,
+    private val recipes: BoxRecipes,
     /** A conversation's box sessions are its family's: an asker's and the subagents' it asked. */
     private val family: io.mszymanski.orknux.server.llm.SessionFamily,
 ) {
@@ -244,6 +245,8 @@ class BoxAPI(
         if (id == LOCAL_BOX_ID) throw LocalBoxNotRemovableException()
         val row = id.toLongOrNull()?.let { rows.findByIdOrNull(it) } ?: return false
         rows.delete(row)
+        // The recipes it showed are named by its id, which a later box could be given.
+        recipes.forgetBox(id)
         auditRecorder.record(null, WorkspaceAuditCategory.INTEGRATION, "Box ${row.name} removed")
         return true
     }

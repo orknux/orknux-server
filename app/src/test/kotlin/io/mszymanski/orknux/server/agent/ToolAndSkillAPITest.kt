@@ -311,6 +311,30 @@ class ToolAndSkillAPITest(
         ).execute().path("workspaceSkills.totalElements").entity(Int::class.java).isEqualTo(3)
     }
 
+    /** Ordered by the server, because the list is a page of the catalog and not all of it. */
+    @Test
+    fun `a catalog's skills come in the order asked for, and by name when none is`() {
+        val reviews = catalog("Reviews")
+        skill("beta", reviews)
+        val alpha = skill("alpha", reviews)
+        skill("gamma", reviews)
+        graphQlTester.document("""mutation { setSkillEnabled(id: $alpha, enabled: false) { id } }""").execute()
+
+        fun names(arguments: String): List<String> = graphQlTester.document(
+            """query { workspaceSkills(workspaceId: $workspaceId, catalogId: $reviews$arguments) { content { name } } }""",
+        ).execute().path("workspaceSkills.content[*].name").entityList(String::class.java).get()
+
+        assertThat(names("")).containsExactly("alpha", "beta", "gamma")
+        assertThat(names(""", order: "NAME", ascending: false""")).containsExactly("gamma", "beta", "alpha")
+        // Disabled first going up, then by name among the rest.
+        assertThat(names(""", order: "ENABLED", ascending: true""")).containsExactly("alpha", "beta", "gamma")
+        assertThat(names(""", order: "ENABLED", ascending: false""").first()).isNotEqualTo("alpha")
+        // The last one changed is alpha, by setSkillEnabled.
+        assertThat(names(""", order: "UPDATED", ascending: false""").first()).isEqualTo("alpha")
+        // An order the list does not know is its usual one, not a refusal.
+        assertThat(names(""", order: "secret_field"""")).containsExactly("alpha", "beta", "gamma")
+    }
+
     /** Deleting a folder takes what was in it, the way a memory catalog does. */
     @Test
     fun `deleting a catalog takes its skills`() {

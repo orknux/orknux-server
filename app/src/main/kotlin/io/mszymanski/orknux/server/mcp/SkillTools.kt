@@ -123,7 +123,7 @@ class SkillTools(
             catalogCalled(scope, named) ?: return refuse("There is no skill catalog called $named here")
         }
         val held = catalogs.findByWorkspaceIdOrderByNameAsc(scope.workspaceId).filter { only == null || it.id == only }
-        val all = api.workspaceSkills(scope.workspaceId, only, 0, MANY).content
+        val all = api.workspaceSkills(scope.workspaceId, only, 0, MANY, null, null).content
         return mapper.writeValueAsString(
             mapOf(
                 "catalogs" to held.map { catalog ->

@@ -8,8 +8,8 @@ import io.mszymanski.orknux.server.workspace.WorkspaceAuditCategory
 import io.mszymanski.orknux.server.workspace.WorkspaceAuditRecorder
 import io.mszymanski.orknux.server.workspace.WorkspaceRepository
 import io.mszymanski.orknux.server.workspace.pageRequest
+import io.mszymanski.orknux.server.workspace.sortBy
 import org.springframework.data.domain.Page
-import org.springframework.data.domain.Sort
 import org.springframework.data.repository.findByIdOrNull
 import org.springframework.graphql.data.method.annotation.Argument
 import org.springframework.graphql.data.method.annotation.MutationMapping
@@ -49,6 +49,18 @@ class SkillAPI(
 ) {
 
     /**
+     * What the skills list can be put in the order of, and the fields each means.
+     * The id after each is the tie-break, so skills sharing a value keep their
+     * places between reads.
+     */
+    private val SKILL_ORDERS = mapOf(
+        "NAME" to listOf("name", "id"),
+        "KEY" to listOf("key", "id"),
+        "UPDATED" to listOf("lastModifiedAt", "id"),
+        "ENABLED" to listOf("enabled", "name", "id"),
+    )
+
+    /**
      * The workspace's skills, or one catalog's.
      *
      * The catalog is optional so the flat list still works — the editor and the
@@ -60,9 +72,12 @@ class SkillAPI(
         @Argument catalogId: Long?,
         @Argument page: Int?,
         @Argument size: Int?,
+        @Argument order: String?,
+        @Argument ascending: Boolean?,
     ): SkillPage {
         requireWorkspaceAccess(workspaceId)
-        val asked = pageRequest(page, size, Sort.by("name"))
+        // By the server, because the page is fifty of however many: ordering the fifty is not ordering the catalog.
+        val asked = pageRequest(page, size, sortBy(order, ascending, SKILL_ORDERS, "NAME"))
         val found = if (catalogId == null) {
             skills.findByWorkspaceId(workspaceId, asked)
         } else {

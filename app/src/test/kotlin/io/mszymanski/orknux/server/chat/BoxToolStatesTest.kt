@@ -96,7 +96,7 @@ class BoxToolStatesTest(
             agents.save(agent)
         }
 
-        jdbc.execute(migration())
+        migrations().forEach(jdbc::execute)
 
         val agent = requireNotNull(agents.findByIdOrNull(id))
         assertThat(agent.requiredTools).startsWith(*BuiltInTools.GRANTED.toTypedArray()).containsAll(builtIns.boxNames())
@@ -104,21 +104,32 @@ class BoxToolStatesTest(
         assertThat(requireNotNull(agents.findByIdOrNull(without)).requiredTools).describedAs("no label, no marks")
             .noneMatch(BuiltInTools::box)
 
-        jdbc.execute(migration())
+        migrations().forEach(jdbc::execute)
         assertThat(requireNotNull(agents.findByIdOrNull(id)).requiredTools).doesNotHaveDuplicates()
     }
 
     /** The names the migration writes out are the box surface, all of it. */
     @Test
     fun `the migration names every box tool and nothing else`() {
-        val written = Regex("'(orkbox_[a-z_]+)'").findAll(migration()).map { it.groupValues[1] }.toList()
+        // The names each migration lists to mark, not the orkbox_list a later one tests for.
+        val written = Regex("\\(\\d+, '(orkbox_[a-z_]+)'\\)").findAll(migrations().joinToString("\n")).map { it.groupValues[1] }.toList()
         assertThat(written).doesNotHaveDuplicates().containsExactlyInAnyOrderElementsOf(builtIns.boxNames())
     }
 
-    private fun migration(): String {
+    /**
+     * Every migration that marks box tools, in the order they run: V580 for the
+     * 1.2.0 surface, then one per box tool added since, each marking it where
+     * the agent carries orkbox_list - so together they name the whole surface.
+     */
+    private fun migrations(): List<String> {
         val sqlite = isSqlite(jdbc.dataSource?.let { jdbcUrlOf(it) })
-        val path = if (sqlite) "db/migration/sqlite/V260__box_tools_always.sql" else "db/migration/postgresql/V580__box_tools_always.sql"
-        return ClassPathResource(path).inputStream.use { String(it.readAllBytes(), Charsets.UTF_8) }
+        val paths = if (sqlite) {
+            listOf("db/migration/sqlite/V260__box_tools_always.sql", "db/migration/sqlite/V372__box_recipe_tools_always.sql")
+        } else {
+            listOf("db/migration/postgresql/V580__box_tools_always.sql", "db/migration/postgresql/V693__box_recipe_tools_always.sql")
+        }
+        // One statement each: SQLite's driver runs only the first of several handed over at once.
+        return paths.map { path -> ClassPathResource(path).inputStream.use { String(it.readAllBytes(), Charsets.UTF_8) } }
     }
 
     private fun tools(agent: Agent): Pair<List<String>, List<String>> =

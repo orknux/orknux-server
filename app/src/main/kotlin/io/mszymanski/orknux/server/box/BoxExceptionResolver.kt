@@ -35,9 +35,16 @@ class BoxExceptionResolver : DataFetcherExceptionResolverAdapter() {
             is BoxRequestTimeoutOutOfRangeException,
             is BoxEditUndoStepsOutOfRangeException,
             is BoxSessionIdleOutOfRangeException,
+            is BoxRecipeCatalogRequiredException,
+            is BoxRecipeCatalogNameTakenException,
+            is BoxRecipeNameInvalidException,
+            is BoxRecipeKeyInvalidException,
+            is BoxRecipeKeyTakenException,
             -> ErrorType.BAD_REQUEST
 
-            is BoxNotFoundException, is BoxPortNotFoundException -> ErrorType.NOT_FOUND
+            is BoxNotFoundException, is BoxPortNotFoundException,
+            is BoxRecipeCatalogNotFoundException, is BoxRecipeNotFoundException,
+            -> ErrorType.NOT_FOUND
 
             // A box that will not answer is not the caller's mistake, and calling
             // it a bad request would have somebody checking what they typed

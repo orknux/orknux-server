@@ -81,6 +81,8 @@ class AgentBriefing(
     private val diagrams: io.mszymanski.orknux.server.diagram.DiagramRepository,
     /** The MCP servers it holds, for what each is for. Through a provider, as the tools are. */
     private val mcpServers: org.springframework.beans.factory.ObjectProvider<io.mszymanski.orknux.server.agent.McpToolCaller>,
+    /** What the boxes it may use show of the recipes. Through a provider, as the tools are. */
+    private val boxRecipes: org.springframework.beans.factory.ObjectProvider<io.mszymanski.orknux.server.box.BoxRecipes>,
 ) {
 
     /**
@@ -95,6 +97,42 @@ class AgentBriefing(
         listOfNotNull(agent.systemPrompt?.takeIf { it.isNotBlank() }, grants(agent, chattiness, session))
             .takeIf { it.isNotEmpty() }
             ?.joinToString("\n\n")
+
+    /**
+     * The recipes of the boxes it may use: those a box marks Always named, to be
+     * read before a session is opened there, and how many more there are to
+     * look for. Named and not inlined, as an Always skill is (#521): the text is
+     * handed over again by orkbox_open, and a page in every system turn is a page
+     * paid for on every request whether a box is ever opened or not.
+     */
+    private fun recipesParagraph(agent: Agent): String? {
+        if (agent.boxLabels.isEmpty()) return null
+        val shown = runCatching { boxRecipes.getObject().forAgent(agent) }.getOrDefault(emptyList())
+        if (shown.isEmpty()) return null
+        return buildString {
+            append("Your boxes have recipes - pages saying how work is done on each box.")
+            for ((box, recipes) in shown) {
+                val always = recipes.filter { it.visibility == io.mszymanski.orknux.server.box.RecipeVisibility.ALWAYS }
+                val offered = recipes.size - always.size
+                if (always.isNotEmpty()) {
+                    append("\nBefore you open a session on ${box.name}, read these with ")
+                    append(io.mszymanski.orknux.server.box.BoxTools.RECIPE)
+                    append(" and follow them there:")
+                    always.forEach { one ->
+                        append("\n- ${one.recipe.name} (${one.recipe.key})")
+                        one.recipe.description?.let { append(": $it") }
+                    }
+                }
+                if (offered > 0) {
+                    append("\n${box.name} has $offered ${if (offered == 1) "recipe" else "recipes"} more")
+                    append(if (always.isEmpty()) "" else " besides")
+                    append(": when you are about to do something on it, look for one with ")
+                    append(io.mszymanski.orknux.server.box.BoxTools.RECIPES)
+                    append(" first.")
+                }
+            }
+        }
+    }
 
     /** The marker a workspace's commands start with: its own, or the installation's it follows. */
     fun markerOf(workspaceId: Long): String =
@@ -522,6 +560,8 @@ class AgentBriefing(
                     "and open a pull request."
             }
         }
+
+        recipesParagraph(agent)?.let { parts += it }
 
         /*
          * Where its secrets go, said once: a model that holds a credential's
