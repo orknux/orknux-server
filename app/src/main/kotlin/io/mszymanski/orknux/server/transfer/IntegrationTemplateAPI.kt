@@ -21,6 +21,16 @@ import org.springframework.stereotype.Controller
 import org.springframework.transaction.annotation.Transactional
 import tools.jackson.databind.JsonNode
 import tools.jackson.databind.ObjectMapper
+import org.springframework.http.ContentDisposition
+import org.springframework.http.HttpHeaders
+import org.springframework.http.HttpStatus
+import org.springframework.http.MediaType
+import org.springframework.http.ResponseEntity
+import org.springframework.web.bind.annotation.GetMapping
+import org.springframework.web.bind.annotation.PathVariable
+import org.springframework.web.bind.annotation.ResponseBody
+import org.springframework.web.server.ResponseStatusException
+import java.nio.charset.StandardCharsets
 import java.time.OffsetDateTime
 import java.time.format.DateTimeFormatter
 
@@ -113,11 +123,7 @@ class IntegrationTemplateAPI(
         access.requireVisible(workspaceId)
         val held = connections.findByIdOrNull(id)?.takeIf { it.workspaceId == workspaceId }
             ?: throw IntegrationFileRefusedException("There is no connection $id in this workspace.")
-        val root = fileRoot()
-        val inherits = held.connectionId?.let { defaultConnections.findByIdOrNull(it)?.name }
-        // An inherited connection reads its credential from the installation's default, which a template names rather than carries.
-        connectionNode(held, inherits, held.connectionId == null && connectionHadCredential(held), root.putArray("connections").addObject())
-        root.putArray("mcpServers")
+        val root = connectionFile(held)
         val replacing = replace == true && templates.taken(name)
         val made = templates.create(name, description, mapper.writeValueAsString(root), replace == true)
         audit.record(null, WorkspaceAuditCategory.WORKSPACE, "Template ${made.name} ${if (replacing) "replaced" else "added"} from connection ${held.name}")
@@ -159,8 +165,54 @@ class IntegrationTemplateAPI(
         access.requireVisible(workspaceId)
         val template = templates.template(id)?.takeIf { it.ofIntegrations }
             ?: throw IntegrationFileRefusedException("There is no template of integrations $id.")
-        val file = readIntegrationsFile(mapper, templates.envelopeOf(template.id))
+        return readInto(workspaceId, readIntegrationsFile(mapper, templates.envelopeOf(template.id)), "from template ${template.name}")
+    }
 
+    /**
+     * One connection of this workspace as an integrations file, the same file a
+     * template of it holds - so **no credential travels**: one it held is marked
+     * as needed, and the workspace that imports it is asked for it.
+     */
+    @GetMapping("/api/workspaces/{workspaceId}/connections/{id}/export")
+    @ResponseBody
+    // Not read-only: the export is audited.
+    @Transactional
+    fun exportConnection(@PathVariable workspaceId: Long, @PathVariable id: Long): ResponseEntity<ByteArray> {
+        access.requireVisible(workspaceId)
+        val held = connections.findByIdOrNull(id)?.takeIf { it.workspaceId == workspaceId }
+            ?: throw ResponseStatusException(HttpStatus.NOT_FOUND, "There is no connection $id in this workspace.")
+        val root = connectionFile(held)
+        audit.record(workspaceId, WorkspaceAuditCategory.INTEGRATION, "Connection ${held.name} exported")
+        val fileName = "${held.name.replace(Regex("[^\\w.-]+"), "-")}.orkx.json"
+        return ResponseEntity.ok()
+            .contentType(MediaType.APPLICATION_JSON)
+            .header(HttpHeaders.CONTENT_DISPOSITION, ContentDisposition.attachment().filename(fileName, StandardCharsets.UTF_8).build().toString())
+            .body(mapper.writerWithDefaultPrettyPrinter().writeValueAsBytes(root))
+    }
+
+    /**
+     * An integrations file - an exported connection, or a template's - read into
+     * this workspace, exactly as using a template is: a name already taken is
+     * left alone, and a credential the file did not carry is asked for.
+     */
+    @MutationMapping
+    @Transactional
+    fun importIntegrations(@Argument workspaceId: Long, @Argument content: String): IntegrationImportView {
+        access.requireVisible(workspaceId)
+        return readInto(workspaceId, readIntegrationsFile(mapper, content), "from a file")
+    }
+
+    /** A connection's file: the connection, its inherited default by name, and whether a credential stayed behind. */
+    private fun connectionFile(held: io.mszymanski.orknux.connector.connection.WorkspaceConnection): tools.jackson.databind.node.ObjectNode {
+        val root = fileRoot()
+        val inherits = held.connectionId?.let { defaultConnections.findByIdOrNull(it)?.name }
+        // An inherited connection reads its credential from the installation's default, which a file names rather than carries.
+        connectionNode(held, inherits, held.connectionId == null && connectionHadCredential(held), root.putArray("connections").addObject())
+        root.putArray("mcpServers")
+        return root
+    }
+
+    private fun readInto(workspaceId: Long, file: IntegrationsFileContent, source: String): IntegrationImportView {
         val madeConnections = mutableListOf<String>()
         val madeServers = mutableListOf<String>()
         val needs = mutableListOf<IntegrationNeedView>()
@@ -178,7 +230,7 @@ class IntegrationTemplateAPI(
             madeConnections += made.name
             val needed = node.path("credentialNeeded").asBoolean(false) || (inherits != null && default == null)
             if (default == null && needed) needs += IntegrationNeedView(IntegrationKind.CONNECTION, requireNotNull(made.id), made.name)
-            audit.record(workspaceId, WorkspaceAuditCategory.INTEGRATION, "Connection ${made.name} added from template ${template.name}")
+            audit.record(workspaceId, WorkspaceAuditCategory.INTEGRATION, "Connection ${made.name} added $source")
         }
         file.mcpServers.forEach { node ->
             val name = node.required("name", "An MCP server")
@@ -189,7 +241,7 @@ class IntegrationTemplateAPI(
             val made = mcpServers.save(mcpServerFrom(node, workspaceId))
             madeServers += made.name
             if (node.path("credentialNeeded").asBoolean(false)) needs += IntegrationNeedView(IntegrationKind.MCP_SERVER, requireNotNull(made.id), made.name)
-            audit.record(workspaceId, WorkspaceAuditCategory.INTEGRATION, "MCP Server ${made.name} added from template ${template.name}")
+            audit.record(workspaceId, WorkspaceAuditCategory.INTEGRATION, "MCP Server ${made.name} added $source")
         }
         return IntegrationImportView(madeConnections, madeServers, needs, skipped)
     }

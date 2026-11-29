@@ -32,7 +32,44 @@ class IntegrationTemplateTest(
     @Autowired val servers: McpServerRepository,
     @Autowired val templates: ComponentTemplateRepository,
     @Autowired val audit: WorkspaceAuditRepository,
+    @Autowired val api: IntegrationTemplateAPI,
 ) {
+
+    @Test
+    fun `a connection exported as a file leaves its secret behind and imports into another workspace once`() {
+        val stamp = System.nanoTime()
+        val from = requireNotNull(workspaces.save(Workspace(name = "file conn from $stamp")).id)
+        val into = requireNotNull(workspaces.save(Workspace(name = "file conn into $stamp")).id)
+        val connection = graphQlTester.document(
+            """mutation { createWorkspaceConnection(input: {
+                 workspaceId: $from, name: "Ledger", type: HTTP, url: "http://ledger.invalid/api",
+                 authType: BEARER_TOKEN, secret: "ledger-secret", headers: [{ name: "X-Team", value: "finance" }]
+               }) { id } }""",
+        ).execute().path("createWorkspaceConnection.id").entity(Long::class.java).get()
+
+        val answer = api.exportConnection(from, connection)
+        assertThat(answer.headers.contentDisposition.filename).isEqualTo("Ledger.orkx.json")
+        val file = String(requireNotNull(answer.body))
+        assertThat(file).contains("orknux-integrations", "http://ledger.invalid/api", "X-Team").doesNotContain("ledger-secret")
+        assertThat(audit.findByWorkspaceId(from, PageRequest.of(0, 50)).content.map { it.message }).contains("Connection Ledger exported")
+
+        fun import() = graphQlTester.document(
+            """mutation(${'$'}content: String!) { importIntegrations(workspaceId: $into, content: ${'$'}content) {
+                 connections skipped needsCredential { kind name } } }""",
+        ).variable("content", file).execute()
+        import().path("importIntegrations.connections").entityList(String::class.java).containsExactly("Ledger")
+            .path("importIntegrations.needsCredential[0].name").entity(String::class.java).isEqualTo("Ledger")
+        val arrived = requireNotNull(connections.findByWorkspaceIdAndName(into, "Ledger"))
+        assertThat(arrived.secret).isNull()
+        assertThat(arrived.url).isEqualTo("http://ledger.invalid/api")
+        assertThat(audit.findByWorkspaceId(into, PageRequest.of(0, 50)).content.map { it.message })
+            .contains("Connection Ledger added from a file")
+        import().path("importIntegrations.connections").entityList(String::class.java).hasSize(0)
+            .path("importIntegrations.skipped").entityList(String::class.java).containsExactly("Ledger")
+
+        graphQlTester.document("""mutation { importIntegrations(workspaceId: $into, content: "{}") { connections } }""").execute()
+            .errors().satisfy { assertThat(it.single().message).isEqualTo("That is not an integrations file.") }
+    }
 
     @Test
     fun `a connection saved as a template carries its settings, leaves its secret, and is used once`() {
