@@ -4768,6 +4768,13 @@ type ChatMessage {
     """
     link: ChatItemLink
     """
+    For a tool call, what it got back, as the session recorded it - a long
+    answer trimmed by the recorder - so a call read out of history shows its
+    result as one watched live does. Null for every other line, and for a call
+    nothing was recorded for.
+    """
+    result: String
+    """
     The files this message came with: what the person sent with it, or what the
     agent's side filed during the turn this answer ends. Drawn under the message
     rather than in a strip of their own, which said nothing about which message

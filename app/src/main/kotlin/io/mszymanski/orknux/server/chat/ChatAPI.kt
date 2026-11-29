@@ -138,6 +138,7 @@ class ChatAPI(
                 it.at,
                 it.attachments.map { file -> file.view() },
                 it.link,
+                it.result,
             )
         }
     }
@@ -559,6 +560,8 @@ data class ChatMessageView(
     val attachments: List<io.mszymanski.orknux.server.attachment.ChatAttachmentView> = emptyList(),
     /** For a call, the page of the item it named; see [ChatMessage.link]. */
     val link: ItemLink? = null,
+    /** For a call, what it got back; see [ChatMessage.result]. */
+    val result: String? = null,
 )
 
 data class ChatAnswerView(

@@ -556,6 +556,7 @@ class ChatService(
                     actor = line.actor,
                     at = sentAtOf(line),
                     link = links.of(line.result),
+                    result = line.result,
                 )
                 line.thought -> head += ChatMessage(
                     role = RememberedTurn.THOUGHT,
@@ -1921,6 +1922,11 @@ data class ChatMessage(
      * filed - read off what it returned; null for every other line. Issue #660.
      */
     val link: ItemLink? = null,
+    /**
+     * For a call, what it got back, as the session recorded it - trimmed by the
+     * recorder rather than every byte - or null where nothing was recorded.
+     */
+    val result: String? = null,
 ) {
     constructor(message: Message) : this(message.messageType.name.lowercase(), message.text.orEmpty())
 }

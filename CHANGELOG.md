@@ -40,6 +40,7 @@ have failed.
 - An app's Slack message - an Opsgenie alert, a CI result, a poll - now reaches agents and triggers with its card: the attachment's title, fields and footer, the blocks' sections, and its buttons and menus said as `Buttons: [Acknowledge] [Close]`. Before, only its notification line arrived, which for most alerts was nothing. This applies to reading a thread, a linked message, a search result, and the text a Slack trigger matches against.
 
 ### 🐛 Fixed
+- **A tool call read back out of a chat's history shows what it returned.** Only a call watched live drew its result; after a reload the same call showed its arguments and nothing else. The history now carries the result the session recorded.
 - **+ New in Chat puts the cursor in the message box.** The new chat opened with nothing focused, so typing went nowhere until the box was clicked; a chat Chat starts by itself already did this.
 - An empty skill or memory catalog says it is empty once, in its list, rather than two or three times.
 - A browser that has been signed out now says so - "You have been signed out. Reload the page and sign in again." - instead of "Request failed with status 401", which in a connection's Test read as the far service refusing the credential.

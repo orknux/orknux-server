@@ -248,6 +248,27 @@ class ChatInSessionTest(
     }
 
     @Test
+    fun `a call read back from history carries what it returned`() {
+        val sessionId = session("repos", "43")
+        recorder.userSaid(sessionId, "Ask reviewer", "Which repositories are there?")
+        val listed = recorder.toolCalled(sessionId, "github_listRepos", """{"owner":"orknux"}""")
+        recorder.toolReturned(listed, """{"repos":[{"name":"orknux-server"}]}""")
+        val pending = recorder.toolCalled(sessionId, "github_searchCommits", """{"query":"fix"}""")
+        recorder.agentSaid(sessionId, "Reviewer", "There is orknux-server.")
+        check(pending != null)
+
+        val chatId = startChat(sessionId)
+
+        graphQlTester.document("""{ chatMessages(id: $chatId) { role actor result } }""")
+            .execute()
+            .path("chatMessages[1].actor").entity(String::class.java).isEqualTo("github_listRepos")
+            .path("chatMessages[1].result").entity(String::class.java).satisfies { assertThat(it).contains("orknux-server") }
+            // One nothing came back for says so by having no result, not an empty one.
+            .path("chatMessages[2].actor").entity(String::class.java).isEqualTo("github_searchCommits")
+            .path("chatMessages[2].result").valueIsNull()
+    }
+
+    @Test
     fun `a call made before what was carried is left where it happened`() {
         val sessionId = session("issue", "42")
         recorder.toolCalled(sessionId, "search_tickets", """{"query":"billing export"}""")
