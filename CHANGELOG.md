@@ -15,7 +15,7 @@ released together, under one version, and a reader who has to hold two
 changelogs side by side to work out what a release contains is a reader we
 have failed.
 
-## Unreleased
+## 1.4.7
 
 ### ✨ Added
 - A plugin can read a Kafka cluster's metadata - brokers, topics, partitions and offsets, consumer groups and their lag, never a record - under the new `KAFKA_READ_METADATA` capability, through the server's own Kafka client. The Kafka plugin uses it; a broker one of the installation's proxy rules routes is refused, because Kafka's client cannot go through a proxy. How long a read waits is under Admin -> Settings -> Limits (`ORKNUX_TUNING_KAFKA_TIMEOUT_SECONDS`, 15 seconds).
