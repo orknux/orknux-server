@@ -2,7 +2,9 @@ package io.mszymanski.orknux.server.transfer
 
 import graphql.GraphQLError
 import graphql.schema.DataFetchingEnvironment
+import io.mszymanski.orknux.connector.connection.ConnectionCredentials
 import io.mszymanski.orknux.connector.connection.ConnectionRepository
+import io.mszymanski.orknux.connector.security.HeldCredential
 import io.mszymanski.orknux.connector.connection.McpServerRepository
 import io.mszymanski.orknux.connector.connection.WorkspaceConnectionRepository
 import io.mszymanski.orknux.server.graphql.refused
@@ -28,6 +30,7 @@ import org.springframework.http.MediaType
 import org.springframework.http.ResponseEntity
 import org.springframework.web.bind.annotation.GetMapping
 import org.springframework.web.bind.annotation.PathVariable
+import org.springframework.web.bind.annotation.RequestParam
 import org.springframework.web.bind.annotation.ResponseBody
 import org.springframework.web.server.ResponseStatusException
 import java.nio.charset.StandardCharsets
@@ -100,6 +103,7 @@ class IntegrationTemplateAPI(
     private val audit: WorkspaceAuditRecorder,
     private val mapper: ObjectMapper,
     @Value("\${orknux.version:unknown}") private val version: String,
+    private val credentialsOf: ConnectionCredentials,
 ) {
 
     /** The templates of connections and MCP servers, for the Integrations page. Signed in, as every template list is. */
@@ -170,19 +174,35 @@ class IntegrationTemplateAPI(
 
     /**
      * One connection of this workspace as an integrations file, the same file a
-     * template of it holds - so **no credential travels**: one it held is marked
-     * as needed, and the workspace that imports it is asked for it.
+     * template of it holds. By default **no credential travels**: one it held is
+     * marked as needed, and the workspace that imports it is asked for it.
+     *
+     * With [credentials], the person exporting has chosen otherwise: every
+     * credential the connection can produce - its own copy, or the value of the
+     * workspace variable it reads - is written into the file **as plain text**,
+     * because a file has to be readable by an installation that does not share
+     * this one's key. The page says so before it downloads, and the audit line
+     * says the credentials went with it. One that cannot be produced (a variable
+     * gone, a copy sealed under another key) stays behind and is marked needed.
      */
     @GetMapping("/api/workspaces/{workspaceId}/connections/{id}/export")
     @ResponseBody
     // Not read-only: the export is audited.
     @Transactional
-    fun exportConnection(@PathVariable workspaceId: Long, @PathVariable id: Long): ResponseEntity<ByteArray> {
+    fun exportConnection(
+        @PathVariable workspaceId: Long,
+        @PathVariable id: Long,
+        @RequestParam(required = false, defaultValue = "false") credentials: Boolean = false,
+    ): ResponseEntity<ByteArray> {
         access.requireVisible(workspaceId)
         val held = connections.findByIdOrNull(id)?.takeIf { it.workspaceId == workspaceId }
             ?: throw ResponseStatusException(HttpStatus.NOT_FOUND, "There is no connection $id in this workspace.")
-        val root = connectionFile(held)
-        audit.record(workspaceId, WorkspaceAuditCategory.INTEGRATION, "Connection ${held.name} exported")
+        val root = connectionFile(held, withCredentials = credentials)
+        audit.record(
+            workspaceId,
+            WorkspaceAuditCategory.INTEGRATION,
+            "Connection ${held.name} exported${if (credentials) " with its credentials" else ""}",
+        )
         val fileName = "${held.name.replace(Regex("[^\\w.-]+"), "-")}.orkx.json"
         return ResponseEntity.ok()
             .contentType(MediaType.APPLICATION_JSON)
@@ -202,12 +222,41 @@ class IntegrationTemplateAPI(
         return readInto(workspaceId, readIntegrationsFile(mapper, content), "from a file")
     }
 
-    /** A connection's file: the connection, its inherited default by name, and whether a credential stayed behind. */
-    private fun connectionFile(held: io.mszymanski.orknux.connector.connection.WorkspaceConnection): tools.jackson.databind.node.ObjectNode {
+    /**
+     * A connection's file: the connection, its inherited default by name, and
+     * whether a credential stayed behind - or, [withCredentials], the
+     * credentials themselves under `credentials`, as plain text. A template
+     * never asks for them.
+     */
+    private fun connectionFile(
+        held: io.mszymanski.orknux.connector.connection.WorkspaceConnection,
+        withCredentials: Boolean = false,
+    ): tools.jackson.databind.node.ObjectNode {
         val root = fileRoot()
         val inherits = held.connectionId?.let { defaultConnections.findByIdOrNull(it)?.name }
-        // An inherited connection reads its credential from the installation's default, which a file names rather than carries.
-        connectionNode(held, inherits, held.connectionId == null && connectionHadCredential(held), root.putArray("connections").addObject())
+        val row = root.putArray("connections").addObject()
+        var needed = connectionHadCredential(held)
+        if (withCredentials) {
+            val carried = mapper.createObjectNode()
+            var leftBehind = false
+            listOf(
+                "secret" to credentialsOf.secretOf(held),
+                "appToken" to credentialsOf.appTokenOf(held),
+                "userToken" to credentialsOf.userTokenOf(held),
+            ).forEach { (key, read) ->
+                when (read) {
+                    is HeldCredential.Held -> carried.put(key, read.value)
+                    HeldCredential.Absent -> Unit
+                    else -> leftBehind = true
+                }
+            }
+            needed = leftBehind
+            connectionNode(held, inherits, held.connectionId == null && needed, row)
+            if (!carried.isEmpty) row.set("credentials", carried)
+        } else {
+            // An inherited connection reads its credential from the installation's default, which a file names rather than carries.
+            connectionNode(held, inherits, held.connectionId == null && needed, row)
+        }
         root.putArray("mcpServers")
         return root
     }
@@ -226,9 +275,19 @@ class IntegrationTemplateAPI(
             // As a workspace file reads one: an inherited connection reads the installation's default of that name, if there is one.
             val inherits = node.path("inherits").takeIf { it.isString }?.asString()
             val default = inherits?.let { defaultConnections.findByName(it) }
-            val made = connections.save(connectionFrom(node, workspaceId, default?.id))
+            val made = connections.save(
+                connectionFrom(node, workspaceId, default?.id).also { arriving ->
+                    // Credentials the exporter chose to carry, as plain text; kept here as this connection's own, encrypted on save.
+                    val carried = node.path("credentials")
+                    fun text(key: String) = carried.path(key).takeIf { it.isString }?.asString()?.ifBlank { null }
+                    text("secret")?.let { arriving.secret = it }
+                    text("appToken")?.let { arriving.appToken = it }
+                    text("userToken")?.let { arriving.userToken = it }
+                },
+            )
             madeConnections += made.name
-            val needed = node.path("credentialNeeded").asBoolean(false) || (inherits != null && default == null)
+            val carriedAny = node.path("credentials").let { it.isObject && !it.isEmpty }
+            val needed = node.path("credentialNeeded").asBoolean(false) || (inherits != null && default == null && !carriedAny)
             if (default == null && needed) needs += IntegrationNeedView(IntegrationKind.CONNECTION, requireNotNull(made.id), made.name)
             audit.record(workspaceId, WorkspaceAuditCategory.INTEGRATION, "Connection ${made.name} added $source")
         }

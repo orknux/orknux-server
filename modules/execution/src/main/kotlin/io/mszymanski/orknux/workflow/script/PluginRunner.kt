@@ -541,6 +541,23 @@ class PluginRunner(
                 if (one.hasMember("check") && !one.getMember("check").isNull && !one.getMember("check").canExecute()) {
                     return PluginInspection.Unreadable("the connection type $named has a check that is not a function")
                 }
+                // Values the kind asks for beyond the address and the credential; optional, as every member here is.
+                val fields = one.getMember("fields")?.takeIf { !it.isNull }?.let { declared ->
+                    if (!declared.hasArrayElements()) {
+                        return PluginInspection.Unreadable("the connection type $named has fields that are not an array")
+                    }
+                    (0 until declared.arraySize).map { index ->
+                        val field = declared.getArrayElement(index)
+                        DeclaredConnectionField(
+                            name = text(field, "name")
+                                ?: return PluginInspection.Unreadable("a field of the connection type $named has no name"),
+                            label = text(field, "label")
+                                ?: return PluginInspection.Unreadable("a field of the connection type $named has no label"),
+                            description = text(field, "description"),
+                            placeholder = text(field, "placeholder"),
+                        )
+                    }
+                }.orEmpty()
                 DeclaredConnectionType(
                     name = named,
                     label = text(one, "label")
@@ -550,6 +567,7 @@ class PluginRunner(
                     defaultUrl = text(one, "defaultUrl"),
                     guide = text(one, "guide"),
                     checks = one.getMember("check")?.canExecute() == true,
+                    fields = fields,
                 )
             }
         } else {
@@ -2251,6 +2269,17 @@ data class DeclaredConnectionType(
     val guide: String? = null,
     /** Whether the kind brings a `check` the Test button runs, on the `connectionTypes:check` surface. */
     val checks: Boolean = false,
+    /** Plain-text values a connection of this kind holds beside its address and credential. */
+    val fields: List<DeclaredConnectionField> = emptyList(),
+)
+
+/** One value a plugin's kind of connection asks for - GitHub's default organization. */
+data class DeclaredConnectionField(
+    val name: String,
+    val label: String,
+    val description: String?,
+    /** What the box shows before anything is typed. */
+    val placeholder: String?,
 )
 
 data class DeclaredTool(

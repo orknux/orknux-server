@@ -5473,6 +5473,8 @@ type WorkspaceConnection {
     "Which plugin-declared kind of host this is, as key/name; null for a core type or a plain HTTP endpoint. Issue #363."
     pluginType: String
     headers: [HttpHeader!]!
+    "The values of the fields its plugin kind declares, by name."
+    pluginFields: [ConnectionFieldValue!]!
     "True while the workspace follows an admin default, which locks name, type and URL."
     inherited: Boolean!
     "Whether the connection holds a credential of its own; it is never listed."
@@ -5768,6 +5770,8 @@ input CreateWorkspaceConnectionInput {
     headers: [HttpHeaderInput!]
     "Whether a new agent starts with it granted. Null is no on create, and leaves it alone on update."
     grantNewAgents: Boolean
+    "Values for the fields its plugin kind declares. Null leaves them alone on update; a list replaces them."
+    pluginFields: [ConnectionFieldValueInput!]
 }
 
 input UpdateWorkspaceConnectionInput {
@@ -5807,6 +5811,8 @@ input UpdateWorkspaceConnectionInput {
     headers: [HttpHeaderInput!]
     "Whether a new agent starts with it granted. Null is no on create, and leaves it alone on update."
     grantNewAgents: Boolean
+    "Values for the fields its plugin kind declares. Null leaves them alone on update; a list replaces them."
+    pluginFields: [ConnectionFieldValueInput!]
 }
 
 "An MCP server a workspace's agents may connect to."
@@ -6804,8 +6810,30 @@ type PluginConnectionType {
     guide: String
     "Whether testing a connection of this kind asks the plugin whether it really is one."
     checks: Boolean!
+    "Plain values a connection of this kind holds beside its address and credential, handed to the plugin with it."
+    fields: [PluginConnectionField!]!
     pluginKey: String!
     pluginName: String!
+}
+
+"One value a plugin's kind of connection asks for - GitHub's default organization."
+type PluginConnectionField {
+    "What the value is stored and handed to the plugin under."
+    name: String!
+    label: String!
+    description: String
+    placeholder: String
+}
+
+"A value of a field the connection's plugin kind declares."
+type ConnectionFieldValue {
+    name: String!
+    value: String!
+}
+
+input ConnectionFieldValueInput {
+    name: String!
+    value: String!
 }
 
 """

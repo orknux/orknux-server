@@ -347,6 +347,26 @@ class PluginDeclarations(private val mapper: ObjectMapper) {
                 node.put("guide", guide)
             }
             if (kind.checks) node.put("checks", true)
+            if (kind.fields.size > MAX_CONNECTION_FIELDS) {
+                throw PluginDeclarationInvalidException("the connection type $name declares more than $MAX_CONNECTION_FIELDS fields")
+            }
+            val fieldNames = mutableSetOf<String>()
+            val fields = mapper.createArrayNode()
+            kind.fields.forEach { field ->
+                val fieldName = field.name.trim()
+                if (!IDENTIFIER.matches(fieldName) || fieldName.length > 64) {
+                    throw PluginDeclarationInvalidException("\"${field.name}\" is not a usable field name on the connection type $name")
+                }
+                if (!fieldNames.add(fieldName)) {
+                    throw PluginDeclarationInvalidException("the connection type $name declares the field $fieldName more than once")
+                }
+                val one = fields.addObject()
+                one.put("name", fieldName)
+                one.put("label", field.label.trim())
+                field.description?.trim()?.takeIf { it.isNotEmpty() }?.let { one.put("description", it) }
+                field.placeholder?.trim()?.takeIf { it.isNotEmpty() }?.let { one.put("placeholder", it) }
+            }
+            if (!fields.isEmpty) node.set("fields", fields)
         }
         return mapper.writeValueAsString(array)
     }
@@ -368,6 +388,15 @@ class PluginDeclarations(private val mapper: ObjectMapper) {
                     // Absent from what a plugin loaded before either could be said.
                     guide = node.get("guide")?.asString(),
                     checks = node.get("checks")?.asBoolean() ?: false,
+                    // Absent from what a plugin loaded before fields could be declared.
+                    fields = node.get("fields")?.values()?.map { field ->
+                        PluginConnectionFieldView(
+                            name = field.get("name").asString(),
+                            label = field.get("label")?.asString() ?: field.get("name").asString(),
+                            description = field.get("description")?.asString(),
+                            placeholder = field.get("placeholder")?.asString(),
+                        )
+                    }.orEmpty(),
                     pluginKey = pluginKey,
                     pluginName = pluginName,
                 )
@@ -1111,6 +1140,9 @@ class PluginDeclarations(private val mapper: ObjectMapper) {
 
         /** The longest setup guide a connection kind may bring; the extension package holds the same line. */
         const val MAX_CONNECTION_GUIDE = 4000
+
+        /** Fields one connection kind may declare: a handful of plain values, not a second form. */
+        const val MAX_CONNECTION_FIELDS = 8
 
         /** The same rule a workspace's own function names are held to. */
         val IDENTIFIER = Regex("[A-Za-z_$][A-Za-z0-9_$]{0,63}")

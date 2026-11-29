@@ -2058,6 +2058,13 @@ class PluginUploadAPI(
               /** The setup page on the connection form for this kind, as markdown; at most 4000 characters. */
               guide?: string;
               /**
+               * Plain values a connection of this kind holds beside its address and
+               * credential - a default organization. Drawn on the connection form, at
+               * most 8, and handed over with the connection as `connection.fields[name]`.
+               * Not for secrets: a secret is the connection's credential.
+               */
+              fields?: { name: string; label: string; description?: string; placeholder?: string }[];
+              /**
                * Whether a connection of this kind really is one, asked when somebody tests
                * it. Handed the connection as a function's parameter of this kind receives
                * it; a throw is a failed check with its message as the reason.

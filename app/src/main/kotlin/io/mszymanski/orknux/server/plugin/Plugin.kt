@@ -597,8 +597,18 @@ data class PluginConnectionTypeView(
     val guide: String? = null,
     /** Whether the Test button asks the plugin rather than only whether the address answers. */
     val checks: Boolean = false,
+    /** Plain values a connection of this kind holds beside the address and credential, drawn on its form. */
+    val fields: List<PluginConnectionFieldView> = emptyList(),
     val pluginKey: String,
     val pluginName: String,
+)
+
+/** One value a plugin's kind of connection asks for, as the connection form draws it. */
+data class PluginConnectionFieldView(
+    val name: String,
+    val label: String,
+    val description: String?,
+    val placeholder: String?,
 )
 
 /**

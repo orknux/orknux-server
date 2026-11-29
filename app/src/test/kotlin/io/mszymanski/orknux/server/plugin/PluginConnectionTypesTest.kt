@@ -152,6 +152,50 @@ class PluginConnectionTypesTest(
     }
 
     @Test
+    fun `a kind's fields are declared, kept on the connection, and handed over with it`() {
+        load(
+            source.replace(
+                "urlPlaceholder: 'https://prometheus.example.com',",
+                "urlPlaceholder: 'https://prometheus.example.com',\n" +
+                    "fields: [{ name: 'tenant', label: 'Tenant', description: 'Whose metrics.', placeholder: 'acme' }, { name: 'region', label: 'Region' }],",
+            ),
+        )
+        graphQlTester.document("query { pluginConnectionTypes { fields { name label description placeholder } } }").execute()
+            .path("pluginConnectionTypes[0].fields[*].name").entityList(String::class.java).containsExactly("tenant", "region")
+            .path("pluginConnectionTypes[0].fields[0].placeholder").entity(String::class.java).isEqualTo("acme")
+
+        val id = graphQlTester.document(
+            """mutation { createWorkspaceConnection(input: {
+                 workspaceId: $workspaceId, name: "Tenanted", type: HTTP, pluginType: "monitors/prometheus",
+                 url: "https://prom.example.com", pluginFields: [{ name: "tenant", value: " acme " }, { name: "region", value: "" }]
+               }) { id pluginFields { name value } } }""",
+        ).execute()
+            // A blank box is a field left unset.
+            .path("createWorkspaceConnection.pluginFields[*].name").entityList(String::class.java).containsExactly("tenant")
+            .path("createWorkspaceConnection.id").entity(Long::class.java).get()
+        val plugin = plugins.findByKey("monitors")!!
+        parameters.set(plugin, workspaceId, "server", id.toString(), null, "alice")
+        val handed = mapper.readTree(parameters.settingsFor(plugin, workspaceId)).get("server")
+        assertThat(handed.get("fields").get("tenant").asString()).isEqualTo("acme")
+        assertThat(handed.get("fields").has("region")).isFalse()
+
+        graphQlTester.document(
+            """mutation { updateWorkspaceConnection(id: $id, input: { pluginFields: [{ name: "region", value: "eu" }] }) { pluginFields { name value } } }""",
+        ).execute().path("updateWorkspaceConnection.pluginFields[*].value").entityList(String::class.java).containsExactly("eu")
+        // Left out of an update, they stay.
+        graphQlTester.document("""mutation { updateWorkspaceConnection(id: $id, input: { description: "x" }) { pluginFields { name } } }""")
+            .execute().path("updateWorkspaceConnection.pluginFields[*].name").entityList(String::class.java).containsExactly("region")
+    }
+
+    @Test
+    fun `a kind declaring the same field twice is refused at load`() {
+        val refused = runCatching {
+            load(source.replace("urlPlaceholder: 'https://prometheus.example.com',", "fields: [{ name: 'a', label: 'A' }, { name: 'a', label: 'B' }],"))
+        }.exceptionOrNull()
+        assertThat(refused?.message).contains("declares the field a more than once")
+    }
+
+    @Test
     fun `a connection the plugin did not define stays a handle`() {
         load(
             source.replace(

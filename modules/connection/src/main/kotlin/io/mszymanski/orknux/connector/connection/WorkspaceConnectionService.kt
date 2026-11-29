@@ -116,6 +116,7 @@ class WorkspaceConnectionService(
                 smtpFrom = input.smtpFrom?.trim()?.ifEmpty { null },
                 smtpSecurity = input.smtpSecurity ?: MailSecurity.STARTTLS,
                 headers = input.headers.orEmpty().toHttpHeaders(),
+                pluginFields = if (pluginType == null) mutableListOf() else input.pluginFields.orEmpty().toConnectionFields(),
             ),
         )
         // Checked as soon as the transaction lands, so a connection that was
@@ -222,6 +223,7 @@ class WorkspaceConnectionService(
         input.smtpFrom?.let { connection.smtpFrom = it.trim().ifEmpty { null } }
         input.smtpSecurity?.let { connection.smtpSecurity = it }
         input.headers?.let { connection.headers = it.toHttpHeaders() }
+        input.pluginFields?.let { connection.pluginFields = if (connection.pluginType == null) mutableListOf() else it.toConnectionFields() }
         // Last, so that neither a URL in the input nor a type changed by this
         // very call can leave a Slack connection pointing anywhere but Slack.
         // Same reason as on create: there is one answer, so nothing asks.
@@ -322,6 +324,7 @@ class WorkspaceConnectionService(
             smtpFrom = input.smtpFrom?.trim()?.ifEmpty { null },
             smtpSecurity = input.smtpSecurity ?: MailSecurity.STARTTLS,
             headers = input.headers.orEmpty().toHttpHeaders(),
+            pluginFields = if (pluginType == null) mutableListOf() else input.pluginFields.orEmpty().toConnectionFields(),
         )
         return if (draft.type == ConnectionType.SMTP) {
             mail.check(draft)
@@ -438,6 +441,8 @@ data class CreateWorkspaceConnectionInput(
     val headers: List<HttpHeaderInput>? = null,
     /** Whether new agents start with it granted; null is no. */
     val grantNewAgents: Boolean? = null,
+    /** Values for the fields its plugin's kind declares; only with [pluginType]. */
+    val pluginFields: List<ConnectionFieldInput>? = null,
 )
 
 data class UpdateWorkspaceConnectionInput(
@@ -477,9 +482,23 @@ data class UpdateWorkspaceConnectionInput(
     val smtpFrom: String? = null,
     val smtpSecurity: MailSecurity? = null,
     val headers: List<HttpHeaderInput>? = null,
+    /** Null leaves them as they are; a list replaces them all. */
+    val pluginFields: List<ConnectionFieldInput>? = null,
 )
 
 data class HttpHeaderView(val name: String, val value: String)
+
+/** One value of a field a plugin's kind of connection declares. */
+data class ConnectionFieldInput(val name: String, val value: String)
+
+/** Drops blank values: an empty box is a field left unset, not a field set to nothing. */
+fun List<ConnectionFieldInput>.toConnectionFields(): MutableList<ConnectionField> = this
+    .map { ConnectionField(name = it.name.trim(), value = it.value.trim()) }
+    .filter { it.name.isNotEmpty() && it.value.isNotEmpty() }
+    .distinctBy { it.name }
+    .toMutableList()
+
+data class ConnectionFieldView(val name: String, val value: String)
 
 data class WorkspaceConnectionView(
     val id: Long,
@@ -499,6 +518,8 @@ data class WorkspaceConnectionView(
     /** Which plugin-declared kind of host this is, as `key/name`, or null. Issue #363. */
     val pluginType: String?,
     val headers: List<HttpHeaderView>,
+    /** The values of the fields its plugin's kind declares. */
+    val pluginFields: List<ConnectionFieldView>,
     /** True while the workspace follows an admin default. */
     val inherited: Boolean,
     /** Whether the connection holds a credential of its own. False for one reading a variable. */
@@ -566,6 +587,7 @@ data class WorkspaceConnectionView(
         authType = connection.authType,
         pluginType = connection.pluginType,
         headers = connection.headers.map { HttpHeaderView(it.name, it.value) },
+        pluginFields = connection.pluginFields.map { ConnectionFieldView(it.name, it.value) },
         inherited = connection.inherited,
         secretSet = !connection.secret.isNullOrBlank(),
         secretVariableId = connection.secretVariableId,

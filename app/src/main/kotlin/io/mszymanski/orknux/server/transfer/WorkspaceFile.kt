@@ -1,6 +1,7 @@
 package io.mszymanski.orknux.server.transfer
 
 import io.mszymanski.orknux.connector.connection.AuthType
+import io.mszymanski.orknux.connector.connection.ConnectionField
 import io.mszymanski.orknux.connector.connection.ConnectionType
 import io.mszymanski.orknux.connector.connection.HttpHeader
 import io.mszymanski.orknux.connector.connection.MailSecurity
@@ -134,6 +135,16 @@ internal val HEADERS = Codec<MutableList<HttpHeader>>(
     },
 )
 
+/** The values a plugin's kind of connection declares fields for, as name and value - plain text, like a header. */
+internal val CONNECTION_FIELD_VALUES = Codec<MutableList<ConnectionField>>(
+    { n, k, v -> n.putArray(k).also { array -> v.forEach { array.addObject().put("name", it.name).put("value", it.value) } } },
+    { n, k ->
+        if (!n.isArray) bad(k, n)
+        n.values().map { ConnectionField(it.path("name").asString(""), it.path("value").asString("")) }
+            .filter { it.name.isNotBlank() && it.value.isNotBlank() }.toMutableList()
+    },
+)
+
 /**
  * The workspace's own settings, which Duplicate carries and a file holds.
  *
@@ -220,6 +231,13 @@ internal val CONNECTION_FIELDS: List<FileField<WorkspaceConnection, *>> = listOf
     FileField("smtpFrom", { it.smtpFrom }, { c, v -> c.smtpFrom = v }, TEXT_OR_NULL),
     FileField("smtpSecurity", { it.smtpSecurity }, { c, v -> c.smtpSecurity = v }, choice<MailSecurity>()),
     FileField("headers", { it.headers }, { c, v -> c.headers = v }, HEADERS),
+    // A fresh list on every set: a copy must not share the original's collection.
+    FileField(
+        "pluginFields",
+        { it.pluginFields },
+        { c, v -> c.pluginFields = v.map { ConnectionField(it.name, it.value) }.toMutableList() },
+        CONNECTION_FIELD_VALUES,
+    ),
 )
 
 internal val MCP_SERVER_FIELDS: List<FileField<McpServer, *>> = listOf(

@@ -111,6 +111,20 @@ enum class AuthType {
     BASIC,
 }
 
+/**
+ * A value a plugin's kind of connection asks for beyond the address and the
+ * credential - GitHub's default organization. Plain text, shown on the form and
+ * handed to the plugin with the connection; a secret belongs in the credential.
+ */
+@Embeddable
+class ConnectionField(
+    @Column(name = "name", nullable = false, length = 64)
+    var name: String = "",
+
+    @Column(name = "value", nullable = false, length = 1000)
+    var value: String = "",
+)
+
 /** An extra HTTP header sent with every request. */
 @Embeddable
 class HttpHeader(
@@ -310,6 +324,19 @@ class WorkspaceConnection(
     )
     @OrderColumn(name = "position")
     var headers: MutableList<HttpHeader> = mutableListOf(),
+
+    /**
+     * The values its plugin's kind declares fields for, by the field's name.
+     * Only on a connection of a plugin's kind; what the plugin no longer
+     * declares is kept and ignored, so reloading an older version loses nothing.
+     */
+    @ElementCollection(fetch = FetchType.EAGER)
+    @CollectionTable(
+        name = "workspace_connection_field",
+        joinColumns = [JoinColumn(name = "workspace_connection_id")],
+    )
+    @OrderColumn(name = "position")
+    var pluginFields: MutableList<ConnectionField> = mutableListOf(),
 
     /** What the last probe found; null until one has run against this configuration. */
     @Enumerated(EnumType.STRING)

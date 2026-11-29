@@ -67,6 +67,20 @@ class IntegrationTemplateTest(
         import().path("importIntegrations.connections").entityList(String::class.java).hasSize(0)
             .path("importIntegrations.skipped").entityList(String::class.java).containsExactly("Ledger")
 
+        // Asked for, the credentials go too - as plain text - and arrive as the connection's own.
+        val withKeys = String(requireNotNull(api.exportConnection(from, connection, credentials = true).body))
+        assertThat(withKeys).contains("ledger-secret")
+        assertThat(audit.findByWorkspaceId(from, PageRequest.of(0, 50)).content.map { it.message })
+            .contains("Connection Ledger exported with its credentials")
+        val third = requireNotNull(workspaces.save(Workspace(name = "file conn keys $stamp")).id)
+        graphQlTester.document(
+            """mutation(${'$'}content: String!) { importIntegrations(workspaceId: $third, content: ${'$'}content) {
+                 connections needsCredential { name } } }""",
+        ).variable("content", withKeys).execute()
+            .path("importIntegrations.connections").entityList(String::class.java).containsExactly("Ledger")
+            .path("importIntegrations.needsCredential").entityList(Any::class.java).hasSize(0)
+        assertThat(requireNotNull(connections.findByWorkspaceIdAndName(third, "Ledger")).secret).isEqualTo("ledger-secret")
+
         graphQlTester.document("""mutation { importIntegrations(workspaceId: $into, content: "{}") { connections } }""").execute()
             .errors().satisfy { assertThat(it.single().message).isEqualTo("That is not an integrations file.") }
     }

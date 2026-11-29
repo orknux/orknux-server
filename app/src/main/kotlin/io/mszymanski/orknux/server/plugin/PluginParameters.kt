@@ -391,6 +391,9 @@ class PluginParameters(
         target.secret?.let { handle.put("secret", it) }
         val headers = handle.putObject("headers")
         target.requestHeaders().forEach { (name, value) -> headers.put(name, value) }
+        // The values the kind declared fields for - GitHub's default organization - by name.
+        val fields = handle.putObject("fields")
+        row.pluginFields.forEach { fields.put(it.name, it.value) }
     }
 
     /* ------------------------------------------------ connection arguments ---- */
