@@ -1163,7 +1163,7 @@ class AgentNodeRunnerTest(
 
     private fun agent(name: String, modelId: Long?, prompt: String? = null): Long {
         val id = graphQlTester.document(
-            """mutation { createAgent(input: { workspaceId: $workspaceId, name: "$name", type: LLM }) { id } }""",
+            """mutation { createAgent(input: { carryAllTools: true, workspaceId: $workspaceId, name: "$name", type: LLM }) { id } }""",
         ).execute().path("createAgent.id").entity(Long::class.java).get()
 
         val settings = buildString {

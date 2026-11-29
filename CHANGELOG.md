@@ -26,9 +26,15 @@ have failed.
 - A Test, Check, Send test mail or function Run button that is waiting can be stopped: pressed again, it gives up on the answer and the form is usable at once. The server still finishes what it started - a test mail may still be sent, a function runs on to its time limit.
 - A box label in an agent's settings links to its box, or to the list of boxes where several carry it; for administrators, whose pages those are.
 - A box session's log is in colour: each event's kind by what part of the session it is, a finished command green or red by how it went, exit codes and statuses by their outcome, and commands highlighted as shell.
+- The Providers card on a workspace's Models page has an Import of its own, which reads back the file a provider's download button saves. It is the same import as the models card's, which had been the only way in.
+- `ORKNUX_SESSION_COOKIE_NAME` names the session cookie, `SESSION` unless set. A browser keeps cookies per host and not per port, so servers sharing one address signed each other out; give each its own name.
 
 ### 🔧 Changed
+- A new agent carries only the tools marked Always and finds the rest by search: Tools carried at once starts at 0 rather than empty. Existing agents keep what they have, and emptying the field now really goes back to every tool - before, an emptied field was ignored and the old number stayed.
 - An app's Slack message - an Opsgenie alert, a CI result, a poll - now reaches agents and triggers with its card: the attachment's title, fields and footer, the blocks' sections, and its buttons and menus said as `Buttons: [Acknowledge] [Close]`. Before, only its notification line arrived, which for most alerts was nothing. This applies to reading a thread, a linked message, a search result, and the text a Slack trigger matches against.
+
+### 🐛 Fixed
+- A browser that has been signed out now says so - "You have been signed out. Reload the page and sign in again." - instead of "Request failed with status 401", which in a connection's Test read as the far service refusing the credential.
 
 ## 1.4.6
 

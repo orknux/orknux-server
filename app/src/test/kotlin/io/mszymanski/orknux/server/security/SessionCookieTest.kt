@@ -21,8 +21,9 @@ import org.springframework.web.client.RestClient
  * Spring Session writes its own cookie and read none of the cookie settings, so
  * a SameSite or HttpOnly an operator chose was documented and ignored, and
  * Secure followed the request - which behind a proxy that ends TLS is never
- * secure. Here the file asks for Strict and Secure over plain HTTP, and the
- * cookie has to say both.
+ * secure. Here the file asks for Strict and Secure over plain HTTP, and a name
+ * of its own, and the cookie has to say all three - the name is what keeps two
+ * servers on one address from signing each other out.
  */
 @SpringBootTest(
     webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT,
@@ -30,6 +31,7 @@ import org.springframework.web.client.RestClient
         "orknux.security.auth-method=INTERNAL",
         "server.servlet.session.cookie.same-site=strict",
         "orknux.web.session-cookie-secure=true",
+        "server.servlet.session.cookie.name=ORKNUX_8101",
     ],
 )
 class SessionCookieTest(
@@ -44,7 +46,7 @@ class SessionCookieTest(
     }
 
     @Test
-    fun `the cookie carries the SameSite and Secure the file asked for`() {
+    fun `the cookie carries the name, SameSite and Secure the file asked for`() {
         users.findByUsername(USER)?.let(users::delete)
         users.save(AppUser(username = USER, displayName = USER, type = UserType.INTERNAL, passwordHash = encoder.encode(PASSWORD)))
 
@@ -56,6 +58,7 @@ class SessionCookieTest(
 
         assertThat(answer.statusCode).isEqualTo(HttpStatus.OK)
         val cookie = answer.headers[HttpHeaders.SET_COOKIE]!!.first()
+        assertThat(cookie).startsWith("ORKNUX_8101=")
         assertThat(cookie).contains("SameSite=Strict").contains("Secure").contains("HttpOnly")
     }
 

@@ -68,6 +68,35 @@ class AgentAPITest(
     }
 
     @Test
+    fun `a new agent carries only its Always tools, and emptying the field carries them all again`() {
+        val id = graphQlTester.document(
+            """mutation { createAgent(input: { workspaceId: $workspaceId, name: "Lean", type: LLM }) { id maxTools } }""",
+        ).execute()
+            .path("createAgent.maxTools").entity(Int::class.java).isEqualTo(0)
+            .path("createAgent.id").entity(String::class.java).get()
+
+        // A null maxTools leaves the number alone, as it always has.
+        graphQlTester.document(
+            """mutation { updateAgent(id: $id, input: { name: "Lean", maxTools: null }) { maxTools } }""",
+        ).execute().path("updateAgent.maxTools").entity(Int::class.java).isEqualTo(0)
+        // carryAllTools is what empties it: no ceiling of its own.
+        graphQlTester.document(
+            """mutation { updateAgent(id: $id, input: { name: "Lean", maxTools: 12, carryAllTools: true }) { maxTools } }""",
+        ).execute().path("updateAgent.maxTools").valueIsNull()
+        graphQlTester.document(
+            """mutation { updateAgent(id: $id, input: { name: "Lean", maxTools: 12 }) { maxTools } }""",
+        ).execute().path("updateAgent.maxTools").entity(Int::class.java).isEqualTo(12)
+
+        // And a caller that wants no ceiling from the start says so.
+        graphQlTester.document(
+            """mutation { createAgent(input: { workspaceId: $workspaceId, name: "Wide", type: LLM, carryAllTools: true }) { maxTools } }""",
+        ).execute().path("createAgent.maxTools").valueIsNull()
+
+        // The entity's own default is untouched, so existing agents keep what they had.
+        assertThat(Agent(workspaceId = workspaceId, name = "x", type = AgentType.LLM).maxTools).isNull()
+    }
+
+    @Test
     fun `an agent created with its own icon keeps it, not the bot default`() {
         graphQlTester.document(
             """mutation { createAgent(input: { workspaceId: $workspaceId, name: "Owl", type: LLM, icon: "owl" }) { icon } }""",

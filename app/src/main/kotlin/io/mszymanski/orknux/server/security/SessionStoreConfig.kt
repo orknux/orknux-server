@@ -61,11 +61,16 @@ class SessionStoreConfig {
      * whether the request reached this process over TLS, which behind a proxy
      * that ends TLS it never does - so the cookie went out without it.
      * ORKNUX_SESSION_COOKIE_SECURE says so where the request cannot.
+     *
+     * The name too, through ORKNUX_SESSION_COOKIE_NAME: cookies ignore the
+     * port, so servers sharing one address need different names or each
+     * sign-in on one signs the browser out of the others.
      */
     @Bean
     fun sessionCookie(server: ServerProperties, web: WebProperties): org.springframework.session.web.http.CookieSerializer =
         org.springframework.session.web.http.DefaultCookieSerializer().apply {
             val cookie = server.servlet.session.cookie
+            cookie.name?.trim()?.takeIf { it.isNotEmpty() }?.let { setCookieName(it) }
             cookie.sameSite?.let { setSameSite(it.attributeValue()) }
             cookie.httpOnly?.let { setUseHttpOnlyCookie(it) }
             when (web.sessionCookieSecure.trim().lowercase()) {

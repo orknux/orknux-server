@@ -236,6 +236,8 @@ class AgentAPI(
                 hiddenTools = builtIns.orknuxStartsHidden().toMutableList(),
                 // And the person's Chrome, the one reaching built-in a new agent is given. See STARTS_GRANTED.
                 tools = BuiltInTools.STARTS_GRANTED.toMutableList(),
+                // Carrying only what is marked Always, and finding the rest, unless asked otherwise. See STARTS_CARRYING.
+                maxTools = if (input.carryAllTools == true) null else STARTS_CARRYING,
                 // And the skills the server brings, for the same reason: they
                 // are what a command means, and an agent that holds none has no
                 // commands to tell anybody about. Issue #471. With every
@@ -331,6 +333,8 @@ class AgentAPI(
                 hiddenTools = builtIns.orknuxStartsHidden().toMutableList(),
                 // As a hand-made agent: the person's Chrome. See STARTS_GRANTED.
                 tools = BuiltInTools.STARTS_GRANTED.toMutableList(),
+                // And as a hand-made agent, carrying only what is marked Always. See STARTS_CARRYING.
+                maxTools = STARTS_CARRYING,
                 // And the server's own skills and its plugins', as a hand-made
                 // agent has. Still nothing of the workspace's, which is what the
                 // paragraph above is about: these catalogs are the
@@ -636,7 +640,11 @@ class AgentAPI(
                 if (model.kind != ModelKind.CHAT) throw AgentModelUnusableException("${model.name} does not answer questions")
             }.toMutableList()
         }
-        if (input.maxTools != null) {
+        if (input.carryAllTools == true) {
+            // The field emptied: no ceiling of its own, so the provider's. A null maxTools
+            // cannot say this, because null is what leaves it alone.
+            agent.maxTools = null
+        } else if (input.maxTools != null) {
             if (input.maxTools !in MIN_AGENT_TOOLS..MAX_AGENT_TOOLS) throw AgentToolLimitUnusableException(input.maxTools)
             agent.maxTools = input.maxTools
         }
@@ -1093,6 +1101,18 @@ class AgentAPI(
 
         /** Whether a new agent may ask orknux about orknux before anybody says otherwise. */
         const val STARTS_WITH_ORKNUX_ACCESS = true
+
+        /**
+         * How many tools a new agent carries beyond the ones marked Always: none.
+         *
+         * Left empty, an agent carried every tool it was granted up to the
+         * provider's cap - a number at which a request fails, not one at which a
+         * model chooses well - and paid for all of them on every round. Starting
+         * at 0 it carries its Always tools and the search, and finds the rest
+         * when a job needs them. New agents only: an existing one keeps its
+         * number, and emptying the field (`carryAllTools`) goes back to all.
+         */
+        const val STARTS_CARRYING = 0
     }
 }
 
@@ -1112,6 +1132,8 @@ data class CreateAgentInput(
     val mayAskForTools: Boolean? = null,
     /** Which tools it holds only to hand on to agents it creates; null or empty is none. */
     val delegatedTools: List<String>? = null,
+    /** True: no ceiling of its own, every granted tool up to the provider's cap. Left out, a new agent carries none beyond its Always tools. */
+    val carryAllTools: Boolean? = null,
 )
 
 data class UpdateAgentInput(
@@ -1159,6 +1181,8 @@ data class UpdateAgentInput(
     val agentIds: List<Long>? = null,
     /** How many tools it carries at once; null leaves it alone. See #372. */
     val maxTools: Int? = null,
+    /** True clears [maxTools]: every granted tool, up to the provider's cap. Wins over [maxTools]. */
+    val carryAllTools: Boolean? = null,
     /** Which granted tools always travel rather than being found; null leaves them alone. */
     val requiredTools: List<String>? = null,
     /** Which tools it holds only to hand on to agents it creates - Delegate; null leaves them alone. */

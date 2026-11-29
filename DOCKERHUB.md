@@ -303,7 +303,7 @@ Networking** match the request URL and carry every outbound HTTP call; an
 | `ORKNUX_CHAT_ENABLED` | Whether this installation has a chat. `false` is final: the screen cannot turn it back on. | `true` | No |
 | `ORKNUX_CHAT_RUN_COMMANDS` | Offers Run on chat shell blocks, run here for an admin. Admin -> Settings overrides. | `false` | No |
 | `ORKNUX_ATTACHMENTS_ENABLED` | Whether files may be attached to a message, an issue or a comment. `false` is final too. | `true` | No |
-| `ORKNUX_ATTACHMENTS_LOCATION` | Where the bytes go, a directory per workspace. **An absolute path on a volume.** | `data/attachments` | **Yes** if attachments are on |
+| `ORKNUX_ATTACHMENTS_LOCATION` | Attachments, a directory per workspace. **An absolute path on a volume.** | `data/attachments` | **Yes** if attachments are on |
 | `ORKNUX_ATTACHMENTS_MAX_FILE_SIZE_MB` | The largest upload, in MB. Admin -> Settings overrides. | `25` | No |
 | `ORKNUX_UPLOAD_MAX_FILE_SIZE` | The servlet's cap on one file; above the largest upload. | `-1` (none) | No |
 | `ORKNUX_UPLOAD_MAX_REQUEST_SIZE` | The cap on one upload request. | `-1` (none) | No |
@@ -331,14 +331,15 @@ Admin -> Settings shows under its limits - timeouts, retries, caps.
 | --- | --- | --- | --- |
 | `ORKNUX_PORT` | The port this server listens on inside the container. | `8080` | No |
 | `ORKNUX_ALLOWED_ORIGINS` | Where the interface is served from, if not here. Comma separated. | `http://localhost:5173` | **Yes** where the interface is elsewhere |
-| `ORKNUX_BASE_URL` | Where a browser reaches the interface, for links sent out. Admin -> Settings overrides it. | `http://localhost:5173` | **Yes** for password resets |
+| `ORKNUX_BASE_URL` | Where a browser reaches the interface, for links sent out. Admin -> Settings wins. | `http://localhost:5173` | **Yes** for password resets |
 | `ORKNUX_WEBHOOK_MAX_BODY_SIZE` | The most a webhook caller may post to `/api/webhooks/…`. More is refused with 413. | `1MB` | No |
 | `ORKNUX_ASYNC_REQUEST_TIMEOUT` | How long a request answered with a promise may stay open. | `330s` | No |
-| `ORKNUX_SESSION_TIMEOUT` | How long a session survives without being used. A fortnight suits a tool behind an identity provider. | `14d` | No |
+| `ORKNUX_SESSION_TIMEOUT` | How long an unused session survives. | `14d` | No |
 | `ORKNUX_SESSION_COOKIE_SAME_SITE` | `lax` lets a link from elsewhere arrive signed in; `strict` where nothing links in. | `lax` | No |
 | `ORKNUX_SESSION_COOKIE_HTTP_ONLY` | Keeps the session cookie out of reach of scripts. | `true` | No |
+| `ORKNUX_SESSION_COOKIE_NAME` | The session cookie's name; servers sharing one address each need their own. | `SESSION` | No |
 | `ORKNUX_SESSION_COOKIE_SECURE` | `true` behind a proxy that ends TLS; `auto` follows the request. | `auto` | **Yes** behind TLS |
-| `OPENAI_LOG` | What the model SDK prints to stderr: `info` each call's method and URL, `debug` headers and bodies, credentials redacted. | *none* | No |
+| `OPENAI_LOG` | What the model SDK prints to stderr: `info` each call's URL, `debug` headers and bodies too. | *none* | No |
 | `ORKNUX_LOG_LEVEL` | How much this application says: `TRACE` to `ERROR`. Its own code only, not the frameworks. | `INFO` | No |
 | `ORKNUX_LOG_LEVEL_ROOT` | The same for everything else on the classpath. `DEBUG` here is very loud. | `INFO` | No |
 | `ORKNUX_LOG_FORMAT` | `plain` for a terminal; `json` (one ECS object per line) for a collector. Console and file alike. | `plain` | No |

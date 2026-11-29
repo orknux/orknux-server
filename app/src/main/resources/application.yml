@@ -142,6 +142,10 @@ server:
         # into it; lax is what lets a link from elsewhere arrive signed in.
         same-site: ${ORKNUX_SESSION_COOKIE_SAME_SITE:lax}
         http-only: ${ORKNUX_SESSION_COOKIE_HTTP_ONLY:true}
+        # A browser keeps cookies per host and not per port, so two servers on one
+        # address - test servers side by side - overwrite each other's SESSION and
+        # sign each other out. Give each its own name there.
+        name: ${ORKNUX_SESSION_COOKIE_NAME:SESSION}
 
 management:
   endpoints:

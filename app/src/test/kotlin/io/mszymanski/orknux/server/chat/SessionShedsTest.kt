@@ -376,7 +376,7 @@ class SessionShedsTest(
     /** An agent as one is made: every built-in on, and nothing hidden. */
     private fun agent(name: String, modelId: Long): Long {
         val id = graphQlTester.document(
-            """mutation { createAgent(input: { workspaceId: $workspaceId, name: "$name", type: LLM }) { id } }""",
+            """mutation { createAgent(input: { carryAllTools: true, workspaceId: $workspaceId, name: "$name", type: LLM }) { id } }""",
         ).execute().path("createAgent.id").entity(Long::class.java).get()
         graphQlTester.document("""mutation { updateAgent(id: $id, input: { name: "$name", modelId: $modelId }) { id } }""")
             .execute()

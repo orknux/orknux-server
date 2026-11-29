@@ -494,7 +494,7 @@ class BuiltInToolsTest(
         return graphQlTester.document(
             // Without the orknux_* grant a new agent now starts with: these tests are about the built-ins,
             // and that default is AgentAPITest's to hold.
-            """mutation { createAgent(input: { workspaceId: $workspaceId, name: "$name", type: LLM, orknuxAccess: false }) { id } }""",
+            """mutation { createAgent(input: { carryAllTools: true, workspaceId: $workspaceId, name: "$name", type: LLM, orknuxAccess: false }) { id } }""",
         ).execute().path("createAgent.id").entity(Long::class.java).get()
     }
 

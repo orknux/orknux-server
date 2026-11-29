@@ -217,7 +217,7 @@ class PluginToolGrantTest(
 
     private fun agentGrantedTool(name: String, modelId: Long, tool: String): Long {
         val id = graphQlTester.document(
-            """mutation { createAgent(input: { workspaceId: $workspaceId, name: "$name", type: LLM }) { id } }""",
+            """mutation { createAgent(input: { carryAllTools: true, workspaceId: $workspaceId, name: "$name", type: LLM }) { id } }""",
         ).execute().path("createAgent.id").entity(Long::class.java).get()
 
         graphQlTester.document(

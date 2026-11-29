@@ -5153,6 +5153,8 @@ input CreateAgentInput {
     mayAskForTools: Boolean
     "Which tools it holds only to hand on to agents it creates; null or empty is none."
     delegatedTools: [String!]
+    "True: no ceiling of its own, so it carries every granted tool up to its provider's cap. Left out, a new agent carries only its Always tools and finds the rest."
+    carryAllTools: Boolean
 }
 
 input UpdateAgentInput {
@@ -5194,8 +5196,10 @@ input UpdateAgentInput {
     agentIds: [ID!]
     "Which boxes it may use, by label; null leaves the grant alone, an empty list clears it."
     boxLabels: [String!]
-    "How many tools it carries at once, 5 to 100; null leaves it alone."
+    "How many tools it carries at once, 0 to 1024; null leaves it alone. A new agent starts at 0."
     maxTools: Int
+    "True clears maxTools, so the agent carries every granted tool up to its provider's cap. Wins over maxTools."
+    carryAllTools: Boolean
     "Which granted tools always travel; null leaves them alone."
     requiredTools: [String!]
     "Which tools it holds only to hand on to agents it creates - Delegate; null leaves them alone."
