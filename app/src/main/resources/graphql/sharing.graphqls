@@ -10,12 +10,14 @@ extend type Query {
     workspaceSharesReceived(workspaceId: ID!): [WorkspaceShare!]!
     "The models of every provider lent to a workspace, for its agents to answer on."
     sharedModels(workspaceId: ID!): [Model!]!
+    "The connections other workspaces lend this one, for its agents to be granted. Without header values or the owner's secret names; the credentials stay with the owner."
+    sharedConnections(workspaceId: ID!): [WorkspaceConnection!]!
 }
 
 extend type Mutation {
-    "Lends one of a workspace's components to another it can see. The owner's administrators."
+    "Lends one of a workspace's components to another it can see, or to every workspace. The owner's administrators."
     shareWithWorkspace(input: ShareInput!): WorkspaceShare!
-    "Takes a share back; the borrower's agents lose the catalog or the model with it. The owner's administrators."
+    "Takes a share back; the borrowers' agents lose the catalog, the model or the connection with it. The owner's administrators."
     removeWorkspaceShare(id: ID!): Boolean!
 }
 
@@ -23,19 +25,24 @@ extend type Mutation {
 enum ShareKind {
     VARIABLE_CATALOG
     MODEL_PROVIDER
+    "A connection: agents where it is lent may be granted it and call through it; its credentials stay with the owner."
+    CONNECTION
 }
 
 input ShareInput {
     "The workspace lending."
     workspaceId: ID!
-    "The workspace it is lent to."
-    granteeWorkspaceId: ID!
+    "The workspace it is lent to. Left out where everyWorkspace is true."
+    granteeWorkspaceId: ID
     kind: ShareKind!
-    "The catalog's or the provider's id."
+    "The catalog's, the provider's or the connection's id."
     componentId: ID!
+    "True lends it to every workspace, those made later included."
+    everyWorkspace: Boolean
 }
 
 type WorkspaceShare {
+    "A share to one workspace, or every:<id> for one to every workspace; removeWorkspaceShare takes either."
     id: ID!
     kind: ShareKind!
     componentId: ID!
@@ -45,8 +52,11 @@ type WorkspaceShare {
     grant: String!
     ownerWorkspaceId: ID!
     ownerWorkspaceName: String
-    granteeWorkspaceId: ID!
+    "Null for a share to every workspace."
+    granteeWorkspaceId: ID
     granteeWorkspaceName: String
+    "Lent to every workspace, those made later included."
+    everyWorkspace: Boolean!
     createdAt: String!
     createdBy: String!
 }

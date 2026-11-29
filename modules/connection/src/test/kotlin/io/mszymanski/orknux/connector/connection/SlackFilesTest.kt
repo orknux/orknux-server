@@ -35,7 +35,7 @@ class SlackFilesTest {
         // A real builder, because the class holds the client it builds; nothing
         // in these tests gets as far as sending anything through it.
         `when`(proxies.builder()).thenReturn(HttpClient.newBuilder())
-        files = SlackFiles(connections, credentials, proxies)
+        files = SlackFiles(io.mszymanski.orknux.connector.connection.ConnectionReach.ownOnly(), connections, credentials, proxies)
     }
 
     private fun slackConnection(id: Long = 1, workspaceId: Long = 9) =

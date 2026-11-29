@@ -38,6 +38,7 @@ import tools.jackson.databind.ObjectMapper
  */
 @Service
 class ConnectionTools(
+    @param:org.springframework.context.annotation.Lazy private val sharing: io.mszymanski.orknux.server.sharing.WorkspaceSharing,
     private val connections: WorkspaceConnectionService,
     private val mapper: ObjectMapper,
 ) {
@@ -84,7 +85,8 @@ class ConnectionTools(
      */
     fun granted(agent: Agent): List<WorkspaceConnectionView> = agent.connections
         .mapNotNull { connections.workspaceConnection(it) }
-        .filter { it.workspaceId == agent.workspaceId }
+        // Its own workspace's, or one another workspace lends it - and only while it does.
+        .filter { sharing.connectionUsable(agent.workspaceId, it.id, it.workspaceId) }
 
     /**
      * What matches, as JSON, and nothing the agent was not granted.

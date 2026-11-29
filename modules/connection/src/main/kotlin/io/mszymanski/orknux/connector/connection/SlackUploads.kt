@@ -41,6 +41,7 @@ sealed interface Upload {
  */
 @Component
 class SlackUploads(
+    private val reach: ConnectionReach,
     private val connections: WorkspaceConnectionRepository,
     private val credentials: ConnectionCredentials,
     slackClients: SlackClients,
@@ -157,7 +158,7 @@ class SlackUploads(
 
     private fun tokenFor(connectionId: Long, on: Long?): Held {
         val connection = connections.findByIdOrNull(connectionId)
-            ?.takeIf { on == null || it.workspaceId == on }
+            ?.takeIf { reach.allows(on, it) }
             // Said as though it were not there, which is what another
             // workspace's connection is to this caller.
             ?: return Held.Not(Upload.NotPossible("the connection it would upload through has been deleted"))

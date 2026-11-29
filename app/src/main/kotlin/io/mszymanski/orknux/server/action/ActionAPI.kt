@@ -35,6 +35,7 @@ import org.springframework.transaction.annotation.Transactional
  */
 @Controller
 class ActionAPI(
+    @param:org.springframework.context.annotation.Lazy private val sharing: io.mszymanski.orknux.server.sharing.WorkspaceSharing,
     private val actions: WorkflowActionRepository,
     private val functions: WorkflowFunctionRepository,
     private val conditions: WorkflowConditionRepository,
@@ -403,7 +404,7 @@ class ActionAPI(
             ActionSubtype.OUTGOING_CONNECTION -> {
                 val connectionId = action.connectionId ?: throw ActionSettingMissingException("a connection")
                 val connection = connections.workspaceConnection(connectionId)
-                if (connection == null || connection.workspaceId != action.workspaceId) {
+                if (connection == null || !sharing.connectionUsable(action.workspaceId, connection.id, connection.workspaceId)) {
                     throw ActionSettingMissingException("a connection this workspace holds")
                 }
                 if (action.connectionAction == null) throw ActionSettingMissingException("an action to perform")
@@ -426,7 +427,7 @@ class ActionAPI(
             ActionSubtype.SEND_EMAIL -> {
                 val connectionId = action.connectionId ?: throw ActionSettingMissingException("a mail connection")
                 val connection = connections.workspaceConnection(connectionId)
-                if (connection == null || connection.workspaceId != action.workspaceId) {
+                if (connection == null || !sharing.connectionUsable(action.workspaceId, connection.id, connection.workspaceId)) {
                     throw ActionSettingMissingException("a connection this workspace holds")
                 }
                 if (connection.type != ConnectionType.SMTP) {
@@ -573,7 +574,9 @@ class ActionAPI(
     private fun requireOwnReferences(action: WorkflowAction) {
         val home = action.workspaceId
         action.connectionId?.let { id ->
-            if (connections.workspaceConnection(id)?.workspaceId != home) {
+            // Its own, or one another workspace lends it: a lent connection is used as an own one is.
+            val held = connections.workspaceConnection(id)
+            if (held == null || !sharing.connectionUsable(home, id, held.workspaceId)) {
                 throw ActionSettingMissingException("a connection this workspace holds")
             }
         }

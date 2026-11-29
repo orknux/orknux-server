@@ -243,7 +243,7 @@ class SlackProxyRoutingTest {
         val clients = SlackClients(router(*rules))
         clients.webApi.config.methodsEndpointUrlPrefix = "${slackUrl()}/api/"
         val rows = connections()
-        return OutgoingMessages(rows, SlackDirectory(rows, plainCredentials(), clients), plainCredentials(), clients)
+        return OutgoingMessages(io.mszymanski.orknux.connector.connection.ConnectionReach.ownOnly(), rows, SlackDirectory(rows, plainCredentials(), clients), plainCredentials(), clients)
     }
 
     private fun router(vararg rules: ProxyRule) = ProxyRouter(ProxyRuleSource { rules.toList() })

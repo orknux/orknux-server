@@ -43,6 +43,7 @@ sealed interface LinkedMessage {
  */
 @Component
 class SlackMessages(
+    private val reach: ConnectionReach,
     private val connections: WorkspaceConnectionRepository,
     private val credentials: ConnectionCredentials,
     slackClients: SlackClients,
@@ -69,7 +70,7 @@ class SlackMessages(
             ?: return LinkedMessage.NotPossible("the connection it would read through has been deleted")
 
         // Said as though it were not there, which is what it is to this caller.
-        if (on != null && connection.workspaceId != on) {
+        if (!reach.allows(on, connection)) {
             return LinkedMessage.NotPossible("the connection it would read through has been deleted")
         }
 

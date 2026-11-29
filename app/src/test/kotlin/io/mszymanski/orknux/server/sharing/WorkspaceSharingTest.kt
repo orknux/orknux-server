@@ -31,6 +31,10 @@ class WorkspaceSharingTest(
     @Autowired val variableTools: VariableTools,
     @Autowired val audit: WorkspaceAuditRepository,
     @Autowired val secretVariables: io.mszymanski.orknux.server.variable.AppSecretVariables,
+    @Autowired val connectionTools: io.mszymanski.orknux.server.chat.ConnectionTools,
+    @Autowired val reach: io.mszymanski.orknux.connector.connection.ConnectionReach,
+    @Autowired val connectionRows: io.mszymanski.orknux.connector.connection.WorkspaceConnectionRepository,
+    @Autowired val everyone: WorkspaceShareEveryoneRepository,
 ) {
 
     private var owner: Long = 0
@@ -39,8 +43,16 @@ class WorkspaceSharingTest(
     private var provider: Long = 0
     private var model: Long = 0
 
+    /*
+     * A share to every workspace reaches every workspace any other test makes,
+     * which is the point of it - so none outlives the test that made it.
+     */
+    @org.junit.jupiter.api.AfterEach
+    fun forgetEveryone() = everyone.deleteAll()
+
     @BeforeEach
     fun make() {
+        everyone.deleteAll()
         owner = requireNotNull(workspaces.save(Workspace(name = "platform-${System.nanoTime()}")).id)
         borrower = requireNotNull(workspaces.save(Workspace(name = "team-${System.nanoTime()}")).id)
         catalog = id("""mutation { createVariableCatalog(workspaceId: $owner, name: "Shared keys") { id } }""", "createVariableCatalog.id")
@@ -166,5 +178,93 @@ class WorkspaceSharingTest(
         graphQlTester.document("mutation { deleteVariableCatalog(id: $catalog) }").execute().errors().verify()
         graphQlTester.document("query { workspaceSharesReceived(workspaceId: $borrower) { id } }").execute()
             .path("workspaceSharesReceived").entityList(Any::class.java).hasSize(0)
+    }
+
+    /** One of the owner's connections, with a token and a header that is a credential too. */
+    private fun connection(): Long = id(
+        """mutation { createWorkspaceConnection(input: { workspaceId: $owner, name: "Billing API ${System.nanoTime()}", type: HTTP,
+             url: "http://billing.invalid", authType: BEARER_TOKEN, secret: "tok-never-shown",
+             headers: [{ name: "X-Api-Key", value: "key-never-shown" }] }) { id } }""",
+        "createWorkspaceConnection.id",
+    )
+
+    @Test
+    fun `a lent connection can be granted to the borrower's agents and called through, without its credentials`() {
+        val lent = connection()
+        val helper = agent()
+        val grant = """mutation { updateAgent(id: ${helper.id}, input: { name: "${helper.name}", connectionIds: [$lent] }) { connectionIds } }"""
+
+        // Not lent: another workspace's connection, so not this agent's to be granted.
+        graphQlTester.document(grant).execute().errors().expect { it.extensions["code"] == "AgentConnectionUnusable" }
+
+        val shared = share("CONNECTION", lent).errors().verify().path("shareWithWorkspace.id").entity(String::class.java).get()
+        graphQlTester.document(grant).execute().errors().verify().path("updateAgent.connectionIds[0]").entity(Long::class.java).isEqualTo(lent)
+
+        // The agent holds it as its own: in its list, and a call made on the borrower's behalf may go through it.
+        val held = requireNotNull(agents.findById(requireNotNull(helper.id)).orElse(null))
+        assertThat(connectionTools.granted(held).map { it.id }).containsExactly(lent)
+        assertThat(reach.allows(borrower, connectionRows.findById(lent).get())).isTrue()
+
+        // The borrower sees that it is there, and none of what would let somebody use it by hand.
+        graphQlTester.document("query { sharedConnections(workspaceId: $borrower) { id name secretSet headers { name value } } }").execute()
+            .path("sharedConnections[0].id").entity(Long::class.java).isEqualTo(lent)
+            .path("sharedConnections[0].secretSet").entity(Boolean::class.java).isEqualTo(true)
+            .path("sharedConnections[0].headers[0].name").entity(String::class.java).isEqualTo("X-Api-Key")
+            .path("sharedConnections[0].headers[0].value").entity(String::class.java).isEqualTo("")
+        val everything = graphQlTester.document(
+            "query { sharedConnections(workspaceId: $borrower) { id name url secretSet secretVariableName headers { name value } } }",
+        ).execute().path("sharedConnections").entityList(Any::class.java).get().toString()
+        assertThat(everything).doesNotContain("tok-never-shown").doesNotContain("key-never-shown")
+
+        // Taken back, the agent no longer holds it, nor may a call use it.
+        graphQlTester.document("""mutation { removeWorkspaceShare(id: "$shared") }""").execute().errors().verify()
+        val after = requireNotNull(agents.findById(requireNotNull(helper.id)).orElse(null))
+        assertThat(after.connections).isEmpty()
+        assertThat(reach.allows(borrower, connectionRows.findById(lent).get())).isFalse()
+        assertThat(audit.findAll().filter { it.workspaceId == borrower }.map { it.message })
+            .contains("Agent ${helper.name} no longer holds a connection: it is no longer shared")
+    }
+
+    @Test
+    fun `a share to every workspace reaches one made later, and taking it back takes it from all of them`() {
+        val every = graphQlTester.document(
+            """mutation { shareWithWorkspace(input: { workspaceId: $owner, everyWorkspace: true, kind: MODEL_PROVIDER, componentId: $provider })
+                 { id everyWorkspace granteeWorkspaceId } }""",
+        ).execute().errors().verify()
+            .path("shareWithWorkspace.everyWorkspace").entity(Boolean::class.java).isEqualTo(true)
+            .path("shareWithWorkspace.granteeWorkspaceId").valueIsNull()
+            .path("shareWithWorkspace.id").entity(String::class.java).get()
+        assertThat(every).startsWith("every:")
+
+        val later = requireNotNull(workspaces.save(Workspace(name = "later-${System.nanoTime()}")).id)
+        graphQlTester.document("query { sharedModels(workspaceId: $later) { id } }").execute()
+            .path("sharedModels[*].id").entityList(Long::class.java).contains(model)
+        graphQlTester.document("query { workspaceSharesReceived(workspaceId: $later) { id everyWorkspace kind } }").execute()
+            .path("workspaceSharesReceived[?(@.kind == 'MODEL_PROVIDER')].id").entityList(String::class.java).contains(every)
+        // Not lent to itself, by the share that names every workspace.
+        graphQlTester.document("query { sharedModels(workspaceId: $owner) { id } }").execute()
+            .path("sharedModels[*].id").entityList(Long::class.java).doesNotContain(model)
+        // And a second share of it, to one workspace, says what already covers it.
+        share("MODEL_PROVIDER", provider).errors().expect { it.message?.contains("every workspace") == true }
+
+        val answering = agents.save(Agent(workspaceId = later, name = "Later ${System.nanoTime()}", type = AgentType.LLM, modelId = model))
+        graphQlTester.document("""mutation { removeWorkspaceShare(id: "$every") }""").execute().errors().verify()
+        graphQlTester.document("query { sharedModels(workspaceId: $later) { id } }").execute()
+            .path("sharedModels[*].id").entityList(Long::class.java).doesNotContain(model)
+        assertThat(agents.findById(requireNotNull(answering.id)).get().modelId).isNull()
+    }
+
+    @Test
+    fun `a share to one workspace is folded into a later share to every workspace`() {
+        share("VARIABLE_CATALOG", catalog).errors().verify()
+        graphQlTester.document(
+            """mutation { shareWithWorkspace(input: { workspaceId: $owner, everyWorkspace: true, kind: VARIABLE_CATALOG, componentId: $catalog }) { id } }""",
+        ).execute().errors().verify()
+        graphQlTester.document("query { workspaceSharesGiven(workspaceId: $owner) { everyWorkspace kind componentId } }").execute()
+            .path("workspaceSharesGiven[?(@.componentId == '$catalog')].everyWorkspace").entityList(Boolean::class.java).containsExactly(true)
+        // Neither a grantee nor every workspace is refused in words.
+        graphQlTester.document(
+            """mutation { shareWithWorkspace(input: { workspaceId: $owner, kind: MODEL_PROVIDER, componentId: $provider }) { id } }""",
+        ).execute().errors().expect { it.extensions["code"] == "ShareGranteeMissing" }
     }
 }

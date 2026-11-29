@@ -35,6 +35,7 @@ import java.time.format.DateTimeFormatter
  */
 @Controller
 class WorkspaceConnectionAPI(
+    @param:org.springframework.context.annotation.Lazy private val sharing: io.mszymanski.orknux.server.sharing.WorkspaceSharing,
     private val connections: WorkspaceConnectionService,
     private val workspaces: WorkspaceRepository,
     private val access: WorkspaceAccess,
@@ -249,6 +250,8 @@ class WorkspaceConnectionAPI(
     fun disconnectWorkspaceConnection(@Argument id: Long): Boolean {
         val connection = connections.workspaceConnection(id)?.takeIf { access.canSee(it.workspaceId) } ?: return false
         if (!connections.disconnectWorkspaceConnection(id)) return false
+        // Lent to other workspaces, it stops being lent: their agents lose the grant with it.
+        sharing.removed(io.mszymanski.orknux.server.sharing.ShareKind.CONNECTION, id)
 
         auditRecorder.record(
             connection.workspaceId,

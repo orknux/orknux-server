@@ -45,6 +45,7 @@ sealed interface SlackSearched {
  */
 @Component
 class SlackSearch(
+    private val reach: ConnectionReach,
     private val connections: WorkspaceConnectionRepository,
     private val credentials: ConnectionCredentials,
     slackClients: SlackClients,
@@ -70,7 +71,7 @@ class SlackSearch(
             ?: return SlackSearched.NotPossible("the connection it would search through has been deleted")
 
         // Said as though it were not there, which is what it is to this caller.
-        if (on != null && connection.workspaceId != on) {
+        if (!reach.allows(on, connection)) {
             return SlackSearched.NotPossible("the connection it would search through has been deleted")
         }
 

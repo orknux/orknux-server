@@ -27,6 +27,10 @@ have failed.
 - A box label in an agent's settings links to its box, or to the list of boxes where several carry it; for administrators, whose pages those are.
 - A box session's log is in colour: each event's kind by what part of the session it is, a finished command green or red by how it went, exit codes and statuses by their outcome, and commands highlighted as shell.
 - The Providers card on a workspace's Models page has an Import of its own, which reads back the file a provider's download button saves. It is the same import as the models card's, which had been the only way in.
+- A workspace can lend its connections, as it lends variable catalogs and model providers: from Workspace Settings -> Sharing. The borrowing workspace's agents can be granted a lent connection and call through it - Slack, mail, Kafka, plugins, workflow actions - and its Integrations page lists it under who lends it. Nobody there can read its credentials: they stay with the workspace that owns it, and header values are not shown.
+- Sharing can lend to every workspace at once, those made later included, as one share. Before, "All workspaces" made one share per workspace the person could see, and only appeared when there was more than one.
+- Box pages have a section menu down the left, as Agent Settings does, and a box's Recipes card draws its catalogs and recipes with the same lists an agent's settings use for skills.
+- Recipes is a tab of the Boxes page rather than an entry of its own in the admin menu.
 - `ORKNUX_SESSION_COOKIE_NAME` names the session cookie, `SESSION` unless set. A browser keeps cookies per host and not per port, so servers sharing one address signed each other out; give each its own name.
 
 ### 🔧 Changed
@@ -34,6 +38,7 @@ have failed.
 - An app's Slack message - an Opsgenie alert, a CI result, a poll - now reaches agents and triggers with its card: the attachment's title, fields and footer, the blocks' sections, and its buttons and menus said as `Buttons: [Acknowledge] [Close]`. Before, only its notification line arrived, which for most alerts was nothing. This applies to reading a thread, a linked message, a search result, and the text a Slack trigger matches against.
 
 ### 🐛 Fixed
+- An empty skill or memory catalog says it is empty once, in its list, rather than two or three times.
 - A browser that has been signed out now says so - "You have been signed out. Reload the page and sign in again." - instead of "Request failed with status 401", which in a connection's Test read as the far service refusing the credential.
 
 ## 1.4.6

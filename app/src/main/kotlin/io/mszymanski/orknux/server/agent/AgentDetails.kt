@@ -55,6 +55,7 @@ import tools.jackson.databind.ObjectMapper
  */
 @Service
 class AgentDetails(
+    @param:org.springframework.context.annotation.Lazy private val sharing: io.mszymanski.orknux.server.sharing.WorkspaceSharing,
     private val models: LlmModelRepository,
     private val connections: WorkspaceConnectionService,
     /** What the agent holds of its own, split as the round splits it. Issue #446. */
@@ -86,7 +87,7 @@ class AgentDetails(
         // The model this turn is answered by: a workflow node may name one other than the agent's.
         val modelName = modelId?.let { models.findByIdOrNull(it)?.name }
         val connectionNames = agent.connections
-            .mapNotNull { connections.workspaceConnection(it)?.takeIf { held -> held.workspaceId == agent.workspaceId }?.name }
+            .mapNotNull { connections.workspaceConnection(it)?.takeIf { held -> sharing.connectionUsable(agent.workspaceId, held.id, held.workspaceId) }?.name }
 
         val ceiling = ceilings.of(agent, modelId)
         // As this conversation is offered them: a task, for one, is not offered tools_request.

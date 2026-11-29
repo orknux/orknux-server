@@ -42,6 +42,7 @@ sealed interface Mention {
  */
 @Component
 class SlackMentions(
+    private val reach: ConnectionReach,
     private val connections: WorkspaceConnectionRepository,
     private val credentials: ConnectionCredentials,
     private val directory: SlackDirectory,
@@ -68,7 +69,7 @@ class SlackMentions(
             ?: return Mention.NotPossible("the connection it would ask through has been deleted")
 
         // Said as though it were not there, which is what it is to this caller.
-        if (on != null && connection.workspaceId != on) {
+        if (!reach.allows(on, connection)) {
             return Mention.NotPossible("the connection it would ask through has been deleted")
         }
 

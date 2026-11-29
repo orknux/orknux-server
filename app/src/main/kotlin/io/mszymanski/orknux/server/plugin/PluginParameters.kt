@@ -371,9 +371,12 @@ class PluginParameters(
          * against this plugin's key and declared names, so a connection
          * wearing another plugin's kind - or one this plugin stopped
          * declaring - stays a handle. And only a connection of the
-         * workspace the plugin runs for, whatever a stale row points at.
+         * workspace the plugin runs for, or one another workspace lends it
+         * now, whatever a stale row points at.
          */
-        if (opened != null && connection.pluginType in opened.ownKinds && connection.workspaceId == opened.workspaceId) {
+        if (opened != null && connection.pluginType in opened.ownKinds &&
+            sharing.connectionUsable(opened.workspaceId, id, connection.workspaceId)
+        ) {
             val row = connectionRows.findByIdOrNull(id) ?: return null
             reach(handle, row)
         }
@@ -500,8 +503,8 @@ class PluginParameters(
      * say that it exists.
      */
     private fun reachable(workspaceId: Long, granted: ConnectionGrants?): List<WorkspaceConnectionView> =
-        granted?.connections?.filter { it.workspaceId == workspaceId }
-            ?: connections.workspaceConnections(workspaceId)
+        granted?.connections?.filter { sharing.connectionUsable(workspaceId, it.id, it.workspaceId) }
+            ?: (connections.workspaceConnections(workspaceId) + sharing.connectionsLentTo(workspaceId).mapNotNull { connections.workspaceConnection(it) })
 
     /**
      * Which connections a plugin's connection argument may name.

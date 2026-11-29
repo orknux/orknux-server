@@ -517,7 +517,7 @@ class TaskPictureTest(
 
     private fun agent(modelId: Long): Long {
         val id = graphQlTester.document(
-            """mutation { createAgent(input: { workspaceId: $workspaceId, name: "Worker", type: LLM }) { id } }""",
+            """mutation { createAgent(input: { carryAllTools: true, workspaceId: $workspaceId, name: "Worker", type: LLM }) { id } }""",
         ).execute().path("createAgent.id").entity(Long::class.java).get()
         graphQlTester.document(
             """mutation { updateAgent(id: $id, input: { name: "Worker", modelId: $modelId }) { id } }""",

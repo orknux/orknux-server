@@ -77,6 +77,7 @@ sealed interface Thread {
  */
 @Component
 class SlackThreads(
+    private val reach: ConnectionReach,
     private val connections: WorkspaceConnectionRepository,
     private val credentials: ConnectionCredentials,
     slackClients: SlackClients,
@@ -122,7 +123,7 @@ class SlackThreads(
          * A refusal that distinguished "not yours" from "not there" would answer
          * the question somebody guessing ids was asking.
          */
-        if (on != null && connection.workspaceId != on) {
+        if (!reach.allows(on, connection)) {
             return Thread.NotPossible("the connection it would read through has been deleted")
         }
 

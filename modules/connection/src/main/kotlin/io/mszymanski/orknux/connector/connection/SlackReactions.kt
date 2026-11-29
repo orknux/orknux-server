@@ -33,6 +33,7 @@ sealed interface Reaction {
  */
 @Component
 class SlackReactions(
+    private val reach: ConnectionReach,
     private val connections: WorkspaceConnectionRepository,
     private val credentials: ConnectionCredentials,
     slackClients: SlackClients,
@@ -58,7 +59,7 @@ class SlackReactions(
             ?: return Reaction.NotPossible("the connection it would react through has been deleted")
 
         // Said as though it were not there, which is what it is to this caller.
-        if (on != null && connection.workspaceId != on) {
+        if (!reach.allows(on, connection)) {
             return Reaction.NotPossible("the connection it would react through has been deleted")
         }
 

@@ -111,7 +111,7 @@ class SlackThreadFilesTest {
     private fun threads(): SlackThreads {
         val clients = SlackClients(ProxyRouter(ProxyRuleSource { emptyList() }))
         clients.webApi.config.methodsEndpointUrlPrefix = "http://${api.address.hostString}:${api.address.port}/api/"
-        return SlackThreads(connections(), plainCredentials(), clients)
+        return SlackThreads(io.mszymanski.orknux.connector.connection.ConnectionReach.ownOnly(), connections(), plainCredentials(), clients)
     }
 
     private fun connections(): WorkspaceConnectionRepository {

@@ -62,6 +62,7 @@ sealed interface SlackDownload {
  */
 @Component
 class SlackWebApi(
+    private val reach: ConnectionReach,
     private val connections: WorkspaceConnectionRepository,
     private val credentials: ConnectionCredentials,
     private val mapper: ObjectMapper,
@@ -175,7 +176,7 @@ class SlackWebApi(
 
     private fun tokenFor(connectionId: Long, asUser: Boolean, on: Long?): Held {
         val connection = connections.findByIdOrNull(connectionId)
-            ?.takeIf { on == null || it.workspaceId == on }
+            ?.takeIf { reach.allows(on, it) }
             // Said as though it were not there, which is what another
             // workspace's connection is to this caller.
             ?: return Held.Not("the connection it would read through has been deleted")

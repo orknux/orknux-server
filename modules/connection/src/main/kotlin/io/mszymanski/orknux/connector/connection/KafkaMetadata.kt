@@ -143,6 +143,7 @@ data class KafkaAddress(
  */
 @Component
 class KafkaMetadata(
+    private val reach: ConnectionReach,
     private val connections: WorkspaceConnectionRepository,
     private val credentials: ConnectionCredentials,
     private val proxies: ProxyRouter,
@@ -331,7 +332,7 @@ class KafkaMetadata(
             ?: return KafkaRead.NotPossible("the connection it would read through has been deleted")
 
         // Said as though it were not there, which is what it is to this caller; see SlackThreads.read.
-        if (on != null && connection.workspaceId != on) {
+        if (!reach.allows(on, connection)) {
             return KafkaRead.NotPossible("the connection it would read through has been deleted")
         }
         if (connection.type != ConnectionType.HTTP || connection.pluginType?.substringAfter('/') != KIND) {

@@ -25,6 +25,7 @@ import org.springframework.transaction.annotation.Transactional
  */
 @Controller
 class DiagramSourcesAPI(
+    @param:org.springframework.context.annotation.Lazy private val sharing: io.mszymanski.orknux.server.sharing.WorkspaceSharing,
     private val sources: DiagramSources,
     private val diagrams: DiagramAPI,
     private val nodes: DiagramNodeRepository,
@@ -75,7 +76,9 @@ class DiagramSourcesAPI(
         access.requireAdministers(workspace)
         // One of this workspace's Jira connections - of the Jira plugin's own kind, which is the only kind it can read through.
         val jira = jiraConnectionId?.let { id ->
-            connections.findByIdOrNull(id)?.takeIf { it.workspaceId == workspaceId && it.pluginType == DiagramSourceKind.JIRA_CONNECTION }
+            connections.findByIdOrNull(id)?.takeIf {
+                sharing.connectionUsable(workspaceId, id, it.workspaceId) && it.pluginType == DiagramSourceKind.JIRA_CONNECTION
+            }
                 ?: throw DiagramJiraConnectionUnfitException(id.toString())
         }
         if (fetchMinutes != null && (fetchMinutes < 0 || fetchMinutes > MOST_MINUTES)) throw DiagramFetchMinutesInvalidException(fetchMinutes)

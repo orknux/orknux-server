@@ -34,6 +34,7 @@ sealed interface Delivery {
  */
 @Component
 class OutgoingMessages(
+    private val reach: ConnectionReach,
     private val connections: WorkspaceConnectionRepository,
     private val directory: SlackDirectory,
     /** Where the bot token comes from: the connection's own copy, or a workspace secret. */
@@ -68,7 +69,7 @@ class OutgoingMessages(
             ?: return Delivery.NotPossible("the connection it sends through has been deleted")
 
         // Said as though it were not there, which is what it is to this caller.
-        if (on != null && connection.workspaceId != on) {
+        if (!reach.allows(on, connection)) {
             return Delivery.NotPossible("the connection it sends through has been deleted")
         }
 

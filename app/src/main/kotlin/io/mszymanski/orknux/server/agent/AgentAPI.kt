@@ -696,10 +696,11 @@ class AgentAPI(
         // And the flag tools at Always while Admin Settings keeps their marks; put back rather than refused.
         flagMarks.hold(agent)
         if (input.connectionIds != null) {
-            // Another workspace's connection is not this agent's to be granted,
-            // so the id is checked here rather than trusted into the briefing.
+            // Another workspace's connection is not this agent's to be granted -
+            // unless that workspace lends it this one - so the id is checked here
+            // rather than trusted into the briefing.
             agent.connections = input.connectionIds.distinct().onEach { id ->
-                connections.workspaceConnection(id)?.takeIf { it.workspaceId == agent.workspaceId }
+                connections.workspaceConnection(id)?.takeIf { sharing.connectionUsable(agent.workspaceId, id, it.workspaceId) }
                     ?: throw AgentConnectionUnusableException(id)
             }.toMutableList()
         }

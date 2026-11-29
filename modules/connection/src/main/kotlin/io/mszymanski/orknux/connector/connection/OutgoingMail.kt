@@ -97,6 +97,7 @@ val MailSecurity.defaultPort: Int
  */
 @Component
 class OutgoingMail(
+    private val reach: ConnectionReach,
     private val connections: WorkspaceConnectionRepository,
     private val transport: MailTransport,
     private val probe: ConnectionProbe,
@@ -115,7 +116,7 @@ class OutgoingMail(
      */
     fun send(connectionId: Long, message: MailMessage, on: Long? = null): MailDelivery {
         val connection = connections.findByIdOrNull(connectionId)
-            ?.takeIf { on == null || it.workspaceId == on }
+            ?.takeIf { reach.allows(on, it) }
             ?: return MailDelivery.NotPossible("the connection it sends through has been deleted")
 
         if (connection.type != ConnectionType.SMTP) {

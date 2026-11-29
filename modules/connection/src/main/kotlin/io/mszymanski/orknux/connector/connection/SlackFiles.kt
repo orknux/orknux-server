@@ -44,6 +44,7 @@ sealed interface SlackFile {
  */
 @Component
 class SlackFiles(
+    private val reach: ConnectionReach,
     private val connections: WorkspaceConnectionRepository,
     private val credentials: ConnectionCredentials,
     proxies: ProxyRouter,
@@ -73,7 +74,7 @@ class SlackFiles(
      *   [SlackThreads.read].
      */
     fun read(connectionId: Long, url: String, on: Long? = null): SlackFile {
-        val named = connections.findByIdOrNull(connectionId)?.takeIf { on == null || it.workspaceId == on }
+        val named = connections.findByIdOrNull(connectionId)?.takeIf { reach.allows(on, it) }
         /*
          * Or this workspace's own Slack connection, where the one the event
          * named is not this workspace's. Issue #562: two workspaces connected to

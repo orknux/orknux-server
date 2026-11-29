@@ -37,6 +37,7 @@ import tools.jackson.databind.node.ObjectNode
  */
 @Component
 class ConnectionsPluginHost(
+    @param:org.springframework.context.annotation.Lazy private val sharing: io.mszymanski.orknux.server.sharing.WorkspaceSharing,
     private val connections: WorkspaceConnectionService,
     private val mapper: ObjectMapper,
 ) {
@@ -53,8 +54,9 @@ class ConnectionsPluginHost(
         val type = textOf(given.get("type")) ?: return refusal("type has to be a string")
         val name = textOf(given.get("name")) ?: return refusal("name has to be a string")
 
-        val found = connections.workspaceConnections(workspaceId)
-            .filter { it.workspaceId == workspaceId }
+        // The workspace's own, and the ones other workspaces lend it.
+        val found = (connections.workspaceConnections(workspaceId).filter { it.workspaceId == workspaceId } +
+            sharing.connectionsLentTo(workspaceId).mapNotNull { connections.workspaceConnection(it) })
             .filter { type.value == null || ofKind(it, type.value) }
             .filter { name.value == null || it.name.equals(name.value, ignoreCase = true) }
 
