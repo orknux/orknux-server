@@ -15,6 +15,12 @@ released together, under one version, and a reader who has to hold two
 changelogs side by side to work out what a release contains is a reader we
 have failed.
 
+## Unreleased
+
+### 🐛 Fixed
+
+- A list page with Import on it no longer carries a hidden "Reading the file…" loading mark while the import dialog is closed; a screen reader could find it, and anything waiting for the page to finish loading waited for ever.
+
 ## 1.4.9
 
 ### ✨ Added
