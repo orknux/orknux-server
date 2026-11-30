@@ -15,7 +15,7 @@ released together, under one version, and a reader who has to hold two
 changelogs side by side to work out what a release contains is a reader we
 have failed.
 
-## Unreleased
+## 1.4.8
 
 ### 🐛 Fixed
 - **A PDF with only an owner password is read.** Most "protected" PDFs - reports, papers - open in every viewer without a password, and all of them were refused as "that pdf is encrypted". They are read now, keeping what the document restricts: text is not taken out of one whose author forbade copying it, and one that needs a real password says so rather than that it is damaged.
