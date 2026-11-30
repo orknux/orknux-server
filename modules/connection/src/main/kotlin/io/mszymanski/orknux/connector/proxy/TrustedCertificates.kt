@@ -129,6 +129,9 @@ class TrustedCertificates(private val certificates: TrustedCertificateRepository
 
     private val held = AtomicReference<SSLContext?>(null)
 
+    /** The same roots as PEM text, for a client that takes a trust store as text rather than a context. */
+    private val heldPem = AtomicReference<String?>(null)
+
     /** Set once the list has been read, so an empty list is not read again forever. */
     private val known = AtomicReference(false)
 
@@ -144,6 +147,20 @@ class TrustedCertificates(private val certificates: TrustedCertificateRepository
     override fun context(): SSLContext? {
         if (!known.get()) rebuild()
         return held.get()
+    }
+
+    /**
+     * Every root [context] trusts - the JVM's own and the ones added here - as
+     * PEM text, or null where nothing was added.
+     *
+     * For Kafka's client, which builds its TLS from its own settings and never
+     * looks at an `SSLContext`: its `PEM` trust store takes certificates as
+     * text, and handed only the added ones it would stop trusting every public
+     * authority, which is the replacement this class exists to refuse.
+     */
+    fun pemRoots(): String? {
+        if (!known.get()) rebuild()
+        return heldPem.get()
     }
 
     fun list(): List<TrustedCertificateView> =
@@ -256,6 +273,7 @@ class TrustedCertificates(private val certificates: TrustedCertificateRepository
         known.set(true)
         if (all.isEmpty()) {
             held.set(null)
+            heldPem.set(null)
             return
         }
 
@@ -289,6 +307,12 @@ class TrustedCertificates(private val certificates: TrustedCertificateRepository
         val managers = TrustManagerFactory.getInstance(TrustManagerFactory.getDefaultAlgorithm())
             .apply { init(store) }
         held.set(SSLContext.getInstance("TLS").apply { init(null, managers.trustManagers, null) })
+        heldPem.set(
+            store.aliases().toList().mapNotNull { store.getCertificate(it) }.joinToString("\n") { certificate ->
+                val body = java.util.Base64.getMimeEncoder(64, "\n".toByteArray()).encodeToString(certificate.encoded)
+                "-----BEGIN CERTIFICATE-----\n$body\n-----END CERTIFICATE-----"
+            },
+        )
     }
 
     private fun view(row: TrustedCertificate) = TrustedCertificateView(

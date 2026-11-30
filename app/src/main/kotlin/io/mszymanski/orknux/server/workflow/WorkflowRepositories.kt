@@ -1,5 +1,6 @@
 package io.mszymanski.orknux.server.workflow
 
+import java.time.OffsetDateTime
 import org.springframework.data.domain.Page
 import org.springframework.data.domain.Pageable
 import org.springframework.data.jpa.repository.JpaRepository
@@ -22,13 +23,13 @@ interface WorkflowRepository : JpaRepository<Workflow, Long> {
      * it with the old number. Issue #645.
      */
     @Modifying(flushAutomatically = true, clearAutomatically = true)
-    @Query("update Workflow w set w.graphRevision = w.graphRevision + 1 where w.id = :id and w.graphRevision = :from")
-    fun advanceGraphFrom(@Param("id") id: Long, @Param("from") from: Long): Int
+    @Query("update Workflow w set w.graphRevision = w.graphRevision + 1, w.updatedAt = :at where w.id = :id and w.graphRevision = :from")
+    fun advanceGraphFrom(@Param("id") id: Long, @Param("from") from: Long, @Param("at") at: OffsetDateTime = OffsetDateTime.now()): Int
 
     /** The same for a save that read no revision - a tool's, which sends the whole graph it means. */
     @Modifying(flushAutomatically = true, clearAutomatically = true)
-    @Query("update Workflow w set w.graphRevision = w.graphRevision + 1 where w.id = :id")
-    fun advanceGraph(@Param("id") id: Long): Int
+    @Query("update Workflow w set w.graphRevision = w.graphRevision + 1, w.updatedAt = :at where w.id = :id")
+    fun advanceGraph(@Param("id") id: Long, @Param("at") at: OffsetDateTime = OffsetDateTime.now()): Int
 }
 
 interface WorkspaceWorkflowRepository : JpaRepository<WorkspaceWorkflow, Long> {

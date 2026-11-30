@@ -99,13 +99,26 @@ class ComponentTransferAPI(
         @Argument kind: ComponentKind,
         @Argument id: Long,
         @Argument depth: ExportDepth?,
+        @Argument leaveOut: List<ComponentRef>?,
     ): ComponentExportView {
         access.requireVisible(workspaceId)
         val chosen = depth ?: ExportDepth.DEEP
         return ComponentExportView(
             fileName = exporter.fileNameFor(workspaceId, kind, id),
-            json = exporter.export(workspaceId, kind, id, chosen),
+            json = exporter.export(workspaceId, kind, id, chosen, leaveOut.orEmpty().map { it.kind to it.name }.toSet()),
         )
+    }
+
+    /** What a deep export would carry, for the boxes that choose what it leaves out. */
+    @QueryMapping
+    fun componentExportContents(
+        @Argument workspaceId: Long,
+        @Argument kind: ComponentKind,
+        @Argument id: Long,
+        @Argument leaveOut: List<ComponentRef>?,
+    ): List<ExportItem> {
+        access.requireVisible(workspaceId)
+        return exporter.contents(workspaceId, kind, id, leaveOut.orEmpty().map { it.kind to it.name }.toSet())
     }
 
     /**

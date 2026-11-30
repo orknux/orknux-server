@@ -10,6 +10,8 @@ import jakarta.persistence.GenerationType
 import jakarta.persistence.Id
 import jakarta.persistence.JoinColumn
 import jakarta.persistence.ManyToOne
+import jakarta.persistence.PrePersist
+import jakarta.persistence.PreUpdate
 import jakarta.persistence.Table
 import org.hibernate.annotations.Formula
 import java.time.OffsetDateTime
@@ -53,7 +55,23 @@ class Workflow(
      */
     @Column(nullable = false)
     var hidden: Boolean = false,
-)
+
+    /**
+     * When it was last changed: its name, description, status or hidden mark,
+     * stamped here as the row is written, or its draft graph, stamped by
+     * [WorkflowRepository.advanceGraph] - which is an update query, so no
+     * listener on this class would see it. Null for one last changed before
+     * this was kept and never published. Shown and ordered by on the list.
+     */
+    @Column(name = "updated_at")
+    var updatedAt: OffsetDateTime? = null,
+) {
+    @PrePersist
+    @PreUpdate
+    fun stamp() {
+        updatedAt = OffsetDateTime.now()
+    }
+}
 
 /** A workflow made available to a workspace, which the workspace can enable or disable. */
 @Entity

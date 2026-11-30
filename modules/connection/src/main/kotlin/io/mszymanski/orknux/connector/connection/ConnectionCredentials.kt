@@ -36,6 +36,18 @@ class ConnectionCredentials(private val references: SecretReferences) {
     fun userTokenOf(connection: WorkspaceConnection): HeldCredential =
         references.read(connection.workspaceId, connection.userToken, connection.userTokenVariableId)
 
+    /** The connection's client certificate, held as typed or read from a workspace variable. */
+    fun clientCertificateOf(connection: WorkspaceConnection): HeldCredential =
+        references.read(connection.workspaceId, connection.clientCertificate, connection.clientCertificateVariableId)
+
+    /** The passphrase the client certificate's private key is protected with, where it is. */
+    fun clientKeyPasswordOf(connection: WorkspaceConnection): HeldCredential =
+        references.read(connection.workspaceId, connection.clientKeyPassword, connection.clientKeyPasswordVariableId)
+
+    /** The private key of the connection's client certificate, for mutual TLS; its own source again. */
+    fun clientKeyOf(connection: WorkspaceConnection): HeldCredential =
+        references.read(connection.workspaceId, connection.clientKey, connection.clientKeyVariableId)
+
     fun secretOf(server: McpServer): HeldCredential =
         references.read(server.workspaceId, server.secret, server.secretVariableId)
 

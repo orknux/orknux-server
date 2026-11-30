@@ -1,5 +1,7 @@
 package io.mszymanski.orknux.server.workflow
 
+import org.springframework.data.domain.Pageable
+import org.springframework.data.domain.PageImpl
 import io.mszymanski.orknux.server.graphql.Refusal
 import io.mszymanski.orknux.server.security.WorkspaceAccess
 import io.mszymanski.orknux.server.workspace.WorkspaceAuditCategory
@@ -39,6 +41,8 @@ enum class WorkflowOrder {
     NAME,
     DESCRIPTION,
     LAST_RUN,
+    NEXT_RUN,
+    UPDATED,
     ENABLED,
 }
 
@@ -72,20 +76,60 @@ class WorkflowAPI(
         val paged = pageRequest(page, size, sortBy(order, ascending))
         val looking = search?.trim().orEmpty()
         val all = showHidden == true
-
-        return WorkspaceWorkflowPage(
+        val find = { asked: Pageable ->
             when {
-                looking.isEmpty() && all -> assignments.findByWorkspaceId(workspaceId, paged)
-                looking.isEmpty() -> assignments.findByWorkspaceIdAndWorkflowHiddenFalse(workspaceId, paged)
-                all -> assignments.searching(workspaceId, looking, paged)
-                else -> assignments.searchingShown(workspaceId, looking, paged)
-            },
-        ) { assignment ->
-            val workflowId = requireNotNull(assignment.workflow.id)
-            // A workflow that is switched off is not started by the clock, so
-            // promising a next run would be the list stating the very thing the
-            // switch has just stopped from happening.
-            lastRunOf(workspaceId, workflowId) to nextRunOf(workflowId).takeIf { assignment.enabled }
+                looking.isEmpty() && all -> assignments.findByWorkspaceId(workspaceId, asked)
+                looking.isEmpty() -> assignments.findByWorkspaceIdAndWorkflowHiddenFalse(workspaceId, asked)
+                all -> assignments.searching(workspaceId, looking, asked)
+                else -> assignments.searchingShown(workspaceId, looking, asked)
+            }
+        }
+        // A workflow that is switched off is not started by the clock, so
+        // promising a next run would be the list stating the very thing the
+        // switch has just stopped from happening.
+        val nextOf = { assignment: WorkspaceWorkflow ->
+            nextRunOf(requireNotNull(assignment.workflow.id)).takeIf { assignment.enabled }
+        }
+
+        if (order == WorkflowOrder.NEXT_RUN) return byNextRun(workspaceId, paged, ascending != false, find, nextOf)
+
+        return WorkspaceWorkflowPage(find(paged)) { assignment ->
+            lastRunOf(workspaceId, requireNotNull(assignment.workflow.id)) to nextOf(assignment)
+        }
+    }
+
+    /**
+     * Ordered by the next run, which no column holds: it is the soonest of the
+     * cron expressions a workflow's trigger nodes instance, worked out at the
+     * moment of asking. So the whole list is read, each one's next run worked
+     * out, and the page cut from it here rather than by the database. A
+     * workspace holds tens of workflows, not thousands.
+     *
+     * Nothing scheduled is "never", the latest there is: last going up, and
+     * first going down, so that pressing the heading again turns the list
+     * round. Kept last both ways - as a workflow never run is for the last
+     * run - it did not: with two scheduled for the same hour, the press
+     * changed nothing anyone could see.
+     */
+    private fun byNextRun(
+        workspaceId: Long,
+        paged: Pageable,
+        ascending: Boolean,
+        find: (Pageable) -> Page<WorkspaceWorkflow>,
+        nextOf: (WorkspaceWorkflow) -> String?,
+    ): WorkspaceWorkflowPage {
+        val everything = find(Pageable.unpaged(Sort.by(Sort.Order.asc("workflow.name").ignoreCase()))).content
+            .map { it to nextOf(it) }
+        val (scheduled, unscheduled) = everything.partition { it.second != null }
+        val soonest = compareBy<Pair<WorkspaceWorkflow, String?>> { OffsetDateTime.parse(it.second).toInstant() }
+            .thenBy(String.CASE_INSENSITIVE_ORDER) { it.first.workflow.name }
+        val upwards = scheduled.sortedWith(soonest) + unscheduled
+        val ordered = if (ascending) upwards else upwards.asReversed()
+        val from = (paged.pageNumber.toLong() * paged.pageSize).coerceAtMost(ordered.size.toLong()).toInt()
+        val slice = ordered.subList(from, (from + paged.pageSize).coerceAtMost(ordered.size))
+        val next = slice.associate { (assignment, nextRun) -> assignment.id to nextRun }
+        return WorkspaceWorkflowPage(PageImpl(slice.map { it.first }, paged, ordered.size.toLong())) { assignment ->
+            lastRunOf(workspaceId, requireNotNull(assignment.workflow.id)) to next[assignment.id]
         }
     }
 
@@ -285,21 +329,30 @@ class WorkflowAPI(
         return when (order ?: WorkflowOrder.NAME) {
             WorkflowOrder.NAME -> Sort.by(byName)
             /*
-             * A workflow nobody has ever run has no last run, and a database
-             * left to itself puts those nulls first when the order is
-             * descending - which would open "most recently run" with every
-             * workflow that has never run at all. Last either way round: no
-             * answer is not the newest answer.
+             * A workflow nobody has ever run is the oldest there is, not the
+             * newest - which is where a database left to itself puts a null
+             * when the order is descending. So newest first ends with the
+             * never-run, and the other way round starts with them: pressing the
+             * heading again turns the whole list round, names included. Kept
+             * last both ways, a second press over a list of mostly never-run
+             * workflows changed nothing anyone could see.
              */
             WorkflowOrder.LAST_RUN -> Sort.by(
-                Sort.Order(direction, "lastRunAt").nullsLast(),
-                Sort.Order(Sort.Direction.ASC, "workflow.name").ignoreCase(),
+                Sort.Order(direction, "lastRunAt").let { if (direction == Sort.Direction.DESC) it.nullsLast() else it.nullsFirst() },
+                Sort.Order(direction, "workflow.name").ignoreCase(),
             )
             // One with none goes last either way round, as a workflow never run does.
             WorkflowOrder.DESCRIPTION -> Sort.by(
                 Sort.Order(direction, "workflow.description").ignoreCase().nullsLast(),
                 Sort.Order(Sort.Direction.ASC, "workflow.name").ignoreCase(),
             )
+            // Not changed since this was kept is the oldest, as never run is: last going down, first going up.
+            WorkflowOrder.UPDATED -> Sort.by(
+                Sort.Order(direction, "workflow.updatedAt").let { if (direction == Sort.Direction.DESC) it.nullsLast() else it.nullsFirst() },
+                Sort.Order(direction, "workflow.name").ignoreCase(),
+            )
+            // Cut from the whole list in byNextRun; this is only what the page request carries.
+            WorkflowOrder.NEXT_RUN -> Sort.by(byName)
             WorkflowOrder.ENABLED -> Sort.by(
                 Sort.Order(direction, "enabled"),
                 Sort.Order(Sort.Direction.ASC, "workflow.name").ignoreCase(),
@@ -372,6 +425,8 @@ data class WorkspaceWorkflowView(
      * instance. Null when nothing schedules it — most workflows.
      */
     val nextRun: String? = null,
+    /** When the workflow was last changed, ISO-8601; null where that predates its being kept. */
+    val updatedAt: String? = null,
 ) {
     constructor(assignment: WorkspaceWorkflow, lastRun: LastRunView? = null, nextRun: String? = null) : this(
         id = requireNotNull(assignment.id),
@@ -382,6 +437,7 @@ data class WorkspaceWorkflowView(
         hidden = assignment.workflow.hidden,
         lastRun = lastRun,
         nextRun = nextRun,
+        updatedAt = assignment.workflow.updatedAt?.format(java.time.format.DateTimeFormatter.ISO_OFFSET_DATE_TIME),
     )
 }
 

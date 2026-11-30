@@ -2,6 +2,7 @@ package io.mszymanski.orknux.server.plugin
 
 import io.mszymanski.orknux.connector.connection.KafkaMetadata
 import io.mszymanski.orknux.connector.connection.KafkaRead
+import io.mszymanski.orknux.connector.connection.KafkaTarget
 import org.springframework.stereotype.Component
 import tools.jackson.databind.JsonNode
 import tools.jackson.databind.ObjectMapper
@@ -17,6 +18,7 @@ import tools.jackson.databind.ObjectMapper
 class KafkaPluginHost(
     private val kafka: KafkaMetadata,
     private val mapper: ObjectMapper,
+    private val drafts: DraftConnections,
 ) {
 
     fun metadata(argument: String, on: Long?): String {
@@ -24,10 +26,14 @@ class KafkaPluginHost(
             ?: return refusal("the arguments were not JSON")
         if (!given.isArray || given.size() < 2) return refusal("kafka.metadata takes a connection, what to read, and its arguments")
 
-        val connection = given.get(0)?.let { id ->
+        val connection: KafkaTarget = given.get(0)?.let { id ->
             when {
-                id.isNumber -> id.asLong()
-                id.isTextual -> id.asString().trim().toLongOrNull()
+                id.isNumber -> KafkaTarget.Saved(id.asLong())
+                id.isTextual -> id.asString().trim().toLongOrNull()?.let { KafkaTarget.Saved(it) }
+                // The Add dialog's connection, by the token its test holds it under.
+                id.isObject && id.path("draft").isString ->
+                    drafts.find(id.path("draft").asString())?.let { KafkaTarget.Draft(it) }
+                        ?: return refusal("the connection being tested is no longer being tested")
                 else -> null
             }
         } ?: return refusal("there is no Kafka connection to read through; pass one")

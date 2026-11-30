@@ -734,7 +734,15 @@ type Query {
     model, a connection, an MCP server is written as a name and a type, and what
     it means in the workspace the file lands in is bound there.
     """
-    exportComponent(workspaceId: ID!, kind: ComponentKind!, id: ID!, depth: ExportDepth = DEEP): ComponentExport!
+    exportComponent(workspaceId: ID!, kind: ComponentKind!, id: ID!, depth: ExportDepth = DEEP,
+        "What a deep export goes without: the file names it instead, and what only it reached stays behind too."
+        leaveOut: [ComponentRefInput!]): ComponentExport!
+    """
+    What a deep export of this would carry, and which of it still does once
+    `leaveOut` is taken away - what leaving one out takes with it, before
+    anything is written.
+    """
+    componentExportContents(workspaceId: ID!, kind: ComponentKind!, id: ID!, leaveOut: [ComponentRefInput!]): [ComponentExportItem!]!
     """
     What importing this file into this workspace would do, before it is done.
 
@@ -1129,6 +1137,8 @@ type Mutation {
         kind: ComponentKind!,
         id: ID!,
         depth: ExportDepth = DEEP,
+        "What it goes without, as `exportComponent` takes it."
+        leaveOut: [ComponentRefInput!],
         input: ComponentTemplateInput!
     ): ComponentTemplate!
     """
@@ -3745,6 +3755,8 @@ type WorkspaceWorkflow {
     lastRun: LastRun
     "When a scheduled trigger will start it next, ISO-8601; null when nothing schedules it or it is switched off."
     nextRun: String
+    "When it was last changed - its name, description or draft graph - ISO-8601; null where that predates its being kept."
+    updatedAt: String
 }
 
 "What a list of workflows is ordered by."
@@ -3754,10 +3766,18 @@ enum WorkflowOrder {
     "By description; one without goes last, whichever way round."
     DESCRIPTION
     """
-    By when it last started a run. A workflow nobody has ever run has no answer
-    here and sorts last, whichever way round.
+    By when it last started a run. A workflow nobody has ever run counts as the
+    oldest: last newest-first, first the other way round.
     """
     LAST_RUN
+    """
+    By when a scheduled trigger will next start it. Worked out as it is asked,
+    so the whole list is read to order it. One nothing schedules, or switched
+    off, counts as never: last going up, first going down.
+    """
+    NEXT_RUN
+    "By when it was last changed. One with no date counts as the oldest: last newest-first, first the other way round."
+    UPDATED
     "By whether the workspace has it switched on."
     ENABLED
 }
@@ -5523,6 +5543,27 @@ type WorkspaceConnection {
     userTokenVariableName: String
     userTokenVariableCatalog: String
     userTokenVariableMissing: Boolean!
+    "The client certificate it shows a far end that asks for one (mutual TLS), PEM; public, so given whole. Null where there is none."
+    clientCertificate: String
+    "The workspace variable secret the certificate is read from, and its name, catalog and whether it is missing; null when it keeps its own."
+    clientCertificateVariableId: ID
+    clientCertificateVariableName: String
+    clientCertificateVariableCatalog: String
+    clientCertificateVariableMissing: Boolean!
+    "Whether the client certificate's private key is stored as a copy of the connection's own; it is never listed."
+    clientKeySet: Boolean!
+    "The private key's own answers to the same four questions."
+    clientKeyVariableId: ID
+    clientKeyVariableName: String
+    clientKeyVariableCatalog: String
+    clientKeyVariableMissing: Boolean!
+    "Whether a passphrase for the private key is stored as the connection's own copy; it is never listed."
+    clientKeyPasswordSet: Boolean!
+    "The passphrase's own answers to the same four questions."
+    clientKeyPasswordVariableId: ID
+    clientKeyPasswordVariableName: String
+    clientKeyPasswordVariableCatalog: String
+    clientKeyPasswordVariableMissing: Boolean!
     "Where a mail connection sends: the port it will use, which is the default when none was chosen."
     smtpPort: Int
     "Who a mail connection logs in as; null sends without authenticating."
@@ -5768,6 +5809,18 @@ input CreateWorkspaceConnectionInput {
     userToken: String
     "The user token's own reference, chosen separately again."
     userTokenVariableId: ID
+    "A client certificate, PEM, for a far end that asks the client who it is (mutual TLS): the certificate first, any intermediates after."
+    clientCertificate: String
+    "The certificate's own reference to a workspace variable secret, instead of a copy here."
+    clientCertificateVariableId: ID
+    "Its private key, PEM: PKCS#8, or PKCS#1 / SEC1, which are converted; under a passphrase if clientKeyPassword gives it."
+    clientKey: String
+    "The private key's own reference to a workspace variable secret."
+    clientKeyVariableId: ID
+    "The passphrase the private key is protected with, where it is."
+    clientKeyPassword: String
+    "The passphrase's own reference to a workspace variable secret."
+    clientKeyPasswordVariableId: ID
     "Where the mail server listens; null takes the port the security implies."
     smtpPort: Int
     "Who to log in as; null sends without authenticating, and the password arrives as secret."
@@ -5811,6 +5864,18 @@ input UpdateWorkspaceConnectionInput {
     userToken: String
     "And the user token's own reference, chosen separately again."
     userTokenVariableId: ID
+    "The client certificate, PEM. Null leaves it alone; empty takes it off."
+    clientCertificate: String
+    "And the certificate's own reference."
+    clientCertificateVariableId: ID
+    "Its private key, with the same null and empty meaning as secret."
+    clientKey: String
+    "And the private key's own reference."
+    clientKeyVariableId: ID
+    "The key's passphrase, with the same null and empty meaning as secret."
+    clientKeyPassword: String
+    "And the passphrase's own reference."
+    clientKeyPasswordVariableId: ID
     smtpPort: Int
     smtpUsername: String
     smtpFrom: String
@@ -6817,6 +6882,8 @@ type PluginConnectionType {
     guide: String
     "Whether testing a connection of this kind asks the plugin whether it really is one."
     checks: Boolean!
+    "Whether a connection of this kind may show a client certificate (mutual TLS), so its form offers a certificate and key."
+    clientCertificate: Boolean!
     "Plain values a connection of this kind holds beside its address and credential, handed to the plugin with it."
     fields: [PluginConnectionField!]!
     pluginKey: String!
@@ -9847,6 +9914,24 @@ input ComponentBindingInput {
     name: String!
     "Which of this workspace's rows it means."
     targetId: ID!
+}
+
+"A component by kind and name, as an export names one."
+input ComponentRefInput {
+    kind: ComponentKind!
+    name: String!
+}
+
+"One thing a deep export reaches."
+type ComponentExportItem {
+    kind: ComponentKind!
+    name: String!
+    "The thing being exported, which is always carried."
+    root: Boolean!
+    "Whether the file carries it."
+    included: Boolean!
+    "Whether it was asked to be left out, as against going with something that was."
+    leftOut: Boolean!
 }
 
 """

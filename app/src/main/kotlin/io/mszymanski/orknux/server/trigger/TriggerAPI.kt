@@ -738,13 +738,18 @@ class TriggerAPI(
                 val held = triggers.findByWebhookPath(path)
                 if (held != null && held.id != trigger.id) throw TriggerWebhookPathTakenException(path)
 
-                // The shape is what a request is answered by; without one there
-                // is nothing to check a request against and nothing to promise a
-                // workflow about what it will be handed.
-                val objectId = trigger.objectId ?: throw TriggerWebhookShapeRequiredException()
-                val shape = objects.findByIdOrNull(objectId)
-                if (shape == null || shape.workspaceId != trigger.workspaceId) {
-                    throw TriggerWebhookShapeRequiredException()
+                /*
+                 * The shape, when there is one, is what a request is checked
+                 * against. It is optional: a webhook without one takes any JSON
+                 * body and hands it on as it came, which is what a sender whose
+                 * body nobody has written down yet needs. Making it required was
+                 * a greyed-out Create button with nothing saying why.
+                 */
+                trigger.objectId?.let { objectId ->
+                    val shape = objects.findByIdOrNull(objectId)
+                    if (shape == null || shape.workspaceId != trigger.workspaceId) {
+                        throw TriggerWebhookShapeRequiredException()
+                    }
                 }
 
                 /*

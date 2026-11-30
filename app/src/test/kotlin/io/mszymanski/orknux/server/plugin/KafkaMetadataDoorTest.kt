@@ -50,6 +50,7 @@ class KafkaMetadataDoorTest(
     @Autowired val proxyRules: ProxyRuleRepository,
     @Autowired val proxies: ProxyRouter,
     @Autowired val mapper: ObjectMapper,
+    @Autowired val drafts: DraftConnections,
 ) {
 
     private val kafka = KafkaContainer("apache/kafka-native:3.8.0")
@@ -151,6 +152,29 @@ class KafkaMetadataDoorTest(
         val prometheus = create(workspaceId, "prometheus/prometheus", "http://prometheus:9090", "Metrics")
         assertThat(ask("cluster", connection = prometheus).path("error").asString()).isEqualTo("Metrics is not a Kafka connection")
         assertThat(ask("offsets").path("error").asString()).contains("offsets is not something this reads")
+    }
+
+    /*
+     * The Add dialog's Test: the connection is not saved, so it has no id, and
+     * every test of a Kafka connection being added failed with "not a
+     * connection". It is held under a token while its test runs, and read by it.
+     */
+    @Test
+    fun `a connection still being added is read while its test holds it, and not after`() {
+        val draft = WorkspaceConnection(workspaceId = workspaceId, name = "Being added", type = ConnectionType.HTTP, url = "http://$brokers", pluginType = "kafka/kafka")
+        val ask = { token: String, on: Long ->
+            mapper.readTree(host.ask(PluginCapability.KAFKA_READ_METADATA, """[{"draft":"$token"},{"what":"cluster"}]""", on))
+        }
+
+        val (during, token) = drafts.hold(draft) { token -> ask(token, workspaceId) to token }
+        assertThat(during.path("error").isMissingNode).describedAs(during.toString()).isTrue()
+        assertThat(during.path("brokers").size()).isEqualTo(1)
+
+        assertThat(ask(token, workspaceId).path("error").asString()).isEqualTo("the connection being tested is no longer being tested")
+        val elsewhere = requireNotNull(workspaces.save(Workspace(name = "kafka-draft-${System.nanoTime()}")).id)
+        assertThat(drafts.hold(draft) { ask(it, elsewhere) }.path("error").asString())
+            .isEqualTo("the connection it would read through has been deleted")
+        assertThat(ask("guessed", workspaceId).path("error").asString()).isEqualTo("the connection being tested is no longer being tested")
     }
 
     @Test

@@ -263,7 +263,10 @@ internal object HostHelpers {
             if (host === undefined || host.kafka_read_metadata === undefined) {
               return { error: '$absent' };
             }
-            const id = connection === null || typeof connection !== 'object' ? connection : connection.id;
+            // A saved connection crosses as its id; one the Add dialog is testing has none, and crosses as its draft's token.
+            const id = connection === null || typeof connection !== 'object' ? connection
+              : connection.id !== undefined && connection.id !== null ? connection.id
+              : typeof connection.draft === 'string' ? { draft: connection.draft } : undefined;
             const given = args === undefined || args === null || typeof args !== 'object' ? {} : args;
             const asked = { what: String(what ?? '') };
             if (given.name !== undefined && given.name !== null) asked.name = String(given.name);

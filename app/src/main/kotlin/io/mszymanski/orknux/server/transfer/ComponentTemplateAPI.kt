@@ -125,11 +125,14 @@ class ComponentTemplateAPI(
         @Argument kind: ComponentKind,
         @Argument id: Long,
         @Argument depth: ExportDepth?,
+        @Argument leaveOut: List<ComponentRef>?,
         @Argument input: ComponentTemplateInput,
     ): ComponentTemplateView {
         access.requireAdmin()
         access.requireVisible(workspaceId)
-        val envelope = exporter.export(workspaceId, kind, id, depth ?: ExportDepth.DEEP)
+        val envelope = exporter.export(
+            workspaceId, kind, id, depth ?: ExportDepth.DEEP, leaveOut.orEmpty().map { it.kind to it.name }.toSet(),
+        )
         val replacing = input.replace == true && templates.taken(input.name)
         val created = templates.create(input.name, input.description, envelope, input.replace == true)
         auditRecorder.record(

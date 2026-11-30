@@ -9,7 +9,10 @@ import io.mszymanski.orknux.server.plugin.Plugin
 import io.mszymanski.orknux.server.plugin.PluginDeclarations
 import io.mszymanski.orknux.server.plugin.PluginFunctionRegistry
 import io.mszymanski.orknux.server.plugin.PluginRepository
+import io.mszymanski.orknux.server.workflow.GraphValidator
+import io.mszymanski.orknux.server.workflow.NodeKind
 import io.mszymanski.orknux.server.workflow.WorkflowEdgeRepository
+import io.mszymanski.orknux.server.workflow.WorkflowNode
 import io.mszymanski.orknux.server.workflow.WorkflowNodeRepository
 import io.mszymanski.orknux.server.workflow.WorkflowRepository
 import io.mszymanski.orknux.server.workflow.WorkspaceWorkflowRepository
@@ -76,6 +79,7 @@ class WebhookAPITest(
     @Autowired val assignments: WorkspaceWorkflowRepository,
     @Autowired val workspaces: WorkspaceRepository,
     @Autowired val audit: WorkspaceAuditRepository,
+    @Autowired val validator: GraphValidator,
 ) {
 
     private lateinit var mockMvc: MockMvc
@@ -358,6 +362,67 @@ class WebhookAPITest(
 
         graphQlTester.document("""mutation { deleteObject(id: $spare) }""")
             .execute().path("deleteObject").entity(Boolean::class.java).isEqualTo(true)
+    }
+
+    /**
+     * The expected object is optional. A webhook without one saves, takes any
+     * JSON, and hands it on as it came - an object's fields at the top of the
+     * run's input, anything else whole under `body`. It was required once, and
+     * the form's Create button sat greyed out with nothing saying why.
+     */
+    @Test
+    fun `a webhook with no expected object takes any JSON and hands it on`() {
+        val workflowId = graphQlTester.document(
+            """mutation { createWorkflow(input: { workspaceId: $workspaceId, name: "Anything" }) { workflowId } }""",
+        ).execute().path("createWorkflow.workflowId").entity(Long::class.java).get()
+        val loose = graphQlTester.document(
+            """
+            mutation {
+              createTrigger(input: {
+                workspaceId: $workspaceId, name: "Anything", type: WEBHOOK,
+                webhookPath: "anything/goes"
+              }) { id objectId }
+            }
+            """,
+        ).execute()
+            .path("createTrigger.objectId").valueIsNull()
+            .path("createTrigger.id").entity(Long::class.java).get()
+        instance(workflowId, loose)
+
+        val anObject = call("anything/goes", """{"subject":"printer on fire","priority":2}""")
+        assertThat(anObject.status).isEqualTo(202)
+        val aList = call("anything/goes", """[1,2,3]""")
+        assertThat(aList.status).isEqualTo(202)
+        // Still JSON or nothing: a body that does not parse is not a start.
+        assertThat(call("anything/goes", "x").status).isEqualTo(404)
+
+        val inputs = executions.findAll().map { it.input }
+        assertThat(inputs).anySatisfy {
+            assertThat(it).contains("\"subject\":\"printer on fire\"").contains("\"priority\":2")
+        }
+        assertThat(inputs).anySatisfy { assertThat(it).contains("\"body\":[1,2,3]") }
+    }
+
+    /**
+     * A reference into a shapeless webhook's body is not refused at publish:
+     * nothing says what it will hold, so it is given the benefit of the doubt.
+     */
+    @Test
+    fun `a node may point at a field of a webhook with no expected object`() {
+        val loose = graphQlTester.document(
+            """
+            mutation {
+              createTrigger(input: {
+                workspaceId: $workspaceId, name: "Loose", type: WEBHOOK,
+                webhookPath: "loose/one"
+              }) { id }
+            }
+            """,
+        ).execute().path("createTrigger.id").entity(Long::class.java).get()
+        val trigger = triggers.findById(loose).orElseThrow()
+        val node = WorkflowNode(workflowId = 0, nodeKey = "trigger", kind = NodeKind.TRIGGER, name = "Loose", triggerId = loose, positionX = 0.0, positionY = 0.0)
+        assertThat(trigger.objectId).isNull()
+        assertThat(validator.portsOf(node).opaque).isTrue()
     }
 
     /** A workspace function that can say yes or no, which is all a gatekeeper has to do. */

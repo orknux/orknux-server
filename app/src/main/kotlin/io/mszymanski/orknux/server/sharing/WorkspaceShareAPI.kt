@@ -114,6 +114,15 @@ class WorkspaceShareAPI(
         userTokenVariableId = null,
         userTokenVariableName = null,
         userTokenVariableCatalog = null,
+        clientKeyVariableId = null,
+        clientCertificateVariableId = null,
+        clientCertificateVariableName = null,
+        clientCertificateVariableCatalog = null,
+        clientKeyPasswordVariableId = null,
+        clientKeyPasswordVariableName = null,
+        clientKeyPasswordVariableCatalog = null,
+        clientKeyVariableName = null,
+        clientKeyVariableCatalog = null,
         smtpUsername = null,
     )
 

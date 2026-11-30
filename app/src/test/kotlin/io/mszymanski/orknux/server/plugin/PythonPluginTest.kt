@@ -42,6 +42,7 @@ class PythonPluginTest(
     @Autowired val pluginTools: PluginToolCaller,
     @Autowired val audit: WorkspaceAuditRepository,
     @Autowired val workspaces: WorkspaceRepository,
+    @Autowired val jdbc: org.springframework.jdbc.core.JdbcTemplate,
 ) {
 
     private var workspaceId: Long = 0
@@ -51,6 +52,8 @@ class PythonPluginTest(
         agents.deleteAll()
         // What other classes left pointing at a function goes first, or the delete trips its key in whichever order the suite runs.
         actions.deleteAll()
+        // A trigger another class left holds its condition by key; let go of it rather than delete the trigger, which nodes point at.
+        jdbc.update("update workflow_trigger set condition_id = null where condition_id is not null")
         conditions.deleteAll()
         functions.deleteAll()
         plugins.deleteAll()

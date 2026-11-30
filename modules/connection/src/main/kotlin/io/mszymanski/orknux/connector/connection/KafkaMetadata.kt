@@ -3,6 +3,8 @@ package io.mszymanski.orknux.connector.connection
 import io.mszymanski.orknux.connector.ConnectionKnob
 import io.mszymanski.orknux.connector.ConnectionTuning
 import io.mszymanski.orknux.connector.proxy.ProxyRouter
+import io.mszymanski.orknux.connector.proxy.TrustedCertificates
+import io.mszymanski.orknux.connector.security.HeldCredential
 import org.apache.kafka.clients.admin.Admin
 import org.apache.kafka.clients.admin.AdminClientConfig
 import org.apache.kafka.clients.admin.ConfigEntry
@@ -45,8 +47,9 @@ sealed interface KafkaRead {
  * comma-separated list of `host:port` bootstrap brokers, optionally led by the
  * security protocol as Kafka spells a listener - `SASL_SSL://b1:9093,b2:9093` -
  * and optionally followed by `?mechanism=SCRAM-SHA-512`. With no protocol, a
- * connection holding a login is `SASL_SSL` and one holding none is `PLAINTEXT`,
- * which is what each of them almost always is.
+ * connection holding a login is `SASL_SSL`, one holding only a client
+ * certificate is `SSL`, and one holding neither is `PLAINTEXT`, which is what
+ * each of them almost always is.
  */
 data class KafkaAddress(
     val protocol: String,
@@ -58,7 +61,7 @@ data class KafkaAddress(
         val MECHANISMS = listOf("PLAIN", "SCRAM-SHA-256", "SCRAM-SHA-512")
 
         /** The address, or the reason it is not one. */
-        fun parse(url: String, signsIn: Boolean): Result<KafkaAddress> {
+        fun parse(url: String, signsIn: Boolean, certifies: Boolean = false): Result<KafkaAddress> {
             /*
              * The connection is an HTTP one underneath, and saving one puts
              * `http://` in front of an address that has no scheme - which a
@@ -104,7 +107,19 @@ data class KafkaAddress(
                 }
             }
 
-            val chosen = protocol ?: if (signsIn) "SASL_SSL" else "PLAINTEXT"
+            /*
+             * A client certificate is shown in a TLS handshake, so a connection
+             * holding one is TLS unless it says otherwise - and may not say
+             * otherwise, since a certificate over plaintext is never shown.
+             */
+            val chosen = protocol ?: when {
+                signsIn -> "SASL_SSL"
+                certifies -> "SSL"
+                else -> "PLAINTEXT"
+            }
+            if (certifies && !chosen.endsWith("SSL")) {
+                return failure("$chosen is not TLS, and a client certificate is shown only over TLS; write SSL:// or SASL_SSL://, or remove the certificate")
+            }
             if (chosen.startsWith("SASL") && !signsIn) {
                 return failure("$chosen signs in, and the connection holds no user and password; choose Basic and type user:password")
             }
@@ -116,6 +131,17 @@ data class KafkaAddress(
 
         private fun failure(reason: String): Result<KafkaAddress> = Result.failure(IllegalArgumentException(reason))
     }
+}
+
+/**
+ * Which cluster a read goes to: a saved connection, by its id, or one the Add
+ * dialog is testing before it has been saved and so has no id to be found by.
+ */
+sealed interface KafkaTarget {
+    data class Saved(val id: Long) : KafkaTarget
+
+    /** Never stored: [connection] is the form's, as it was typed. */
+    data class Draft(val connection: WorkspaceConnection) : KafkaTarget
 }
 
 /**
@@ -148,12 +174,13 @@ class KafkaMetadata(
     private val credentials: ConnectionCredentials,
     private val proxies: ProxyRouter,
     private val tuning: ConnectionTuning,
+    private val trust: TrustedCertificates,
 ) {
 
     private val log = LoggerFactory.getLogger(javaClass)
 
     /** The cluster: its id, its controller and every broker it advertises. */
-    fun cluster(connectionId: Long, on: Long?): KafkaRead = reading(connectionId, on) { admin, wait ->
+    fun cluster(target: KafkaTarget, on: Long?): KafkaRead = reading(target, on) { admin, wait ->
         val described = admin.describeCluster()
         val brokers = described.nodes().get(wait, TimeUnit.SECONDS)
         mapOf(
@@ -169,8 +196,8 @@ class KafkaMetadata(
      *
      * @param query words every one of which a name has to contain, any case; empty for all.
      */
-    fun topics(connectionId: Long, query: String, internal: Boolean, limit: Int, on: Long?): KafkaRead =
-        reading(connectionId, on) { admin, wait ->
+    fun topics(target: KafkaTarget, query: String, internal: Boolean, limit: Int, on: Long?): KafkaRead =
+        reading(target, on) { admin, wait ->
             val terms = query.lowercase().split(Regex("\\s+")).filter { it.isNotEmpty() }
             val names = admin.listTopics(ListTopicsOptions().listInternal(internal)).names().get(wait, TimeUnit.SECONDS)
                 .filter { name -> terms.all { it in name.lowercase() } }
@@ -200,7 +227,7 @@ class KafkaMetadata(
      * its earliest and latest offset, and the settings it has that are not the
      * broker's defaults. A secret setting's value is never said.
      */
-    fun topic(connectionId: Long, name: String, on: Long?): KafkaRead = reading(connectionId, on) { admin, wait ->
+    fun topic(target: KafkaTarget, name: String, on: Long?): KafkaRead = reading(target, on) { admin, wait ->
         val topic = try {
             admin.describeTopics(listOf(name)).allTopicNames().get(wait, TimeUnit.SECONDS).getValue(name)
         } catch (failure: ExecutionException) {
@@ -244,7 +271,7 @@ class KafkaMetadata(
     }
 
     /** The consumer groups, by id, each with its state. */
-    fun groups(connectionId: Long, query: String, limit: Int, on: Long?): KafkaRead = reading(connectionId, on) { admin, wait ->
+    fun groups(target: KafkaTarget, query: String, limit: Int, on: Long?): KafkaRead = reading(target, on) { admin, wait ->
         val terms = query.lowercase().split(Regex("\\s+")).filter { it.isNotEmpty() }
         val groups = admin.listGroups(ListGroupsOptions.forConsumerGroups()).all().get(wait, TimeUnit.SECONDS)
             .filter { group -> terms.all { it in group.groupId().lowercase() } }
@@ -268,7 +295,7 @@ class KafkaMetadata(
      * assigned, and for every partition it has committed to, how far behind
      * the end of it the group is.
      */
-    fun group(connectionId: Long, id: String, on: Long?): KafkaRead = reading(connectionId, on) { admin, wait ->
+    fun group(target: KafkaTarget, id: String, on: Long?): KafkaRead = reading(target, on) { admin, wait ->
         val group = try {
             admin.describeConsumerGroups(listOf(id)).all().get(wait, TimeUnit.SECONDS).getValue(id)
         } catch (failure: ExecutionException) {
@@ -327,13 +354,20 @@ class KafkaMetadata(
      * The connection resolved and checked, a client made for it, [ask] run, the
      * client closed - and every way that can go wrong said as a sentence.
      */
-    private fun reading(connectionId: Long, on: Long?, ask: (Admin, Long) -> Map<String, Any?>): KafkaRead {
-        val connection = connections.findByIdOrNull(connectionId)
-            ?: return KafkaRead.NotPossible("the connection it would read through has been deleted")
-
-        // Said as though it were not there, which is what it is to this caller; see SlackThreads.read.
-        if (!reach.allows(on, connection)) {
-            return KafkaRead.NotPossible("the connection it would read through has been deleted")
+    private fun reading(target: KafkaTarget, on: Long?, ask: (Admin, Long) -> Map<String, Any?>): KafkaRead {
+        val connection = when (target) {
+            is KafkaTarget.Saved -> {
+                val saved = connections.findByIdOrNull(target.id)
+                    ?: return KafkaRead.NotPossible("the connection it would read through has been deleted")
+                // Said as though it were not there, which is what it is to this caller; see SlackThreads.read.
+                if (!reach.allows(on, saved)) {
+                    return KafkaRead.NotPossible("the connection it would read through has been deleted")
+                }
+                saved
+            }
+            // Typed into this workspace's Add dialog moments ago, and held only while its test runs.
+            is KafkaTarget.Draft -> target.connection.takeIf { it.workspaceId == on }
+                ?: return KafkaRead.NotPossible("the connection it would read through has been deleted")
         }
         if (connection.type != ConnectionType.HTTP || connection.pluginType?.substringAfter('/') != KIND) {
             return KafkaRead.NotPossible("${connection.name} is not a Kafka connection")
@@ -352,7 +386,42 @@ class KafkaMetadata(
             )
         }
 
-        val address = KafkaAddress.parse(connection.effectiveUrl, login != null).getOrElse {
+        /*
+         * The certificate the cluster may ask the client for - mutual TLS. Read
+         * and checked here, before anything is dialled, because a handshake
+         * that refuses it says only that it failed.
+         */
+        val certified = when (val held = credentials.clientCertificateOf(connection)) {
+            is HeldCredential.Held -> held.value.takeIf { it.isNotBlank() }
+            HeldCredential.Absent -> null
+            is HeldCredential.Missing -> return KafkaRead.NotPossible("${connection.name}'s client certificate reads a workspace variable that is no longer there")
+            is HeldCredential.Empty -> return KafkaRead.NotPossible("${connection.name}'s client certificate reads the variable ${held.name}, which has no value")
+            is HeldCredential.Sealed -> return KafkaRead.NotPossible("${connection.name}'s client certificate was encrypted with another installation's key and cannot be read")
+        }
+        val heldKey = credentials.clientKeyOf(connection)
+        val client = if (certified == null && heldKey == HeldCredential.Absent) {
+            null
+        } else {
+            val key = when (heldKey) {
+                is HeldCredential.Held -> heldKey.value
+                HeldCredential.Absent -> null
+                is HeldCredential.Missing -> return KafkaRead.NotPossible("${connection.name}'s client key reads a workspace variable that is no longer there")
+                is HeldCredential.Empty -> return KafkaRead.NotPossible("${connection.name}'s client key reads the variable ${heldKey.name}, which has no value")
+                is HeldCredential.Sealed -> return KafkaRead.NotPossible("${connection.name}'s client key was encrypted with another installation's key and cannot be read")
+            }
+            val password = when (val held = credentials.clientKeyPasswordOf(connection)) {
+                is HeldCredential.Held -> held.value
+                HeldCredential.Absent -> null
+                is HeldCredential.Missing -> return KafkaRead.NotPossible("${connection.name}'s key passphrase reads a workspace variable that is no longer there")
+                is HeldCredential.Empty -> return KafkaRead.NotPossible("${connection.name}'s key passphrase reads the variable ${held.name}, which has no value")
+                is HeldCredential.Sealed -> return KafkaRead.NotPossible("${connection.name}'s key passphrase was encrypted with another installation's key and cannot be read")
+            }
+            ClientCertificate.read(certified, key, password = password).getOrElse {
+                return KafkaRead.NotPossible("${connection.name}'s client certificate: ${it.message}")
+            }
+        }
+
+        val address = KafkaAddress.parse(connection.effectiveUrl, login != null, client != null).getOrElse {
             return KafkaRead.NotPossible("${connection.name}'s address: ${it.message}")
         }
 
@@ -368,18 +437,18 @@ class KafkaMetadata(
 
         val wait = tuning.valueOf(ConnectionKnob.KAFKA_TIMEOUT_SECONDS).toLong()
         return try {
-            Admin.create(properties(address, login, wait)).use { admin ->
+            Admin.create(properties(address, login, client, wait)).use { admin ->
                 KafkaRead.Found(ask(admin, wait))
             }
         } catch (failure: Unanswerable) {
             KafkaRead.Refused(failure.message.orEmpty())
         } catch (failure: TimeoutException) {
-            KafkaRead.Refused("Kafka at ${address.brokers.joinToString(",")} did not answer within $wait seconds")
+            KafkaRead.Refused("Kafka at ${address.brokers.joinToString(",")} did not answer within $wait seconds${plainHint(address)}")
         } catch (failure: ExecutionException) {
-            KafkaRead.Refused(said(failure.cause ?: failure, address, wait))
+            KafkaRead.Refused(said(failure.cause ?: failure, address, wait, client != null))
         } catch (failure: KafkaException) {
-            log.warn("Could not read Kafka metadata on connection {}", connectionId, failure)
-            KafkaRead.Refused(said(failure, address, wait))
+            log.warn("Could not read Kafka metadata on connection {}", connection.id ?: "being added", failure)
+            KafkaRead.Refused(said(failure, address, wait, client != null))
         } catch (failure: InterruptedException) {
             java.lang.Thread.currentThread().interrupt()
             KafkaRead.Refused("the read was interrupted")
@@ -387,20 +456,41 @@ class KafkaMetadata(
     }
 
     /** Kafka's own words, with what was asking for them, so "Timed out" says what timed out. */
-    private fun said(failure: Throwable, address: KafkaAddress, wait: Long): String {
+    private fun said(failure: Throwable, address: KafkaAddress, wait: Long, certified: Boolean): String {
         val words = failure.message?.takeIf { it.isNotBlank() } ?: failure.javaClass.simpleName
         return when (failure) {
             is org.apache.kafka.common.errors.TimeoutException ->
-                "Kafka at ${address.brokers.joinToString(",")} did not answer within $wait seconds ($words)"
+                "Kafka at ${address.brokers.joinToString(",")} did not answer within $wait seconds ($words)${plainHint(address)}"
             is org.apache.kafka.common.errors.SaslAuthenticationException ->
                 "Kafka refused the login: $words"
+            /*
+             * Kafka says only that the handshake failed; what is worth knowing is
+             * which side refused, and that turns on whether a certificate was shown.
+             */
+            is org.apache.kafka.common.errors.SslAuthenticationException -> if (certified) {
+                "Kafka refused the TLS handshake ($words): the broker may not accept this client certificate - check that its authority issued it - or this server may not trust the broker's certificate, whose authority is added under Admin → Networking"
+            } else {
+                "Kafka refused the TLS handshake ($words): if the cluster asks clients for a certificate (mutual TLS), add one to the connection; if the broker's certificate is from an internal authority, add that authority under Admin → Networking"
+            }
             is org.apache.kafka.common.errors.AuthorizationException ->
                 "the login may not read that: $words"
             else -> words
         }
     }
 
-    private fun properties(address: KafkaAddress, login: Pair<String, String>?, wait: Long) = Properties().apply {
+    /**
+     * What a silence most often means on a plaintext connection: a TLS listener,
+     * which never answers a client that does not open with a handshake. The
+     * address chose plaintext only because it named no protocol.
+     */
+    private fun plainHint(address: KafkaAddress): String =
+        if (address.protocol.endsWith("PLAINTEXT")) {
+            "; if the broker listens with TLS, write ${if (address.protocol == "PLAINTEXT") "SSL://" else "SASL_SSL://"} before the brokers"
+        } else {
+            ""
+        }
+
+    private fun properties(address: KafkaAddress, login: Pair<String, String>?, client: ClientCertificate?, wait: Long) = Properties().apply {
         val millis = Duration.ofSeconds(wait).toMillis().toInt()
         this[AdminClientConfig.BOOTSTRAP_SERVERS_CONFIG] = address.brokers.joinToString(",")
         this[AdminClientConfig.SECURITY_PROTOCOL_CONFIG] = address.protocol
@@ -409,6 +499,26 @@ class KafkaMetadata(
         this[AdminClientConfig.DEFAULT_API_TIMEOUT_MS_CONFIG] = millis
         // One attempt's worth of reconnecting, not the default's minutes of it.
         this[AdminClientConfig.RECONNECT_BACKOFF_MAX_MS_CONFIG] = 1000
+        /*
+         * The installation's certificate authorities, where it has added any.
+         * Kafka builds its TLS from its own settings and never reads the
+         * context every HTTP client here is made with, so a broker certified by
+         * an internal authority failed its handshake while the Networking page
+         * said that authority was trusted. Its PEM trust store takes the roots
+         * as text - the JVM's and the added ones, so adding one is still adding.
+         */
+        if (address.protocol == "SSL" || address.protocol == "SASL_SSL") {
+            trust.pemRoots()?.let { roots ->
+                this["ssl.truststore.type"] = "PEM"
+                this["ssl.truststore.certificates"] = roots
+            }
+        }
+        // The client's own certificate, for a cluster that asks for one; PEM in, as the trust store is.
+        if (client != null) {
+            this["ssl.keystore.type"] = "PEM"
+            this["ssl.keystore.certificate.chain"] = client.chain
+            this["ssl.keystore.key"] = client.key
+        }
         if (login != null) {
             val module = if (address.mechanism == "PLAIN") {
                 "org.apache.kafka.common.security.plain.PlainLoginModule"

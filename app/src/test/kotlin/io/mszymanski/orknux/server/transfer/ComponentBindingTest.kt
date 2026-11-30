@@ -320,6 +320,78 @@ class ComponentBindingTest(
         assertThat(actions.findByWorkspaceIdAndName(into, "Post it")).isNull()
     }
 
+    /*
+     * A deep export used to be all or nothing. What it reaches is listed now,
+     * and any of it can be left behind: the file names it instead, and what
+     * only it reached goes with it - here the function only the action calls.
+     */
+    @Test
+    fun `a deep export can leave out what it reaches, and what only that reached goes too`() {
+        val functionId = createFunction(from, "normalise")
+        val actionId = createAction(from, "Normalise it", functionId = functionId)
+        val conditionId = createCondition(from, "Urgent")
+        val agentId = createAgent(from, "Reviewer")
+        val workflowId = createWorkflow(from, "Triage")
+        drawGraph(from, workflowId, agentId, conditionId, actionId)
+
+        val leaving = """[{ kind: ACTION, name: "Normalise it" }]"""
+        val listed = graphQlTester.document(
+            """query { componentExportContents(workspaceId: $from, kind: WORKFLOW, id: $workflowId, leaveOut: $leaving) {
+                 kind name root included leftOut } }""",
+        ).execute().path("componentExportContents").entityList(Map::class.java).get()
+            .associate { (it["kind"] to it["name"]) to Triple(it["root"], it["included"], it["leftOut"]) }
+        assertThat(listed["WORKFLOW" to "Triage"]).isEqualTo(Triple(true, true, false))
+        assertThat(listed["ACTION" to "Normalise it"]).isEqualTo(Triple(false, false, true))
+        assertThat(listed["FUNCTION" to "normalise"]).describedAs("only the action reached it").isEqualTo(Triple(false, false, false))
+        assertThat(listed["AGENT" to "Reviewer"]).isEqualTo(Triple(false, true, false))
+
+        val json = graphQlTester.document(
+            """query { exportComponent(workspaceId: $from, kind: WORKFLOW, id: $workflowId, depth: DEEP, leaveOut: $leaving) { json } }""",
+        ).execute().path("exportComponent.json").entity(String::class.java).get()
+        assertThat(kinds(json)).containsExactly("CONDITION", "AGENT", "WORKFLOW")
+
+        // And it lands where the action is missing as a row that can itself be left out.
+        val planned = plan(into, json, exclude = """[{ kind: ACTION, name: "Normalise it" }]""")
+        assertThat(planned.importable).describedAs(planned.problems.joinToString()).isTrue()
+    }
+
+    /*
+     * A template whose agent, condition and action this workspace has none of
+     * could not be taken at all: the rows said "Not here" and offered nothing
+     * but "create it first". The workflow arrives as a draft, and a node with
+     * nothing chosen is one somebody is still drawing - so each can be left
+     * out, and the node arrives pointing at nothing.
+     */
+    @Test
+    fun `what a workflow's nodes point at can be left out, and the nodes arrive with nothing chosen`() {
+        val functionId = createFunction(from, "normalise")
+        val actionId = createAction(from, "Normalise it", functionId = functionId)
+        val conditionId = createCondition(from, "Urgent")
+        val agentId = createAgent(from, "Reviewer")
+        val workflowId = createWorkflow(from, "Triage")
+        drawGraph(from, workflowId, agentId, conditionId, actionId)
+        val json = export(from, "WORKFLOW", workflowId, "SHALLOW")
+
+        val refused = plan(into, json)
+        assertThat(refused.importable).isFalse()
+        assertThat(refused.entries.filter { it.disposition == "MISSING" }.map { it.kind to it.name })
+            .containsExactlyInAnyOrder("AGENT" to "Reviewer", "CONDITION" to "Urgent", "ACTION" to "Normalise it")
+
+        val leaving = """[{ kind: AGENT, name: "Reviewer" }, { kind: CONDITION, name: "Urgent" }, { kind: ACTION, name: "Normalise it" }]"""
+        val planned = plan(into, json, exclude = leaving)
+        assertThat(planned.importable).describedAs(planned.problems.joinToString()).isTrue()
+        assertThat(planned.entries.filter { it.kind != "WORKFLOW" }.map { it.disposition }.distinct()).containsExactly("EXCLUDE")
+
+        import(into, json, exclude = leaving)
+        val made = assignments.findAll().single { it.workspaceId == into && it.workflow.name == "Triage" }.workflow
+        val drawn = nodes.findByWorkflowId(requireNotNull(made.id)).associateBy { it.nodeKey }
+        assertThat(drawn.keys).containsExactlyInAnyOrder("think", "ask", "do")
+        assertThat(drawn.getValue("think").agentId).isNull()
+        assertThat(drawn.getValue("ask").conditionId).isNull()
+        assertThat(drawn.getValue("do").actionId).isNull()
+        assertThat(agents.findByWorkspaceIdAndName(into, "Reviewer")).isNull()
+    }
+
     @Test
     fun `a workflow carries its graph, and every node points at what came with it`() {
         val functionId = createFunction(from, "normalise")
@@ -415,11 +487,11 @@ class ComponentBindingTest(
         """query { exportComponent(workspaceId: $workspaceId, kind: $kind, id: $id, depth: $depth) { json } }""",
     ).execute().path("exportComponent.json").entity(String::class.java).get()
 
-    private fun plan(workspaceId: Long, envelope: String, bindings: String = "[]"): Plan = read(
+    private fun plan(workspaceId: Long, envelope: String, bindings: String = "[]", exclude: String = "[]"): Plan = read(
         graphQlTester.document(
             """
             query {
-              componentImportPlan(workspaceId: $workspaceId, envelope: ${quote(envelope)}, bindings: $bindings) {
+              componentImportPlan(workspaceId: $workspaceId, envelope: ${quote(envelope)}, bindings: $bindings, exclude: $exclude) {
                 importable problems entries { kind external name targetName disposition }
               }
             }
@@ -427,11 +499,11 @@ class ComponentBindingTest(
         ).execute().path("componentImportPlan").entity(Map::class.java).get().let(mapper::valueToTree),
     )
 
-    private fun import(workspaceId: Long, envelope: String, bindings: String = "[]"): Plan = read(
+    private fun import(workspaceId: Long, envelope: String, bindings: String = "[]", exclude: String = "[]"): Plan = read(
         graphQlTester.document(
             """
             mutation {
-              importComponents(workspaceId: $workspaceId, envelope: ${quote(envelope)}, bindings: $bindings) {
+              importComponents(workspaceId: $workspaceId, envelope: ${quote(envelope)}, bindings: $bindings, exclude: $exclude) {
                 importable problems entries { kind external name targetName disposition }
               }
             }

@@ -160,6 +160,65 @@ class ConnectionCredentialVariableTest(
         assertThat(variables.findById(botToken)).isPresent()
     }
 
+    /**
+     * A client certificate for mutual TLS: the certificate is public and comes
+     * back whole, its key is a credential and comes back only as set.
+     */
+    @Test
+    fun `a client certificate is kept as typed and its key as a credential`() {
+        val certificate = "-----BEGIN CERTIFICATE-----\nMIIB\n-----END CERTIFICATE-----"
+        val created = graphQlTester.document(
+            """mutation(${'$'}certificate: String) { createWorkspaceConnection(input: {
+                 workspaceId: $workspaceId, name: "Secured cluster", type: HTTP, url: "kafka.invalid:9093",
+                 clientCertificate: ${'$'}certificate, clientKey: "-----BEGIN PRIVATE KEY-----"
+               }) { id clientCertificate clientKeySet clientKeyVariableId } }""",
+        ).variable("certificate", certificate).execute()
+        created.path("createWorkspaceConnection.clientCertificate").entity(String::class.java).isEqualTo(certificate)
+        created.path("createWorkspaceConnection.clientKeySet").entity(Boolean::class.java).isEqualTo(true)
+        val id = created.path("createWorkspaceConnection.id").entity(Long::class.java).get()
+        assertThat(credentials.clientKeyOf(requireNotNull(workspaceConnections.findById(id).orElse(null))).credential)
+            .isEqualTo("-----BEGIN PRIVATE KEY-----")
+
+        // Empty takes both off, as it does a token.
+        graphQlTester.document(
+            """mutation { updateWorkspaceConnection(id: $id, input: { clientCertificate: "", clientKey: "" }) {
+                 clientCertificate clientKeySet } }""",
+        ).execute()
+            .path("updateWorkspaceConnection.clientCertificate").valueIsNull()
+            .path("updateWorkspaceConnection.clientKeySet").entity(Boolean::class.java).isEqualTo(false)
+    }
+
+    /** The key chooses its source like any other credential, and holds its variable in place. */
+    @Test
+    fun `a client key read from a variable cannot have the variable deleted under it`() {
+        val key = secret("KAFKA_CLIENT_KEY", "-----BEGIN PRIVATE KEY-----")
+        val id = graphQlTester.document(
+            """mutation { createWorkspaceConnection(input: {
+                 workspaceId: $workspaceId, name: "Secured cluster", type: HTTP, url: "kafka.invalid:9093",
+                 clientKeyVariableId: $key
+               }) { id } }""",
+        ).execute().path("createWorkspaceConnection.id").entity(Long::class.java).get()
+
+        // The certificate chooses for itself too: a variable, while the key above is typed in another test.
+        val certificate = secret("KAFKA_CLIENT_CERTIFICATE", "-----BEGIN CERTIFICATE-----")
+        graphQlTester.document(
+            """mutation { updateWorkspaceConnection(id: $id, input: { clientCertificateVariableId: $certificate }) {
+                 clientCertificate clientCertificateVariableId clientCertificateVariableName } }""",
+        ).execute()
+            .path("updateWorkspaceConnection.clientCertificate").valueIsNull()
+            .path("updateWorkspaceConnection.clientCertificateVariableName").entity(String::class.java).isEqualTo("KAFKA_CLIENT_CERTIFICATE")
+
+        val row = requireNotNull(workspaceConnections.findById(id).orElse(null))
+        assertThat(credentials.clientCertificateOf(row).credential).isEqualTo("-----BEGIN CERTIFICATE-----")
+        assertThat(row.clientKey).isNull()
+        assertThat(credentials.clientKeyOf(row).credential).isEqualTo("-----BEGIN PRIVATE KEY-----")
+
+        graphQlTester.document("""mutation { deleteVariable(id: $key) }""")
+            .execute().errors().satisfy { errors ->
+                assertThat(errors.single().message).contains("the connection Secured cluster")
+            }
+    }
+
     /** The app-level token holds it in place just as the bot token does. */
     @Test
     fun `a variable only the app token reads cannot be deleted either`() {

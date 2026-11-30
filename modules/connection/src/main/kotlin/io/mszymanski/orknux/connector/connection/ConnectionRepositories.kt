@@ -32,6 +32,15 @@ interface WorkspaceConnectionRepository : JpaRepository<WorkspaceConnection, Lon
     /** And the third, the user token search runs on. */
     fun findByWorkspaceIdAndUserTokenVariableId(workspaceId: Long, userTokenVariableId: Long): List<WorkspaceConnection>
 
+    /** And the fourth, a client certificate's private key. */
+    fun findByWorkspaceIdAndClientKeyVariableId(workspaceId: Long, clientKeyVariableId: Long): List<WorkspaceConnection>
+
+    /** And the passphrase of that key. */
+    fun findByWorkspaceIdAndClientKeyPasswordVariableId(workspaceId: Long, clientKeyPasswordVariableId: Long): List<WorkspaceConnection>
+
+    /** And the client certificate itself, which may be read from one too. */
+    fun findByWorkspaceIdAndClientCertificateVariableId(workspaceId: Long, clientCertificateVariableId: Long): List<WorkspaceConnection>
+
     fun deleteByWorkspaceId(workspaceId: Long): Long
 }
 

@@ -288,6 +288,48 @@ class WorkspaceConnection(
     var userTokenVariableId: Long? = null,
 
     /**
+     * The certificate this connection shows when the far end asks the client
+     * who it is - mutual TLS, as a Kafka cluster with TLS client authentication
+     * asks. PEM, the client's certificate first and any intermediates after.
+     *
+     * Public, so kept as typed and shown on the form: it is [clientKey] that
+     * proves the certificate is this connection's.
+     */
+    @Column(name = "client_certificate", columnDefinition = "TEXT")
+    var clientCertificate: String? = null,
+
+    /**
+     * The workspace variable [clientCertificate] is read from, if it is read
+     * from one: renewing a certificate used by several connections is then one
+     * edit. Its own choice, as every credential's is.
+     */
+    @Column(name = "client_certificate_variable_id")
+    var clientCertificateVariableId: Long? = null,
+
+    /**
+     * The private key of [clientCertificate], PEM. A credential like [secret]:
+     * encrypted, and a copy of its own or a workspace variable, never both.
+     * Unbounded, because a 4096-bit key in its envelope is longer than
+     * [SECRET_COLUMN_LENGTH].
+     */
+    @Convert(converter = SecretConverter::class)
+    @Column(name = "client_key", columnDefinition = "TEXT")
+    var clientKey: String? = null,
+
+    /** The workspace variable [clientKey] reads its value from; its own choice. */
+    @Column(name = "client_key_variable_id")
+    var clientKeyVariableId: Long? = null,
+
+    /** The passphrase [clientKey] is protected with, where it is; a credential like the key. */
+    @Convert(converter = SecretConverter::class)
+    @Column(name = "client_key_password", length = SECRET_COLUMN_LENGTH)
+    var clientKeyPassword: String? = null,
+
+    /** The workspace variable [clientKeyPassword] reads its value from; its own choice. */
+    @Column(name = "client_key_password_variable_id")
+    var clientKeyPasswordVariableId: Long? = null,
+
+    /**
      * Which port the mail server listens on. Null uses the one that goes with
      * [smtpSecurity], since a workspace that picked STARTTLS almost never means
      * anything other than 587.

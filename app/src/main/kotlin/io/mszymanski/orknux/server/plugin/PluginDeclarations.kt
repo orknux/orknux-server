@@ -347,6 +347,7 @@ class PluginDeclarations(private val mapper: ObjectMapper) {
                 node.put("guide", guide)
             }
             if (kind.checks) node.put("checks", true)
+            if (kind.clientCertificate) node.put("clientCertificate", true)
             if (kind.fields.size > MAX_CONNECTION_FIELDS) {
                 throw PluginDeclarationInvalidException("the connection type $name declares more than $MAX_CONNECTION_FIELDS fields")
             }
@@ -388,6 +389,8 @@ class PluginDeclarations(private val mapper: ObjectMapper) {
                     // Absent from what a plugin loaded before either could be said.
                     guide = node.get("guide")?.asString(),
                     checks = node.get("checks")?.asBoolean() ?: false,
+                    // Absent from what a plugin loaded before it could be said.
+                    clientCertificate = node.get("clientCertificate")?.asBoolean() ?: false,
                     // Absent from what a plugin loaded before fields could be declared.
                     fields = node.get("fields")?.values()?.map { field ->
                         PluginConnectionFieldView(

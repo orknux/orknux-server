@@ -567,6 +567,7 @@ class PluginRunner(
                     defaultUrl = text(one, "defaultUrl"),
                     guide = text(one, "guide"),
                     checks = one.getMember("check")?.canExecute() == true,
+                    clientCertificate = one.getMember("clientCertificate")?.let { it.isBoolean && it.asBoolean() } == true,
                     fields = fields,
                 )
             }
@@ -2273,6 +2274,8 @@ data class DeclaredConnectionType(
     val checks: Boolean = false,
     /** Plain-text values a connection of this kind holds beside its address and credential. */
     val fields: List<DeclaredConnectionField> = emptyList(),
+    /** Whether a connection of this kind may show a client certificate (mutual TLS), so its form offers one. */
+    val clientCertificate: Boolean = false,
 )
 
 /** One value a plugin's kind of connection asks for - GitHub's default organization. */

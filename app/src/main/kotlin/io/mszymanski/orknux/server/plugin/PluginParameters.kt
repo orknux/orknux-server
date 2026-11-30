@@ -328,12 +328,14 @@ class PluginParameters(
      * The same for a connection not yet saved - the Add dialog's Test. It has no
      * id to hand over, and needs none: a check reaches the address it is given.
      */
-    fun draftHandle(plugin: Plugin, draft: WorkspaceConnection): String? {
+    fun draftHandle(plugin: Plugin, draft: WorkspaceConnection, token: String? = null): String? {
         val ownKinds = declarations.readConnectionTypes(plugin.declaredConnectionTypes, plugin.key, plugin.name)
             .map { it.id }
             .toSet()
         if (draft.pluginType !in ownKinds) return null
         val handle = mapper.createObjectNode()
+        // What a door the server keeps finds this draft by, while its test runs; see DraftConnections.
+        token?.let { handle.put("draft", it) }
         handle.put("type", draft.type.name)
         draft.pluginType?.let { handle.put("pluginType", it) }
         reach(handle, draft)

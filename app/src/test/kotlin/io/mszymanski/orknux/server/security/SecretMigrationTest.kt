@@ -257,6 +257,9 @@ class SecretMigrationTest(
             // A remote box's bearer token.
             "tin.token",
             "workspace_connection.app_token",
+            // A client certificate's private key for mutual TLS, V697, and its passphrase, V700.
+            "workspace_connection.client_key",
+            "workspace_connection.client_key_password",
             "workspace_connection.secret",
             // The Slack user token search runs on, V247.
             "workspace_connection.user_token",

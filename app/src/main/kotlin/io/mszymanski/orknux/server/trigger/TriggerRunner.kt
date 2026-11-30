@@ -75,6 +75,10 @@ class TriggerRunner(
         delivery?.let { input.set(WEBHOOK, it.asJson(mapper)) }
         if (body.isObject) {
             body.properties().forEach { (name, value) -> input.set(name, value) }
+        } else {
+            // A list or a bare value has no fields to spread, and reaches here
+            // only from a webhook with no expected object; it goes in whole.
+            input.set(BODY, body)
         }
     }
 
@@ -455,5 +459,8 @@ class TriggerRunner(
 
         /** Where a webhook's own description of the call sits in the run's input. */
         const val WEBHOOK = "webhook"
+
+        /** Where a webhook body that is not an object is put, whole. */
+        const val BODY = "body"
     }
 }

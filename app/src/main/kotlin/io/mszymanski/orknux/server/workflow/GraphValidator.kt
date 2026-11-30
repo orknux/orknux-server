@@ -92,7 +92,16 @@ class GraphValidator(
             if (trigger == null) {
                 Ports(opaque = true, unresolved = "no trigger chosen")
             } else {
-                Ports(outputs = fieldsOf(trigger))
+                /*
+                 * A webhook with no expected object hands on whatever was sent,
+                 * so it cannot say what it produces and is opaque, as a node
+                 * that cannot say is: a reference into its body is given the
+                 * benefit of the doubt rather than refused.
+                 */
+                Ports(
+                    outputs = fieldsOf(trigger),
+                    opaque = trigger.type == TriggerType.WEBHOOK && trigger.objectId == null,
+                )
             }
         }
 

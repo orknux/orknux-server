@@ -800,11 +800,17 @@ class WorkspaceDuplicator(
                     it.secret = held.secret
                     it.userToken = held.userToken
                     it.appToken = held.appToken
+                    it.clientCertificate = held.clientCertificate
+                    it.clientKey = held.clientKey
+                    it.clientKeyPassword = held.clientKeyPassword
                 },
             ).also { copy ->
                 val what = "connection ${held.name}"
                 refer(references, what, from, held.secretVariableId) { id -> connections.findByIdOrNull(copy.id!!)?.let { it.secretVariableId = id; connections.save(it) } }
                 refer(references, what, from, held.userTokenVariableId) { id -> connections.findByIdOrNull(copy.id!!)?.let { it.userTokenVariableId = id; connections.save(it) } }
+                refer(references, what, from, held.clientKeyVariableId) { id -> connections.findByIdOrNull(copy.id!!)?.let { it.clientKeyVariableId = id; connections.save(it) } }
+                refer(references, what, from, held.clientKeyPasswordVariableId) { id -> connections.findByIdOrNull(copy.id!!)?.let { it.clientKeyPasswordVariableId = id; connections.save(it) } }
+                refer(references, what, from, held.clientCertificateVariableId) { id -> connections.findByIdOrNull(copy.id!!)?.let { it.clientCertificateVariableId = id; connections.save(it) } }
                 /*
                  * The app-level token too, which is what the copy listens to
                  * Slack with. One app listened to twice in one installation

@@ -641,6 +641,7 @@ class WorkspaceDuplicateTest(
                 "connectionId", "name", "type", "url", "description", "urlOverride", "grantNewAgents", "pluginType", "authType", "smtpPort",
                 "smtpUsername", "smtpFrom", "smtpSecurity", "headers", "pluginFields",
                 "secret", "secretVariableId", "userToken", "userTokenVariableId", "appToken", "appTokenVariableId",
+                "clientCertificate", "clientCertificateVariableId", "clientKey", "clientKeyVariableId", "clientKeyPassword", "clientKeyPasswordVariableId",
             ),
             io.mszymanski.orknux.connector.connection.McpServer::class.java to setOf(
                 "name", "address", "description", "authType", "headers", "secret", "secretVariableId",

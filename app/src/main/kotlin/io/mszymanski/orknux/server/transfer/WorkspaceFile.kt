@@ -230,6 +230,8 @@ internal val CONNECTION_FIELDS: List<FileField<WorkspaceConnection, *>> = listOf
     FileField("smtpUsername", { it.smtpUsername }, { c, v -> c.smtpUsername = v }, TEXT_OR_NULL),
     FileField("smtpFrom", { it.smtpFrom }, { c, v -> c.smtpFrom = v }, TEXT_OR_NULL),
     FileField("smtpSecurity", { it.smtpSecurity }, { c, v -> c.smtpSecurity = v }, choice<MailSecurity>()),
+    // Public, so carried like the address; its private key is a credential and is not.
+    FileField("clientCertificate", { it.clientCertificate }, { c, v -> c.clientCertificate = v }, TEXT_OR_NULL),
     FileField("headers", { it.headers }, { c, v -> c.headers = v }, HEADERS),
     // A fresh list on every set: a copy must not share the original's collection.
     FileField(
@@ -310,13 +312,17 @@ internal fun connectionNode(held: WorkspaceConnection, inherits: String?, creden
 }
 
 /**
- * Whether a connection held a credential of its own, in any of its three
+ * Whether a connection held a credential of its own, in any of its four
  * fields, as a copy or as a variable: what a file marks as needing one.
  */
 internal fun connectionHadCredential(held: WorkspaceConnection): Boolean =
     held.secretVariableId != null || !held.secret.isNullOrBlank() ||
         held.appTokenVariableId != null || !held.appToken.isNullOrBlank() ||
-        held.userTokenVariableId != null || !held.userToken.isNullOrBlank()
+        held.userTokenVariableId != null || !held.userToken.isNullOrBlank() ||
+        held.clientKeyVariableId != null || !held.clientKey.isNullOrBlank() ||
+        held.clientKeyPasswordVariableId != null || !held.clientKeyPassword.isNullOrEmpty() ||
+        // A certificate is carried as typed, but one read from a variable arrives without it.
+        held.clientCertificateVariableId != null
 
 internal fun connectionFrom(node: JsonNode, workspaceId: Long, connectionId: Long?): WorkspaceConnection {
     val name = node.required("name", "A connection")

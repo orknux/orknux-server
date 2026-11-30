@@ -240,6 +240,8 @@ class ComponentImporter(
                 .map { it.second }
         val droppedServers = droppedRows.filter { it.external == ExternalKind.MCP_SERVER }.map { it.name }.toSet()
         val droppedModels = droppedRows.filter { it.external == ExternalKind.MODEL }.map { it.name }.toSet()
+        // What a workflow's nodes are to arrive without, by kind and name.
+        val droppedNodes = droppedRows.filter { it.kind in NODE_DROPPABLE }.mapNotNull { row -> row.kind?.let { it to row.name } }.toSet()
 
         // What the file could not carry, settled before anything is written:
         // by name where the target has one, and by what the caller bound where
@@ -303,7 +305,7 @@ class ComponentImporter(
         objects.forEach { component -> wireObject(workspaceId, component, resolved) }
         written.filter { it.kind != ComponentKind.OBJECT }.forEach { component ->
             val here = named.getValue(component.kind to component.name)
-            resolved[component.kind to component.name] = create(workspaceId, component, here, resolved, bound, dropped, droppedServers)
+            resolved[component.kind to component.name] = create(workspaceId, component, here, resolved, bound, dropped, droppedServers, droppedNodes)
         }
         wireAgents(workspaceId, written.filter { it.kind == ComponentKind.AGENT }, resolved)
         if (publishAs != null) {
@@ -371,7 +373,23 @@ class ComponentImporter(
         }
         val droppedServers = externalExclusions.filter { it.external == ExternalKind.MCP_SERVER }.map { it.name }.toSet()
         val droppedModels = externalExclusions.filter { it.external == ExternalKind.MODEL }.map { it.name }.toSet()
-        val dropped = componentExclusions.filter { (it.kind to it.name) !in inFile }.map { one ->
+        /*
+         * And what a workflow's node points at, where neither the file nor this
+         * workspace has it: an agent, a trigger, an action, a condition. The
+         * node arrives pointing at nothing - a workflow arrives as a draft, and
+         * a node with nothing chosen is one somebody is still drawing - rather
+         * than the whole workflow being refused until three things were made
+         * first that the person may well mean to replace anyway.
+         */
+        val nodeRefs = parsed.components.filter { it.kind == ComponentKind.WORKFLOW }
+            .flatMap(::referencesOf)
+            .filter { it.first in NODE_DROPPABLE }
+            .toSet()
+        val droppedNodes = componentExclusions
+            .mapNotNull { one -> one.kind?.let { it to one.name } }
+            .filter { it !in inFile && it in nodeRefs }
+            .toSet()
+        val dropped = componentExclusions.filter { (it.kind to it.name) !in inFile && (it.kind to it.name) !in droppedNodes }.map { one ->
             val kind = one.kind ?: throw ImportExclusionUnknownException("component", one.name)
             if (kind != ComponentKind.TOOL || one.name !in agentTools) {
                 throw ImportExclusionUnknownException(kind.label, one.name)
@@ -507,8 +525,18 @@ class ComponentImporter(
             referencesOf(component).forEach { (kind, name) ->
                 if (kind to name in carried) return@forEach
                 if (!seen.add(kind to name)) return@forEach
-                val droppable = component.kind == ComponentKind.AGENT && kind == ComponentKind.TOOL
-                if (droppable && name in dropped) {
+                val nodeDroppable = component.kind == ComponentKind.WORKFLOW && kind in NODE_DROPPABLE
+                val droppable = (component.kind == ComponentKind.AGENT && kind == ComponentKind.TOOL) || nodeDroppable
+                if (nodeDroppable && (kind to name) in droppedNodes) {
+                    entries += ImportEntry(
+                        kind = kind, name = name, targetName = name, droppable = true,
+                        disposition = ImportDisposition.EXCLUDE,
+                        detail = "Left out: what points at it in ${component.name} arrives with nothing chosen, " +
+                            "to be chosen in the editor before it is published.",
+                    )
+                    return@forEach
+                }
+                if (droppable && !nodeDroppable && name in dropped) {
                     entries += ImportEntry(
                         kind = kind, name = name, targetName = name, droppable = true,
                         disposition = ImportDisposition.EXCLUDE,
@@ -523,7 +551,7 @@ class ComponentImporter(
                  * rather than being left out with it. The carried row already
                  * says so. Issue #3.
                  */
-                if (droppable && existing == null && kind to name in leftOut) return@forEach
+                if (droppable && !nodeDroppable && existing == null && kind to name in leftOut) return@forEach
                 if (existing == null) {
                     entries += ImportEntry(
                         kind = kind,
@@ -537,6 +565,11 @@ class ComponentImporter(
                             "${component.name} points at ${kind.indefinite} called $name, which is being left " +
                                 "out and which this workspace does not have. Keep it, or leave " +
                                 "${component.name} out as well."
+                        } else if (nodeDroppable) {
+                            "${component.name} points at ${kind.indefinite} called $name, which this file " +
+                                "does not carry and this workspace does not have. Create it here first, export " +
+                                "again with everything included, or leave it out and what points at it arrives " +
+                                "with nothing chosen."
                         } else if (droppable) {
                             "${component.name} points at a tool called $name, which this file does not carry " +
                                 "and this workspace does not have. Create it here first, export again with " +
@@ -1060,6 +1093,8 @@ class ComponentImporter(
         dropped: Set<String> = emptySet(),
         /** The MCP servers an agent is to arrive without. Issue #580. */
         droppedServers: Set<String> = emptySet(),
+        /** What a workflow's nodes are to arrive without. */
+        droppedNodes: Set<Pair<ComponentKind, String>> = emptySet(),
     ): Long {
         val node = component.node
         val now = OffsetDateTime.now()
@@ -1404,7 +1439,7 @@ class ComponentImporter(
                 ),
             ).id!!
 
-            ComponentKind.WORKFLOW -> createWorkflow(workspaceId, component, name, resolved)
+            ComponentKind.WORKFLOW -> createWorkflow(workspaceId, component, name, resolved, droppedNodes)
         }
     }
 
@@ -1444,6 +1479,8 @@ class ComponentImporter(
         component: ParsedComponent,
         name: String,
         resolved: Map<Pair<ComponentKind, String>, Long>,
+        /** What its nodes arrive without: nothing chosen there, where this workspace has none and it was left out. */
+        droppedNodes: Set<Pair<ComponentKind, String>> = emptySet(),
     ): Long {
         val node = component.node
         // Hidden where the original was, so a copied workspace's research workflows stay off its list. Issue #659.
@@ -1453,7 +1490,8 @@ class ComponentImporter(
         val workflowId = requireNotNull(workflow.id)
         assignments.save(WorkspaceWorkflow(workspaceId = workspaceId, workflow = workflow, enabled = true))
 
-        fun idOf(kind: ComponentKind, of: String) = idFor(workspaceId, kind, of, resolved)
+        fun idOf(kind: ComponentKind, of: String): Long? =
+            if ((kind to of) in droppedNodes) null else idFor(workspaceId, kind, of, resolved)
         nodes.saveAll(
             node.path("nodes").values().map { drawn ->
                 WorkflowNode(
@@ -2156,3 +2194,10 @@ data class EnvelopeSummary(
 
 /** How agent.tin_labels separates one label from the next. */
 private const val NEWLINE = "\n"
+
+/**
+ * What a workflow's node may arrive without, where neither the file nor the
+ * workspace has it: the node is then left with nothing chosen. An object is
+ * not among them - a field typed against one is what the field is.
+ */
+private val NODE_DROPPABLE = setOf(ComponentKind.AGENT, ComponentKind.TRIGGER, ComponentKind.ACTION, ComponentKind.CONDITION)

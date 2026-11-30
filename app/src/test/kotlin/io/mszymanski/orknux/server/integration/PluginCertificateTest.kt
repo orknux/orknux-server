@@ -94,6 +94,27 @@ class PluginCertificateTest(
         assertThat(said).doesNotContain("A page")
     }
 
+    /*
+     * Kafka builds its TLS from its own settings and never sees the context, so
+     * it is handed the same roots as PEM text. They must be the whole set - the
+     * JVM's and the pasted one - or adding an internal authority would stop it
+     * trusting every public one.
+     */
+    @Test
+    fun `Kafka is handed every root as PEM, the pasted one among them`() {
+        trusted.add("Internal", pem, "alice")
+
+        val factory = java.security.cert.CertificateFactory.getInstance("X.509")
+        val roots = requireNotNull(trusted.pemRoots()).byteInputStream().use { factory.generateCertificates(it) }
+        val pasted = pem.byteInputStream().use { factory.generateCertificate(it) }
+        val jvm = javax.net.ssl.TrustManagerFactory.getInstance(javax.net.ssl.TrustManagerFactory.getDefaultAlgorithm())
+            .apply { init(null as KeyStore?) }
+            .trustManagers.filterIsInstance<javax.net.ssl.X509TrustManager>().sumOf { it.acceptedIssuers.size }
+
+        assertThat(roots).contains(pasted)
+        assertThat(roots.size).isEqualTo(jvm + 1)
+    }
+
     @Test
     fun `an authority pasted in is one a plugin reaches through`() {
         trusted.add("Internal", pem, "alice")

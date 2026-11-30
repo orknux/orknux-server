@@ -404,7 +404,7 @@ class TriggerWebhookAuthFunctionNotBooleanException(val name: String) : RuntimeE
 }
 
 class TriggerWebhookShapeRequiredException :
-    RuntimeException("A webhook trigger needs an object saying what a request has to contain")
+    RuntimeException("The expected object is not one this workspace holds")
 
 class TriggerScheduleInvalidException(val cron: String) :
     RuntimeException("\"$cron\" is not a cron expression this can schedule"), Refusal {

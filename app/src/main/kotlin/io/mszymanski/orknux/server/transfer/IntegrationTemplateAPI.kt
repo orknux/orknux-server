@@ -243,6 +243,9 @@ class IntegrationTemplateAPI(
                 "secret" to credentialsOf.secretOf(held),
                 "appToken" to credentialsOf.appTokenOf(held),
                 "userToken" to credentialsOf.userTokenOf(held),
+                "clientKey" to credentialsOf.clientKeyOf(held),
+                "clientKeyPassword" to credentialsOf.clientKeyPasswordOf(held),
+                "clientCertificate" to credentialsOf.clientCertificateOf(held),
             ).forEach { (key, read) ->
                 when (read) {
                     is HeldCredential.Held -> carried.put(key, read.value)
@@ -283,6 +286,9 @@ class IntegrationTemplateAPI(
                     text("secret")?.let { arriving.secret = it }
                     text("appToken")?.let { arriving.appToken = it }
                     text("userToken")?.let { arriving.userToken = it }
+                    text("clientKey")?.let { arriving.clientKey = it }
+                    text("clientKeyPassword")?.let { arriving.clientKeyPassword = it }
+                    text("clientCertificate")?.let { arriving.clientCertificate = it }
                 },
             )
             madeConnections += made.name

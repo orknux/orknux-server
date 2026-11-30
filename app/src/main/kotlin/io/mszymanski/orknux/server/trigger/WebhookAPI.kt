@@ -151,8 +151,13 @@ class WebhookAPI(
             return notFound()
         }
 
+        /*
+         * Checked against the expected object only where one is set. Without one
+         * any JSON is a start and is handed on as it came; with one that has
+         * since gone, nothing can match, as before.
+         */
         val shape = trigger.objectId?.let { objects.findByIdOrNull(it) }
-        if (shape == null || !matches(sent, shape.properties, depth = 0)) {
+        if (trigger.objectId != null && (shape == null || !matches(sent, shape.properties, depth = 0))) {
             log.debug("Webhook of trigger {} was called with a body that is not {}", trigger.id, shape?.name ?: "any known shape")
             runner.note(
                 trigger,

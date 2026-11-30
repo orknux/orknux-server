@@ -597,6 +597,8 @@ data class PluginConnectionTypeView(
     val guide: String? = null,
     /** Whether the Test button asks the plugin rather than only whether the address answers. */
     val checks: Boolean = false,
+    /** Whether its form offers a client certificate and key, for a far end that asks for one (mutual TLS). */
+    val clientCertificate: Boolean = false,
     /** Plain values a connection of this kind holds beside the address and credential, drawn on its form. */
     val fields: List<PluginConnectionFieldView> = emptyList(),
     val pluginKey: String,

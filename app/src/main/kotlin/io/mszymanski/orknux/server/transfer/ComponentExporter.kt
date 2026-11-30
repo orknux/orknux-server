@@ -86,9 +86,21 @@ class ComponentExporter(
      * checks that the component is in it, which is the other half — an id from
      * another workspace would otherwise export another workspace's code.
      */
-    fun export(workspaceId: Long, kind: ComponentKind, id: Long, depth: ExportDepth): String {
+    fun export(
+        workspaceId: Long,
+        kind: ComponentKind,
+        id: Long,
+        depth: ExportDepth,
+        /**
+         * What a deep export is to go without, by kind and name. The file then
+         * names it rather than carrying it, as a shallow one names everything,
+         * and whatever only it reached stays behind with it. The root is never
+         * left out: it is what the file is.
+         */
+        leaveOut: Set<Pair<ComponentKind, String>> = emptySet(),
+    ): String {
         val root = Held(kind, id, nameOf(workspaceId, kind, id))
-        val reached = if (depth == ExportDepth.DEEP) walk(workspaceId, root) else listOf(root)
+        val reached = if (depth == ExportDepth.DEEP) walk(workspaceId, root, leaveOut) else listOf(root)
 
         val envelope = mapper.createObjectNode()
         envelope.put("formatVersion", COMPONENT_FORMAT_VERSION)
@@ -116,6 +128,32 @@ class ComponentExporter(
         return mapper.writerWithDefaultPrettyPrinter().writeValueAsString(envelope)
     }
 
+    /**
+     * What a deep export of this would carry, each with whether it still does
+     * once [leaveOut] is taken away - so a list of boxes can show what leaving
+     * one out also takes with it, before anything is written.
+     */
+    fun contents(
+        workspaceId: Long,
+        kind: ComponentKind,
+        id: Long,
+        leaveOut: Set<Pair<ComponentKind, String>> = emptySet(),
+    ): List<ExportItem> {
+        val root = Held(kind, id, nameOf(workspaceId, kind, id))
+        val kept = walk(workspaceId, root, leaveOut).map { it.kind to it.id }.toSet()
+        return walk(workspaceId, root)
+            .sortedWith(compareBy({ it !== root }, { it.kind.ordinal }, { it.name.lowercase() }))
+            .map { held ->
+                ExportItem(
+                    kind = held.kind,
+                    name = held.name,
+                    root = held === root,
+                    included = (held.kind to held.id) in kept,
+                    leftOut = held !== root && (held.kind to held.name) in leaveOut,
+                )
+            }
+    }
+
     /** `normaliseOrder.orkx.json` — recognisable, and not mistaken for source. */
     fun fileNameFor(workspaceId: Long, kind: ComponentKind, id: Long): String {
         val name = nameOf(workspaceId, kind, id)
@@ -136,11 +174,12 @@ class ComponentExporter(
      * object may hold a property of its own type, which is how a tree is
      * described, and a composite condition may name another composite.
      */
-    private fun walk(workspaceId: Long, root: Held): List<Held> {
+    private fun walk(workspaceId: Long, root: Held, leaveOut: Set<Pair<ComponentKind, String>> = emptySet()): List<Held> {
         val found = LinkedHashMap<Pair<ComponentKind, Long>, Held>()
         val queue = ArrayDeque(listOf(root))
         while (queue.isNotEmpty()) {
             val held = queue.removeFirst()
+            if (held !== root && (held.kind to held.name) in leaveOut) continue
             if (found.put(held.kind to held.id, held) != null) continue
             reachedBy(workspaceId, held).forEach { queue.addLast(it) }
         }
@@ -845,3 +884,18 @@ class ComponentExporter(
 /** No such component in this workspace — the same answer for both reasons. */
 class ComponentNotExportableException(kind: ComponentKind, id: Long) :
     RuntimeException("This workspace has no ${kind.label} with id $id")
+
+/**
+ * One thing a deep export reaches. [included] is whether the file carries it;
+ * [leftOut] whether that was asked, as against going with something that was.
+ */
+data class ExportItem(
+    val kind: ComponentKind,
+    val name: String,
+    val root: Boolean,
+    val included: Boolean,
+    val leftOut: Boolean,
+)
+
+/** A component named for leaving out of an export. */
+data class ComponentRef(val kind: ComponentKind, val name: String)

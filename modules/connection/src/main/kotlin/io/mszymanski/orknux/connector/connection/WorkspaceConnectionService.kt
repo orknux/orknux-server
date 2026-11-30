@@ -63,7 +63,10 @@ class WorkspaceConnectionService(
     fun connectionsReading(workspaceId: Long, variableId: Long): List<CredentialReader> = (
         workspaceConnections.findByWorkspaceIdAndSecretVariableId(workspaceId, variableId) +
             workspaceConnections.findByWorkspaceIdAndAppTokenVariableId(workspaceId, variableId) +
-            workspaceConnections.findByWorkspaceIdAndUserTokenVariableId(workspaceId, variableId)
+            workspaceConnections.findByWorkspaceIdAndUserTokenVariableId(workspaceId, variableId) +
+            workspaceConnections.findByWorkspaceIdAndClientKeyVariableId(workspaceId, variableId) +
+            workspaceConnections.findByWorkspaceIdAndClientCertificateVariableId(workspaceId, variableId) +
+            workspaceConnections.findByWorkspaceIdAndClientKeyPasswordVariableId(workspaceId, variableId)
         ).map { CredentialReader(requireNotNull(it.id), it.name) }.distinctBy { it.id }.sortedBy { it.name }
 
     @Transactional
@@ -94,6 +97,12 @@ class WorkspaceConnectionService(
         val appTokenVariable = references.bind(input.workspaceId, input.appTokenVariableId, ownAppToken)
         val ownUserToken = input.userToken?.trim()?.ifEmpty { null }
         val userTokenVariable = references.bind(input.workspaceId, input.userTokenVariableId, ownUserToken)
+        val ownClientKey = input.clientKey?.trim()?.ifEmpty { null }
+        val clientKeyVariable = references.bind(input.workspaceId, input.clientKeyVariableId, ownClientKey)
+        val ownCertificate = input.clientCertificate.certificate()
+        val certificateVariable = references.bind(input.workspaceId, input.clientCertificateVariableId, ownCertificate)
+        val ownKeyPassword = input.clientKeyPassword?.ifEmpty { null }
+        val keyPasswordVariable = references.bind(input.workspaceId, input.clientKeyPasswordVariableId, ownKeyPassword)
 
         val connection = workspaceConnections.save(
             WorkspaceConnection(
@@ -111,6 +120,12 @@ class WorkspaceConnectionService(
                 appTokenVariableId = appTokenVariable,
                 userToken = if (userTokenVariable == null) ownUserToken else null,
                 userTokenVariableId = userTokenVariable,
+                clientCertificate = if (certificateVariable == null) ownCertificate else null,
+                clientCertificateVariableId = certificateVariable,
+                clientKey = if (clientKeyVariable == null) ownClientKey else null,
+                clientKeyVariableId = clientKeyVariable,
+                clientKeyPassword = if (keyPasswordVariable == null) ownKeyPassword else null,
+                clientKeyPasswordVariableId = keyPasswordVariable,
                 smtpPort = input.smtpPort,
                 smtpUsername = input.smtpUsername?.trim()?.ifEmpty { null },
                 smtpFrom = input.smtpFrom?.trim()?.ifEmpty { null },
@@ -218,6 +233,51 @@ class WorkspaceConnectionService(
                 connection.userTokenVariableId = null
             }
         }
+
+        val ownCertificate = input.clientCertificate?.trim()
+        val certificateVariable =
+            references.bind(connection.workspaceId, input.clientCertificateVariableId, ownCertificate?.ifEmpty { null })
+        when {
+            certificateVariable != null -> {
+                connection.clientCertificateVariableId = certificateVariable
+                connection.clientCertificate = null
+            }
+
+            ownCertificate != null -> {
+                connection.clientCertificate = ownCertificate.ifEmpty { null }
+                connection.clientCertificateVariableId = null
+            }
+        }
+        val ownClientKey = input.clientKey?.trim()
+        val clientKeyVariable =
+            references.bind(connection.workspaceId, input.clientKeyVariableId, ownClientKey?.ifEmpty { null })
+        when {
+            clientKeyVariable != null -> {
+                connection.clientKeyVariableId = clientKeyVariable
+                connection.clientKey = null
+            }
+
+            ownClientKey != null -> {
+                connection.clientKey = ownClientKey.ifEmpty { null }
+                connection.clientKeyVariableId = null
+            }
+        }
+
+        // Not trimmed: a passphrase may begin or end with a space.
+        val ownKeyPassword = input.clientKeyPassword
+        val keyPasswordVariable =
+            references.bind(connection.workspaceId, input.clientKeyPasswordVariableId, ownKeyPassword?.ifEmpty { null })
+        when {
+            keyPasswordVariable != null -> {
+                connection.clientKeyPasswordVariableId = keyPasswordVariable
+                connection.clientKeyPassword = null
+            }
+
+            ownKeyPassword != null -> {
+                connection.clientKeyPassword = ownKeyPassword.ifEmpty { null }
+                connection.clientKeyPasswordVariableId = null
+            }
+        }
         input.smtpPort?.let { connection.smtpPort = it.takeIf { port -> port > 0 } }
         input.smtpUsername?.let { connection.smtpUsername = it.trim().ifEmpty { null } }
         input.smtpFrom?.let { connection.smtpFrom = it.trim().ifEmpty { null } }
@@ -254,6 +314,12 @@ class WorkspaceConnectionService(
             connection.appTokenVariableId = null
             connection.userToken = null
             connection.userTokenVariableId = null
+            connection.clientCertificate = null
+            connection.clientCertificateVariableId = null
+            connection.clientKey = null
+            connection.clientKeyVariableId = null
+            connection.clientKeyPassword = null
+            connection.clientKeyPasswordVariableId = null
             // Who the workspace logged in as and sent from is as much its own as
             // the password was, so disconnecting leaves none of it behind.
             connection.smtpUsername = null
@@ -310,6 +376,12 @@ class WorkspaceConnectionService(
         }
         val ownSecret = input.secret?.trim()?.ifEmpty { null }
         val secretVariable = references.bind(input.workspaceId, input.secretVariableId, ownSecret)
+        val ownClientKey = input.clientKey?.trim()?.ifEmpty { null }
+        val clientKeyVariable = references.bind(input.workspaceId, input.clientKeyVariableId, ownClientKey)
+        val ownCertificate = input.clientCertificate.certificate()
+        val certificateVariable = references.bind(input.workspaceId, input.clientCertificateVariableId, ownCertificate)
+        val ownKeyPassword = input.clientKeyPassword?.ifEmpty { null }
+        val keyPasswordVariable = references.bind(input.workspaceId, input.clientKeyPasswordVariableId, ownKeyPassword)
         val draft = WorkspaceConnection(
             workspaceId = input.workspaceId,
             name = input.name.trim(),
@@ -319,6 +391,12 @@ class WorkspaceConnectionService(
             authType = if (slack) AuthType.BEARER_TOKEN else input.authType ?: AuthType.NONE,
             secret = if (secretVariable == null) ownSecret else null,
             secretVariableId = secretVariable,
+            clientCertificate = if (certificateVariable == null) ownCertificate else null,
+            clientCertificateVariableId = certificateVariable,
+            clientKey = if (clientKeyVariable == null) ownClientKey else null,
+            clientKeyVariableId = clientKeyVariable,
+            clientKeyPassword = if (keyPasswordVariable == null) ownKeyPassword else null,
+            clientKeyPasswordVariableId = keyPasswordVariable,
             smtpPort = input.smtpPort,
             smtpUsername = input.smtpUsername?.trim()?.ifEmpty { null },
             smtpFrom = input.smtpFrom?.trim()?.ifEmpty { null },
@@ -394,6 +472,9 @@ class WorkspaceConnectionService(
         references.describe(connection.workspaceId, connection.secretVariableId),
         references.describe(connection.workspaceId, connection.appTokenVariableId),
         references.describe(connection.workspaceId, connection.userTokenVariableId),
+        references.describe(connection.workspaceId, connection.clientKeyVariableId),
+        references.describe(connection.workspaceId, connection.clientCertificateVariableId),
+        references.describe(connection.workspaceId, connection.clientKeyPasswordVariableId),
     )
 
     private companion object {
@@ -402,6 +483,9 @@ class WorkspaceConnectionService(
 }
 
 data class HttpHeaderInput(val name: String, val value: String)
+
+/** A pasted certificate with its edges trimmed; blank is none. */
+private fun String?.certificate(): String? = this?.trim()?.ifEmpty { null }
 
 /** Drops blank names so an empty row in the form does not become a header. */
 fun List<HttpHeaderInput>.toHttpHeaders(): MutableList<HttpHeader> = this
@@ -432,6 +516,18 @@ data class CreateWorkspaceConnectionInput(
     val userToken: String? = null,
     /** A workspace secret to read the user token from; its own choice. */
     val userTokenVariableId: Long? = null,
+    /** A client certificate, PEM, for a far end that asks for one (mutual TLS). */
+    val clientCertificate: String? = null,
+    /** A workspace secret to read the certificate from instead; its own choice. */
+    val clientCertificateVariableId: Long? = null,
+    /** Its private key, PEM. */
+    val clientKey: String? = null,
+    /** A workspace secret to read the private key from; its own choice. */
+    val clientKeyVariableId: Long? = null,
+    /** The passphrase the private key is protected with, where it is. */
+    val clientKeyPassword: String? = null,
+    /** A workspace secret to read the passphrase from; its own choice. */
+    val clientKeyPasswordVariableId: Long? = null,
     /** Where the mail server listens; null takes the port [smtpSecurity] implies. */
     val smtpPort: Int? = null,
     /** Null sends without authenticating; the password arrives as [secret]. */
@@ -477,6 +573,18 @@ data class UpdateWorkspaceConnectionInput(
     val userToken: String? = null,
     /** And the user token's own reference, chosen separately again. */
     val userTokenVariableId: Long? = null,
+    /** The client certificate, PEM. Null leaves it as it is; empty takes it off, reference and all. */
+    val clientCertificate: String? = null,
+    /** And the certificate's own reference. */
+    val clientCertificateVariableId: Long? = null,
+    /** Its private key, with the same null and empty meaning as [secret]. */
+    val clientKey: String? = null,
+    /** And the private key's own reference. */
+    val clientKeyVariableId: Long? = null,
+    /** The key's passphrase, with the same null and empty meaning as [secret]. */
+    val clientKeyPassword: String? = null,
+    /** And the passphrase's own reference. */
+    val clientKeyPasswordVariableId: Long? = null,
     val smtpPort: Int? = null,
     val smtpUsername: String? = null,
     val smtpFrom: String? = null,
@@ -552,6 +660,26 @@ data class WorkspaceConnectionView(
     val userTokenVariableName: String?,
     val userTokenVariableCatalog: String?,
     val userTokenVariableMissing: Boolean,
+    /** The client certificate, PEM, as typed: it is public. Null where there is none. */
+    val clientCertificate: String?,
+    /** The certificate's answers to the same questions as a credential's: which variable it reads, if one. */
+    val clientCertificateVariableId: Long?,
+    val clientCertificateVariableName: String?,
+    val clientCertificateVariableCatalog: String?,
+    val clientCertificateVariableMissing: Boolean,
+    /** Whether the certificate's private key is stored as a copy of the connection's own. */
+    val clientKeySet: Boolean,
+    /** The private key's own answers to the same four questions. */
+    val clientKeyVariableId: Long?,
+    val clientKeyVariableName: String?,
+    val clientKeyVariableCatalog: String?,
+    val clientKeyVariableMissing: Boolean,
+    /** Whether a passphrase for the key is stored as the connection's own copy, and the four answers for its reference. */
+    val clientKeyPasswordSet: Boolean,
+    val clientKeyPasswordVariableId: Long?,
+    val clientKeyPasswordVariableName: String?,
+    val clientKeyPasswordVariableCatalog: String?,
+    val clientKeyPasswordVariableMissing: Boolean,
     /** Where a mail connection sends: the port it uses, whoever it logs in as, and who it is from. */
     val smtpPort: Int?,
     val smtpUsername: String?,
@@ -574,6 +702,9 @@ data class WorkspaceConnectionView(
         secretHeld: HeldSecret? = null,
         appTokenHeld: HeldSecret? = null,
         userTokenHeld: HeldSecret? = null,
+        clientKeyHeld: HeldSecret? = null,
+        clientCertificateHeld: HeldSecret? = null,
+        clientKeyPasswordHeld: HeldSecret? = null,
     ) : this(
         id = requireNotNull(connection.id),
         workspaceId = connection.workspaceId,
@@ -604,6 +735,21 @@ data class WorkspaceConnectionView(
         userTokenVariableName = userTokenHeld?.name,
         userTokenVariableCatalog = userTokenHeld?.catalog,
         userTokenVariableMissing = connection.userTokenVariableId != null && userTokenHeld == null,
+        clientCertificate = connection.clientCertificate,
+        clientCertificateVariableId = connection.clientCertificateVariableId,
+        clientCertificateVariableName = clientCertificateHeld?.name,
+        clientCertificateVariableCatalog = clientCertificateHeld?.catalog,
+        clientCertificateVariableMissing = connection.clientCertificateVariableId != null && clientCertificateHeld == null,
+        clientKeySet = !connection.clientKey.isNullOrBlank(),
+        clientKeyVariableId = connection.clientKeyVariableId,
+        clientKeyVariableName = clientKeyHeld?.name,
+        clientKeyVariableCatalog = clientKeyHeld?.catalog,
+        clientKeyVariableMissing = connection.clientKeyVariableId != null && clientKeyHeld == null,
+        clientKeyPasswordSet = !connection.clientKeyPassword.isNullOrEmpty(),
+        clientKeyPasswordVariableId = connection.clientKeyPasswordVariableId,
+        clientKeyPasswordVariableName = clientKeyPasswordHeld?.name,
+        clientKeyPasswordVariableCatalog = clientKeyPasswordHeld?.catalog,
+        clientKeyPasswordVariableMissing = connection.clientKeyPasswordVariableId != null && clientKeyPasswordHeld == null,
         // The port as it will be used, so the form shows what sending will do
         // rather than an empty field meaning a default nobody wrote down.
         smtpPort = connection.smtpPort ?: connection.smtpSecurity.defaultPort,

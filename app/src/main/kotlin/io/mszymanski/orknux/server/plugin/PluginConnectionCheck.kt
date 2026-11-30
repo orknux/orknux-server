@@ -35,6 +35,7 @@ class PluginConnectionCheck(
     private val runner: PluginRunner,
     private val timeouts: ScriptTimeouts,
     private val mapper: ObjectMapper,
+    private val drafts: DraftConnections,
 ) : PluginConnectionChecks {
 
     override fun check(connection: WorkspaceConnection): CheckResult? {
@@ -45,24 +46,15 @@ class PluginConnectionCheck(
         val declared = declarations.readConnectionTypes(plugin.declaredConnectionTypes, plugin.key, plugin.name)
             .firstOrNull { it.name == name } ?: return null
         if (!declared.checks) return null
-        // A saved connection by its id; one the Add dialog is testing, as it was typed.
-        val handle = connection.id
-            ?.let { parameters.ownHandle(plugin, it, connection.workspaceId) }
-            ?: parameters.draftHandle(plugin, connection).takeIf { connection.id == null }
-            ?: return null
-
-        val result = runner.call(
-            sources.sourceOf(plugin),
-            name,
-            listOf(handle),
-            parameters.settingsFor(plugin, connection.workspaceId),
-            permissions.grantedTo(plugin),
-            capabilities.grantedTo(plugin),
-            on = connection.workspaceId,
-            surface = "connectionTypes:check",
-            libraries = sources.librariesOf(plugin),
-            timeoutMillis = timeouts.forFunction(null, connection.workspaceId),
-        )
+        // A saved connection by its id; one the Add dialog is testing, as it was typed, held while it runs.
+        val result = if (connection.id != null) {
+            val handle = parameters.ownHandle(plugin, connection.id!!, connection.workspaceId) ?: return null
+            run(plugin, name, handle, connection.workspaceId)
+        } else {
+            drafts.hold(connection) { token ->
+                parameters.draftHandle(plugin, connection, token)?.let { run(plugin, name, it, connection.workspaceId) }
+            } ?: return null
+        }
         return when (result) {
             // A throw is a failed check, and its message is the reason - the plugin's sentence, as it wrote it.
             is ScriptResult.Failed -> CheckResult(CheckOutcome.FAILED, result.reason)
@@ -79,4 +71,18 @@ class PluginConnectionCheck(
             }
         }
     }
+
+    private fun run(plugin: Plugin, name: String, handle: String, workspaceId: Long): ScriptResult =
+        runner.call(
+            sources.sourceOf(plugin),
+            name,
+            listOf(handle),
+            parameters.settingsFor(plugin, workspaceId),
+            permissions.grantedTo(plugin),
+            capabilities.grantedTo(plugin),
+            on = workspaceId,
+            surface = "connectionTypes:check",
+            libraries = sources.librariesOf(plugin),
+            timeoutMillis = timeouts.forFunction(null, workspaceId),
+        )
 }
