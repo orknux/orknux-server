@@ -194,7 +194,7 @@ class ScriptRunnerPythonTest {
     }
 
     @Test
-    fun `a loop that never ends is stopped by the clock`() {
+    fun `a loop that never ends is stopped, and says by which bound`() {
         val stuck = ScriptRunner(ScriptProperties(timeoutMillis = 2_000, statementLimit = 200_000))
 
         val loops = listOf(
@@ -202,10 +202,15 @@ class ScriptRunnerPythonTest {
             "def main():\n    while True: pass",
         ).map { stuck.call(it, "spin", emptyList(), language = ScriptLanguage.PYTHON) as ScriptResult.Failed }
 
-        assertThat(loops).allSatisfy {
-            assertThat(it.reason).isEqualTo("took longer than 2000 ms and was stopped")
-            assertThat(it.settled).isFalse()
-        }
+        // GraalPy counts the statements of a loop with a body, and that one runs out
+        // of them in a fraction of a second; this used to read "took longer than
+        // 2000 ms", because the limit cancels the context and the cancel was read
+        // first. An empty body is not counted, and only the clock stops it.
+        assertThat(loops.map { it.reason }).containsExactly(
+            "ran more than 200000 statements and was stopped",
+            "took longer than 2000 ms and was stopped",
+        )
+        assertThat(loops).allSatisfy { assertThat(it.settled).isFalse() }
     }
 
     @Test

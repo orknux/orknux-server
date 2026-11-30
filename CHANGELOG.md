@@ -15,6 +15,11 @@ released together, under one version, and a reader who has to hold two
 changelogs side by side to work out what a release contains is a reader we
 have failed.
 
+## Unreleased
+
+### 🐛 Fixed
+- **A plugin or function stopped by its statement limit says so**, rather than "took longer than N ms". The limit stops the run by cancelling it, and the cancel was read first, so raising the timeout looked like the fix and never was. The Slack plugin's read of an 8.9 MB PDF failed this way; Slack plugin 1.39.1 no longer spends statements in proportion to the file.
+
 ## 1.4.7
 
 ### ✨ Added

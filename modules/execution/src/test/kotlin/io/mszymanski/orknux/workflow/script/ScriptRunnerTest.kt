@@ -75,6 +75,22 @@ class ScriptRunnerTest {
     }
 
     @Test
+    fun `a loop stopped by the statement limit says so, not that it took too long`() {
+        // A minute on the clock, so only the statement limit can stop it. GraalVM
+        // cancels the context when that limit is hit, and the reason used to be
+        // read off the cancel flag first: "took longer than 60000 ms".
+        val counted = ScriptRunner(ScriptProperties(timeoutMillis = 60_000, statementLimit = 200_000))
+        val result = counted.call(
+            """export default function spin() { let x = 0; while (true) { x += 1; } }""",
+            "spin",
+            emptyList(),
+        )
+
+        assertThat((result as ScriptResult.Failed).reason)
+            .isEqualTo("ran more than 200000 statements and was stopped")
+    }
+
+    @Test
     fun `a script that threw is settled, and one that ran out of budget is not`() {
         /*
          * What decides whether the engine tries the step again. A script can

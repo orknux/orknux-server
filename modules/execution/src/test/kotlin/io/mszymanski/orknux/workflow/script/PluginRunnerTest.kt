@@ -212,6 +212,23 @@ class PluginRunnerTest {
     }
 
     @Test
+    fun `a plugin stopped by the statement limit says so, not that it took too long`() {
+        // The Slack plugin hashed an 8.9 MB attachment's base64 a character at a
+        // time, ran out of statements in six seconds, and was reported as having
+        // taken longer than a timeout of five minutes.
+        val counted = PluginRunner(PluginProperties(timeoutMillis = 60_000, statementLimit = 200_000))
+        val spinner = tracker.replace(
+            "run: () => this.settings,",
+            "run: () => { let x = 0; while (true) { x += 1; } },",
+        )
+
+        val result = counted.call(spinner, "everything", emptyList())
+
+        assertThat((result as ScriptResult.Failed).reason).contains("ran more than 200000 statements")
+        assertThat(result.reason).doesNotContain("took longer")
+    }
+
+    @Test
     fun `a function the plugin does not declare is not callable`() {
         val result = runner.call(tracker, "deleteEverything", emptyList())
 

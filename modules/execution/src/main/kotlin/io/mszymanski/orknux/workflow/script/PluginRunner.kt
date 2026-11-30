@@ -888,8 +888,10 @@ class PluginRunner(
         // A cancelled context says only that somebody stopped it; the guard is
         // the one who knows whether that was the clock or the heap.
         stopped != null -> "${guard.overrunReason(stopped, timeoutMillis)} while $doing"
-        failure.isCancelled -> "took longer than ${timeoutMillis ?: properties.timeoutMillis} ms while $doing"
+        // Exhausted before cancelled, as in ScriptRunner: a statement limit hit
+        // cancels the context too, and was being reported as a timeout.
         failure.isResourceExhausted -> exhausted(failure, doing)
+        failure.isCancelled -> "took longer than ${timeoutMillis ?: properties.timeoutMillis} ms while $doing"
         // A guest exception here is usually the contract refusing something, and its
         // message says what — so it is passed on rather than summarised.
         failure.isGuestException -> failure.message ?: "threw while $doing"

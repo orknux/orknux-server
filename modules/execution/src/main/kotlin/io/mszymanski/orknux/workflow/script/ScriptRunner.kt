@@ -213,8 +213,12 @@ class ScriptRunner(
                 // that somebody stopped it, and the guard is the only one who
                 // knows whether that was the clock or the heap.
                 stopped.get() != null -> "${guard.overrunReason(stopped.get(), timeoutMillis)} and was stopped"
-                failure.isCancelled -> "took longer than ${timeoutMillis ?: properties.timeoutMillis} ms and was stopped"
+                // Exhausted before cancelled: GraalVM cancels the context when the
+                // statement limit is hit, so that failure carries both flags, and
+                // read in the other order it was reported as the clock - which sent
+                // somebody to raise a timeout that was never what stopped it.
                 failure.isResourceExhausted -> exhausted(failure)
+                failure.isCancelled -> "took longer than ${timeoutMillis ?: properties.timeoutMillis} ms and was stopped"
                 /*
                  * The sandbox's own fault, not the script's: a chat's program
                  * came back as nothing but `java.lang.IllegalMonitorStateException`,
