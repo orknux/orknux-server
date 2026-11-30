@@ -15,6 +15,31 @@ released together, under one version, and a reader who has to hold two
 changelogs side by side to work out what a release contains is a reader we
 have failed.
 
+## 1.4.9
+
+### ✨ Added
+- **An export or a template can go without some of what it uses.** "Everything it uses", in Export and in Save as a template, lists what it will carry with a box each, grouped by kind - functions, actions, agents - with a box per group that leaves the whole group out or brings it back. What is exported is listed first, without a box: it is always carried. Untick one and the file names it instead of carrying it - the workspace it lands in supplies its own or leaves it out - and what only that one used is left behind with it.
+- **Kafka connections can show a client certificate.** A cluster that asks clients for a certificate - mutual TLS, as MSK with TLS authentication, Aiven or Strimzi do - is reached by pasting the certificate and its private key into the connection, as PEM; the key is kept encrypted like any credential. Either can be read from a workspace secret instead, so renewing a certificate is one edit, and a key under a passphrase is opened with one given beside it - PKCS#8 as openssl writes it now, or its older encrypted RSA and EC keys. The pair is checked before anything is dialled - a key that is not the certificate's, an expired certificate or a wrong passphrase is said as such - and a refused handshake now says which side may have refused it. Needs Kafka plugin 0.1.1.
+- **The Workflows list has a Modified column.** When each workflow was last changed - its name, description or graph - and the list can be ordered by it, newest first. Workflows last changed before this release show the date they were last published, or a dash. Next Run can be ordered by too. Pressing Last Run, Next Run or Modified again now turns the whole list round: never run, never scheduled and never changed count as the oldest or the latest, so they move from one end to the other rather than staying last both ways - with few dates in a list, the second press used to change nothing anyone could see.
+
+### 🔧 Changed
+- **A webhook trigger no longer needs an expected object.** Without one it takes any JSON body: an object's fields arrive as the run's input, as before, and a list or a bare value arrives whole under `body`. A body that is not JSON is still refused. One with an object is checked against it as before.
+- **A form whose button is greyed out says what it is waiting for.** Each field a form cannot be sent without carries a red asterisk, and only while it is required - a webhook's URL path only on a webhook, never its expected object - and hovering the greyed-out button says "Still needed: …", naming each missing field. On the trigger, action, condition and agent forms in the workflow editor, the workspace and workflow dialogs, MCP servers, models, memories, connections and proxy rules; templates and boxes already marked theirs.
+- **A column heading a list can be ordered by shows an arrow when pointed at.** Only the column in force drew one, so the others read as plain headings and ordering by them went unnoticed.
+- **Opening a chat puts the cursor in its message box**, as starting one already did - unless something else on the page is being typed in.
+- **A box command still running moves.** In a box session's log, a command that has started and not finished has a beating dot on its chip and a light passing along its line; a running `orkbox_*` call in a chat or a session has the dot beside its Running.
+
+### 🐛 Fixed
+- **"Just now" meant up to 45 minutes ago** on the Workflows list's Last Run and Modified and on the Tools page: the time was counted in the wrong unit, so thirteen minutes read as thirteen seconds.
+- **Importing says it is working.** A large workflow's import showed nothing between pressing Import and the result; the dialog now shows a loader while it reads the file and while it imports, and cannot be closed or pressed again meanwhile.
+- **A template or file whose workflow points at something this workspace lacks can be imported.** An agent, trigger, action or condition a workflow's node points at, that the file does not carry and this workspace does not have, was a "Not here" row with no way past it but making it first. It can be left out now, and the node arrives with nothing chosen, to be chosen before the workflow is published.
+- **Testing a Kafka connection being added works.** Test Connection in the Add dialog answered "the kafka argument is not a connection", because a connection not yet saved has no id for the server's Kafka door to find it by. It is now held for the length of its test and read as typed. Needs Kafka plugin 0.1.1.
+- **Kafka trusts the certificate authorities added under Networking.** Kafka's client builds its TLS from its own settings, so a broker certified by an internal authority failed its handshake while that authority was listed as trusted. It is now handed the installation's roots - the usual ones and the added ones. Proxy rules still cannot carry Kafka: a broker one routes is refused, as before.
+- **A trigger's action is read whole on the triggers list.** A webhook's address was cut to `/api/webhooks/jira/comme…` with no way to see the rest; the column is wider now, a long address wraps onto a second line, and the whole of it is on hover.
+- **Admin → MCP's tables fit their cards.** A client, workspace or token name with no space in it could not wrap, so the sessions table grew past its card and scrolled sideways; a long name now breaks onto the next line.
+- **The marketplace's panes reach the footer**, rather than stopping 112px above it - room kept for the Ask AI launcher, which sits in the footer there.
+- **The eye that shows a secret looks like an eye.** It was an outline with no pupil, which at its size read as a solid shape.
+
 ## 1.4.8
 
 ### 🐛 Fixed
