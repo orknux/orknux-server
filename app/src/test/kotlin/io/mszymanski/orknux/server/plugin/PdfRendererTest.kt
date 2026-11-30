@@ -4,6 +4,8 @@ import org.apache.pdfbox.pdmodel.PDDocument
 import org.apache.pdfbox.pdmodel.PDPage
 import org.apache.pdfbox.pdmodel.PDPageContentStream
 import org.apache.pdfbox.pdmodel.common.PDRectangle
+import org.apache.pdfbox.pdmodel.encryption.AccessPermission
+import org.apache.pdfbox.pdmodel.encryption.StandardProtectionPolicy
 import org.apache.pdfbox.pdmodel.font.PDType1Font
 import org.apache.pdfbox.pdmodel.font.Standard14Fonts
 import org.assertj.core.api.Assertions.assertThat
@@ -149,6 +151,43 @@ class PdfRendererTest {
         assertThat((renderer.html(document(pages = 2), from = 2, to = 1) as PdfRenderer.Reading.Refused).reason)
             .contains("comes before")
     }
+
+    @Test
+    fun `a pdf locked only by its owner is read, as every viewer opens it`() {
+        // An owner password and an empty user password: what most "protected"
+        // reports are. It was refused as "encrypted" though anybody can open it.
+        val locked = protect(document(2, says = "Quarterly findings"), user = "", copying = true)
+
+        val read = renderer.html(locked, null, null) as PdfRenderer.Reading.Read
+        assertThat(read.html).contains("Quarterly findings")
+        assertThat(renderer.png(locked, 1, null)).isInstanceOf(PdfRenderer.Drawing.Drawn::class.java)
+        assertThat(renderer.pages(PdfSource.of(locked))).isEqualTo(2)
+    }
+
+    @Test
+    fun `a pdf whose author forbade copying its text is not read, and says why`() {
+        val locked = protect(document(1, says = "Not to be copied"), user = "", copying = false)
+
+        val read = renderer.html(locked, null, null)
+        assertThat((read as PdfRenderer.Reading.Refused).reason).contains("does not allow its text to be copied")
+        // A picture of the page is a view, which copying does not cover.
+        assertThat(renderer.png(locked, 1, null)).isInstanceOf(PdfRenderer.Drawing.Drawn::class.java)
+    }
+
+    @Test
+    fun `a pdf that needs a password says so, not that it is damaged`() {
+        val locked = protect(document(1), user = "secret", copying = true)
+
+        assertThat((renderer.html(locked, null, null) as PdfRenderer.Reading.Refused).reason).contains("needs a password")
+        assertThat((renderer.png(locked, 1, null) as PdfRenderer.Drawing.Refused).reason).contains("needs a password")
+    }
+
+    private fun protect(pdf: ByteArray, user: String, copying: Boolean): ByteArray =
+        org.apache.pdfbox.Loader.loadPDF(pdf).use { document ->
+            val allowed = AccessPermission().apply { setCanExtractContent(copying) }
+            document.protect(StandardProtectionPolicy("owner-only", user, allowed).apply { encryptionKeyLength = 128 })
+            ByteArrayOutputStream().also { document.save(it) }.toByteArray()
+        }
 
     private fun document(pages: Int, says: String? = null): ByteArray {
         PDDocument().use { document ->

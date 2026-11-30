@@ -18,6 +18,7 @@ have failed.
 ## Unreleased
 
 ### 🐛 Fixed
+- **A PDF with only an owner password is read.** Most "protected" PDFs - reports, papers - open in every viewer without a password, and all of them were refused as "that pdf is encrypted". They are read now, keeping what the document restricts: text is not taken out of one whose author forbade copying it, and one that needs a real password says so rather than that it is damaged.
 - **A plugin or function stopped by its statement limit says so**, rather than "took longer than N ms". The limit stops the run by cancelling it, and the cancel was read first, so raising the timeout looked like the fix and never was. The Slack plugin's read of an 8.9 MB PDF failed this way; Slack plugin 1.39.1 no longer spends statements in proportion to the file.
 
 ## 1.4.7

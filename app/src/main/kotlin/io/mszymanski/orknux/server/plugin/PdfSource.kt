@@ -57,3 +57,27 @@ class PdfSource private constructor(
             PdfSource(size, inMemory = false, identity = identity, bytes = null) { open().use { RandomAccessReadBuffer(it) } }
     }
 }
+
+/**
+ * Why an opened document may not be read here, or null where it may.
+ *
+ * "Encrypted" is not the line. Most PDFs that carry encryption carry only an
+ * owner password: the user password is empty, every viewer opens them without
+ * asking, and PDFBox has already opened this one the same way. Refusing all of
+ * those refused ordinary reports that anybody could read - a consultancy's
+ * PDF, read out of a Slack thread, came back "that pdf is encrypted" to the
+ * person who had just opened it. What such a document does restrict is in its
+ * permissions, and those are kept: text is taken out only where the author
+ * allowed copying it, and a picture of a page is a view, which none forbid.
+ * A document that needs a real password never gets here - [PDF_NEEDS_PASSWORD].
+ */
+fun PDDocument.refusedFor(text: Boolean): String? = when {
+    !isEncrypted -> null
+    text && !currentAccessPermission.canExtractContent() ->
+        "that pdf's author does not allow its text to be copied out, and this keeps to that"
+    else -> null
+}
+
+/** What a document that will not open without its password is told, rather than "damaged". */
+const val PDF_NEEDS_PASSWORD = "that pdf needs a password to open, and this has none"
+

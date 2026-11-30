@@ -65,18 +65,9 @@ class PdfRenderer {
 
         return try {
             pdf.load().use { document ->
-                /*
-                 * An encrypted document is refused rather than opened.
-                 *
-                 * PDFBox will decrypt one with an empty password, which is how
-                 * most "protected" PDFs are made - and doing that quietly would
-                 * mean this server stepping around a restriction somebody set.
-                 * What reaches here is a document this installation made, so
-                 * the honest answer is to say what it is.
-                 */
-                if (document.isEncrypted) {
-                    return Drawing.Refused("that pdf is encrypted, and this does not open one")
-                }
+                // A page drawn is a view, which an owner password does not
+                // forbid; see refusedFor.
+                document.refusedFor(text = false)?.let { return Drawing.Refused(it) }
                 if (page > document.numberOfPages) {
                     return Drawing.Refused(
                         "that pdf has ${document.numberOfPages} page(s), and page $page was asked for",
@@ -114,6 +105,8 @@ class PdfRenderer {
             // to take a request thread down with it.
             log.warn("a pdf page asked for more memory than this server would give it", failure)
             Drawing.Refused("that page asks for a picture too large to draw")
+        } catch (failure: org.apache.pdfbox.pdmodel.encryption.InvalidPasswordException) {
+            Drawing.Refused(PDF_NEEDS_PASSWORD)
         } catch (failure: java.io.IOException) {
             /*
              * Said as what it is rather than in the parser's words, which the
@@ -161,12 +154,12 @@ class PdfRenderer {
         html(PdfSource.of(pdf), from, to, most)
 
     /**
-     * How many pages a document has, or null where it cannot be opened - an
-     * encrypted one included, which the readers refuse. Read off the page tree
+     * How many pages a document has, or null where it cannot be opened - one
+     * that needs a password included. Read off the page tree
      * without reading a page.
      */
     fun pages(pdf: PdfSource): Int? = runCatching {
-        pdf.load().use { document -> document.numberOfPages.takeUnless { document.isEncrypted } }
+        pdf.load().use { document -> document.numberOfPages }
     }.getOrNull()
 
     /**
@@ -186,11 +179,7 @@ class PdfRenderer {
 
         return try {
             pdf.load().use { document ->
-                // Refused rather than opened with an empty password, for the
-                // reason `png` gives at length.
-                if (document.isEncrypted) {
-                    return Reading.Refused("that pdf is encrypted, and this does not open one")
-                }
+                document.refusedFor(text = true)?.let { return Reading.Refused(it) }
 
                 val pages = document.numberOfPages
                 val first = from ?: 1
@@ -251,6 +240,8 @@ class PdfRenderer {
                     textless = textless, next = next, figures = figures,
                 )
             }
+        } catch (failure: org.apache.pdfbox.pdmodel.encryption.InvalidPasswordException) {
+            Reading.Refused(PDF_NEEDS_PASSWORD)
         } catch (failure: java.io.IOException) {
             log.warn("a pdf could not be read", failure)
             Reading.Refused("that is not a pdf, or it is damaged: the document could not be read")

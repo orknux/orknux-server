@@ -5,6 +5,8 @@ import io.mszymanski.orknux.server.regex.RegexTooSlowException
 import io.mszymanski.orknux.server.tuning.Tunable
 import io.mszymanski.orknux.server.tuning.Tuning
 import io.mszymanski.orknux.server.plugin.PdfSource
+import io.mszymanski.orknux.server.plugin.PDF_NEEDS_PASSWORD
+import io.mszymanski.orknux.server.plugin.refusedFor
 import org.apache.pdfbox.text.PDFTextStripper
 import org.springframework.stereotype.Component
 
@@ -52,7 +54,7 @@ class PdfText(private val tuning: Tuning) {
         if (pdf.inMemory && pdf.size > MOST_BYTES) return Pages.Refused("that pdf is larger than ${MOST_BYTES / (1024 * 1024)} MB, which is the most this reads")
         return try {
             pdf.load().use { document ->
-                if (document.isEncrypted) return Pages.Refused("that pdf is encrypted, and this does not open one")
+                document.refusedFor(text = true)?.let { return Pages.Refused(it) }
                 Pages.Read(
                     (1..document.numberOfPages).map { page ->
                         PDFTextStripper().apply {
@@ -63,6 +65,8 @@ class PdfText(private val tuning: Tuning) {
                     },
                 )
             }
+        } catch (failure: org.apache.pdfbox.pdmodel.encryption.InvalidPasswordException) {
+            Pages.Refused(PDF_NEEDS_PASSWORD)
         } catch (failure: java.io.IOException) {
             Pages.Refused("that is not a pdf, or it is damaged: the document could not be read")
         }
