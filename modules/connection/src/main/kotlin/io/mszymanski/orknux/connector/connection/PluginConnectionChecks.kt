@@ -9,7 +9,14 @@ package io.mszymanski.orknux.connector.connection
  * about what answered - a login page answers 200 - and only the plugin that
  * declared the kind knows what its service says when asked.
  */
-fun interface PluginConnectionChecks {
+interface PluginConnectionChecks {
     /** What the plugin said, or null where the kind brings no check and the address is all there is to ask. */
-    fun check(connection: WorkspaceConnection): CheckResult?
+    fun check(connection: WorkspaceConnection): CheckResult? = check(connection, asTyped = false)
+
+    /**
+     * The same, where [asTyped] says the row is to be handed over as it is held
+     * here rather than read back by its id: a saved connection with the settings
+     * form's unsaved changes laid over it, whose id would find the saved row.
+     */
+    fun check(connection: WorkspaceConnection, asTyped: Boolean): CheckResult?
 }

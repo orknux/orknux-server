@@ -276,6 +276,25 @@ class WorkspaceConnectionAPI(
         return checked
     }
 
+    /**
+     * The settings form's Test: the saved connection with the form's unsaved
+     * changes laid over it. Stores nothing, the last check included - the
+     * status a list shows describes what is saved, and this is not that yet.
+     */
+    @MutationMapping
+    fun testEditedWorkspaceConnection(@Argument id: Long, @Argument input: UpdateWorkspaceConnectionInput): ConnectionDraftCheck {
+        val connection = connections.workspaceConnection(id)?.takeIf { access.canSee(it.workspaceId) }
+            ?: throw ConnectionNotFoundException(id)
+        requireKnownKind(input.pluginType)
+        val result = connections.testEditedConnection(id, input)
+        auditRecorder.record(
+            connection.workspaceId,
+            WorkspaceAuditCategory.INTEGRATION,
+            "Connection ${connection.name} tried with unsaved changes: ${result.outcome.name.lowercase()}",
+        )
+        return ConnectionDraftCheck(result.outcome, result.message)
+    }
+
     /** Hands the stored credentials to the settings form behind the "Reveal" action. */
     @MutationMapping
     fun revealWorkspaceConnectionSecret(@Argument id: Long): String? {

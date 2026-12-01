@@ -134,6 +134,35 @@ class PluginConnectionCheckTest(
         assertThat(workspaceConnections.findAll()).isEmpty()
     }
 
+    /*
+     * The settings page tested what was saved, so a changed address was tested
+     * only after Save - reported on a Kafka connection.
+     */
+    @Test
+    fun `a saved connection is tested with the form's unsaved changes, which stay unsaved`() {
+        load()
+        val id = connect("cards/deck", "http://real.invalid:8765")
+
+        fun edited(input: String) = graphQlTester.document(
+            """mutation { testEditedWorkspaceConnection(id: $id, input: { $input }) { status message } }""",
+        ).execute()
+
+        // A new address, the stored secret: tested at the new one.
+        edited("""url: "http://fake.invalid:8765"""")
+            .path("testEditedWorkspaceConnection.status").entity(String::class.java).isEqualTo("FAILED")
+            .path("testEditedWorkspaceConnection.message").entity(String::class.java).isEqualTo("that is a login page, not a deck server")
+        // A new secret typed and not saved is the one handed over.
+        edited("""secret: "typed"""")
+            .path("testEditedWorkspaceConnection.message").entity(String::class.java).isEqualTo("Deck server 6, key typed")
+
+        val held = workspaceConnections.findAll().single()
+        assertThat(held.url).isEqualTo("http://real.invalid:8765")
+        assertThat(held.lastCheckedAt).describedAs("a try of unsaved settings is not the connection's status").isNull()
+        val (still, said) = test(id)
+        assertThat(still).isEqualTo("CONNECTED")
+        assertThat(said).isEqualTo("Deck server 6, key s3cret")
+    }
+
     @Test
     fun `a URL left empty takes the kind's default address, tested and added alike`() {
         load()

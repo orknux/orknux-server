@@ -148,7 +148,35 @@ class WorkspaceConnectionService(
     @Transactional
     fun updateWorkspaceConnection(id: Long, input: UpdateWorkspaceConnectionInput): WorkspaceConnectionView {
         val connection = workspaceConnections.findByIdOrNull(id) ?: throw ConnectionNotFoundException(id)
+        applyUpdate(connection, input)
+        // Whatever the last probe found described the old configuration.
+        connection.forgetLastCheck()
 
+        events.publishEvent(WorkspaceConnectionSaved(id))
+        return view(connection)
+    }
+
+    /**
+     * The settings form's Test, on what the form holds rather than on what was
+     * last saved: a changed address was otherwise tested only once somebody
+     * had already saved it, which is the order nobody wants.
+     *
+     * The stored row is read and the form laid over it exactly as Save would -
+     * one [applyUpdate] for both, so the two cannot disagree about what a field
+     * means - and the result is checked and thrown away. Not @Transactional, on
+     * purpose: the row is detached the moment it is read, so nothing done to it
+     * here can be flushed, and no transaction is held open across a check that
+     * reaches the network. What the form leaves alone - a masked credential -
+     * is the stored one, which is what testing an edit of it means.
+     */
+    fun testEditedConnection(id: Long, input: UpdateWorkspaceConnectionInput): CheckResult {
+        val connection = workspaceConnections.findByIdOrNull(id) ?: throw ConnectionNotFoundException(id)
+        applyUpdate(connection, input)
+        return checkOf(connection, asTyped = true)
+    }
+
+    /** What Save does to a row with the form's input, short of saving it. */
+    private fun applyUpdate(connection: WorkspaceConnection, input: UpdateWorkspaceConnectionInput) {
         if (!connection.inherited) {
             input.name?.trim()?.let { name ->
                 if (name.isEmpty()) throw ConnectionNameInvalidException()
@@ -291,11 +319,6 @@ class WorkspaceConnectionService(
             connection.url = SLACK_API_URL
             connection.authType = AuthType.BEARER_TOKEN
         }
-        // Whatever the last probe found described the old configuration.
-        connection.forgetLastCheck()
-
-        events.publishEvent(WorkspaceConnectionSaved(id))
-        return view(connection)
     }
 
     /**
@@ -345,13 +368,7 @@ class WorkspaceConnectionService(
         // A mail server is not asked whether it serves a page. It is asked
         // whether it opens a session and takes the credentials, which is the only
         // question about it that a check can answer without sending anybody a mail.
-        val result = if (connection.type == ConnectionType.SMTP) {
-            mail.check(connection)
-        } else {
-            // A plugin's kind is asked of the plugin first: whether what answers is the service, not only whether something does.
-            connection.pluginType?.let { pluginChecks.ifAvailable?.check(connection) }
-                ?: probe.check(credentials.target(connection), connection.type)
-        }
+        val result = checkOf(connection)
         connection.lastCheckStatus = result.outcome
         connection.lastCheckMessage = result.message
         connection.lastCheckedAt = OffsetDateTime.now()
@@ -404,13 +421,22 @@ class WorkspaceConnectionService(
             headers = input.headers.orEmpty().toHttpHeaders(),
             pluginFields = if (pluginType == null) mutableListOf() else input.pluginFields.orEmpty().toConnectionFields(),
         )
-        return if (draft.type == ConnectionType.SMTP) {
-            mail.check(draft)
-        } else {
-            draft.pluginType?.let { pluginChecks.ifAvailable?.check(draft) }
-                ?: probe.check(credentials.target(draft), draft.type)
-        }
+        return checkOf(draft)
     }
+
+    /**
+     * The one question every Test asks of a row, saved or not. A mail server is
+     * asked whether it opens a session and takes the credentials; a plugin's kind
+     * is asked of the plugin first, whether what answers is the service and not
+     * only whether something does; anything else is probed.
+     */
+    private fun checkOf(connection: WorkspaceConnection, asTyped: Boolean = false): CheckResult =
+        if (connection.type == ConnectionType.SMTP) {
+            mail.check(connection)
+        } else {
+            connection.pluginType?.let { pluginChecks.ifAvailable?.check(connection, asTyped) }
+                ?: probe.check(credentials.target(connection), connection.type)
+        }
 
     /**
      * Hands the stored credentials back, for the settings form's "Reveal" action.

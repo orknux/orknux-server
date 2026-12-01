@@ -38,7 +38,7 @@ class PluginConnectionCheck(
     private val drafts: DraftConnections,
 ) : PluginConnectionChecks {
 
-    override fun check(connection: WorkspaceConnection): CheckResult? {
+    override fun check(connection: WorkspaceConnection, asTyped: Boolean): CheckResult? {
         val kind = connection.pluginType ?: return null
         val key = kind.substringBefore('/')
         val name = kind.substringAfter('/', "")
@@ -46,8 +46,8 @@ class PluginConnectionCheck(
         val declared = declarations.readConnectionTypes(plugin.declaredConnectionTypes, plugin.key, plugin.name)
             .firstOrNull { it.name == name } ?: return null
         if (!declared.checks) return null
-        // A saved connection by its id; one the Add dialog is testing, as it was typed, held while it runs.
-        val result = if (connection.id != null) {
+        // A saved connection by its id; one the Add dialog or the settings form's edits are testing, as typed, held while it runs.
+        val result = if (connection.id != null && !asTyped) {
             val handle = parameters.ownHandle(plugin, connection.id!!, connection.workspaceId) ?: return null
             run(plugin, name, handle, connection.workspaceId)
         } else {
