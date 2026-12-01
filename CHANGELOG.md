@@ -24,6 +24,7 @@ have failed.
 
 ### 🐛 Fixed
 
+- Workspace Settings → Sharing: a share chosen in the pickers is made by the page's Save Changes as well as by its own Share button, half a share is refused in words rather than silently dropped, and Discard clears it.
 - Test Connection on a connection's settings page tries what the form holds: a changed address, credential or field is tested before it is saved, the answer says it is about unsaved changes, and nothing is stored.
 - On import, a workflow node pointing at an agent, trigger, action or condition the workspace already has no longer offers Leave out on that row; leaving out is for what is missing, and the node keeps pointing at the one here.
 
