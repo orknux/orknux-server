@@ -221,6 +221,10 @@ class WorkspaceDuplicateTest(
         val answers = java.util.concurrent.ConcurrentHashMap<Int, Int>()
         val observer = java.util.concurrent.Executors.newSingleThreadExecutor()
         try {
+            // The thread started and a transaction run on it before the copy: the first
+            // question once paid for both, and on a slow CI runner came in 13 components late.
+            observer.submit { org.springframework.transaction.support.TransactionTemplate(transactions).execute { workspaces.count() } }
+                .get(30, java.util.concurrent.TimeUnit.SECONDS)
             duplicator.duplicate(source, "dup-fair-copy-$stamp", "alice") { step ->
                 carried.set(step.overallDone)
                 if (step.overallDone in askAt) {
