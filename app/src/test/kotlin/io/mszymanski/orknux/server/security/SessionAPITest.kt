@@ -81,6 +81,8 @@ class SessionAPITest(
         assertThat(current.body?.admin).isFalse()
         // A directory user's tokens would outlive what the directory says about them. Issue #2.
         assertThat(current.body?.tokensAllowed).isFalse()
+        // Their password is the directory's to change.
+        assertThat(current.body?.passwordChangeable).isFalse()
         assertThat(current.body?.email).isEqualTo("bob@orknux.io")
 
         client.delete().uri("/api/session")

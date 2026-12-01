@@ -100,6 +100,8 @@ class InternalSignInTest(
         assertThat(answer.body?.username).isEqualTo(INTERNAL_USER)
         // And is told Preferences may make access tokens for them. Issue #2.
         assertThat(answer.body?.tokensAllowed).isTrue()
+        // And that Preferences may change the password they signed in with.
+        assertThat(answer.body?.passwordChangeable).isTrue()
     }
 
     @Test

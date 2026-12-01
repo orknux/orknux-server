@@ -338,6 +338,13 @@ class SessionAPI(
              * one that is not drawn. Issue #2.
              */
             tokensAllowed = held?.type == UserType.INTERNAL,
+            /*
+             * Whether Preferences offers to change their password: somebody
+             * who signs in with one this installation holds. A directory's
+             * user changes theirs at the directory, and an internal user with
+             * none has nothing to change.
+             */
+            passwordChangeable = held?.type == UserType.INTERNAL && held.passwordHash != null,
         )
     }
 
@@ -397,6 +404,8 @@ data class SessionUser @JsonCreator constructor(
     @JsonProperty("timeZone") val timeZone: String? = null,
     /** Whether they may make access tokens for themselves: internal users only. Issue #2. */
     @JsonProperty("tokensAllowed") val tokensAllowed: Boolean = false,
+    /** Whether they sign in with a password held here, which Preferences then offers to change. */
+    @JsonProperty("passwordChangeable") val passwordChangeable: Boolean = false,
     /**
      * What the top bar calls them: their recorded display name, or null where
      * there is none and the username is all there is. On the desktop app this
