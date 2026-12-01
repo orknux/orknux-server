@@ -390,6 +390,12 @@ class ComponentBindingTest(
         assertThat(drawn.getValue("ask").conditionId).isNull()
         assertThat(drawn.getValue("do").actionId).isNull()
         assertThat(agents.findByWorkspaceIdAndName(into, "Reviewer")).isNull()
+
+        // Where the workspace has them, the nodes point at its own, and that is not offered away.
+        val reusing = plan(from, json)
+        val here = reusing.entries.filter { it.disposition == "REUSE" && it.kind in setOf("AGENT", "CONDITION", "ACTION") }
+        assertThat(here.map { it.name }).containsExactlyInAnyOrder("Reviewer", "Urgent", "Normalise it")
+        assertThat(here.map { it.droppable }.distinct()).describedAs("a row already here offers no Leave out").containsExactly(false)
     }
 
     @Test
@@ -470,6 +476,7 @@ class ComponentBindingTest(
         val name: String,
         val targetName: String,
         val disposition: String,
+        val droppable: Boolean = false,
     )
 
     private data class Plan(val importable: Boolean, val entries: List<Entry>, val problems: List<String>)
@@ -492,7 +499,7 @@ class ComponentBindingTest(
             """
             query {
               componentImportPlan(workspaceId: $workspaceId, envelope: ${quote(envelope)}, bindings: $bindings, exclude: $exclude) {
-                importable problems entries { kind external name targetName disposition }
+                importable problems entries { kind external name targetName disposition droppable }
               }
             }
             """,
@@ -504,7 +511,7 @@ class ComponentBindingTest(
             """
             mutation {
               importComponents(workspaceId: $workspaceId, envelope: ${quote(envelope)}, bindings: $bindings, exclude: $exclude) {
-                importable problems entries { kind external name targetName disposition }
+                importable problems entries { kind external name targetName disposition droppable }
               }
             }
             """,
@@ -520,6 +527,7 @@ class ComponentBindingTest(
                 name = it.path("name").stringValue(),
                 targetName = it.path("targetName").stringValue(),
                 disposition = it.path("disposition").stringValue(),
+                droppable = it.path("droppable").asBoolean(false),
             )
         },
         problems = node.path("problems").values().map { it.stringValue() },

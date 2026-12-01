@@ -591,7 +591,7 @@ class ComponentImporter(
                         kind = kind,
                         name = name,
                         targetName = name,
-                        droppable = droppable,
+                        droppable = droppable && !nodeDroppable, // A node pointing at one already here keeps it: leaving out is for what is missing.
                         disposition = ImportDisposition.REUSE,
                         detail = if (installation != null) {
                             "Brought by ${broughtBy(installation)}, which every workspace of this installation " +
