@@ -22,10 +22,11 @@ import java.time.format.DateTimeFormatter
  * what they may do, and that is not something to hand to everybody who can
  * sign in.
  *
- * Only INTERNAL users can be made or changed. An external user is the identity
- * provider's to define — recorded here at sign-in and read-only after, because
- * an edit here would hold exactly until they next arrive and then silently
- * lose to what the provider says.
+ * Only INTERNAL users can be made, or renamed. An external user is the identity
+ * provider's to define — recorded here at sign-in, their name read-only after,
+ * because an edit here would hold exactly until they next arrive and then
+ * silently lose to what the provider says. Roles are the exception: those given
+ * here are added to what the provider gives, and no sign-in touches them.
  */
 @Controller
 class UserAPI(
@@ -87,13 +88,35 @@ class UserAPI(
     fun updateUser(@Argument id: Long, @Argument input: UserInput): UserView {
         access.requireAdmin()
         val held = users.findByIdOrNull(id) ?: throw UserNotFoundException(id)
-        if (!held.editable) throw UserExternallyManagedException(held.username)
+        val named = input.displayName?.trim()?.takeIf { it.isNotEmpty() }
+        /*
+         * An external user's name is the provider's, and the next sign-in would
+         * overwrite it. Their roles here are not: they are given on top of what
+         * the directory's groups give, sign-in never touches them, and
+         * [io.mszymanski.orknux.server.security.WorkspaceAccess.heldRoles] counts
+         * both - so a role is the one thing an administrator may add for them.
+         */
+        if (!held.editable && named != null && named != held.displayName) {
+            throw UserExternallyManagedException(held.username)
+        }
 
-        input.displayName?.trim()?.takeIf { it.isNotEmpty() }?.let { held.displayName = it }
+        if (held.editable) named?.let { held.displayName = it }
+        val before = held.roles.map { it.name }.toSet()
         input.roleIds?.let { held.roles = assigned(it) }
         held.lastModifiedAt = OffsetDateTime.now()
         held.lastModifiedBy = editor()
-        return describe(users.save(held))
+        val saved = users.save(held)
+        val after = held.roles.map { it.name }.toSet()
+        if (!held.editable && before != after) {
+            val added = (after - before).sorted()
+            val taken = (before - after).sorted()
+            val said = listOfNotNull(
+                added.takeIf { it.isNotEmpty() }?.let { "given ${it.joinToString(", ")}" },
+                taken.takeIf { it.isNotEmpty() }?.let { "no longer given ${it.joinToString(", ")}" },
+            ).joinToString("; ")
+            audit.record(null, WorkspaceAuditCategory.WORKSPACE, "User ${held.username} $said on top of their directory groups")
+        }
+        return describe(saved)
     }
 
     /**
@@ -464,6 +487,8 @@ class UserAPI(
         timeZone = user.timeZone,
         type = user.type,
         roles = user.roles.map { RoleRef(requireNotNull(it.id), it.name) }.sortedBy { it.name.lowercase() },
+        providerRoles = user.resolvedRoleIds().let { ids -> roles.findAllById(ids) }
+            .map { RoleRef(requireNotNull(it.id), it.name) }.sortedBy { it.name.lowercase() },
         editable = user.editable,
         hasPassword = user.hasPassword,
         lastSignedInAt = user.lastSignedInAt?.format(DateTimeFormatter.ISO_OFFSET_DATE_TIME),
@@ -493,6 +518,8 @@ data class UserView(
     val timeZone: String?,
     val type: UserType,
     val roles: List<RoleRef>,
+    /** What their directory groups or provider claims gave them at their last sign-in; empty for an internal user. */
+    val providerRoles: List<RoleRef> = emptyList(),
     /** False for anybody the identity provider defines. */
     val editable: Boolean,
     /** Whether they can sign in, which is not the same as existing. */

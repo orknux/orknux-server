@@ -17,6 +17,10 @@ have failed.
 
 ## 1.4.11
 
+### ✨ Added
+
+- An administrator can give somebody who signs in through LDAP or an identity provider roles on top of what their directory groups give them, from their page under Admin → Users; the groups' own roles are shown ticked and locked beside them, and sign-in never takes the added ones away.
+
 ### 🐛 Fixed
 
 - On import, a workflow node pointing at an agent, trigger, action or condition the workspace already has no longer offers Leave out on that row; leaving out is for what is missing, and the node keeps pointing at the one here.

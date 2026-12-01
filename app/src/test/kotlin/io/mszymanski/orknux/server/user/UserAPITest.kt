@@ -138,6 +138,37 @@ class UserAPITest(
             .verify()
     }
 
+    /*
+     * The edit screen saves an external user's roles and sends their name back
+     * as nothing; the server refused the whole save regardless, so a role could
+     * not be given on top of a directory's groups at all.
+     */
+    @Test
+    fun `an external user is given roles on top of their directory's, and sign-in keeps them`() {
+        val fromGroup = roles.save(Role(name = "Kus"))
+        val extra = roles.save(Role(name = "Pricing"))
+        val arrival = AuthenticationSuccessEvent(TestingAuthenticationToken("dana", "n/a", "ROLE_KUS"))
+        detection.onSignIn(arrival)
+        val held = requireNotNull(users.findByUsername("dana"))
+
+        graphQlTester.document(
+            """mutation { updateUser(id: ${held.id}, input: { roleIds: [${extra.id}] })
+               { editable roles { name } providerRoles { name } } }""",
+        ).execute()
+            .path("updateUser.editable").entity(Boolean::class.java).isEqualTo(false)
+            .path("updateUser.roles[*].name").entityList(String::class.java).containsExactly("Pricing")
+            .path("updateUser.providerRoles[*].name").entityList(String::class.java).containsExactly(fromGroup.name)
+
+        detection.onSignIn(arrival)
+        assertThat(requireNotNull(users.findByUsername("dana")).roles.map { it.name }).containsExactly("Pricing")
+
+        // Their own name, sent back unchanged, is not an edit of it.
+        graphQlTester.document(
+            """mutation { updateUser(id: ${held.id}, input: { displayName: "dana", roleIds: [] }) { roles { name } } }""",
+        ).execute()
+            .path("updateUser.roles").entityList(Any::class.java).hasSize(0)
+    }
+
     @Test
     fun `one person per name, whichever kind`() {
         detection.onSignIn(AuthenticationSuccessEvent(TestingAuthenticationToken("dave", "n/a", "ROLE_USERS")))

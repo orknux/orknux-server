@@ -10232,8 +10232,11 @@ type AppUser {
     "The time zone they read times in, as an IANA name. Null where their browser's own is used."
     timeZone: String
     type: UserType!
+    "The roles given here. For an external user, on top of those in providerRoles."
     roles: [RoleRef!]!
-    "False for anybody the identity provider defines."
+    "What their directory groups or provider claims gave them at their last sign-in. Empty for an internal user, and for an external one who has not signed in since this was recorded."
+    providerRoles: [RoleRef!]!
+    "False for anybody the identity provider defines. Their roles may still be added to."
     editable: Boolean!
     "Whether they can sign in, which is not the same as existing."
     hasPassword: Boolean!
