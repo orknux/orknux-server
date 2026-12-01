@@ -20,13 +20,14 @@ have failed.
 ### ✨ Added
 
 - Plugins can write to Kafka: `orknux.kafka.produce` appends records to a topic through a Kafka connection, each acknowledged by every in-sync replica, under a capability of its own, `KAFKA_PRODUCE`, which an administrator accepts separately from reading. The Kafka plugin 0.2.0 uses it for its new write tools.
-- Somebody who signs in with a password this installation holds can change it under Preferences → Password; the current one is asked for, and their other sessions are signed out.
+- Somebody who signs in with a password this installation holds can change it under Preferences → Password, with the card's Change Password or the page's Save; the current one is asked for, what is still lacking is said under the fields, and their other sessions are signed out.
 - An administrator can give somebody who signs in through LDAP or an identity provider roles on top of what their directory groups give them, from their page under Admin → Users; the groups' own roles are shown ticked and locked beside them, and sign-in never takes the added ones away.
 
 ### 🐛 Fixed
 
 - Workspace Settings → Sharing: a share chosen in the pickers is made by the page's Save Changes as well as by its own Share button, half a share is refused in words rather than silently dropped, and Discard clears it.
 - Test Connection on a connection's settings page tries what the form holds: a changed address, credential or field is tested before it is saved, the answer says it is about unsaved changes, and nothing is stored.
+- Preferences → Connected clients: Connect a client is as wide as its words again, not stretched across the card.
 - On import, a workflow node pointing at an agent, trigger, action or condition the workspace already has no longer offers Leave out on that row; leaving out is for what is missing, and the node keeps pointing at the one here.
 
 ## 1.4.10
