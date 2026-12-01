@@ -289,6 +289,19 @@ enum class PluginCapability(
      */
     KAFKA_READ_METADATA("Read a Kafka cluster's topics, partitions, offsets and consumer groups - never a message - through a connection it was given", forScripts = true),
 
+    /**
+     * `orknux.kafka.produce`: records appended to a topic, acknowledged by every
+     * in-sync replica, through a connection it was given.
+     *
+     * Its own grant rather than a widening of the one above, because that one
+     * promises "never a message" and somebody accepted it on that promise. Not
+     * `forScripts`: a function would get it without anybody being asked, and
+     * what a write to a shared cluster reaches - every consumer of the topic -
+     * is bounded by nothing but the judgement of whoever wrote the function.
+     * A plugin's administrator accepts it, or does not.
+     */
+    KAFKA_PRODUCE("Write messages to a Kafka topic through a connection it was given", forScripts = false),
+
     ;
 
     companion object {

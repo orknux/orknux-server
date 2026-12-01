@@ -11,12 +11,17 @@ import org.apache.kafka.clients.admin.ConfigEntry
 import org.apache.kafka.clients.admin.ListGroupsOptions
 import org.apache.kafka.clients.admin.ListTopicsOptions
 import org.apache.kafka.clients.admin.OffsetSpec
+import org.apache.kafka.clients.producer.KafkaProducer
+import org.apache.kafka.clients.producer.ProducerConfig
+import org.apache.kafka.clients.producer.ProducerRecord
 import org.apache.kafka.common.KafkaException
 import org.apache.kafka.common.Node
 import org.apache.kafka.common.TopicPartition
 import org.apache.kafka.common.config.ConfigResource
 import org.apache.kafka.common.errors.GroupIdNotFoundException
 import org.apache.kafka.common.errors.UnknownTopicOrPartitionException
+import org.apache.kafka.common.header.internals.RecordHeader
+import org.apache.kafka.common.serialization.StringSerializer
 import org.slf4j.LoggerFactory
 import org.springframework.data.repository.findByIdOrNull
 import org.springframework.stereotype.Component
@@ -26,6 +31,19 @@ import java.util.Properties
 import java.util.concurrent.ExecutionException
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.TimeoutException
+
+/**
+ * One record to write: its value, and optionally its key, headers and partition.
+ * Text, all of it - what a plugin hands over crosses as JSON, and a topic read
+ * by people and services is text far more often than not.
+ */
+data class KafkaRecord(
+    val value: String?,
+    val key: String? = null,
+    val headers: Map<String, String> = emptyMap(),
+    /** Null lets Kafka choose: by the key's hash where there is one. */
+    val partition: Int? = null,
+)
 
 /** What a metadata read came to, or why there was none. */
 sealed interface KafkaRead {
@@ -148,9 +166,10 @@ sealed interface KafkaTarget {
  * A Kafka cluster's metadata - its brokers, topics, partitions and offsets,
  * consumer groups and their lag - read with Kafka's own Admin client.
  *
- * **Never a record.** Nothing here consumes, produces or changes anything:
- * every call is a describe or a list. That is the whole of what the grant over
- * it, `KAFKA_READ_METADATA`, says.
+ * **Never a record read.** Nothing here consumes or changes a topic's
+ * settings: every read is a describe or a list, which is the whole of what the
+ * grant over it, `KAFKA_READ_METADATA`, says. The one write, [produce], appends
+ * records and is its own grant, `KAFKA_PRODUCE`.
  *
  * Here for the reason [SlackThreads] is: this is where the credentials are, and
  * a plugin has no socket. The connection is a plugin's declared kind over the
@@ -355,87 +374,11 @@ class KafkaMetadata(
      * client closed - and every way that can go wrong said as a sentence.
      */
     private fun reading(target: KafkaTarget, on: Long?, ask: (Admin, Long) -> Map<String, Any?>): KafkaRead {
-        val connection = when (target) {
-            is KafkaTarget.Saved -> {
-                val saved = connections.findByIdOrNull(target.id)
-                    ?: return KafkaRead.NotPossible("the connection it would read through has been deleted")
-                // Said as though it were not there, which is what it is to this caller; see SlackThreads.read.
-                if (!reach.allows(on, saved)) {
-                    return KafkaRead.NotPossible("the connection it would read through has been deleted")
-                }
-                saved
-            }
-            // Typed into this workspace's Add dialog moments ago, and held only while its test runs.
-            is KafkaTarget.Draft -> target.connection.takeIf { it.workspaceId == on }
-                ?: return KafkaRead.NotPossible("the connection it would read through has been deleted")
+        val ready = when (val prepared = prepare(target, on)) {
+            is Prepared.Ready -> prepared
+            is Prepared.Not -> return prepared.why
         }
-        if (connection.type != ConnectionType.HTTP || connection.pluginType?.substringAfter('/') != KIND) {
-            return KafkaRead.NotPossible("${connection.name} is not a Kafka connection")
-        }
-
-        val login = when (connection.authType) {
-            AuthType.NONE -> null
-            AuthType.BASIC -> {
-                val secret = credentials.secretOf(connection).credential
-                    ?: return KafkaRead.NotPossible("${connection.name} signs in with Basic and holds no user:password")
-                loginOf(secret)
-                    ?: return KafkaRead.NotPossible("${connection.name}'s Basic credential is not user:password")
-            }
-            else -> return KafkaRead.NotPossible(
-                "${connection.name} signs in with ${connection.authType}; Kafka takes Basic, as user:password, or none",
-            )
-        }
-
-        /*
-         * The certificate the cluster may ask the client for - mutual TLS. Read
-         * and checked here, before anything is dialled, because a handshake
-         * that refuses it says only that it failed.
-         */
-        val certified = when (val held = credentials.clientCertificateOf(connection)) {
-            is HeldCredential.Held -> held.value.takeIf { it.isNotBlank() }
-            HeldCredential.Absent -> null
-            is HeldCredential.Missing -> return KafkaRead.NotPossible("${connection.name}'s client certificate reads a workspace variable that is no longer there")
-            is HeldCredential.Empty -> return KafkaRead.NotPossible("${connection.name}'s client certificate reads the variable ${held.name}, which has no value")
-            is HeldCredential.Sealed -> return KafkaRead.NotPossible("${connection.name}'s client certificate was encrypted with another installation's key and cannot be read")
-        }
-        val heldKey = credentials.clientKeyOf(connection)
-        val client = if (certified == null && heldKey == HeldCredential.Absent) {
-            null
-        } else {
-            val key = when (heldKey) {
-                is HeldCredential.Held -> heldKey.value
-                HeldCredential.Absent -> null
-                is HeldCredential.Missing -> return KafkaRead.NotPossible("${connection.name}'s client key reads a workspace variable that is no longer there")
-                is HeldCredential.Empty -> return KafkaRead.NotPossible("${connection.name}'s client key reads the variable ${heldKey.name}, which has no value")
-                is HeldCredential.Sealed -> return KafkaRead.NotPossible("${connection.name}'s client key was encrypted with another installation's key and cannot be read")
-            }
-            val password = when (val held = credentials.clientKeyPasswordOf(connection)) {
-                is HeldCredential.Held -> held.value
-                HeldCredential.Absent -> null
-                is HeldCredential.Missing -> return KafkaRead.NotPossible("${connection.name}'s key passphrase reads a workspace variable that is no longer there")
-                is HeldCredential.Empty -> return KafkaRead.NotPossible("${connection.name}'s key passphrase reads the variable ${held.name}, which has no value")
-                is HeldCredential.Sealed -> return KafkaRead.NotPossible("${connection.name}'s key passphrase was encrypted with another installation's key and cannot be read")
-            }
-            ClientCertificate.read(certified, key, password = password).getOrElse {
-                return KafkaRead.NotPossible("${connection.name}'s client certificate: ${it.message}")
-            }
-        }
-
-        val address = KafkaAddress.parse(connection.effectiveUrl, login != null, client != null).getOrElse {
-            return KafkaRead.NotPossible("${connection.name}'s address: ${it.message}")
-        }
-
-        for (broker in address.brokers) {
-            val routed = proxies.resolve("kafka://$broker")
-            if (routed != null) {
-                return KafkaRead.Refused(
-                    "the proxy rule ${routed.ruleName} routes kafka://$broker, and Kafka's client cannot go " +
-                        "through a proxy; an administrator can let it through by leaving Kafka out of that rule",
-                )
-            }
-        }
-
-        val wait = tuning.valueOf(ConnectionKnob.KAFKA_TIMEOUT_SECONDS).toLong()
+        val (connection, address, login, client, wait) = ready
         return try {
             Admin.create(properties(address, login, client, wait)).use { admin ->
                 KafkaRead.Found(ask(admin, wait))
@@ -453,6 +396,178 @@ class KafkaMetadata(
             java.lang.Thread.currentThread().interrupt()
             KafkaRead.Refused("the read was interrupted")
         }
+    }
+
+    /**
+     * Records written to [topic], each acknowledged by every in-sync replica
+     * before this answers - so an offset said is an offset kept.
+     *
+     * The one call here that changes a cluster, and its own grant says so:
+     * `KAFKA_PRODUCE`, which is never given to a function without asking and is
+     * a separate decision from reading. Through the same connection, the same
+     * login, certificate and proxy rules as every read: [prepare] is shared, so
+     * a write can never reach what a read could not.
+     *
+     * Not idempotent, deliberately: an idempotent producer needs the
+     * IdempotentWrite permission on the cluster, which many logins that may
+     * write a topic do not hold, and a refusal over it would read as a refusal
+     * to write at all. A batch is sent and flushed once; a record that fails
+     * fails the answer, with the offsets of those that landed said beside it.
+     */
+    fun produce(target: KafkaTarget, topic: String, records: List<KafkaRecord>, on: Long?): KafkaRead {
+        if (topic.isBlank()) return KafkaRead.NotPossible("which topic? pass its name")
+        if (records.isEmpty()) return KafkaRead.NotPossible("there is nothing to write; pass at least one record")
+        if (records.size > MAX_RECORDS) return KafkaRead.NotPossible("${records.size} records is more than one call writes; send at most $MAX_RECORDS at a time")
+        val ready = when (val prepared = prepare(target, on)) {
+            is Prepared.Ready -> prepared
+            is Prepared.Not -> return prepared.why
+        }
+        val (connection, address, login, client, wait) = ready
+        val settings = properties(address, login, client, wait).apply {
+            // An Admin setting; a producer warns about it and ignores it.
+            remove(AdminClientConfig.DEFAULT_API_TIMEOUT_MS_CONFIG)
+            val millis = Duration.ofSeconds(wait).toMillis().toInt()
+            this[ProducerConfig.ACKS_CONFIG] = "all"
+            this[ProducerConfig.ENABLE_IDEMPOTENCE_CONFIG] = false
+            this[ProducerConfig.RETRIES_CONFIG] = 2
+            this[ProducerConfig.MAX_BLOCK_MS_CONFIG] = millis
+            this[ProducerConfig.DELIVERY_TIMEOUT_MS_CONFIG] = millis * 2
+            this[ProducerConfig.LINGER_MS_CONFIG] = 0
+            this[ProducerConfig.KEY_SERIALIZER_CLASS_CONFIG] = StringSerializer::class.java.name
+            this[ProducerConfig.VALUE_SERIALIZER_CLASS_CONFIG] = StringSerializer::class.java.name
+        }
+        return try {
+            KafkaProducer<String, String>(settings).use { producer ->
+                val sent = records.map { record ->
+                    val headers = record.headers.map { (name, value) -> RecordHeader(name, value.toByteArray(Charsets.UTF_8)) }
+                    producer.send(ProducerRecord(topic, record.partition, record.key, record.value, headers))
+                }
+                producer.flush()
+                val written = sent.mapIndexed { index, future ->
+                    val landed = try {
+                        future.get(wait * 2, TimeUnit.SECONDS)
+                    } catch (failure: ExecutionException) {
+                        val before = sent.take(index).map { it.get() }
+                        val kept = if (before.isEmpty()) "" else "; the ${before.size} before it were written, up to offset ${before.last().offset()} of partition ${before.last().partition()}"
+                        return KafkaRead.Refused("record ${index + 1} of ${records.size} was not written: ${said(failure.cause ?: failure, address, wait, client != null)}$kept")
+                    }
+                    mapOf("partition" to landed.partition(), "offset" to landed.offset(), "timestamp" to landed.timestamp())
+                }
+                KafkaRead.Found(mapOf("topic" to topic, "written" to written.size, "records" to written))
+            }
+        } catch (failure: TimeoutException) {
+            KafkaRead.Refused("Kafka at ${address.brokers.joinToString(",")} did not acknowledge within ${wait * 2} seconds${plainHint(address)}")
+        } catch (failure: KafkaException) {
+            log.warn("Could not write to Kafka on connection {}", connection.id ?: "being added", failure)
+            KafkaRead.Refused(said(failure, address, wait, client != null))
+        } catch (failure: InterruptedException) {
+            java.lang.Thread.currentThread().interrupt()
+            KafkaRead.Refused("the write was interrupted")
+        }
+    }
+
+    /** A connection resolved and checked, ready to dial; or why it cannot be. */
+    private sealed interface Prepared {
+        data class Ready(
+            val connection: WorkspaceConnection,
+            val address: KafkaAddress,
+            val login: Pair<String, String>?,
+            val client: ClientCertificate?,
+            val wait: Long,
+        ) : Prepared
+
+        data class Not(val why: KafkaRead) : Prepared
+    }
+
+    /**
+     * The connection resolved, its login and certificate read and checked, its
+     * address parsed and held up to the proxy rules - everything short of
+     * dialling, so a read and a write are refused for the same reasons in the
+     * same words.
+     */
+    private fun prepare(target: KafkaTarget, on: Long?): Prepared {
+        val connection = when (target) {
+            is KafkaTarget.Saved -> {
+                val saved = connections.findByIdOrNull(target.id)
+                    ?: return Prepared.Not(KafkaRead.NotPossible("the connection it would read through has been deleted"))
+                // Said as though it were not there, which is what it is to this caller; see SlackThreads.read.
+                if (!reach.allows(on, saved)) {
+                    return Prepared.Not(KafkaRead.NotPossible("the connection it would read through has been deleted"))
+                }
+                saved
+            }
+            // Typed into this workspace's Add dialog moments ago, and held only while its test runs.
+            is KafkaTarget.Draft -> target.connection.takeIf { it.workspaceId == on }
+                ?: return Prepared.Not(KafkaRead.NotPossible("the connection it would read through has been deleted"))
+        }
+        if (connection.type != ConnectionType.HTTP || connection.pluginType?.substringAfter('/') != KIND) {
+            return Prepared.Not(KafkaRead.NotPossible("${connection.name} is not a Kafka connection"))
+        }
+
+        val login = when (connection.authType) {
+            AuthType.NONE -> null
+            AuthType.BASIC -> {
+                val secret = credentials.secretOf(connection).credential
+                    ?: return Prepared.Not(KafkaRead.NotPossible("${connection.name} signs in with Basic and holds no user:password"))
+                loginOf(secret)
+                    ?: return Prepared.Not(KafkaRead.NotPossible("${connection.name}'s Basic credential is not user:password"))
+            }
+            else -> return Prepared.Not(KafkaRead.NotPossible(
+                "${connection.name} signs in with ${connection.authType}; Kafka takes Basic, as user:password, or none",
+            ))
+        }
+
+        /*
+         * The certificate the cluster may ask the client for - mutual TLS. Read
+         * and checked here, before anything is dialled, because a handshake
+         * that refuses it says only that it failed.
+         */
+        val certified = when (val held = credentials.clientCertificateOf(connection)) {
+            is HeldCredential.Held -> held.value.takeIf { it.isNotBlank() }
+            HeldCredential.Absent -> null
+            is HeldCredential.Missing -> return Prepared.Not(KafkaRead.NotPossible("${connection.name}'s client certificate reads a workspace variable that is no longer there"))
+            is HeldCredential.Empty -> return Prepared.Not(KafkaRead.NotPossible("${connection.name}'s client certificate reads the variable ${held.name}, which has no value"))
+            is HeldCredential.Sealed -> return Prepared.Not(KafkaRead.NotPossible("${connection.name}'s client certificate was encrypted with another installation's key and cannot be read"))
+        }
+        val heldKey = credentials.clientKeyOf(connection)
+        val client = if (certified == null && heldKey == HeldCredential.Absent) {
+            null
+        } else {
+            val key = when (heldKey) {
+                is HeldCredential.Held -> heldKey.value
+                HeldCredential.Absent -> null
+                is HeldCredential.Missing -> return Prepared.Not(KafkaRead.NotPossible("${connection.name}'s client key reads a workspace variable that is no longer there"))
+                is HeldCredential.Empty -> return Prepared.Not(KafkaRead.NotPossible("${connection.name}'s client key reads the variable ${heldKey.name}, which has no value"))
+                is HeldCredential.Sealed -> return Prepared.Not(KafkaRead.NotPossible("${connection.name}'s client key was encrypted with another installation's key and cannot be read"))
+            }
+            val password = when (val held = credentials.clientKeyPasswordOf(connection)) {
+                is HeldCredential.Held -> held.value
+                HeldCredential.Absent -> null
+                is HeldCredential.Missing -> return Prepared.Not(KafkaRead.NotPossible("${connection.name}'s key passphrase reads a workspace variable that is no longer there"))
+                is HeldCredential.Empty -> return Prepared.Not(KafkaRead.NotPossible("${connection.name}'s key passphrase reads the variable ${held.name}, which has no value"))
+                is HeldCredential.Sealed -> return Prepared.Not(KafkaRead.NotPossible("${connection.name}'s key passphrase was encrypted with another installation's key and cannot be read"))
+            }
+            ClientCertificate.read(certified, key, password = password).getOrElse {
+                return Prepared.Not(KafkaRead.NotPossible("${connection.name}'s client certificate: ${it.message}"))
+            }
+        }
+
+        val address = KafkaAddress.parse(connection.effectiveUrl, login != null, client != null).getOrElse {
+            return Prepared.Not(KafkaRead.NotPossible("${connection.name}'s address: ${it.message}"))
+        }
+
+        for (broker in address.brokers) {
+            val routed = proxies.resolve("kafka://$broker")
+            if (routed != null) {
+                return Prepared.Not(KafkaRead.Refused(
+                    "the proxy rule ${routed.ruleName} routes kafka://$broker, and Kafka's client cannot go " +
+                        "through a proxy; an administrator can let it through by leaving Kafka out of that rule",
+                ))
+            }
+        }
+
+        val wait = tuning.valueOf(ConnectionKnob.KAFKA_TIMEOUT_SECONDS).toLong()
+        return Prepared.Ready(connection, address, login, client, wait)
     }
 
     /** Kafka's own words, with what was asking for them, so "Timed out" says what timed out. */
@@ -545,6 +660,9 @@ class KafkaMetadata(
         /** Formats rather than behaviour: how much one answer may hold. */
         const val MAX_TOPICS = 500
         const val MAX_GROUPS = 500
+
+        /** How many records one write may carry: a batch, not a bulk load. */
+        const val MAX_RECORDS = 100
 
         /** `user:password`, or its base64 as some people paste it - the reading ConnectionProbe gives Basic. */
         fun loginOf(secret: String): Pair<String, String>? {

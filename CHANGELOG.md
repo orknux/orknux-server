@@ -19,6 +19,7 @@ have failed.
 
 ### ✨ Added
 
+- Plugins can write to Kafka: `orknux.kafka.produce` appends records to a topic through a Kafka connection, each acknowledged by every in-sync replica, under a capability of its own, `KAFKA_PRODUCE`, which an administrator accepts separately from reading. The Kafka plugin 0.2.0 uses it for its new write tools.
 - Somebody who signs in with a password this installation holds can change it under Preferences → Password; the current one is asked for, and their other sessions are signed out.
 - An administrator can give somebody who signs in through LDAP or an identity provider roles on top of what their directory groups give them, from their page under Admin → Users; the groups' own roles are shown ticked and locked beside them, and sign-in never takes the added ones away.
 

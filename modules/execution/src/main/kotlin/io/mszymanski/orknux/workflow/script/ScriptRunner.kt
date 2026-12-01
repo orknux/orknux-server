@@ -784,7 +784,7 @@ class ScriptRunner(
                 ).prependIndent("  "),
             )
             .replace("%HTTP%", HostHelpers.http("this installation cannot make requests from a function").prependIndent("  "))
-            .replace("%KAFKA%", HostHelpers.kafka("this installation cannot read Kafka from a function").prependIndent("  "))
+            .replace("%KAFKA%", HostHelpers.kafka("this installation cannot read Kafka from a function", "a function cannot write to Kafka; a plugin granted KAFKA_PRODUCE can").prependIndent("  "))
             .replace(
                 "%CONNECTIONS%",
                 HostHelpers.connections("this installation cannot list connections from a function").prependIndent("  "),

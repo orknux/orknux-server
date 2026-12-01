@@ -192,6 +192,66 @@ class KafkaMetadataDoorTest(
             proxies.reload()
         }
     }
+
+    private fun write(body: String, connection: Long = connectionId, on: Long = workspaceId): JsonNode =
+        mapper.readTree(host.ask(PluginCapability.KAFKA_PRODUCE, "[$connection,$body]", on))
+
+    /*
+     * `KAFKA_PRODUCE`: records written through the connection, acknowledged,
+     * and there when the topic is read back - keys, headers and a chosen
+     * partition included.
+     */
+    @Test
+    fun `records are written to a topic, and a read finds them there`() {
+        Admin.create(mapOf<String, Any>(AdminClientConfig.BOOTSTRAP_SERVERS_CONFIG to brokers)).use { admin ->
+            admin.createTopics(listOf(NewTopic("shipments-${workspaceId}", 2, 1))).all().get()
+        }
+        val topic = "shipments-$workspaceId"
+
+        val written = write(
+            """{"topic":"$topic","records":[
+                 {"value":"{\"id\":1}","key":"order-1","headers":{"source":"orknux"}},
+                 {"value":"second","partition":1}
+               ]}""",
+        )
+        assertThat(written.path("error").isMissingNode).describedAs(written.toString()).isTrue()
+        assertThat(written.path("written").asInt()).isEqualTo(2)
+        assertThat(written.path("records").get(1).path("partition").asInt()).isEqualTo(1)
+        assertThat(written.path("records").get(1).path("offset").asLong()).isEqualTo(0)
+
+        assertThat(ask("topic", ""","name":"$topic"""").path("messages").asLong()).isEqualTo(2)
+
+        val consumer = org.apache.kafka.clients.consumer.KafkaConsumer<String, String>(
+            mapOf<String, Any>(
+                "bootstrap.servers" to brokers,
+                "key.deserializer" to org.apache.kafka.common.serialization.StringDeserializer::class.java,
+                "value.deserializer" to org.apache.kafka.common.serialization.StringDeserializer::class.java,
+                "auto.offset.reset" to "earliest",
+                "group.id" to "check-$workspaceId",
+            ),
+        )
+        val read = consumer.use {
+            it.subscribe(listOf(topic))
+            val got = mutableListOf<org.apache.kafka.clients.consumer.ConsumerRecord<String, String>>()
+            val until = System.currentTimeMillis() + 15_000
+            while (got.size < 2 && System.currentTimeMillis() < until) got += it.poll(java.time.Duration.ofMillis(500))
+            got
+        }
+        val keyed = read.single { it.key() == "order-1" }
+        assertThat(keyed.value()).isEqualTo("{\"id\":1}")
+        assertThat(String(keyed.headers().lastHeader("source").value())).isEqualTo("orknux")
+        assertThat(read.single { it.key() == null }.partition()).isEqualTo(1)
+    }
+
+    @Test
+    fun `a write says what it lacks, and reaches only the run's own workspace`() {
+        assertThat(write("""{"topic":"orders","records":[]}""").path("error").asString()).contains("nothing to write")
+        assertThat(write("""{"topic":"","records":[{"value":"x"}]}""").path("error").asString()).contains("which topic")
+        val elsewhere = requireNotNull(workspaces.save(Workspace(name = "other-${System.nanoTime()}")).id)
+        assertThat(write("""{"topic":"orders","records":[{"value":"x"}]}""", on = elsewhere).path("error").asString())
+            .contains("has been deleted")
+        assertThat(ask("topic", ""","name":"orders"""").path("messages").asLong()).describedAs("nothing was written").isEqualTo(5)
+    }
 }
 
 /** The elements of an array node, as a list a Kotlin collection call can take. */

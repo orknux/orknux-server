@@ -254,9 +254,16 @@ internal object HostHelpers {
      * `group`; only the arguments those take are copied across, as strings,
      * numbers and booleans, so nothing else a guest hands over crosses.
      *
+     * `produce(connection, topic, records)` writes records - each `{ value, key?,
+     * headers?, partition? }`, or a bare string as the value - and answers
+     * `{ topic, written, records: [{ partition, offset, timestamp }] }` or
+     * `{ error }`. Its own grant, `KAFKA_PRODUCE`; only those four fields of a
+     * record cross, as text.
+     *
      * @param absent what to say when this door is not wired.
+     * @param produceAbsent what to say when writing is not.
      */
-    fun kafka(absent: String): String = """
+    fun kafka(absent: String, produceAbsent: String = absent): String = """
         kafka: {
           metadata(connection, what, args) {
             const host = globalThis.__orknuxHost;
@@ -274,6 +281,32 @@ internal object HostHelpers {
             if (given.limit !== undefined && given.limit !== null) asked.limit = Number(given.limit);
             if (given.internal !== undefined && given.internal !== null) asked.internal = given.internal === true;
             return JSON.parse(host.kafka_read_metadata(JSON.stringify([id, asked])));
+          },
+          produce(connection, topic, records) {
+            const host = globalThis.__orknuxHost;
+            if (host === undefined || host.kafka_produce === undefined) {
+              return { error: '$produceAbsent' };
+            }
+            const id = connection === null || typeof connection !== 'object' ? connection
+              : connection.id !== undefined && connection.id !== null ? connection.id
+              : typeof connection.draft === 'string' ? { draft: connection.draft } : undefined;
+            const text = function (value) {
+              if (value === undefined || value === null) return null;
+              return typeof value === 'string' ? value : JSON.stringify(value);
+            };
+            const listed = Array.isArray(records) ? records : records === undefined || records === null ? [] : [records];
+            const sent = listed.map(function (one) {
+              if (one === null || typeof one !== 'object') return { value: text(one) };
+              const out = { value: text(one.value) };
+              if (one.key !== undefined && one.key !== null) out.key = String(one.key);
+              if (one.partition !== undefined && one.partition !== null) out.partition = Number(one.partition);
+              if (one.headers !== undefined && one.headers !== null && typeof one.headers === 'object') {
+                out.headers = {};
+                Object.keys(one.headers).forEach(function (name) { out.headers[String(name)] = String(one.headers[name]); });
+              }
+              return out;
+            });
+            return JSON.parse(host.kafka_produce(JSON.stringify([id, { topic: String(topic ?? ''), records: sent }])));
           },
         },
     """.trimIndent()

@@ -143,6 +143,7 @@ class SlackPluginHost(
 
         // Scoped like the Slack doors: a connection of another workspace reads as deleted.
         PluginCapability.KAFKA_READ_METADATA -> kafka.metadata(argument, on)
+        PluginCapability.KAFKA_PRODUCE -> kafka.produce(argument, on)
     }
 
     /**
