@@ -22,6 +22,11 @@ have failed.
 - An agent can call an API through a connection it holds, at a path it chooses: `http_get`, `http_request` and `http_download` take `connection` and `path`, and the request goes to the connection's address with its headers and credential added on the server. The agent never sees the credential, and a path that would leave the connection's address - an absolute URL elsewhere, a `..` - is refused unsent. Admin Settings → HTTP tools and the proxy rules apply as before.
 - Admin → Boxes: a remote box's row has Duplicate, which adds a copy beside it under "(copy)" with the same address, label, token and recipes, so a second machine of the same kind is an address away. The local box is not offered it: there is one, inside the server.
 
+### 🐛 Fixed
+
+- A connection's Export dialog opens at Without credentials every time. It used to show the previous export's choice for a moment, and a quick press could export with credentials when you meant without.
+- An interrupted desktop release can be run again. Before, orknux.ai refused a package it already held whole, because a rebuild never has quite the same bytes.
+
 ## 1.4.12
 
 ### 🐛 Fixed

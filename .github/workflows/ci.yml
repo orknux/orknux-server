@@ -767,9 +767,19 @@ jobs:
             name="$(basename "$file")"
             size="$(stat -c %s "$file")"
             sha256="$(sha256sum "$file" | cut -d' ' -f1)"
+            # A re-run builds again, and electron-builder's bytes differ from build to build,
+            # so a file the failed attempt already finished is refused as "already complete"
+            # under another hash. That file is a whole package of this version: keep it -
+            # unless an update file names it, since that carries this build's hash and an
+            # installed app would refuse the kept bytes.
             answer="$(curl -sS --fail-with-body -X POST "$site" -H "Authorization: Bearer $TOKEN" \
-              -F "name=$name" -F "sha256=$sha256" -F "size=$size")" \
-              || { echo "::error::orknux.ai refused $name: $answer"; exit 1; }
+              -F "name=$name" -F "sha256=$sha256" -F "size=$size")" || {
+              if grep -q 'is already complete' <<<"$answer" && ! grep -qsF "$name" dist/latest*.yml dist/client*.yml; then
+                echo "::notice::orknux.ai already has $name whole from an earlier attempt, so it keeps that one."
+                continue
+              fi
+              echo "::error::orknux.ai refused $name: $answer"; exit 1
+            }
             while [ "$(jq -r '.complete' <<<"$answer")" != "true" ]; do
               offset="$(jq -r '.received' <<<"$answer")"
               [ "$offset" -lt "$size" ] || { echo "::error::orknux.ai has every byte of $name and has not completed it: $answer"; exit 1; }
