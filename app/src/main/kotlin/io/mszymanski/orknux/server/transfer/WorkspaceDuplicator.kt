@@ -794,8 +794,9 @@ class WorkspaceDuplicator(
                     smtpUsername = held.smtpUsername,
                     smtpFrom = held.smtpFrom,
                     smtpSecurity = held.smtpSecurity,
+                    // A header reading a variable is copied unpointed, and pointed at the copy's variable below.
                     headers = held.headers.map {
-                        io.mszymanski.orknux.connector.connection.HttpHeader(it.name, it.value)
+                        io.mszymanski.orknux.connector.connection.HttpHeader(it.name, it.value, variableId = null)
                     }.toMutableList(),
                 ).also {
                     // The converter re-encrypts each on the way in.
@@ -823,6 +824,13 @@ class WorkspaceDuplicator(
                  * that cannot listen at all was the worse surprise.
                  */
                 refer(references, what, from, held.appTokenVariableId) { id -> connections.findByIdOrNull(copy.id!!)?.let { it.appTokenVariableId = id; connections.save(it) } }
+                // Each header reading a variable, by its place in the list; any kind of variable, as a header may read.
+                held.headers.forEachIndexed { at, header ->
+                    val variableId = header.variableId ?: return@forEachIndexed
+                    references += VariableReference("$what (its ${header.name} header)", from, variableId, anyKind = true) { id ->
+                        connections.findByIdOrNull(copy.id!!)?.let { it.headers.getOrNull(at)?.variableId = id; connections.save(it) }
+                    }
+                }
             }
             held.name
         }
@@ -869,10 +877,17 @@ class WorkspaceDuplicator(
      * A credential field of a copied external that reads a workspace variable,
      * to be pointed at the copy's own variable once the variables have come.
      */
-    class VariableReference(val what: String, val sourceWorkspace: Long, val variableId: Long, val point: (Long) -> Unit)
+    /** @param anyKind a header's, which may read a plain value as well as a secret; a credential's may not. */
+    class VariableReference(
+        val what: String,
+        val sourceWorkspace: Long,
+        val variableId: Long,
+        val anyKind: Boolean = false,
+        val point: (Long) -> Unit,
+    )
 
     private fun refer(into: MutableList<VariableReference>, what: String, from: Long, variableId: Long?, point: (Long) -> Unit) {
-        if (variableId != null) into += VariableReference(what, from, variableId, point)
+        if (variableId != null) into += VariableReference(what, from, variableId, point = point)
     }
 
     /**
@@ -903,7 +918,7 @@ class WorkspaceDuplicator(
     private fun pointAtVariables(into: Long, references: List<VariableReference>, needs: MutableList<String>) {
         references.forEach { reference ->
             val id = copiedVariable(reference.sourceWorkspace, into, reference.variableId)
-                ?.let { found -> runCatching { secrets.bind(into, found, null) }.getOrNull() }
+                ?.let { found -> runCatching { if (reference.anyKind) secrets.bindAny(into, found, null) else secrets.bind(into, found, null) }.getOrNull() }
             if (id != null) reference.point(id) else if (reference.what !in needs) needs += reference.what
         }
     }

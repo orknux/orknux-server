@@ -51,6 +51,17 @@ class SecretReferences(
     }
 
     /**
+     * [bind] for a field that may read any of the workspace's variables, not
+     * only a secret - a connection's header, which is as often a tenant id as a
+     * key. The same other two refusals, for the same reasons.
+     */
+    fun bindAny(workspaceId: Long, variableId: Long?, own: String?): Long? {
+        if (variableId == null) return null
+        if (own != null) throw SecretCredentialAmbiguousException()
+        return (variables.find(workspaceId, variableId) ?: throw SecretVariableNotFoundException(variableId)).id
+    }
+
+    /**
      * The variable a field reads, for a screen that has to name it. Null when
      * the field keeps its own copy - and also when it reads one that has gone,
      * which is what a caller reports as a broken reference.

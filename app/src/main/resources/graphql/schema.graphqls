@@ -5362,12 +5362,20 @@ enum AuthType {
 "An extra HTTP header sent with every request."
 type HttpHeader {
     name: String!
+    "Empty where the header reads a variable: what the variable holds is never sent to a screen."
     value: String!
+    "The workspace variable the value is read from when a request is sent, on a connection's header; null where it was typed."
+    variableId: ID
+    "That variable's name, or null where it has gone."
+    variableName: String
 }
 
 input HttpHeaderInput {
     name: String!
+    "Empty with variableId: a header is typed or reads a variable, not both."
     value: String!
+    "The workspace variable to read the value from - a plain value or a secret. A connection's headers only; ignored on an MCP server's."
+    variableId: ID
 }
 
 "An admin-level default connection."

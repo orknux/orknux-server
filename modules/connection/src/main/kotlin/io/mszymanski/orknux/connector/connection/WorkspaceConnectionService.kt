@@ -66,7 +66,9 @@ class WorkspaceConnectionService(
             workspaceConnections.findByWorkspaceIdAndUserTokenVariableId(workspaceId, variableId) +
             workspaceConnections.findByWorkspaceIdAndClientKeyVariableId(workspaceId, variableId) +
             workspaceConnections.findByWorkspaceIdAndClientCertificateVariableId(workspaceId, variableId) +
-            workspaceConnections.findByWorkspaceIdAndClientKeyPasswordVariableId(workspaceId, variableId)
+            workspaceConnections.findByWorkspaceIdAndClientKeyPasswordVariableId(workspaceId, variableId) +
+            // A header reading it holds it in place the same way; few connections, so read rather than queried.
+            workspaceConnections.findByWorkspaceId(workspaceId, Sort.unsorted()).filter { held -> held.headers.any { it.variableId == variableId } }
         ).map { CredentialReader(requireNotNull(it.id), it.name) }.distinctBy { it.id }.sortedBy { it.name }
 
     @Transactional
@@ -132,7 +134,7 @@ class WorkspaceConnectionService(
                 smtpUsername = input.smtpUsername?.trim()?.ifEmpty { null },
                 smtpFrom = input.smtpFrom?.trim()?.ifEmpty { null },
                 smtpSecurity = input.smtpSecurity ?: MailSecurity.STARTTLS,
-                headers = input.headers.orEmpty().toHttpHeaders(),
+                headers = referencedHeaders(input.workspaceId, input.headers.orEmpty()),
                 pluginFields = if (pluginType == null) mutableListOf() else input.pluginFields.orEmpty().toConnectionFields(),
             ),
         )
@@ -314,7 +316,7 @@ class WorkspaceConnectionService(
         input.smtpUsername?.let { connection.smtpUsername = it.trim().ifEmpty { null } }
         input.smtpFrom?.let { connection.smtpFrom = it.trim().ifEmpty { null } }
         input.smtpSecurity?.let { connection.smtpSecurity = it }
-        input.headers?.let { connection.headers = it.toHttpHeaders() }
+        input.headers?.let { connection.headers = referencedHeaders(connection.workspaceId, it) }
         input.pluginFields?.let { connection.pluginFields = if (connection.pluginType == null) mutableListOf() else it.toConnectionFields() }
         // Last, so that neither a URL in the input nor a type changed by this
         // very call can leave a Slack connection pointing anywhere but Slack.
@@ -422,7 +424,7 @@ class WorkspaceConnectionService(
             smtpUsername = input.smtpUsername?.trim()?.ifEmpty { null },
             smtpFrom = input.smtpFrom?.trim()?.ifEmpty { null },
             smtpSecurity = input.smtpSecurity ?: MailSecurity.STARTTLS,
-            headers = input.headers.orEmpty().toHttpHeaders(),
+            headers = referencedHeaders(input.workspaceId, input.headers.orEmpty()),
             pluginFields = if (pluginType == null) mutableListOf() else input.pluginFields.orEmpty().toConnectionFields(),
         )
         return checkOf(draft)
@@ -490,6 +492,26 @@ class WorkspaceConnectionService(
     }
 
     /**
+     * A connection's headers as a save stores them: each typed, or reading one
+     * of the workspace's variables - checked now, while somebody can fix it, the
+     * way a credential's reference is. A plain value may be read as well as a
+     * secret: a header is as often a tenant id as a key.
+     */
+    private fun referencedHeaders(workspaceId: Long, given: List<HttpHeaderInput>): MutableList<HttpHeader> = given
+        .map { header ->
+            val variableId = header.variableId?.let { id ->
+                references.bindAny(workspaceId, id, header.value.trim().ifEmpty { null })
+            }
+            HttpHeader(name = header.name.trim(), value = if (variableId == null) header.value.trim() else "", variableId = variableId)
+        }
+        .filter { it.name.isNotEmpty() }
+        .toMutableList()
+
+    /** The methods given, as stored; refused whole where one is not a method the HTTP tools send. */
+    private fun methodsGiven(given: List<String>): String =
+        agentHttpMethodsOf(given) ?: throw ConnectionMethodInvalidException(given)
+
+    /**
      * A connection as a screen sees it, with the variables its two credentials
      * read named.
      *
@@ -497,10 +519,6 @@ class WorkspaceConnectionService(
      * reference has somewhere to be reported from. Two lookups per connection at
      * worst, and a workspace has a handful of them.
      */
-    /** The methods given, as stored; refused whole where one is not a method the HTTP tools send. */
-    private fun methodsGiven(given: List<String>): String =
-        agentHttpMethodsOf(given) ?: throw ConnectionMethodInvalidException(given)
-
     private fun view(connection: WorkspaceConnection) = WorkspaceConnectionView(
         connection,
         references.describe(connection.workspaceId, connection.secretVariableId),
@@ -509,6 +527,8 @@ class WorkspaceConnectionService(
         references.describe(connection.workspaceId, connection.clientKeyVariableId),
         references.describe(connection.workspaceId, connection.clientCertificateVariableId),
         references.describe(connection.workspaceId, connection.clientKeyPasswordVariableId),
+        connection.headers.mapNotNull { it.variableId }.distinct()
+            .associateWith { references.describe(connection.workspaceId, it)?.name },
     )
 
     private companion object {
@@ -516,13 +536,19 @@ class WorkspaceConnectionService(
     }
 }
 
-data class HttpHeaderInput(val name: String, val value: String)
+/** One header as a form sends it: typed, or [variableId] naming the workspace variable it reads. */
+data class HttpHeaderInput(val name: String, val value: String, val variableId: Long? = null)
 
 /** A pasted certificate with its edges trimmed; blank is none. */
 private fun String?.certificate(): String? = this?.trim()?.ifEmpty { null }
 
-/** Drops blank names so an empty row in the form does not become a header. */
+/**
+ * Drops blank names so an empty row in the form does not become a header.
+ * Typed values only: a reference is a connection's, checked where it is saved,
+ * and one arriving anywhere else is left out rather than stored unchecked.
+ */
 fun List<HttpHeaderInput>.toHttpHeaders(): MutableList<HttpHeader> = this
+    .filter { it.variableId == null }
     .map { HttpHeader(name = it.name.trim(), value = it.value.trim()) }
     .filter { it.name.isNotEmpty() }
     .toMutableList()
@@ -636,7 +662,12 @@ data class UpdateWorkspaceConnectionInput(
     val pluginFields: List<ConnectionFieldInput>? = null,
 )
 
-data class HttpHeaderView(val name: String, val value: String)
+/**
+ * A header as a screen sees it: a typed value, or the variable it reads by id
+ * and name - never what that variable holds. A name of null with an id is a
+ * reference to a variable that has gone.
+ */
+data class HttpHeaderView(val name: String, val value: String, val variableId: Long? = null, val variableName: String? = null)
 
 /** One value of a field a plugin's kind of connection declares. */
 data class ConnectionFieldInput(val name: String, val value: String)
@@ -751,6 +782,8 @@ data class WorkspaceConnectionView(
         clientKeyHeld: HeldSecret? = null,
         clientCertificateHeld: HeldSecret? = null,
         clientKeyPasswordHeld: HeldSecret? = null,
+        /** The name of each variable a header reads, by its id; a missing name is a variable that has gone. */
+        headerVariables: Map<Long, String?> = emptyMap(),
     ) : this(
         id = requireNotNull(connection.id),
         workspaceId = connection.workspaceId,
@@ -765,7 +798,7 @@ data class WorkspaceConnectionView(
         effectiveUrl = connection.effectiveUrl,
         authType = connection.authType,
         pluginType = connection.pluginType,
-        headers = connection.headers.map { HttpHeaderView(it.name, it.value) },
+        headers = connection.headers.map { HttpHeaderView(it.name, it.value, it.variableId, it.variableId?.let(headerVariables::get)) },
         pluginFields = connection.pluginFields.map { ConnectionFieldView(it.name, it.value) },
         inherited = connection.inherited,
         secretSet = !connection.secret.isNullOrBlank(),

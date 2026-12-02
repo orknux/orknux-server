@@ -63,8 +63,20 @@ class ConnectionCredentials(private val references: SecretReferences) {
         url = connection.effectiveUrl,
         authType = connection.authType,
         secret = secretOf(connection).credential,
-        headers = connection.headers.toList(),
+        headers = headersOf(connection),
     )
+
+    /**
+     * A connection's headers with each reference read now, so a rotated value
+     * is sent the next time without anybody saving the connection again. One
+     * whose variable has gone or holds nothing is left out, as a credential that
+     * cannot be produced is: the far end then answers for what is missing.
+     * Copies, never the entity's own rows, which a flush would write back.
+     */
+    fun headersOf(connection: WorkspaceConnection): List<HttpHeader> = connection.headers.mapNotNull { header ->
+        val variableId = header.variableId ?: return@mapNotNull HttpHeader(header.name, header.value)
+        references.read(connection.workspaceId, null, variableId).credential?.let { HttpHeader(header.name, it) }
+    }
 
     fun target(server: McpServer): ConnectionTarget = ConnectionTarget(
         url = server.address,

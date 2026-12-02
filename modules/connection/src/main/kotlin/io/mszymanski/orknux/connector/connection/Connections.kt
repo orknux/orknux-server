@@ -141,7 +141,16 @@ class ConnectionField(
     var value: String = "",
 )
 
-/** An extra HTTP header sent with every request. */
+/**
+ * An extra HTTP header sent with every request.
+ *
+ * Its value is typed, or read from one of the workspace's variables at the
+ * moment a request is sent - [variableId], with [value] left empty - so a
+ * tenant key or a second token need not sit in this column, which is neither
+ * encrypted nor hidden from whoever opens the form. By id, as every reference
+ * to a variable is, so renaming or moving the variable does not break it.
+ * A connection's headers may refer; an MCP server's are typed only, for now.
+ */
 @Embeddable
 class HttpHeader(
     @Column(name = "name", nullable = false)
@@ -149,6 +158,9 @@ class HttpHeader(
 
     @Column(name = "value", nullable = false, length = 1000)
     var value: String = "",
+
+    @Column(name = "variable_id")
+    var variableId: Long? = null,
 )
 
 /**

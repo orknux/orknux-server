@@ -25,6 +25,8 @@ have failed.
 - Every agent can find the workspace's variables and secrets by what they are for: `variable_search` matches words in their names, descriptions and catalogs, typos forgiven, best first. It answers only from the catalogs the agent is granted - a secret by name and description, never its value - and an agent holding none is told where catalogs are granted.
 - An agent holding secret or variable catalogs is told to read every one's description before it works - before it opens a box, where it has one - and to choose what it hands a command by the description rather than by a name that looks right. The description is the one already on Workspace → Variables.
 
+- A connection's custom header can read one of the workspace's variables or secrets instead of holding typed text: each header row has **Value** and **Reference**, as the token does, and a reference is read every time a request is sent - change the variable and every connection using it follows, with nothing kept in the header column or shown on the form. A variable a header reads cannot be deleted, a workspace copy points the header at the copy's own variable, and an exported file carries the header empty for the importing workspace to point. An existing connection's page now edits its headers too; until now they could only be set when it was added.
+
 ### 🐛 Fixed
 
 - A connection's Export dialog opens at Without credentials every time. It used to show the previous export's choice for a moment, and a quick press could export with credentials when you meant without.

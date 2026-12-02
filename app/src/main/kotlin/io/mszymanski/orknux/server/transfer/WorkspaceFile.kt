@@ -126,9 +126,23 @@ internal inline fun <reified T : Enum<T>> choiceOrNull() = Codec<T?>(
     nullable { n, k -> enumValues<T>().firstOrNull { it.name == n.asString() } ?: bad(k, n) },
 )
 
-/** Extra headers, as name and value. A header is the workspace's own text, like an action's. */
+/**
+ * Extra headers, as name and value. A header is the workspace's own text, like an action's.
+ *
+ * One reading a variable is written with no value and `fromVariable`, never
+ * the variable's id, which means nothing in another installation: it arrives
+ * as a header with nothing in it, for somebody to point at a variable there,
+ * the way a credential arrives needed.
+ */
 internal val HEADERS = Codec<MutableList<HttpHeader>>(
-    { n, k, v -> n.putArray(k).also { array -> v.forEach { array.addObject().put("name", it.name).put("value", it.value) } } },
+    { n, k, v ->
+        n.putArray(k).also { array ->
+            v.forEach { header ->
+                array.addObject().put("name", header.name).put("value", if (header.variableId == null) header.value else "")
+                    .also { if (header.variableId != null) it.put("fromVariable", true) }
+            }
+        }
+    },
     { n, k ->
         if (!n.isArray) bad(k, n)
         n.values().map { HttpHeader(it.path("name").asString(""), it.path("value").asString("")) }.toMutableList()
