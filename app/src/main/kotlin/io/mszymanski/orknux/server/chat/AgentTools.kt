@@ -76,6 +76,8 @@ class AgentTools(
     private val auditRecorder: io.mszymanski.orknux.server.workspace.WorkspaceAuditRecorder,
     /** Reading other workspaces and the admin pages, for an admin workspace's agents alone. */
     private val adminTools: io.mszymanski.orknux.server.workspace.AdminWorkspaceTools,
+    /** An HTTP tool's call through a granted connection, at a path the agent chose; see [ConnectionRequests]. */
+    private val connectionRequests: ConnectionRequests,
 ) {
 
     /**
@@ -505,6 +507,13 @@ class AgentTools(
             variables.run(agent, call.name, call.arguments)
         } else if (call.name == VALIDATE) {
             validator.check(call.arguments)
+        } else if (embedded.handles(call.name) && connectionRequests.names(call.name, call.arguments)) {
+            // Through a connection: its address and credential put in here, from the agent's own grant.
+            when (val prepared = connectionRequests.prepare(agent, call.arguments)) {
+                is ConnectionRequests.Prepared.Refused -> mapper.writeValueAsString(mapOf("error" to prepared.why))
+                is ConnectionRequests.Prepared.Ready ->
+                    embedded.run(call.name, prepared.arguments, agent.workspaceId, sessionId) { BuiltInTools.granted(agent, it) }
+            }
         } else if (embedded.handles(call.name)) {
             // Told what the agent holds, so an answer names another tool only where it can be called. Issue #665.
             embedded.run(call.name, call.arguments, agent.workspaceId, sessionId) { BuiltInTools.granted(agent, it) }

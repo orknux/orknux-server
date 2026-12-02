@@ -76,6 +76,25 @@ class HttpCapability(
      * server - rather than asking: nothing it was offered said that the
      * destinations are this installation's decision, or which tool knows them.
      */
+    /*
+     * The two arguments that call through a connection the agent holds; turned
+     * into an address and its credential by ConnectionRequests before this sees
+     * the call, so the credential is never in what the model wrote.
+     */
+    private val THROUGH = listOf(
+        EmbeddedParam(
+            CONNECTION, ValueType.STRING,
+            "A connection you hold, by id, to call through: its address and credential are used, and you never see the credential.",
+        ),
+        EmbeddedParam(
+            PATH, ValueType.STRING,
+            "With $CONNECTION: the path to call under its address, with any query - /v1/orders?status=open. Left out, the address itself.",
+        ),
+    )
+
+    private val THROUGH_SAID = "Or pass $CONNECTION, a connection you hold, and $PATH, the path under its address: " +
+        "the connection's credential is sent for you."
+
     private val WHERE = "Where requests may go is decided by this installation: ${BuiltInTools.HTTP_ALLOW_LIST} answers it, " +
         "and a refused request says why."
 
@@ -90,24 +109,24 @@ class HttpCapability(
             description = "Fetches a URL and answers status, ok, headers, body as text and json where the " +
                 "body was a JSON object. A non-2xx is an answer rather than an error, so you can say what " +
                 "the other end complained about. Send an $AUTH header yourself where the API needs one. " +
-                WHERE,
+                THROUGH_SAID + " " + WHERE,
             params = listOf(
-                EmbeddedParam(URL, ValueType.STRING, "The full URL.", required = true),
+                EmbeddedParam(URL, ValueType.STRING, "The full URL. Not needed with $CONNECTION."),
                 EmbeddedParam(HEADERS, ValueType.MAP, "Headers to send, as a name and a value each."),
-            ),
+            ) + THROUGH,
         ),
         EmbeddedTool(
             name = REQUEST,
             summary = "Any HTTP method, with a body.",
             description = "The same as $GET with the method named - POST, PUT, PATCH, DELETE, HEAD. A map " +
                 "$BODY goes as JSON with the content type set; a string $BODY goes exactly as written, " +
-                "which is how form-encoded and plain text are sent. " + WHERE,
+                "which is how form-encoded and plain text are sent. " + THROUGH_SAID + " " + WHERE,
             params = listOf(
-                EmbeddedParam(URL, ValueType.STRING, "The full URL.", required = true),
+                EmbeddedParam(URL, ValueType.STRING, "The full URL. Not needed with $CONNECTION."),
                 EmbeddedParam(METHOD, ValueType.STRING, "GET, POST, PUT, PATCH, DELETE or HEAD."),
                 EmbeddedParam(BODY, ValueType.STRING, "A JSON object, or a string sent as written."),
                 EmbeddedParam(HEADERS, ValueType.MAP, "Headers to send."),
-            ),
+            ) + THROUGH,
         ),
         EmbeddedTool(
             name = DOWNLOAD,
@@ -116,11 +135,11 @@ class HttpCapability(
             description = "Fetches a URL as bytes and keeps them here, answering a $KEY rather than base64 - " +
                 "so a file goes from an API into a channel without a megabyte passing through you, which is " +
                 "the one thing that does not survive the trip to the next call. The contentType is what the " +
-                "bytes are, where they say. " + WHERE,
+                "bytes are, where they say. " + THROUGH_SAID + " " + WHERE,
             params = listOf(
-                EmbeddedParam(URL, ValueType.STRING, "The full URL.", required = true),
+                EmbeddedParam(URL, ValueType.STRING, "The full URL. Not needed with $CONNECTION."),
                 EmbeddedParam(HEADERS, ValueType.MAP, "Headers to send."),
-            ),
+            ) + THROUGH,
         ),
         EmbeddedTool(
             name = ALLOW_LIST,
@@ -175,8 +194,12 @@ class HttpCapability(
     private fun perform(name: String, arguments: String, sessionId: Long?, fenced: Boolean): String {
         val asked = runCatching { mapper.readTree(arguments) }.getOrNull()
             ?: return refusal("That is not valid JSON.")
+        // Reaches here only where nothing turned it into an address: a function's call, or no agent behind it.
+        if (!asked.path(CONNECTION).let { it.isMissingNode || it.isNull || (it.isTextual && it.stringValue().isBlank()) }) {
+            return refusal("Calling through a $CONNECTION is for an agent's own call, with a connection it was granted.")
+        }
         val url = text(asked, URL)?.trim()?.takeIf { it.isNotEmpty() }
-            ?: return refusal("Give the $URL to call.")
+            ?: return refusal("Give the $URL to call, or a $CONNECTION you hold and a $PATH on it.")
 
         val refused = refusalFor(url)
         if (refused != null) return refusal(refused)
@@ -442,6 +465,8 @@ class HttpCapability(
         const val METHOD = "method"
         const val BODY = "body"
         const val HEADERS = "headers"
+        const val CONNECTION = "connection"
+        const val PATH = "path"
         const val KEY = "contentKey"
         const val AUTH = "authorization"
         const val SVG = "image/svg+xml"
