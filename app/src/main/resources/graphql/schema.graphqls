@@ -5496,6 +5496,10 @@ type WorkspaceConnection {
     urlOverride: String
     "Whether a new agent starts with this connection granted; it may be unticked there."
     grantNewAgents: Boolean!
+    "Whether an agent granted it may call it through the HTTP tools at a path of its own, with its credential added on the server."
+    agentHttpPaths: Boolean!
+    "Which methods such a call may use: GET and HEAD unless somebody added more."
+    agentHttpMethods: [String!]!
     "Where requests actually go: the override when set, the default otherwise."
     effectiveUrl: String!
     authType: AuthType!
@@ -5832,6 +5836,10 @@ input CreateWorkspaceConnectionInput {
     headers: [HttpHeaderInput!]
     "Whether a new agent starts with it granted. Null is no on create, and leaves it alone on update."
     grantNewAgents: Boolean
+    "Whether agents granted it may call it at a path through the HTTP tools. Null is no on create, and leaves it alone on update."
+    agentHttpPaths: Boolean
+    "Which methods those calls may use, from GET, HEAD, POST, PUT, PATCH and DELETE. Null is GET and HEAD on create, and leaves them alone on update."
+    agentHttpMethods: [String!]
     "Values for the fields its plugin kind declares. Null leaves them alone on update; a list replaces them."
     pluginFields: [ConnectionFieldValueInput!]
 }
@@ -5885,6 +5893,10 @@ input UpdateWorkspaceConnectionInput {
     headers: [HttpHeaderInput!]
     "Whether a new agent starts with it granted. Null is no on create, and leaves it alone on update."
     grantNewAgents: Boolean
+    "Whether agents granted it may call it at a path through the HTTP tools. Null is no on create, and leaves it alone on update."
+    agentHttpPaths: Boolean
+    "Which methods those calls may use, from GET, HEAD, POST, PUT, PATCH and DELETE. Null is GET and HEAD on create, and leaves them alone on update."
+    agentHttpMethods: [String!]
     "Values for the fields its plugin kind declares. Null leaves them alone on update; a list replaces them."
     pluginFields: [ConnectionFieldValueInput!]
 }

@@ -198,3 +198,8 @@ class ConnectionNameInvalidException : RuntimeException("A connection name is re
 class ConnectionPluginTypeInvalidException(why: String) : RuntimeException(why)
 
 class ConnectionUrlInvalidException : RuntimeException("A connection URL is required")
+
+/** A method in a connection's list of what agents may call it with that is not one the HTTP tools send. */
+class ConnectionMethodInvalidException(given: List<String>) : RuntimeException(
+    "${given.joinToString(", ")} is not a list of methods an agent may be allowed; choose from ${AGENT_HTTP_METHODS.joinToString(", ")}.",
+)

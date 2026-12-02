@@ -786,6 +786,8 @@ class WorkspaceDuplicator(
                     description = held.description,
                     urlOverride = held.urlOverride,
                     grantNewAgents = held.grantNewAgents,
+                    agentHttpPaths = held.agentHttpPaths,
+                    agentHttpMethods = held.agentHttpMethods,
                     pluginType = held.pluginType,
                     authType = held.authType,
                     smtpPort = held.smtpPort,

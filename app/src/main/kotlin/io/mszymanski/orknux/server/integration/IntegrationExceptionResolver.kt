@@ -8,6 +8,7 @@ import io.mszymanski.orknux.connector.connection.ConnectionPluginTypeInvalidExce
 import io.mszymanski.orknux.connector.connection.ConnectionNameTakenException
 import io.mszymanski.orknux.connector.connection.ConnectionNotConfiguredException
 import io.mszymanski.orknux.connector.connection.ConnectionUrlInvalidException
+import io.mszymanski.orknux.connector.connection.ConnectionMethodInvalidException
 import io.mszymanski.orknux.connector.connection.McpServerAddressInvalidException
 import io.mszymanski.orknux.connector.connection.McpServerNameInvalidException
 import io.mszymanski.orknux.connector.connection.McpServerNameTakenException
@@ -37,6 +38,7 @@ class IntegrationExceptionResolver : DataFetcherExceptionResolverAdapter() {
             is ConnectionNameInvalidException,
             is ConnectionPluginTypeInvalidException,
             is ConnectionUrlInvalidException,
+            is ConnectionMethodInvalidException,
             is ConnectionNotConfiguredException,
             is ConnectionNotSlackException,
             is McpServerNameTakenException,

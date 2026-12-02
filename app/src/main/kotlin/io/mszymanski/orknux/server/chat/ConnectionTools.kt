@@ -132,6 +132,9 @@ class ConnectionTools(
                         "host" to host(found.effectiveUrl),
                         // What it is for, in the words of whoever set it up.
                         "description" to found.description,
+                        // Whether http_get and the rest may call it at a path, with its credential.
+                        "httpPaths" to found.agentHttpPaths,
+                        "httpMethods" to if (found.agentHttpPaths) found.agentHttpMethods else emptyList(),
                     )
                 },
             ),

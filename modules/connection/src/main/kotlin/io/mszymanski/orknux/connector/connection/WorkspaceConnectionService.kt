@@ -107,6 +107,8 @@ class WorkspaceConnectionService(
         val connection = workspaceConnections.save(
             WorkspaceConnection(
                 grantNewAgents = input.grantNewAgents == true,
+                agentHttpPaths = input.agentHttpPaths == true,
+                agentHttpMethods = input.agentHttpMethods?.let(::methodsGiven) ?: DEFAULT_AGENT_HTTP_METHODS,
                 workspaceId = input.workspaceId,
                 name = name,
                 type = input.type,
@@ -202,6 +204,8 @@ class WorkspaceConnectionService(
         input.authType?.let { connection.authType = it }
         input.urlOverride?.let { connection.urlOverride = typedUrl(connection.type, it).ifEmpty { null } }
         input.grantNewAgents?.let { connection.grantNewAgents = it }
+        input.agentHttpPaths?.let { connection.agentHttpPaths = it }
+        input.agentHttpMethods?.let { connection.agentHttpMethods = methodsGiven(it) }
 
         /*
          * The two credentials, each answering for itself.
@@ -493,6 +497,10 @@ class WorkspaceConnectionService(
      * reference has somewhere to be reported from. Two lookups per connection at
      * worst, and a workspace has a handful of them.
      */
+    /** The methods given, as stored; refused whole where one is not a method the HTTP tools send. */
+    private fun methodsGiven(given: List<String>): String =
+        agentHttpMethodsOf(given) ?: throw ConnectionMethodInvalidException(given)
+
     private fun view(connection: WorkspaceConnection) = WorkspaceConnectionView(
         connection,
         references.describe(connection.workspaceId, connection.secretVariableId),
@@ -563,6 +571,10 @@ data class CreateWorkspaceConnectionInput(
     val headers: List<HttpHeaderInput>? = null,
     /** Whether new agents start with it granted; null is no. */
     val grantNewAgents: Boolean? = null,
+    /** Whether agents granted it may call it at a path through the HTTP tools; null is no. */
+    val agentHttpPaths: Boolean? = null,
+    /** Which methods those calls may use; null is GET and HEAD. */
+    val agentHttpMethods: List<String>? = null,
     /** Values for the fields its plugin's kind declares; only with [pluginType]. */
     val pluginFields: List<ConnectionFieldInput>? = null,
 )
@@ -579,6 +591,10 @@ data class UpdateWorkspaceConnectionInput(
     val urlOverride: String? = null,
     /** Null leaves it as it is. */
     val grantNewAgents: Boolean? = null,
+    /** Null leaves it as it is. */
+    val agentHttpPaths: Boolean? = null,
+    /** Null leaves them as they are; a list replaces them. */
+    val agentHttpMethods: List<String>? = null,
     val authType: AuthType? = null,
     /**
      * Null leaves the stored credential alone; empty clears it, reference and
@@ -646,6 +662,10 @@ data class WorkspaceConnectionView(
     val urlOverride: String?,
     /** Whether a new agent starts with it granted. */
     val grantNewAgents: Boolean,
+    /** Whether agents granted it may call it at a path of their own through the HTTP tools. */
+    val agentHttpPaths: Boolean = false,
+    /** Which methods those calls may use. */
+    val agentHttpMethods: List<String> = agentHttpMethodList(DEFAULT_AGENT_HTTP_METHODS),
     /** Where requests actually go: the override when set, the default otherwise. */
     val effectiveUrl: String,
     val authType: AuthType,
@@ -740,6 +760,8 @@ data class WorkspaceConnectionView(
         description = connection.description,
         urlOverride = connection.urlOverride,
         grantNewAgents = connection.grantNewAgents,
+        agentHttpPaths = connection.agentHttpPaths,
+        agentHttpMethods = agentHttpMethodList(connection.agentHttpMethods),
         effectiveUrl = connection.effectiveUrl,
         authType = connection.authType,
         pluginType = connection.pluginType,

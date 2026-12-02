@@ -3,6 +3,7 @@ package io.mszymanski.orknux.server.chat
 import io.mszymanski.orknux.connector.connection.ConnectionCredentials
 import io.mszymanski.orknux.connector.connection.WorkspaceConnectionRepository
 import io.mszymanski.orknux.connector.connection.WorkspaceConnectionView
+import io.mszymanski.orknux.connector.connection.agentHttpMethodList
 import io.mszymanski.orknux.server.agent.Agent
 import org.springframework.data.repository.findByIdOrNull
 import org.springframework.stereotype.Service
@@ -21,8 +22,14 @@ import java.net.URI
  * the connection's address with the path on it, and the connection's headers
  * and credential added here, on the server.
  *
- * Three things hold it in:
+ * Four things hold it in:
  *
+ * - **Only a connection that allows it, and only its methods.** Its settings
+ *   page has a tick for it, off unless somebody turns it on: a grant otherwise
+ *   means the plugin tools written for the connection's kind, and any path
+ *   with its credential is a wider promise than that. And the methods it
+ *   allows, GET and HEAD unless somebody added more: looking at an API is not
+ *   changing it.
  * - **Only a granted connection.** Read through [ConnectionTools.granted], the
  *   one reading of the grant, so what an agent is told it holds and what it may
  *   call through are the same list.
@@ -62,7 +69,7 @@ class ConnectionRequests(
     }
 
     /** The tool's arguments with the connection turned into an address and its headers, or why not. */
-    fun prepare(agent: Agent, arguments: String): Prepared {
+    fun prepare(agent: Agent, name: String, arguments: String): Prepared {
         val asked = runCatching { mapper.readTree(arguments) as? ObjectNode }.getOrNull()
             ?: return Prepared.Refused("That is not valid JSON.")
         val granted = grants.granted(agent)
@@ -77,6 +84,24 @@ class ConnectionRequests(
         )
 
         val row = rows.findByIdOrNull(connection.id) ?: return Prepared.Refused("The connection ${connection.name} is gone.")
+        // Read off the row now, like the grant: a tick taken off part way through a turn holds.
+        if (!row.agentHttpPaths) {
+            return Prepared.Refused(
+                "The connection ${connection.name} is not open to calls at a path: it is used through the tools " +
+                    "written for it. Whoever looks after it can allow this on its settings page, under " +
+                    "\"Agents may call it at a path\".",
+            )
+        }
+        // The method the tool will send - http_get and http_download only ever GET - against what the connection allows.
+        val method = if (name == REQUEST) asked.path(METHOD).asString("").trim().uppercase().ifEmpty { "GET" } else "GET"
+        val allowed = agentHttpMethodList(row.agentHttpMethods)
+        if (method !in allowed) {
+            return Prepared.Refused(
+                "The connection ${connection.name} does not allow $method from an agent; it allows " +
+                    (if (allowed.isEmpty()) "no method at all" else allowed.joinToString(", ")) +
+                    ". Whoever looks after it chooses the methods on its settings page.",
+            )
+        }
         val target = credentials.target(row)
         val base = runCatching { URI.create(target.url.trim()) }.getOrNull()
             ?.takeIf { it.scheme?.lowercase() in setOf("http", "https") && it.host != null }
@@ -151,5 +176,7 @@ class ConnectionRequests(
         const val PATH = "path"
         const val URL = "url"
         const val HEADERS = "headers"
+        const val METHOD = "method"
+        const val REQUEST = "http_request"
     }
 }

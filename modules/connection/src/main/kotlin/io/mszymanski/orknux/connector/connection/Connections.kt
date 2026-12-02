@@ -31,6 +31,22 @@ import java.time.OffsetDateTime
  */
 const val SLACK_API_URL = "https://slack.com/api"
 
+/** The methods an agent's call through a connection may use, in the order they are listed and stored. */
+val AGENT_HTTP_METHODS: List<String> = listOf("GET", "HEAD", "POST", "PUT", "PATCH", "DELETE")
+
+/** What a connection allows until somebody says otherwise: reading. */
+const val DEFAULT_AGENT_HTTP_METHODS = "GET,HEAD"
+
+/** [given] as stored: upper-cased, known, once each, in [AGENT_HTTP_METHODS]' order; null where one is not a method. */
+fun agentHttpMethodsOf(given: Collection<String>): String? {
+    val asked = given.map { it.trim().uppercase() }.filter { it.isNotEmpty() }.toSet()
+    if (asked.any { it !in AGENT_HTTP_METHODS }) return null
+    return AGENT_HTTP_METHODS.filter { it in asked }.joinToString(",")
+}
+
+/** The stored methods as a list. */
+fun agentHttpMethodList(stored: String): List<String> = stored.split(',').map { it.trim() }.filter { it.isNotEmpty() }
+
 /** The external services a connection can point at. */
 enum class ConnectionType {
     /**
@@ -213,6 +229,26 @@ class WorkspaceConnection(
      */
     @Column(name = "grant_new_agents", nullable = false)
     var grantNewAgents: Boolean = false,
+
+    /**
+     * Whether an agent granted this connection may call it through the HTTP
+     * tools, at a path of its own choosing, with this connection's credential
+     * added on the server. Off unless somebody ticks it: a grant otherwise lets
+     * an agent use the connection only through the plugin tools written for
+     * its kind, and a path of the agent's choosing is a wider promise - any
+     * endpoint under the address, with this credential.
+     */
+    @Column(name = "agent_http_paths", nullable = false)
+    var agentHttpPaths: Boolean = false,
+
+    /**
+     * Which HTTP methods such a call may use, comma-separated in the order of
+     * [AGENT_HTTP_METHODS]. Reading only unless somebody says otherwise: an
+     * agent allowed to look at an API is not thereby allowed to change it.
+     * Read only while [agentHttpPaths] is on.
+     */
+    @Column(name = "agent_http_methods", nullable = false, length = 64)
+    var agentHttpMethods: String = DEFAULT_AGENT_HTTP_METHODS,
 
     /**
      * Which plugin-declared kind of host this is, where it is one. Issue #363.

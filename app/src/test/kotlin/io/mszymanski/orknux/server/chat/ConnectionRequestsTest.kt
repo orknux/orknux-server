@@ -72,7 +72,7 @@ class ConnectionRequestsTest(
         connections.deleteAll(connections.findAll().filter { it.workspaceId == workspaceId })
     }
 
-    private fun connection(name: String, url: String): Long =
+    private fun connection(name: String, url: String, paths: Boolean = true, methods: List<String>? = null): Long =
         graphQlTester.document(
             """mutation(${'$'}input: CreateWorkspaceConnectionInput!) { createWorkspaceConnection(input: ${'$'}input) { id } }""",
         ).variable(
@@ -81,6 +81,8 @@ class ConnectionRequestsTest(
                 "workspaceId" to workspaceId, "name" to name, "type" to "HTTP", "url" to url,
                 "authType" to "BEARER_TOKEN", "secret" to "tok-secret",
                 "headers" to listOf(mapOf("name" to "X-Tenant", "value" to "acme")),
+                "agentHttpPaths" to paths,
+                "agentHttpMethods" to methods,
             ),
         ).execute().path("createWorkspaceConnection.id").entity(Long::class.java).get()
 
@@ -94,7 +96,7 @@ class ConnectionRequestsTest(
 
     @Test
     fun `a path is called under the connection's address with its credential, which the answer never carries`() {
-        val billing = connection("Billing API", "$base/v2")
+        val billing = connection("Billing API", "$base/v2", methods = listOf("GET", "POST"))
         val caller = agent(billing)
 
         val answered = call(caller, "http_get", mapOf("connection" to billing.toString(), "path" to "/orders?status=open"))
@@ -140,6 +142,59 @@ class ConnectionRequestsTest(
         assertThat(none.path("error").asString()).contains("You hold no connection, so there is none to call through")
 
         assertThat(arrived).isEmpty()
+    }
+
+    @Test
+    fun `only a connection ticked for it is called at a path, and the tick is read now`() {
+        val closed = connection("Closed API", "$base/v2", paths = false)
+        val caller = agent(closed)
+        val said = mapper.readTree(call(caller, "http_get", mapOf("connection" to closed, "path" to "/orders")))
+        assertThat(said.path("error").asString()).contains("Closed API is not open to calls at a path", "Agents may call it at a path")
+        assertThat(arrived).isEmpty()
+
+        graphQlTester.document("mutation { updateWorkspaceConnection(id: $closed, input: { agentHttpPaths: true }) { agentHttpPaths } }")
+            .execute().path("updateWorkspaceConnection.agentHttpPaths").entity(Boolean::class.java).isEqualTo(true)
+        call(caller, "http_get", mapOf("connection" to closed, "path" to "/orders"))
+        assertThat(arrived).containsExactly("GET /v2/orders Bearer tok-secret acme")
+
+        graphQlTester.document("mutation { updateWorkspaceConnection(id: $closed, input: { agentHttpPaths: false }) { agentHttpPaths } }")
+            .execute().path("updateWorkspaceConnection.agentHttpPaths").entity(Boolean::class.java).isEqualTo(false)
+        assertThat(mapper.readTree(call(caller, "http_get", mapOf("connection" to closed, "path" to "/orders"))).path("error").asString())
+            .contains("not open to calls at a path")
+        assertThat(arrived).hasSize(1)
+    }
+
+    @Test
+    fun `only the methods the connection allows, reading unless somebody added more`() {
+        val billing = connection("Billing API", "$base/v2")
+        val caller = agent(billing)
+        graphQlTester.document("query { workspaceConnection(id: $billing) { agentHttpMethods } }")
+            .execute().path("workspaceConnection.agentHttpMethods").entityList(String::class.java).containsExactly("GET", "HEAD")
+
+        val posted = mapper.readTree(call(caller, "http_request", mapOf("connection" to billing, "path" to "/orders", "method" to "POST", "body" to "{}")))
+        assertThat(posted.path("error").asString()).contains("does not allow POST", "GET, HEAD")
+        val deleted = mapper.readTree(call(caller, "http_request", mapOf("connection" to billing, "path" to "/orders/1", "method" to "delete")))
+        assertThat(deleted.path("error").asString()).contains("does not allow DELETE")
+        assertThat(arrived).isEmpty()
+
+        graphQlTester.document("mutation { updateWorkspaceConnection(id: $billing, input: { agentHttpMethods: [\"post\", \"GET\"] }) { agentHttpMethods } }")
+            .execute().path("updateWorkspaceConnection.agentHttpMethods").entityList(String::class.java).containsExactly("GET", "POST")
+        call(caller, "http_request", mapOf("connection" to billing, "path" to "/orders", "method" to "POST", "body" to "{}"))
+        assertThat(arrived).containsExactly("POST /v2/orders Bearer tok-secret acme {}")
+        // HEAD was taken off with that list, so it is refused now.
+        assertThat(mapper.readTree(call(caller, "http_request", mapOf("connection" to billing, "path" to "/orders", "method" to "HEAD"))).path("error").asString())
+            .contains("does not allow HEAD")
+
+        graphQlTester.document("mutation { updateWorkspaceConnection(id: $billing, input: { agentHttpMethods: [\"GET\", \"TRACE\"] }) { id } }")
+            .execute().errors().expect { it.message.orEmpty().contains("choose from GET, HEAD, POST, PUT, PATCH, DELETE") }
+    }
+
+    @Test
+    fun `a connection starts closed to calls at a path`() {
+        val made = graphQlTester.document(
+            "mutation { createWorkspaceConnection(input: { workspaceId: $workspaceId, name: \"Plain\", type: HTTP, url: \"$base\" }) { agentHttpPaths } }",
+        ).execute().path("createWorkspaceConnection.agentHttpPaths").entity(Boolean::class.java).get()
+        assertThat(made).isFalse()
     }
 
     @Test

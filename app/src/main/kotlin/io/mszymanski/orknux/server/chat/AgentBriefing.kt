@@ -656,6 +656,9 @@ class AgentBriefing(
                     append(" (").append(connection.type.name).append(", id ").append(connection.id).append(")")
                     // What it is for, which is how two connections to one system are told apart.
                     connection.description?.let { append(": ").append(it) }
+                    if (connection.agentHttpPaths) {
+                        append(" [callable at a path through the HTTP tools: ").append(connection.agentHttpMethods.joinToString(", ")).append("]")
+                    }
                 }
                 appendLine()
             }

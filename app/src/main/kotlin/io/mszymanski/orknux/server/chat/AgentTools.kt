@@ -512,7 +512,7 @@ class AgentTools(
             validator.check(call.arguments)
         } else if (embedded.handles(call.name) && connectionRequests.names(call.name, call.arguments)) {
             // Through a connection: its address and credential put in here, from the agent's own grant.
-            when (val prepared = connectionRequests.prepare(agent, call.arguments)) {
+            when (val prepared = connectionRequests.prepare(agent, call.name, call.arguments)) {
                 is ConnectionRequests.Prepared.Refused -> mapper.writeValueAsString(mapOf("error" to prepared.why))
                 is ConnectionRequests.Prepared.Ready ->
                     embedded.run(call.name, prepared.arguments, agent.workspaceId, sessionId) { BuiltInTools.granted(agent, it) }
