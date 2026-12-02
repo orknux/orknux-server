@@ -66,6 +66,12 @@ extend type Mutation {
     Administrators only.
     """
     updateBox(id: ID!, input: BoxInput!): Box!
+    """
+    A copy of a remote box, under "(copy)" or the first free number after it,
+    with its address, label, token and the recipes it shows. Refused for the
+    local box. Administrators only.
+    """
+    duplicateBox(id: ID!): Box!
     "A remote box's stored token, for showing it on its page. Audited. Administrators only."
     revealBoxToken(id: ID!): String
     "Removes a remote box; false where there was none. Refused for the local box. Administrators only."

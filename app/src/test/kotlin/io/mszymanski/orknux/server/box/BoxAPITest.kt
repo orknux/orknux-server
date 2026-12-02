@@ -39,6 +39,8 @@ class BoxAPITest(
     @Autowired val events: BoxSessionEventRepository,
     @Autowired val outputs: BoxSessionOutputRepository,
     @Autowired val recorder: io.mszymanski.orknux.server.llm.LlmSessionRecorder,
+    @Autowired val recipeCatalogs: BoxRecipeCatalogRepository,
+    @Autowired val recipeGrants: BoxRecipeCatalogGrantRepository,
 ) {
 
     private val stub = StubOrkbox()
@@ -138,6 +140,38 @@ class BoxAPITest(
         )
         // Never the token itself.
         assertThat(messages()).noneMatch { "change-me" in it }
+    }
+
+    @Test
+    fun `a remote box is copied beside it with its address, label, token and recipes, and the local one is not`() {
+        val id = create("builder", label = "ci")
+        val catalog = recipeCatalogs.save(BoxRecipeCatalog(name = "copy-check-${System.nanoTime()}"))
+        recipeGrants.save(BoxRecipeCatalogGrant(id, requireNotNull(catalog.id)))
+
+        val copied = graphQlTester.document("""mutation { duplicateBox(id: "$id") { $fields } }""").execute()
+        copied.path("duplicateBox.name").entity(String::class.java).isEqualTo("builder (copy)")
+        copied.path("duplicateBox.label").entity(String::class.java).isEqualTo("ci")
+        copied.path("duplicateBox.address").entity(String::class.java).isEqualTo(stub.address)
+        copied.path("duplicateBox.hasToken").entity(Boolean::class.java).isEqualTo(true)
+        val copyId = copied.path("duplicateBox.id").entity(String::class.java).get()
+        assertThat(copyId).isNotEqualTo(id)
+        assertThat(boxes.findById(copyId.toLong()).get().token).isEqualTo("change-me")
+        assertThat(recipeGrants.findByBoxRef(copyId).map { it.catalogId })
+            .describedAs("it shows the recipes the original shows")
+            .containsAll(recipeGrants.findByBoxRef(id).map { it.catalogId })
+
+        // The next free name, and the original untouched.
+        graphQlTester.document("""mutation { duplicateBox(id: "$id") { name } }""").execute()
+            .path("duplicateBox.name").entity(String::class.java).isEqualTo("builder (copy 2)")
+        assertThat(boxes.findById(id.toLong()).get().name).isEqualTo("builder")
+
+        refusedWith("""mutation { duplicateBox(id: "local") { id } }""", "LocalBoxNotCopyable")
+        refusedWith("""mutation { duplicateBox(id: "999999") { id } }""", "BoxNotFound")
+        assertThat(messages()).contains("Box builder duplicated as builder (copy)", "Box builder duplicated as builder (copy 2)")
+        assertThat(messages()).noneMatch { "change-me" in it }
+
+        recipeGrants.deleteAll(recipeGrants.findByCatalogId(requireNotNull(catalog.id)))
+        recipeCatalogs.delete(catalog)
     }
 
     @Test

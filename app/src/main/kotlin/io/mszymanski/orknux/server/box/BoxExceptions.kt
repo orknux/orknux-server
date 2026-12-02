@@ -40,6 +40,11 @@ class LocalBoxNotEditableException : RuntimeException(
     "The local box cannot be changed here. Its label is always local; its other settings are in Admin Settings.",
 )
 
+/** There is one local box, inside this server; a copy of it would be a second with nowhere to live. */
+class LocalBoxNotCopyableException : RuntimeException(
+    "The local box cannot be copied: there is one, inside this server. Add a remote box instead.",
+)
+
 /** A box that would not answer, or answered with something that is not orkbox. */
 class BoxUnreachableException(val name: String, val reason: String? = null) : RuntimeException(
     "Box $name could not be reached" + (reason?.let { ": $it" } ?: ""),

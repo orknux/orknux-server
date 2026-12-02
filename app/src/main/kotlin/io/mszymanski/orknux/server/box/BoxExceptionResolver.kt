@@ -18,6 +18,7 @@ class BoxExceptionResolver : DataFetcherExceptionResolverAdapter() {
             is BoxAddressInvalidException,
             is LocalBoxNotRemovableException,
             is LocalBoxNotEditableException,
+            is LocalBoxNotCopyableException,
             is BoxLabelRequiredException,
             is LocalBoxRuntimeUnknownException,
             is LocalBoxMaxSessionsOutOfRangeException,

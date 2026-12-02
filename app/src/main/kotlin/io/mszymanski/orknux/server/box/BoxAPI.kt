@@ -232,6 +232,35 @@ class BoxAPI(
     }
 
     /** The stored token, for the eye on the token box; written down, as every reveal is. */
+    /**
+     * A copy of a remote box beside it, under "(copy)" or the first free number
+     * after it: the same address, label and token, and the recipes it shows.
+     * Another box of the same kind - a second machine, a staging one - is then
+     * an address away, rather than the token found and typed again. The local
+     * box is refused: there is one, inside this server.
+     */
+    @MutationMapping
+    fun duplicateBox(@Argument id: String): BoxView {
+        access.requireAdmin()
+        if (id == LOCAL_BOX_ID) throw LocalBoxNotCopyableException()
+        val row = id.toLongOrNull()?.let { rows.findByIdOrNull(it) } ?: throw BoxNotFoundException(id)
+        val name = generateSequence(1) { it + 1 }
+            .map { n -> if (n == 1) "${row.name} (copy)" else "${row.name} (copy $n)" }
+            .first { rows.findByName(it) == null }
+        val copy = rows.save(
+            Box(
+                name = name,
+                label = row.label,
+                address = row.address,
+                token = row.token,
+                lastModifiedBy = currentUser(),
+            ),
+        )
+        recipes.copyBox(row.id.toString(), copy.id.toString())
+        auditRecorder.record(null, WorkspaceAuditCategory.INTEGRATION, "Box ${row.name} duplicated as $name")
+        return view(boxes.byId(copy.id.toString())!!)
+    }
+
     @MutationMapping
     fun revealBoxToken(@Argument id: String): String? {
         access.requireAdmin()

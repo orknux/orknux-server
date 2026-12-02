@@ -243,6 +243,13 @@ class BoxRecipes(
         grants.save(BoxRecipeCatalogGrant(boxRef, requireNotNull(default.id)))
     }
 
+    /** A copy of a box shows what the original shows: the same catalogs, and the same marks on their recipes. */
+    @Transactional
+    fun copyBox(fromRef: String, toRef: String) {
+        grants.saveAll(grants.findByBoxRef(fromRef).map { BoxRecipeCatalogGrant(toRef, it.catalogId) })
+        marks.saveAll(marks.findByBoxRef(fromRef).map { BoxRecipeMark(toRef, it.recipeId, it.mark) })
+    }
+
     /** A box that is gone takes its grants and marks with it. */
     @Transactional
     fun forgetBox(boxRef: String) {

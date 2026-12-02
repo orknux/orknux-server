@@ -15,6 +15,12 @@ released together, under one version, and a reader who has to hold two
 changelogs side by side to work out what a release contains is a reader we
 have failed.
 
+## Unreleased
+
+### ✨ Added
+
+- Admin → Boxes: a remote box's row has Duplicate, which adds a copy beside it under "(copy)" with the same address, label, token and recipes, so a second machine of the same kind is an address away. The local box is not offered it: there is one, inside the server.
+
 ## 1.4.12
 
 ### 🐛 Fixed
