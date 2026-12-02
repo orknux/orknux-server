@@ -15,6 +15,12 @@ released together, under one version, and a reader who has to hold two
 changelogs side by side to work out what a release contains is a reader we
 have failed.
 
+## 1.4.12
+
+### 🐛 Fixed
+
+- Two of the release checks failed on a slow build machine without anything being wrong: the test that a workspace copy lets other work through, and the browser check of Test Connection with unsaved changes, which needed a connection CI's workspace did not have. Nothing an installation does is different from 1.4.11.
+
 ## 1.4.11
 
 ### ✨ Added
