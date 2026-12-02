@@ -88,6 +88,14 @@ enum class BuiltInGovernance {
     VARIABLE_CATALOGS,
 
     /**
+     * Carried by every agent, whatever it holds, with nothing to switch:
+     * `variable_search`, which answers only from the catalogs the agent is
+     * granted - so carrying it gives nothing away, and an agent holding none
+     * learns where they are granted instead of never hearing of them.
+     */
+    EVERY_AGENT,
+
+    /**
      * Offered while the agent may ask for more tools: listing what it could be
      * granted and asking for it. See [GrantRequestTools].
      */
@@ -171,6 +179,7 @@ class BuiltInTools(
         }
         boxes.specs().forEach { add(BuiltInTool(it.name, BuiltInGovernance.BOX_ACCESS)) }
         variables.specs().forEach { add(BuiltInTool(it.name, BuiltInGovernance.VARIABLE_CATALOGS)) }
+        add(BuiltInTool(variables.searchSpec().name, BuiltInGovernance.EVERY_AGENT))
         GrantRequestTools.SPECS.forEach { add(BuiltInTool(it.name, BuiltInGovernance.MAY_ASK_FOR_TOOLS)) }
         TemporaryAgentTools.SPECS.forEach { add(BuiltInTool(it.name, BuiltInGovernance.CREATABLE_MODELS)) }
         GoalTools.SPECS.forEach { add(BuiltInTool(it.name, BuiltInGovernance.CREATABLE_MODELS)) }

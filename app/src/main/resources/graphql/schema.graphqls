@@ -7331,6 +7331,8 @@ enum BuiltInToolGovernance {
     BOX_ACCESS
     "Any secret or variable catalog granted."
     VARIABLE_CATALOGS
+    "Nothing: every agent carries it, and it answers only from the catalogs the agent holds."
+    EVERY_AGENT
     "The agent's workspace being an admin workspace, with this tool switched on in Admin > Workspaces."
     ADMIN_WORKSPACE
     "Any model the agent may create agents with: agent_create and agent_dismiss."

@@ -116,10 +116,10 @@ class BoxSecretsTest(
         if (System.getProperty("os.name").startsWith("Windows")) "echo token=%$name%" else "echo token=\$$name"
 
     @Test
-    fun `the variable tools are offered only with a grant`() {
+    fun `the variable tools are offered only with a grant, and the search to everybody`() {
         assertThat(tools.specsFor(agent).map { it.name }).containsAll(VariableTools.NAMES)
         val plain = agents.save(Agent(workspaceId = workspaceId, name = "Plain", type = AgentType.LLM))
-        assertThat(tools.specsFor(plain).map { it.name }).noneMatch { it in VariableTools.NAMES }
+        assertThat(tools.specsFor(plain).map { it.name }.filter { it in VariableTools.NAMES }).containsExactly(VariableTools.SEARCH)
     }
 
     @Test

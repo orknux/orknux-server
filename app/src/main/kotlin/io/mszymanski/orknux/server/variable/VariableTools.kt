@@ -43,12 +43,20 @@ class VariableTools(
 
     fun specs(): List<ToolSpec> = SPECS
 
+    /** [SEARCH], which every agent carries whatever it holds; see [search]. */
+    fun searchSpec(): ToolSpec = SEARCH_SPEC
+
     fun run(agent: Agent, name: String, arguments: String): String = try {
         val args = runCatching { mapper.readTree(arguments.ifBlank { "{}" }) }.getOrNull()
             ?: throw Refused("The arguments were not a JSON object")
         when (name) {
             LIST -> list(agent)
             GET -> get(agent, args.path("name").let { if (it.isString) it.stringValue().trim() else "" })
+            SEARCH -> search(
+                agent,
+                args.path("query").let { if (it.isString) it.stringValue().trim() else "" },
+                args.path("limit").let { if (it.isNumber) it.asInt() else DEFAULT_FOUND }.coerceIn(1, MAX_FOUND),
+            )
             else -> throw Refused("There is no tool called $name")
         }
     } catch (refused: Refused) {
@@ -71,32 +79,8 @@ class VariableTools(
         val secretCatalogs = catalogsNow(agent, VariableKind.SECRET)
         val valueCatalogs = catalogsNow(agent, VariableKind.VALUE)
         if (secretCatalogs.isEmpty() && valueCatalogs.isEmpty()) throw Refused("This agent has not been given any variable catalogs")
-        val listed = buildList {
-            held(agent.workspaceId, valueCatalogs, VariableKind.VALUE).forEach { (catalog, variable) ->
-                add(
-                    buildMap {
-                        put("name", variable.name)
-                        put("catalog", catalog.name)
-                        put("kind", "value")
-                        put("type", variable.type.name.lowercase())
-                        variable.description?.let { put("description", it) }
-                        put("value", variable.value)
-                    },
-                )
-            }
-            held(agent.workspaceId, secretCatalogs, VariableKind.SECRET).forEach { (catalog, variable) ->
-                add(
-                    buildMap {
-                        put("name", variable.name)
-                        put("catalog", catalog.name)
-                        put("kind", "secret")
-                        put("type", variable.type.name.lowercase())
-                        variable.description?.let { put("description", it) }
-                        put("set", !variable.value.isNullOrEmpty())
-                    },
-                )
-            }
-        }
+        val listed = held(agent.workspaceId, valueCatalogs, VariableKind.VALUE).map { (catalog, variable) -> described(catalog, variable) } +
+            held(agent.workspaceId, secretCatalogs, VariableKind.SECRET).map { (catalog, variable) -> described(catalog, variable) }
         return mapper.writeValueAsString(
             mapOf(
                 "variables" to listed,
@@ -106,6 +90,60 @@ class VariableTools(
                     "Catalog/NAME where two catalogs hold the same name.",
             ),
         )
+    }
+
+    /**
+     * The variables this agent may use whose name, description or catalog
+     * come closest to [query], best first.
+     *
+     * Carried by every agent, so it can find out what it holds without having
+     * been told the list exists - and bounded by exactly what [list] reads: the
+     * catalogs granted now, a secret by name and description only. An agent
+     * holding none is told so, and where they are granted, rather than handed
+     * an empty list it would read as "nothing matches".
+     *
+     * Fuzzy because the model searches by what it wants - "github token",
+     * "slack chanel" - and the variable is `GH_PAT` described as "GitHub
+     * access for the release bot". Each word of the query scores against each
+     * word of the name, description and catalog: whole, inside, or within a
+     * typo or two; see [VariableMatch].
+     */
+    private fun search(agent: Agent, query: String, limit: Int): String {
+        if (query.isEmpty()) throw Refused("Say what to look for: words from a variable's name or from what it is for")
+        val values = held(agent.workspaceId, catalogsNow(agent, VariableKind.VALUE), VariableKind.VALUE)
+        val secrets = held(agent.workspaceId, catalogsNow(agent, VariableKind.SECRET), VariableKind.SECRET)
+        if (values.isEmpty() && secrets.isEmpty()) {
+            throw Refused(
+                "You hold no variables: none of the workspace's secret or variable catalogs is granted to you. " +
+                    "They are granted to an agent under its Secret catalogs and Variable catalogs settings.",
+            )
+        }
+        val found = (values + secrets)
+            .map { (catalog, variable) -> Triple(catalog, variable, VariableMatch.score(query, variable.name, variable.description, catalog.name)) }
+            .filter { it.third > 0.0 }
+            // A faint match beside a strong one is noise - a word of the catalog's name shared by every
+            // variable in it - so what scores under a share of the best is left out.
+            .let { scored -> scored.maxOfOrNull { it.third }?.let { best -> scored.filter { it.third >= best * VariableMatch.KEPT_SHARE } } ?: scored }
+            .sortedWith(compareByDescending<Triple<VariableCatalog, WorkspaceVariable, Double>> { it.third }.thenBy { it.second.name })
+        val shown = found.take(limit).map { (catalog, variable, _) -> described(catalog, variable) }
+        return mapper.writeValueAsString(
+            buildMap {
+                put("variables", shown)
+                put("found", found.size)
+                if (found.size > shown.size) put("more", "Showing the best ${shown.size} of ${found.size}; ask again with more words, or a higher limit.")
+                if (found.isEmpty()) put("note", "Nothing you hold matches \"$query\". variable_list lists all ${values.size + secrets.size} you hold.")
+            },
+        )
+    }
+
+    /** One variable as [list] and [search] answer it: a value with its value, a secret only by name. */
+    private fun described(catalog: VariableCatalog, variable: WorkspaceVariable): Map<String, Any?> = buildMap {
+        put("name", variable.name)
+        put("catalog", catalog.name)
+        put("kind", if (variable.kind == VariableKind.SECRET) "secret" else "value")
+        put("type", variable.type.name.lowercase())
+        variable.description?.takeIf { it.isNotBlank() }?.let { put("description", it) }
+        if (variable.kind == VariableKind.SECRET) put("set", !variable.value.isNullOrEmpty()) else put("value", variable.value)
     }
 
     private fun get(agent: Agent, name: String): String {
@@ -180,6 +218,22 @@ class VariableTools(
     companion object {
         const val LIST = "variable_list"
         const val GET = "variable_get"
+        const val SEARCH = "variable_search"
+        const val DEFAULT_FOUND = 10
+        const val MAX_FOUND = 50
+
+        /** Its own, not in [SPECS]: those come with a catalog, this with every agent. */
+        val SEARCH_SPEC: ToolSpec = ToolSpec(
+            SEARCH,
+            "Finds the workspace variables and secrets you may use by what they are called or what they are for - " +
+                "matching words in their names, descriptions and catalogs, typos forgiven - best first. Plain values " +
+                "come with their value, secrets by name and description only. Read a variable's description before " +
+                "you use it.",
+            listOf(
+                ToolParameterSpec("query", "Words to look for, such as \"github token\" or \"release channel\".", true),
+                ToolParameterSpec("limit", "How many to answer, best first: $DEFAULT_FOUND unless you say, at most $MAX_FOUND.", false, schema = mapOf("type" to "integer")),
+            ),
+        ).copy(readOnly = true)
 
         val SPECS: List<ToolSpec> = listOf(
             ToolSpec(
@@ -196,6 +250,6 @@ class VariableTools(
             // Both only read: a secret is never even shown, let alone changed. Issue #653.
         ).map { it.copy(readOnly = true) }
 
-        val NAMES: Set<String> = SPECS.map { it.name }.toSet()
+        val NAMES: Set<String> = SPECS.map { it.name }.toSet() + SEARCH
     }
 }

@@ -570,6 +570,17 @@ class AgentBriefing(
          */
         if (agent.secretCatalogs.isNotEmpty()) parts += SECRETS_BY_NAME
 
+        /*
+         * And what they are for, read before the work that uses them: a model
+         * that knows only names guesses which token is the release bot's and
+         * which is somebody's personal one, and the description is where the
+         * person who stored it said. Strongest where there is a box, which is
+         * where variables become environment variables of a command.
+         */
+        if (agent.secretCatalogs.isNotEmpty() || agent.variableCatalogs.isNotEmpty()) {
+            parts += if (agent.boxLabels.isNotEmpty()) READ_VARIABLES_BEFORE_BOX else READ_VARIABLES
+        }
+
         val asks = runTools.getObject()
         if (asks.offered(agent)) {
             parts += buildString {
@@ -819,6 +830,20 @@ class AgentBriefing(
                 "orkbox_exec or orkbox_open takes them by name in secrets, setting each as an environment variable " +
                 "of the same name for the command, such as \$GITHUB_TOKEN. Never ask for a secret's value or write " +
                 "one into a command, a file or an answer; anything that prints one shows ***."
+
+        /** What an agent holding variables and a box does before the box; see [grants]. */
+        const val READ_VARIABLES_BEFORE_BOX =
+            "Before you open a box or run anything in one, call variable_list and read the description of every " +
+                "variable and secret it lists: each says what it is for, which account or system it belongs to and " +
+                "when to use it, and the names alone do not. Choose what you hand a command by those descriptions, " +
+                "never by a name that looks right. Do this once per conversation; variable_search finds one again by " +
+                "what it is for."
+
+        /** The same for an agent holding variables and no box. */
+        const val READ_VARIABLES =
+            "Before you start on work that may need the workspace's variables or secrets, call variable_list and read " +
+                "the description of every one it lists: each says what it is for and when to use it, and the names " +
+                "alone do not. Do this once per conversation; variable_search finds one again by what it is for."
 
         /** How a turn works; see [grants]. */
         const val HOW_YOU_RUN =

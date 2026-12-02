@@ -203,6 +203,9 @@ class AgentTools(
 
         // The workspace's variables, for an agent granted a secret or variable catalog.
         if (variables.offered(agent)) addAll(variables.specs())
+        // And finding one by what it is for, carried by every agent: it answers only from the catalogs
+        // the agent holds, and holding none it says where they are granted.
+        add(variables.searchSpec())
 
         /*
          * What it could be given and is not, and asking a person for it, for an
