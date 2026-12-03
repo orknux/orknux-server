@@ -15,16 +15,14 @@ released together, under one version, and a reader who has to hold two
 changelogs side by side to work out what a release contains is a reader we
 have failed.
 
-## Unreleased
+## 1.4.13
 
 ### ✨ Added
 
 - An agent can call an API through a connection it holds, at a path it chooses: `http_get`, `http_request` and `http_download` take `connection` and `path`, and the request goes to the connection's address with its headers and credential added on the server. Only a connection ticked for it is called this way: its settings page has **Agents may call it at a path**, off on every connection until somebody turns it on, and under it the methods agents may use - GET and HEAD until somebody adds POST, PUT, PATCH or DELETE. The Add Connection dialog offers both too. The agent never sees the credential, and a path that would leave the connection's address - an absolute URL elsewhere, a `..` - is refused unsent. Admin Settings → HTTP tools and the proxy rules apply as before.
 - Admin → Boxes: a remote box's row has Duplicate, which adds a copy beside it under "(copy)" with the same address, label, token and recipes, so a second machine of the same kind is an address away. The local box is not offered it: there is one, inside the server.
-
 - Every agent can find the workspace's variables and secrets by what they are for: `variable_search` matches words in their names, descriptions and catalogs, typos forgiven, best first. It answers only from the catalogs the agent is granted - a secret by name and description, never its value - and an agent holding none is told where catalogs are granted.
 - An agent holding secret or variable catalogs is told to read every one's description before it works - before it opens a box, where it has one - and to choose what it hands a command by the description rather than by a name that looks right. The description is the one already on Workspace → Variables.
-
 - A connection's custom header can read one of the workspace's variables or secrets instead of holding typed text: each header row has **Value** and **Reference**, as the token does, and a reference is read every time a request is sent - change the variable and every connection using it follows, with nothing kept in the header column or shown on the form. A variable a header reads cannot be deleted, a workspace copy points the header at the copy's own variable, and an exported file carries the header empty for the importing workspace to point. An existing connection's page now edits its headers too; until now they could only be set when it was added.
 
 ### 🐛 Fixed
