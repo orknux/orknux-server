@@ -130,9 +130,11 @@ internal inline fun <reified T : Enum<T>> choiceOrNull() = Codec<T?>(
  * Extra headers, as name and value. A header is the workspace's own text, like an action's.
  *
  * One reading a variable is written with no value and `fromVariable`, never
- * the variable's id, which means nothing in another installation: it arrives
- * as a header with nothing in it, for somebody to point at a variable there,
- * the way a credential arrives needed.
+ * the variable's id, which means nothing in another installation; the
+ * exporter adds the variable's catalog and name beside it and the importer
+ * points it at the variable of that catalog and name there
+ * ([HeaderVariableNames]). Where there is none it arrives with nothing in it,
+ * for somebody to point, the way a credential arrives needed.
  */
 internal val HEADERS = Codec<MutableList<HttpHeader>>(
     { n, k, v ->

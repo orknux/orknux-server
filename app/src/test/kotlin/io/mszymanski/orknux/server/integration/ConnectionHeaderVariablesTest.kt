@@ -1,7 +1,10 @@
 package io.mszymanski.orknux.server.integration
 
 import io.mszymanski.orknux.connector.connection.ConnectionCredentials
+import io.mszymanski.orknux.connector.connection.McpServerRepository
 import io.mszymanski.orknux.connector.connection.WorkspaceConnectionRepository
+import io.mszymanski.orknux.server.transfer.IntegrationTemplateAPI
+import io.mszymanski.orknux.server.transfer.WorkspaceDuplicator
 import io.mszymanski.orknux.server.variable.VariableCatalog
 import io.mszymanski.orknux.server.variable.VariableCatalogRepository
 import io.mszymanski.orknux.server.variable.VariableKind
@@ -25,7 +28,9 @@ import org.springframework.security.test.context.support.WithMockUser
  * A connection's custom header reading a workspace variable - a secret or a
  * plain value - rather than holding what was typed: stored by id with nothing
  * in the value column, shown by the variable's name and never its value, read
- * afresh each time a request is built, and holding the variable in place.
+ * afresh each time a request is built, and holding the variable in place - on a
+ * connection and an MCP server alike, and carried through a file by the
+ * variable's catalog and name.
  */
 @SpringBootTest
 @AutoConfigureGraphQlTester
@@ -38,6 +43,9 @@ class ConnectionHeaderVariablesTest(
     @Autowired val connections: WorkspaceConnectionRepository,
     @Autowired val credentials: ConnectionCredentials,
     @Autowired val audit: WorkspaceAuditRepository,
+    @Autowired val mcpServers: McpServerRepository,
+    @Autowired val transfer: IntegrationTemplateAPI,
+    @Autowired val duplicator: WorkspaceDuplicator,
 ) {
 
     private var workspaceId = 0L
@@ -67,6 +75,7 @@ class ConnectionHeaderVariablesTest(
     @AfterEach
     fun clean() {
         connections.deleteAll(connections.findAll().filter { it.workspaceId == workspaceId || it.workspaceId == otherWorkspace })
+        mcpServers.deleteAll(mcpServers.findAll().filter { it.workspaceId == workspaceId || it.workspaceId == otherWorkspace })
         variables.deleteAll()
         catalogs.deleteAll()
         audit.deleteAll()
@@ -135,9 +144,9 @@ class ConnectionHeaderVariablesTest(
     }
 
     @Test
-    fun `an MCP server's header takes no reference`() {
+    fun `an MCP server's header reads a variable the same way`() {
         val made = graphQlTester.document(
-            """mutation(${'$'}input: CreateMcpServerInput!) { createMcpServer(input: ${'$'}input) { headers { name value variableId } } }""",
+            """mutation(${'$'}input: CreateMcpServerInput!) { createMcpServer(input: ${'$'}input) { id headers { name value variableId variableName } } }""",
         ).variable(
             "input",
             mapOf(
@@ -145,6 +154,46 @@ class ConnectionHeaderVariablesTest(
                 "headers" to listOf(mapOf("name" to "X-Api-Key", "value" to "", "variableId" to key.toString()), mapOf("name" to "X-Plain", "value" to "p")),
             ),
         ).execute()
-        made.path("createMcpServer.headers[*].name").entityList(String::class.java).containsExactly("X-Plain")
+        val id = made.path("createMcpServer.id").entity(Long::class.java).get()
+        made.path("createMcpServer.headers[*].name").entityList(String::class.java).containsExactly("X-Api-Key", "X-Plain")
+        made.path("createMcpServer.headers[0].variableName").entity(String::class.java).isEqualTo("API_KEY")
+        made.path("createMcpServer.headers[0].value").entity(String::class.java).isEqualTo("")
+
+        val server = requireNotNull(mcpServers.findByIdOrNull(id))
+        assertThat(credentials.target(server).requestHeaders().toMap()).containsEntry("X-Api-Key", "key-1").containsEntry("X-Plain", "p")
+        assertThat(server.headers.map { it.value }).containsExactly("", "p")
+
+        graphQlTester.document("mutation { deleteVariable(id: $key) }").execute()
+            .errors().expect { it.message.orEmpty().contains("the MCP server wiki") }
+        create(listOf(mapOf("name" to "X-Api-Key", "value" to "", "variableId" to elsewhere.toString())))
+            .errors().expect { it.message.orEmpty().contains("No workspace variable") }
+    }
+
+    @Test
+    fun `a file names the variable a header reads, and an import points it at its own of that name`() {
+        val id = create(listOf(mapOf("name" to "X-Tenant", "value" to "", "variableId" to tenant.toString())))
+            .path("createWorkspaceConnection.id").entity(Long::class.java).get()
+        val file = String(requireNotNull(transfer.exportConnection(workspaceId, id).body))
+        assertThat(file).contains("\"catalog\" : \"Vault\"", "\"name\" : \"TENANT\"").doesNotContain("acme")
+        assertThat(duplicator.export(workspaceId)).contains("\"catalog\" : \"Vault\"", "\"name\" : \"TENANT\"").doesNotContain("acme")
+
+        fun import() = graphQlTester.document(
+            """mutation(${'$'}content: String!) { importIntegrations(workspaceId: $otherWorkspace, content: ${'$'}content) {
+                 connections needsCredential { name } } }""",
+        ).variable("content", file).execute()
+
+        // A workspace without a TENANT in its Vault: the header arrives empty, and the connection is said to need it.
+        import().path("importIntegrations.needsCredential[*].name").entityList(String::class.java).containsExactly("Billing")
+        val bare = requireNotNull(connections.findByWorkspaceIdAndName(otherWorkspace, "Billing"))
+        assertThat(bare.headers.single().variableId).isNull()
+        connections.delete(bare)
+
+        // One with its own: pointed at it, and sends its value, not the exporter's.
+        val theirs = requireNotNull(catalogs.findByWorkspaceIdAndName(otherWorkspace, "Vault")).id!!
+        val own = variables.save(WorkspaceVariable(workspaceId = otherWorkspace, catalogId = theirs, name = "TENANT", kind = VariableKind.VALUE, value = "globex")).id
+        import().path("importIntegrations.needsCredential").entityList(Any::class.java).hasSize(0)
+        val pointed = requireNotNull(connections.findByWorkspaceIdAndName(otherWorkspace, "Billing"))
+        assertThat(pointed.headers.single().variableId).isEqualTo(own)
+        assertThat(sent(requireNotNull(pointed.id))).containsEntry("X-Tenant", "globex")
     }
 }

@@ -149,7 +149,7 @@ class ConnectionField(
  * tenant key or a second token need not sit in this column, which is neither
  * encrypted nor hidden from whoever opens the form. By id, as every reference
  * to a variable is, so renaming or moving the variable does not break it.
- * A connection's headers may refer; an MCP server's are typed only, for now.
+ * A connection's headers and an MCP server's alike.
  */
 @Embeddable
 class HttpHeader(

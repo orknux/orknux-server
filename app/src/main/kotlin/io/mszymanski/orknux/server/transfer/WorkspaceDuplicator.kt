@@ -118,6 +118,7 @@ class WorkspaceDuplicator(
     @param:org.springframework.context.annotation.Lazy
     private val secrets: io.mszymanski.orknux.connector.security.SecretReferences,
     private val designCatalogs: io.mszymanski.orknux.server.design.DesignCatalogs,
+    private val headerVariables: HeaderVariableNames,
     /**
      * One transaction per piece rather than one for the whole copy. Issue #570:
      * a component that failed in the database left the one shared session
@@ -599,16 +600,23 @@ class WorkspaceDuplicator(
                      */
                     val inherits = node.path("inherits").takeIf { it.isString }?.asString()
                     val default = inherits?.let { defaultConnections.findByName(it) }
-                    val made = connections.save(connectionFrom(node, into, default?.id))
+                    val arriving = connectionFrom(node, into, default?.id)
+                    // A new workspace has no variables yet - a file lists their names only - so a header reading one waits for it.
+                    val unpointed = headerVariables.point(into, node, arriving.headers)
+                    val made = connections.save(arriving)
                     val needed = node.path("credentialNeeded").asBoolean(false) || (inherits != null && default == null)
                     if (default == null && needed) needs += "connection ${made.name}"
+                    unpointed.forEach { needs += "connection ${made.name} (its $it header)" }
                     made.name
                 }
             },
             "mcp server" to file.mcpServers.map { node ->
                 ExternalPiece({ node.path("name").asString("?") }) { into, needs, _, _ ->
-                    val made = mcpServers.save(mcpServerFrom(node, into))
+                    val arriving = mcpServerFrom(node, into)
+                    val unpointed = headerVariables.point(into, node, arriving.headers)
+                    val made = mcpServers.save(arriving)
                     if (node.path("credentialNeeded").asBoolean(false)) needs += "MCP server ${made.name}"
+                    unpointed.forEach { needs += "MCP server ${made.name} (its $it header)" }
                     made.name
                 }
             },
@@ -681,11 +689,15 @@ class WorkspaceDuplicator(
         val connectionRows = root.putArray("connections")
         connections.findByWorkspaceId(sourceId, byName).forEach { held ->
             val inherits = held.connectionId?.let { defaultConnections.findByIdOrNull(it)?.name }
-            connectionNode(held, inherits, held.connectionId == null && hadCredential(held), connectionRows.addObject())
+            val row = connectionRows.addObject()
+            connectionNode(held, inherits, held.connectionId == null && hadCredential(held), row)
+            headerVariables.name(sourceId, held.headers, row)
         }
         val serverRows = root.putArray("mcpServers")
         mcpServers.findByWorkspaceId(sourceId, byName).forEach { held ->
-            mcpServerNode(held, held.secretVariableId != null || !held.secret.isNullOrBlank(), serverRows.addObject())
+            val row = serverRows.addObject()
+            mcpServerNode(held, held.secretVariableId != null || !held.secret.isNullOrBlank(), row)
+            headerVariables.name(sourceId, held.headers, row)
         }
         val providerRows = root.putArray("modelProviders")
         providers.findByWorkspaceId(sourceId, byName).forEach { held ->
@@ -845,13 +857,20 @@ class WorkspaceDuplicator(
                     address = held.address,
                     description = held.description,
                     authType = held.authType,
+                    // A header reading a variable is copied unpointed, and pointed at the copy's variable below.
                     headers = held.headers.map {
-                        io.mszymanski.orknux.connector.connection.HttpHeader(it.name, it.value)
+                        io.mszymanski.orknux.connector.connection.HttpHeader(it.name, it.value, variableId = null)
                     }.toMutableList(),
                 ).also { it.secret = held.secret },
             ).also { copy ->
                 refer(references, "MCP server ${held.name}", from, held.secretVariableId) { id ->
                     mcpServers.findByIdOrNull(copy.id!!)?.let { it.secretVariableId = id; mcpServers.save(it) }
+                }
+                held.headers.forEachIndexed { at, header ->
+                    val variableId = header.variableId ?: return@forEachIndexed
+                    references += VariableReference("MCP server ${held.name} (its ${header.name} header)", from, variableId, anyKind = true) { id ->
+                        mcpServers.findByIdOrNull(copy.id!!)?.let { it.headers.getOrNull(at)?.variableId = id; mcpServers.save(it) }
+                    }
                 }
             }
             held.name

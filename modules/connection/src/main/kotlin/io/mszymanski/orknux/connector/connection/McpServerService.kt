@@ -38,10 +38,11 @@ class McpServerService(
      * handing out. The id travels with the name so that whoever is told about it
      * can open it — see [CredentialReader].
      */
-    fun serversReading(workspaceId: Long, variableId: Long): List<CredentialReader> =
-        servers.findByWorkspaceIdAndSecretVariableId(workspaceId, variableId)
-            .map { CredentialReader(requireNotNull(it.id), it.name) }
-            .sortedBy { it.name }
+    fun serversReading(workspaceId: Long, variableId: Long): List<CredentialReader> = (
+        servers.findByWorkspaceIdAndSecretVariableId(workspaceId, variableId) +
+            // A header reading it holds it in place too; few servers, so read rather than queried.
+            servers.findByWorkspaceId(workspaceId, Sort.unsorted()).filter { held -> held.headers.any { it.variableId == variableId } }
+        ).map { CredentialReader(requireNotNull(it.id), it.name) }.distinctBy { it.id }.sortedBy { it.name }
 
     /**
      * Asks the server whether it is there, and says what it answered.
@@ -120,7 +121,7 @@ class McpServerService(
                 authType = input.authType ?: AuthType.NONE,
                 secret = if (variable == null) own else null,
                 secretVariableId = variable,
-                headers = input.headers.orEmpty().toHttpHeaders(),
+                headers = references.boundHeaders(input.workspaceId, input.headers.orEmpty()),
             ),
         )
     }
@@ -155,7 +156,7 @@ class McpServerService(
                 authType = input.authType ?: stored.authType,
                 secret = secret,
                 secretVariableId = secretVariable,
-                headers = input.headers?.toHttpHeaders() ?: stored.headers.toMutableList(),
+                headers = input.headers?.let { references.boundHeaders(stored.workspaceId, it) } ?: stored.headers.toMutableList(),
             ),
         )
     }
@@ -180,7 +181,7 @@ class McpServerService(
                 authType = input.authType ?: AuthType.NONE,
                 secret = if (variable == null) own else null,
                 secretVariableId = variable,
-                headers = input.headers.orEmpty().toHttpHeaders(),
+                headers = references.boundHeaders(input.workspaceId, input.headers.orEmpty()),
             ),
         )
         return view(server)
@@ -211,7 +212,7 @@ class McpServerService(
                 authType = held.authType,
                 secret = held.secret,
                 secretVariableId = held.secretVariableId,
-                headers = held.headers.map { HttpHeader(it.name, it.value) }.toMutableList(),
+                headers = held.headers.map { HttpHeader(it.name, it.value, it.variableId) }.toMutableList(),
             ),
         )
         return view(copy)
@@ -251,7 +252,7 @@ class McpServerService(
                 server.secretVariableId = null
             }
         }
-        input.headers?.let { server.headers = it.toHttpHeaders() }
+        input.headers?.let { server.headers = references.boundHeaders(server.workspaceId, it) }
         return view(server)
     }
 
@@ -279,7 +280,11 @@ class McpServerService(
 
     /** A server as a screen sees it, with the variable it reads named. */
     private fun view(server: McpServer) =
-        McpServerView(server, references.describe(server.workspaceId, server.secretVariableId))
+        McpServerView(
+            server,
+            references.describe(server.workspaceId, server.secretVariableId),
+            server.headers.mapNotNull { it.variableId }.distinct().associateWith { references.describe(server.workspaceId, it)?.name },
+        )
 
     private companion object {
         val log = LoggerFactory.getLogger(McpServerService::class.java)
@@ -362,14 +367,14 @@ data class McpServerView(
     /** How many tools it offered on a check that got that far. */
     val toolCount: Int?,
 ) {
-    constructor(server: McpServer, held: HeldSecret? = null) : this(
+    constructor(server: McpServer, held: HeldSecret? = null, headerVariables: Map<Long, String?> = emptyMap()) : this(
         id = requireNotNull(server.id),
         workspaceId = server.workspaceId,
         name = server.name,
         address = server.address,
         description = server.description,
         authType = server.authType,
-        headers = server.headers.map { HttpHeaderView(it.name, it.value) },
+        headers = server.headers.map { HttpHeaderView(it.name, it.value, it.variableId, it.variableId?.let(headerVariables::get)) },
         secretSet = !server.secret.isNullOrBlank(),
         secretVariableId = server.secretVariableId,
         secretVariableName = held?.name,

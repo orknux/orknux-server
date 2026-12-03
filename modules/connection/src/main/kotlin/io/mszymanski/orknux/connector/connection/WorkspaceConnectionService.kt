@@ -497,15 +497,8 @@ class WorkspaceConnectionService(
      * way a credential's reference is. A plain value may be read as well as a
      * secret: a header is as often a tenant id as a key.
      */
-    private fun referencedHeaders(workspaceId: Long, given: List<HttpHeaderInput>): MutableList<HttpHeader> = given
-        .map { header ->
-            val variableId = header.variableId?.let { id ->
-                references.bindAny(workspaceId, id, header.value.trim().ifEmpty { null })
-            }
-            HttpHeader(name = header.name.trim(), value = if (variableId == null) header.value.trim() else "", variableId = variableId)
-        }
-        .filter { it.name.isNotEmpty() }
-        .toMutableList()
+    private fun referencedHeaders(workspaceId: Long, given: List<HttpHeaderInput>): MutableList<HttpHeader> =
+        references.boundHeaders(workspaceId, given)
 
     /** The methods given, as stored; refused whole where one is not a method the HTTP tools send. */
     private fun methodsGiven(given: List<String>): String =
@@ -536,6 +529,20 @@ class WorkspaceConnectionService(
     }
 }
 
+/**
+ * Headers as a save stores them, for a connection or an MCP server alike:
+ * each typed, or reading one of the workspace's variables - checked now, while
+ * somebody can fix it, the way a credential's reference is. A plain value may
+ * be read as well as a secret: a header is as often a tenant id as a key.
+ */
+fun SecretReferences.boundHeaders(workspaceId: Long, given: List<HttpHeaderInput>): MutableList<HttpHeader> = given
+    .map { header ->
+        val variableId = header.variableId?.let { id -> bindAny(workspaceId, id, header.value.trim().ifEmpty { null }) }
+        HttpHeader(name = header.name.trim(), value = if (variableId == null) header.value.trim() else "", variableId = variableId)
+    }
+    .filter { it.name.isNotEmpty() }
+    .toMutableList()
+
 /** One header as a form sends it: typed, or [variableId] naming the workspace variable it reads. */
 data class HttpHeaderInput(val name: String, val value: String, val variableId: Long? = null)
 
@@ -544,8 +551,9 @@ private fun String?.certificate(): String? = this?.trim()?.ifEmpty { null }
 
 /**
  * Drops blank names so an empty row in the form does not become a header.
- * Typed values only: a reference is a connection's, checked where it is saved,
- * and one arriving anywhere else is left out rather than stored unchecked.
+ * Typed values only: a reference is checked where it is saved, through
+ * [boundHeaders], and one arriving anywhere else is left out rather than
+ * stored unchecked.
  */
 fun List<HttpHeaderInput>.toHttpHeaders(): MutableList<HttpHeader> = this
     .filter { it.variableId == null }

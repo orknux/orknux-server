@@ -15,6 +15,16 @@ released together, under one version, and a reader who has to hold two
 changelogs side by side to work out what a release contains is a reader we
 have failed.
 
+## Unreleased
+
+### ✨ Added
+
+- An MCP server's custom header can read one of the workspace's variables or secrets, as a connection's can: each header row has **Value** and **Reference**, on the server's page and in the Add Server dialog. It is read each time the server is called, a variable a header reads cannot be deleted, and a workspace copy points the header at the copy's own variable.
+
+### 🔧 Changed
+
+- An exported connection, MCP server or workspace names the variable each referencing header reads, by catalog and name, and importing it points the header at the importing workspace's variable of that catalog and name. Before, the header arrived empty for somebody to point again. Where the workspace has no such variable, the header still arrives empty and the import lists it as needing a credential.
+
 ## 1.4.13
 
 ### ✨ Added

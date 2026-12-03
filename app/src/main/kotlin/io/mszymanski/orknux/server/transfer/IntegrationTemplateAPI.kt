@@ -104,6 +104,7 @@ class IntegrationTemplateAPI(
     private val mapper: ObjectMapper,
     @Value("\${orknux.version:unknown}") private val version: String,
     private val credentialsOf: ConnectionCredentials,
+    private val headerVariables: HeaderVariableNames,
 ) {
 
     /** The templates of connections and MCP servers, for the Integrations page. Signed in, as every template list is. */
@@ -260,6 +261,7 @@ class IntegrationTemplateAPI(
             // An inherited connection reads its credential from the installation's default, which a file names rather than carries.
             connectionNode(held, inherits, held.connectionId == null && needed, row)
         }
+        headerVariables.name(held.workspaceId, held.headers, row)
         root.putArray("mcpServers")
         return root
     }
@@ -278,6 +280,7 @@ class IntegrationTemplateAPI(
             // As a workspace file reads one: an inherited connection reads the installation's default of that name, if there is one.
             val inherits = node.path("inherits").takeIf { it.isString }?.asString()
             val default = inherits?.let { defaultConnections.findByName(it) }
+            var unpointed = emptyList<String>()
             val made = connections.save(
                 connectionFrom(node, workspaceId, default?.id).also { arriving ->
                     // Credentials the exporter chose to carry, as plain text; kept here as this connection's own, encrypted on save.
@@ -289,12 +292,14 @@ class IntegrationTemplateAPI(
                     text("clientKey")?.let { arriving.clientKey = it }
                     text("clientKeyPassword")?.let { arriving.clientKeyPassword = it }
                     text("clientCertificate")?.let { arriving.clientCertificate = it }
+                    unpointed = headerVariables.point(workspaceId, node, arriving.headers)
                 },
             )
             madeConnections += made.name
             val carriedAny = node.path("credentials").let { it.isObject && !it.isEmpty }
-            val needed = node.path("credentialNeeded").asBoolean(false) || (inherits != null && default == null && !carriedAny)
-            if (default == null && needed) needs += IntegrationNeedView(IntegrationKind.CONNECTION, requireNotNull(made.id), made.name)
+            // A header whose variable this workspace has none of is a credential still to give, as a missing token is.
+            val needed = node.path("credentialNeeded").asBoolean(false) || (inherits != null && default == null && !carriedAny) || unpointed.isNotEmpty()
+            if ((default == null || unpointed.isNotEmpty()) && needed) needs += IntegrationNeedView(IntegrationKind.CONNECTION, requireNotNull(made.id), made.name)
             audit.record(workspaceId, WorkspaceAuditCategory.INTEGRATION, "Connection ${made.name} added $source")
         }
         file.mcpServers.forEach { node ->
@@ -303,9 +308,11 @@ class IntegrationTemplateAPI(
                 skipped += name
                 return@forEach
             }
-            val made = mcpServers.save(mcpServerFrom(node, workspaceId))
+            val arriving = mcpServerFrom(node, workspaceId)
+            val unpointed = headerVariables.point(workspaceId, node, arriving.headers)
+            val made = mcpServers.save(arriving)
             madeServers += made.name
-            if (node.path("credentialNeeded").asBoolean(false)) needs += IntegrationNeedView(IntegrationKind.MCP_SERVER, requireNotNull(made.id), made.name)
+            if (node.path("credentialNeeded").asBoolean(false) || unpointed.isNotEmpty()) needs += IntegrationNeedView(IntegrationKind.MCP_SERVER, requireNotNull(made.id), made.name)
             audit.record(workspaceId, WorkspaceAuditCategory.INTEGRATION, "MCP Server ${made.name} added $source")
         }
         return IntegrationImportView(madeConnections, madeServers, needs, skipped)

@@ -73,16 +73,21 @@ class ConnectionCredentials(private val references: SecretReferences) {
      * cannot be produced is: the far end then answers for what is missing.
      * Copies, never the entity's own rows, which a flush would write back.
      */
-    fun headersOf(connection: WorkspaceConnection): List<HttpHeader> = connection.headers.mapNotNull { header ->
+    fun headersOf(connection: WorkspaceConnection): List<HttpHeader> = resolved(connection.workspaceId, connection.headers)
+
+    /** An MCP server's headers, read the same way. */
+    fun headersOf(server: McpServer): List<HttpHeader> = resolved(server.workspaceId, server.headers)
+
+    private fun resolved(workspaceId: Long, headers: List<HttpHeader>): List<HttpHeader> = headers.mapNotNull { header ->
         val variableId = header.variableId ?: return@mapNotNull HttpHeader(header.name, header.value)
-        references.read(connection.workspaceId, null, variableId).credential?.let { HttpHeader(header.name, it) }
+        references.read(workspaceId, null, variableId).credential?.let { HttpHeader(header.name, it) }
     }
 
     fun target(server: McpServer): ConnectionTarget = ConnectionTarget(
         url = server.address,
         authType = server.authType,
         secret = secretOf(server).credential,
-        headers = server.headers.toList(),
+        headers = headersOf(server),
     )
 
     /**
