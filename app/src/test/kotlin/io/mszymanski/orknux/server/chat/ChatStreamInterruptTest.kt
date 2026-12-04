@@ -433,10 +433,13 @@ class ChatStreamInterruptTest(
         assertThat(done.await(10, TimeUnit.SECONDS)).isTrue()
         assertThat(torn.get()).isTrue()
         assertThat(back.contentAsString).doesNotContain("event: done")
+        // No answer is kept: what the model thought on the way is still drawn under the question, off the session, as
+        // a stopped turn's working is - but nothing of it is in the thread the model is sent.
         graphQlTester.document("{ chatMessages(id: $chatId) { role } }")
             .execute()
-            .path("chatMessages[*].role").entityList(String::class.java)
-            .containsExactly("user")
+            .path("chatMessages[*].role").entityList(String::class.java).get()
+            .also { roles -> assertThat(roles.first()).isEqualTo("user"); assertThat(roles).doesNotContain("assistant") }
+        assertThat(history.findByConversationId(requireNotNull(sessions.findById(chatId).orElse(null)).conversationId)).hasSize(1)
     }
 
     /**
