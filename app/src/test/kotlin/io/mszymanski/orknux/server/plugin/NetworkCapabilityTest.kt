@@ -80,6 +80,24 @@ class NetworkCapabilityTest(@Autowired val host: SlackPluginHost, @Autowired val
      * and the whole design rests on a capability being a function rather than a
      * way back to the machine.
      */
+    /**
+     * Jenkins's documented `tree` query, brackets and braces as written: sent
+     * escaped, as curl sends it, rather than refused as "not a url" - which is
+     * what a Jenkins plugin listing a folder's jobs was told.
+     */
+    @Test
+    fun `an address with brackets and braces in its query is sent escaped`() {
+        val answered = ask("http://${where()}/job/x/api/json?tree=jobs[name,lastBuild[number]]{0,101}", "GET")
+
+        assertThat(answered["error"]).describedAs(answered.toString()).isNull()
+        assertThat(answered["status"]).isEqualTo(200)
+        assertThat(seenQuery).isEqualTo("tree=jobs[name,lastBuild[number]]{0,101}")
+        // An escape already there is not escaped again, and a host is never rewritten.
+        ask("http://${where()}/echo?q=a%20b c", "GET")
+        assertThat(seenQuery).isEqualTo("q=a b c")
+        assertThat(io.mszymanski.orknux.server.security.LenientUri.parse("http://[::1/x")).isNull()
+    }
+
     @Test
     fun `a scheme that is not http is refused`() {
         assertThat(ask("file:///etc/passwd", "GET")["error"] as String)
@@ -179,6 +197,9 @@ class NetworkCapabilityTest(@Autowired val host: SlackPluginHost, @Autowired val
         /** And its body as the bytes that actually arrived, for the upload test. */
         var seenBody: ByteArray = ByteArray(0)
 
+        /** And its query, decoded, as the server read it. */
+        var seenQuery: String? = null
+
         private val server: HttpServer =
             HttpServer.create(InetSocketAddress(InetAddress.getLoopbackAddress(), 0), 0).apply {
                 createContext("/") { exchange ->
@@ -187,6 +208,7 @@ class NetworkCapabilityTest(@Autowired val host: SlackPluginHost, @Autowired val
                         seen[name.lowercase()] = values.joinToString(", ")
                     }
                     seenBody = exchange.requestBody.use { it.readBytes() }
+                    seenQuery = exchange.requestURI.query
                     val body = """{"said":"hello"}""".toByteArray(StandardCharsets.UTF_8)
                     exchange.responseHeaders.add("Content-Type", "application/json")
                     exchange.sendResponseHeaders(200, body.size.toLong())

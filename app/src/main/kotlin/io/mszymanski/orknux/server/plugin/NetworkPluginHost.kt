@@ -148,7 +148,8 @@ class NetworkPluginHost(
 
         val address = given.get(0)?.takeIf { it.isTextual }?.asString()?.trim()
             ?: return refusal("the first argument has to be a url")
-        val uri = runCatching { URI.create(address) }.getOrNull()
+        // As curl takes it: Jenkins's `?tree=jobs[name]{0,100}` is escaped rather than refused.
+        val uri = io.mszymanski.orknux.server.security.LenientUri.parse(address)
             ?: return refusal("\"$address\" is not a url")
         /*
          * http and https and nothing else. `file:` would read the disk the
@@ -252,7 +253,7 @@ class NetworkPluginHost(
     private fun socket(given: JsonNode): String {
         val address = given.path("url").takeIf { it.isTextual }?.asString()?.trim()
             ?: return refusal("a websocket call takes a url")
-        val asked = runCatching { URI.create(address) }.getOrNull()
+        val asked = io.mszymanski.orknux.server.security.LenientUri.parse(address)
             ?: return refusal("\"$address\" is not a url")
         // http and https are accepted and spoken as ws and wss: a connection's address is stored as one of those.
         val secure = when (asked.scheme?.lowercase()) {
