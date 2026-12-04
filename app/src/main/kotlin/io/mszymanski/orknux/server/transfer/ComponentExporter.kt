@@ -658,6 +658,11 @@ class ComponentExporter(
             held.secretCatalogs.forEach { secretCatalogs.add(it) }
             val variableCatalogs = putArray("variableCatalogs")
             held.variableCatalogs.forEach { variableCatalogs.add(it) }
+            // What its recipes' slots read, by catalog and name as the agent holds them - never a value.
+            val recipeVariables = putArray("recipeVariables")
+            held.recipeVariables.forEach {
+                recipeVariables.addObject().put("parameter", it.parameter).put("catalog", it.catalog).put("variable", it.variable)
+            }
             /*
              * The connections it may name and the agents it may ask, which the
              * row holds by id - so by name here, as every other reference in a

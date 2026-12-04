@@ -3844,6 +3844,8 @@ type Agent {
     secretCatalogs: [String!]!
     "Variable catalogs whose plain values this agent may read, by name."
     variableCatalogs: [String!]!
+    "What each {{var:name}} in its boxes' recipes reads for this agent."
+    recipeVariables: [AgentRecipeVariable!]!
     "Which skill catalogs it may draw on."
     skillCatalogs: [String!]!
     """
@@ -5213,6 +5215,8 @@ input UpdateAgentInput {
     secretCatalogs: [String!]
     "Variable catalogs whose plain values it may read; null leaves the grant alone."
     variableCatalogs: [String!]
+    "What each recipe {{var:name}} reads, the whole list; null leaves it alone. A slot with an empty variable is not set."
+    recipeVariables: [AgentRecipeVariableInput!]
     "Null leaves the grant alone."
     skillCatalogs: [String!]
     "Skills inside those catalogs it may not see, by id; null leaves them alone."
@@ -10954,4 +10958,39 @@ type DesktopNetwork {
 enum ChatOrigin {
     "Orknux Shell, the terminal client: its chats may run commands on the person's computer, with their approval where their rules ask for it."
     SHELL
+}
+
+"""
+One {{var:name}} slot of a box recipe and the workspace variable it reads for
+an agent. A secret is set as the environment variable `environment` in every
+box command the agent runs and the recipe reads `$ENVIRONMENT`; a value is
+written into the recipe.
+"""
+type AgentRecipeVariable {
+    parameter: String!
+    catalog: String!
+    variable: String!
+    "SECRET or VALUE; null where the variable is gone."
+    kind: String
+    variableId: ID
+}
+
+input AgentRecipeVariableInput {
+    parameter: String!
+    catalog: String!
+    variable: String!
+}
+
+"A {{var:name}} slot the recipes on some boxes have."
+type RecipeVariableSlot {
+    name: String!
+    "The environment variable a secret in it is set as."
+    environment: String!
+    "The recipes using it, by name."
+    recipes: [String!]!
+}
+
+extend type Query {
+    "The {{var:name}} slots of the recipes on boxes carrying any of these labels: what an agent's settings offer to fill."
+    recipeVariableSlots(workspaceId: ID!, boxLabels: [String!]!): [RecipeVariableSlot!]!
 }

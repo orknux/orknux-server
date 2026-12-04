@@ -91,6 +91,8 @@ class BoxTools(
     private val llmSessions: io.mszymanski.orknux.server.llm.LlmSessionRepository,
     /** What each box shows of the recipes; see [BoxRecipes]. */
     private val recipes: BoxRecipes,
+    /** What a recipe's `{{var:name}}` reads for this agent; see [RecipeVariables]. */
+    private val recipeVariables: RecipeVariables,
 ) {
 
     /** Offered while the agent holds any box label. */
@@ -308,7 +310,7 @@ class BoxTools(
         return answer(
             described(row, opened) + buildMap {
                 if (always.isNotEmpty() && opened.status != "failed") {
-                    put("recipes", always.map { mapOf("id" to it.recipe.key, "name" to it.recipe.name, "content" to it.recipe.content) })
+                    put("recipes", always.map { read(agent, it.recipe) + mapOf("id" to it.recipe.key, "name" to it.recipe.name) })
                     put(
                         "recipesNote",
                         "These are the recipes for ${box.name}: how work is done on this box. Follow them in this session " +
@@ -375,13 +377,47 @@ class BoxTools(
                                 match.shown.recipe.description?.let { put("description", it) }
                                 put("catalog", match.shown.catalog)
                                 if (match.shown.visibility == RecipeVisibility.ALWAYS) put("always", true)
-                                if (match.lines.isNotEmpty()) put("lines", match.lines)
+                                if (match.lines.isNotEmpty()) put("lines", match.lines.map { recipeVariables.render(agent, it) })
                             }
                         },
                     )
                 },
                 "note" to "Read one in full with $RECIPE and its id.",
             ),
+        )
+    }
+
+    /**
+     * A recipe's text as [agent] reads it, its `{{var:name}}` slots filled from
+     * the agent's settings, and a word on what that means: a secret is an
+     * environment variable already set, and a slot left empty is somebody
+     * else's to fill, not a token to go looking for.
+     */
+    private fun read(agent: Agent, recipe: BoxRecipe): Map<String, Any> = buildMap {
+        put("content", recipeVariables.render(agent, recipe.content))
+        val slots = RecipeVariables.parameters(recipe.content)
+        if (slots.isEmpty()) return@buildMap
+        val unfilled = recipeVariables.unfilled(agent, recipe.content)
+        val filled = slots - unfilled.toSet()
+        put(
+            "variablesNote",
+            buildString {
+                if (filled.isNotEmpty()) {
+                    append(
+                        "Where this recipe reads a \$NAME it was given for you (" + filled.joinToString(", ") { "\$" + RecipeVariables.envName(it) } +
+                            "), that environment variable is already set in every command you run on a box - use it as written, " +
+                            "never print it, and never ask for it.",
+                    )
+                }
+                if (unfilled.isNotEmpty()) {
+                    if (isNotEmpty()) append(' ')
+                    append(
+                        "Nothing is set for " + unfilled.joinToString(", ") { "{{var:$it}}" } + " on your settings, so the steps " +
+                            "that use it cannot be done as written. Tell the person the agent needs it set under Boxes on its " +
+                            "settings, rather than guessing a value.",
+                    )
+                }
+            },
         )
     }
 
@@ -397,7 +433,7 @@ class BoxTools(
                     put("name", found.recipe.name)
                     put("box", box.name)
                     put("catalog", found.catalog)
-                    put("content", found.recipe.content)
+                    putAll(read(agent, found.recipe))
                 },
             )
         }
@@ -558,7 +594,7 @@ class BoxTools(
         val ran = held.client.execute(held.row.remoteSessionId, request)
         touch(held)
         // The names the command was given, so a model reads the one that is set rather than guessing its case.
-        val given = handed.env.keys.sorted()
+        val given = handed.named.sorted()
         return answer(executed(held.row, ran) + if (given.isEmpty()) emptyMap() else mapOf("environment" to given))
     }
 
@@ -1109,8 +1145,12 @@ class BoxTools(
 
     // -------------------------------------------------------------- sessions
 
-    /** What a call hands its command from the workspace's variables: the environment, and the secrets among it by id. */
-    private class Handed(val env: Map<String, String>, val secrets: Map<Long, String>)
+    /**
+     * What a call hands its command from the workspace's variables: the
+     * environment, the secrets among it by id, and the names the call itself
+     * asked for - what the answer lists, rather than every recipe slot again.
+     */
+    private class Handed(val env: Map<String, String>, val secrets: Map<Long, String>, val named: Set<String> = env.keys)
 
     /**
      * The `secrets` and `values` a call names, resolved here from the
@@ -1119,6 +1159,16 @@ class BoxTools(
      * variable of its own name.
      */
     private fun handed(agent: Agent, args: JsonNode): Handed {
+        val asked = asked(agent, args)
+        // And every recipe slot the agent's settings fill, on every command: the recipe says $GIT_TOKEN and means it.
+        // What the call named wins where both set one name.
+        val (slotEnv, slotSecrets) = recipeVariables.handed(agent)
+        if (slotEnv.isEmpty()) return asked
+        return Handed(env = slotEnv + asked.env, secrets = slotSecrets + asked.secrets, named = asked.env.keys)
+    }
+
+    /** The `secrets` and `values` the call itself names; see [handed]. */
+    private fun asked(agent: Agent, args: JsonNode): Handed {
         val secretNames = args.strings("secrets").orEmpty().filter { it.isNotBlank() }
         val valueNames = args.strings("values").orEmpty().filter { it.isNotBlank() }
         if (secretNames.isEmpty() && valueNames.isEmpty()) return Handed(emptyMap(), emptyMap())

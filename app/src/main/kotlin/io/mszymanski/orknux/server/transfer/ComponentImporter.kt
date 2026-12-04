@@ -1392,6 +1392,18 @@ class ComponentImporter(
                         .mapNotNull { boundId(it) ?: externals.find(workspaceId, it) }
                         .distinct()
                         .toMutableList(),
+                    /*
+                     * By catalog and name, as exported, so the agent reads this
+                     * workspace's variable of that name. One this workspace has
+                     * not got is still kept: the slot shows unset on the agent's
+                     * page and the recipe says so, until somebody makes it.
+                     */
+                    recipeVariables = node.path("recipeVariables").values().mapNotNull { held ->
+                        val parameter = held.path("parameter").asString("")
+                        val variable = held.path("variable").asString("")
+                        if (parameter.isBlank() || variable.isBlank()) null
+                        else io.mszymanski.orknux.server.agent.AgentRecipeVariable(parameter, held.path("catalog").asString(""), variable)
+                    }.toMutableList(),
                     variableCatalogs = node.names("variableCatalogs")
                         .onEach { variableCatalogFor(workspaceId, it, who) }
                         .toMutableList(),

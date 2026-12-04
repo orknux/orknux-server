@@ -172,6 +172,7 @@ object ComponentSnapshot {
             "memoryCatalogs" to agent.memoryCatalogs.toList(),
             "secretCatalogs" to agent.secretCatalogs.toList(),
             "variableCatalogs" to agent.variableCatalogs.toList(),
+            "recipeVariables" to agent.recipeVariables.map { mapOf("parameter" to it.parameter, "catalog" to it.catalog, "variable" to it.variable) },
             "skillCatalogs" to agent.skillCatalogs.toList(),
             "tools" to agent.tools.toList(),
             // By id, which is what the column holds; a grant whose connection
@@ -481,6 +482,8 @@ object ComponentSnapshot {
         // A version written before these grants held none, which is what it had.
         agent.secretCatalogs = names(held, "secretCatalogs")
         agent.variableCatalogs = names(held, "variableCatalogs")
+        // A version written before recipe variables set none, which is what it had.
+        agent.recipeVariables = recipeVariablesIn(held)
         agent.skillCatalogs = names(held, "skillCatalogs")
         agent.tools = names(held, "tools")
         // A version written before connections existed grants none, which is
@@ -559,6 +562,13 @@ object ComponentSnapshot {
 
     private fun number(node: JsonNode, name: String): Long? =
         node.path(name).let { if (it.isNumber) it.asLong() else null }
+
+    private fun recipeVariablesIn(node: JsonNode): MutableList<io.mszymanski.orknux.server.agent.AgentRecipeVariable> =
+        node.path("recipeVariables").values().map {
+            io.mszymanski.orknux.server.agent.AgentRecipeVariable(
+                it.path("parameter").asString(""), it.path("catalog").asString(""), it.path("variable").asString(""),
+            )
+        }.filter { it.parameter.isNotBlank() && it.variable.isNotBlank() }.toMutableList()
 
     private fun names(node: JsonNode, name: String): MutableList<String> =
         node.path(name).values().mapNotNull { if (it.isString) it.stringValue() else null }.toMutableList()

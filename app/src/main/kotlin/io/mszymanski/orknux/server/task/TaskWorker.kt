@@ -120,6 +120,7 @@ class TaskWorker(
             skillCatalogs = merged(agent?.skillCatalogs, named(TaskCapability.SKILL_CATALOG)),
             secretCatalogs = agent?.secretCatalogs?.toMutableList() ?: mutableListOf(),
             variableCatalogs = agent?.variableCatalogs?.toMutableList() ?: mutableListOf(),
+            recipeVariables = agent?.recipeVariables?.toMutableList() ?: mutableListOf(),
             hiddenSkills = agent?.hiddenSkills?.toMutableList() ?: mutableListOf(),
             requiredSkills = agent?.requiredSkills?.toMutableList() ?: mutableListOf(),
             tools = merged(agent?.tools, named(TaskCapability.TOOL)),

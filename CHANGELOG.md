@@ -19,6 +19,7 @@ have failed.
 
 ### ✨ Added
 
+- A box recipe can name what a workspace must supply with `{{var:name}}` - `git push https://x-access-token:{{var:git_token}}@github.com/...` - and each agent's settings choose, under **Boxes**, which of the workspace's variables or secrets fills it. The agent reads a value written into the recipe and a secret as `$GIT_TOKEN`, an environment variable set on every command it runs in a box and masked in what it prints, so it never sees the token and needs nothing else granted. One not set is left as written and the agent is told to ask for it. Held by catalog and name: a renamed variable is followed, one in use cannot be deleted, and an export or a workspace copy carries the choice but not the value.
 - An MCP server's custom header can read one of the workspace's variables or secrets, as a connection's can: each header row has **Value** and **Reference**, on the server's page and in the Add Server dialog. It is read each time the server is called, a variable a header reads cannot be deleted, and a workspace copy points the header at the copy's own variable.
 
 ### 🔧 Changed

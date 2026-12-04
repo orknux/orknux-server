@@ -28,6 +28,10 @@ interface AgentRepository : JpaRepository<Agent, Long> {
     @Query("select c from Agent a join a.variableCatalogs c where a.id = :id")
     fun variableCatalogsOf(@Param("id") id: Long): List<String>
 
+    /** The workspace's agents whose recipe slots read a variable of this catalog. */
+    @Query("select distinct a from Agent a join a.recipeVariables r where a.workspaceId = :workspaceId and a.temporary = false and r.catalog = :catalog")
+    fun findReadingRecipeCatalog(@Param("workspaceId") workspaceId: Long, @Param("catalog") catalog: String): List<Agent>
+
     /** The workspace's agents granted the secrets of this catalog, exactly as spelled. */
     @Query("select a from Agent a join a.secretCatalogs c where a.workspaceId = :workspaceId and a.temporary = false and c = :name")
     fun findGrantedSecretCatalog(@Param("workspaceId") workspaceId: Long, @Param("name") name: String): List<Agent>

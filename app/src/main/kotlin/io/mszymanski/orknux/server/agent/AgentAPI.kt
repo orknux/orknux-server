@@ -61,6 +61,9 @@ class AgentAPI(
     private val flagMarks: io.mszymanski.orknux.server.flag.SessionFlagToolMarks,
     /** Where a deleted agent is kept so it can be put back; see the recycle bin. */
     private val recycleBin: io.mszymanski.orknux.server.recyclebin.RecycleBin,
+    /** What a recipe's `{{var:name}}` reads; see [io.mszymanski.orknux.server.box.RecipeVariables]. */
+    @param:org.springframework.context.annotation.Lazy
+    private val recipeVariables: io.mszymanski.orknux.server.box.RecipeVariables,
 ) {
 
     /**
@@ -405,6 +408,7 @@ class AgentAPI(
         val previousCatalogs = agent.memoryCatalogs.toList()
         val previousSecretCatalogs = agent.secretCatalogs.toList()
         val previousVariableCatalogs = agent.variableCatalogs.toList()
+        val previousRecipeVariables = agent.recipeVariables.toList()
         val previousSkillCatalogs = agent.skillCatalogs.toList()
         // Everything it could call before this save: its grants and the
         // built-ins it had not hidden, so the audit reads the same either side
@@ -518,6 +522,7 @@ class AgentAPI(
             agent.variableCatalogs =
                 input.variableCatalogs.map { it.trim() }.filter { it.isNotEmpty() }.distinct().toMutableList()
         }
+        if (input.recipeVariables != null) agent.recipeVariables = recipeVariablesOf(agent.workspaceId, input.recipeVariables, agent.recipeVariables)
         /*
          * What each skill inside those catalogs does. Issue #480.
          *
@@ -846,6 +851,16 @@ class AgentAPI(
         (agent.variableCatalogs - previousVariableCatalogs.toSet()).forEach { catalog ->
             auditRecorder.record(agent.workspaceId, WorkspaceAuditCategory.AGENT, "Agent ${agent.name} given the variables of catalog $catalog")
         }
+        // A recipe slot filled is a variable handed to every box command, so it is said as the secrets grant is.
+        (agent.recipeVariables - previousRecipeVariables.toSet()).forEach { bound ->
+            auditRecorder.record(
+                agent.workspaceId, WorkspaceAuditCategory.AGENT,
+                "Agent ${agent.name}: recipe variable ${bound.parameter} reads ${bound.catalog} / ${bound.variable}",
+            )
+        }
+        (previousRecipeVariables.map { it.parameter } - agent.recipeVariables.map { it.parameter }.toSet()).forEach { parameter ->
+            auditRecorder.record(agent.workspaceId, WorkspaceAuditCategory.AGENT, "Agent ${agent.name}: recipe variable $parameter no longer set")
+        }
         (previousVariableCatalogs - agent.variableCatalogs.toSet()).forEach { catalog ->
             auditRecorder.record(agent.workspaceId, WorkspaceAuditCategory.AGENT, "Agent ${agent.name} no longer reads the variables of catalog $catalog")
         }
@@ -1079,6 +1094,56 @@ class AgentAPI(
      * grant. [BuiltInTools.startsOffered] is what says which start at Offer -
      * every orknux_* tool, today - so this is read off it rather than listed.
      */
+    /**
+     * The recipe slots a save sends, checked: each a name an environment
+     * variable could have, each once, each naming a variable this workspace
+     * has. A slot sent with no variable is dropped - that is how the form
+     * says "not set".
+     */
+    private fun recipeVariablesOf(
+        workspaceId: Long,
+        given: List<AgentRecipeVariableInput>,
+        /** What it held: one sent back unchanged is kept though its variable is gone - an import names one this workspace has not made yet. */
+        held: List<AgentRecipeVariable>,
+    ): MutableList<AgentRecipeVariable> {
+        val kept = given
+            .map { AgentRecipeVariable(it.parameter.trim(), it.catalog.trim(), it.variable.trim()) }
+            .filter { it.variable.isNotEmpty() }
+        kept.forEach { bound ->
+            if (!io.mszymanski.orknux.server.box.RecipeVariables.NAME.matches(bound.parameter)) {
+                throw AgentRecipeVariableNameException(bound.parameter)
+            }
+            if (bound !in held && recipeVariables.variableOf(workspaceId, bound) == null) {
+                throw AgentRecipeVariableUnknownException(bound.parameter, bound.catalog, bound.variable)
+            }
+        }
+        kept.groupBy { it.parameter }.entries.firstOrNull { it.value.size > 1 }
+            ?.let { throw AgentRecipeVariableTwiceException(it.key) }
+        return kept.toMutableList()
+    }
+
+    /** SECRET or VALUE: what the slot's variable is, or null where it is gone. */
+    @org.springframework.graphql.data.method.annotation.SchemaMapping(typeName = "AgentRecipeVariable", field = "kind")
+    fun recipeVariableKind(view: AgentRecipeVariableView): String? =
+        recipeVariables.variableOf(view.workspaceId, AgentRecipeVariable(view.parameter, view.catalog, view.variable))?.kind?.name
+
+    @org.springframework.graphql.data.method.annotation.SchemaMapping(typeName = "AgentRecipeVariable", field = "variableId")
+    fun recipeVariableId(view: AgentRecipeVariableView): Long? =
+        recipeVariables.variableOf(view.workspaceId, AgentRecipeVariable(view.parameter, view.catalog, view.variable))?.id
+
+    /**
+     * The `{{var:name}}` slots of the recipes on boxes carrying any of [labels]:
+     * what the agent's settings offer to fill. By label rather than by agent,
+     * so the form can ask about a label ticked and not yet saved. Recipes are
+     * the installation's and their text is an administrator's, so only the
+     * names are said, and which recipes use each.
+     */
+    @QueryMapping
+    fun recipeVariableSlots(@Argument workspaceId: Long, @Argument boxLabels: List<String>): List<io.mszymanski.orknux.server.box.RecipeVariables.Slot> {
+        requireWorkspaceAccess(workspaceId)
+        return recipeVariables.slotsOn(boxLabels)
+    }
+
     private fun startingAlways(orknuxAccess: Boolean): MutableList<String> =
         (BuiltInTools.startingAlways() +
             (if (orknuxAccess) builtIns.orknuxNames() - builtIns.orknuxStartsHidden() else emptyList())
@@ -1168,6 +1233,8 @@ data class UpdateAgentInput(
     val secretCatalogs: List<String>? = null,
     /** Variable catalogs whose plain values it may read; null leaves the grant alone. */
     val variableCatalogs: List<String>? = null,
+    /** What each recipe `{{var:name}}` reads for it, the whole list; null leaves it alone, an empty list clears it. */
+    val recipeVariables: List<AgentRecipeVariableInput>? = null,
     /** Which skill catalogs it may draw on; null leaves the grant alone. */
     val skillCatalogs: List<String>? = null,
     /** Skills inside those catalogs it may not see, by id; null leaves them alone. Issue #480. */
@@ -1251,6 +1318,7 @@ data class AgentView(
     val memoryCatalogs: List<String>,
     val secretCatalogs: List<String>,
     val variableCatalogs: List<String>,
+    val recipeVariables: List<AgentRecipeVariableView>,
     val skillCatalogs: List<String>,
     /** The skills in those catalogs this agent may not see, by id. Issue #480. */
     val hiddenSkills: List<String>,
@@ -1309,6 +1377,7 @@ data class AgentView(
         memoryCatalogs = agent.memoryCatalogs.toList(),
         secretCatalogs = agent.secretCatalogs.toList(),
         variableCatalogs = agent.variableCatalogs.toList(),
+        recipeVariables = agent.recipeVariables.map { AgentRecipeVariableView(it.parameter, it.catalog, it.variable, agent.workspaceId) },
         skillCatalogs = agent.skillCatalogs.toList(),
         hiddenSkills = agent.hiddenSkills.toList(),
         requiredSkills = agent.requiredSkills.toList(),
@@ -1400,7 +1469,7 @@ private class AgentLists(private val loaded: List<Pair<KMutableProperty1<Agent, 
     companion object {
         @Suppress("UNCHECKED_CAST")
         private val LISTS = listOf(
-            Agent::mcpServers, Agent::memoryCatalogs, Agent::secretCatalogs, Agent::variableCatalogs,
+            Agent::mcpServers, Agent::memoryCatalogs, Agent::secretCatalogs, Agent::variableCatalogs, Agent::recipeVariables,
             Agent::skillCatalogs, Agent::hiddenSkills,
             Agent::requiredSkills, Agent::tools, Agent::requiredTools, Agent::hiddenTools,
             Agent::connections, Agent::agents, Agent::delegatedTools, Agent::creatableModelIds,
@@ -1450,6 +1519,38 @@ class AgentNameInvalidException : RuntimeException("An agent name is required")
 class AgentModelUnusableException(message: String) : RuntimeException(message)
 
 /** A grant naming a catalog by share:<id> that no other workspace lends this one. */
+/** One recipe slot as the form sends it: the slot's name and the variable it reads, by catalog and name. */
+data class AgentRecipeVariableInput(val parameter: String, val catalog: String, val variable: String)
+
+/** One recipe slot as an agent holds it; its variable's kind and id are looked up when asked for, by [AgentAPI]. */
+data class AgentRecipeVariableView(
+    val parameter: String,
+    val catalog: String,
+    val variable: String,
+    val workspaceId: Long,
+)
+
+/** A recipe slot that is not a name an environment variable could have. */
+class AgentRecipeVariableNameException(val parameter: String) :
+    RuntimeException("Recipe variable $parameter: a name is letters, digits and underscores, not starting with a digit"),
+    io.mszymanski.orknux.server.graphql.Refusal {
+    override val arguments get() = mapOf("parameter" to parameter)
+}
+
+/** A recipe slot naming a variable this workspace does not have. */
+class AgentRecipeVariableUnknownException(val parameter: String, val catalog: String, val variable: String) :
+    RuntimeException("Recipe variable $parameter: this workspace has no variable $variable in catalog $catalog"),
+    io.mszymanski.orknux.server.graphql.Refusal {
+    override val arguments get() = mapOf("parameter" to parameter, "catalog" to catalog, "variable" to variable)
+}
+
+/** A recipe slot given twice in one save. */
+class AgentRecipeVariableTwiceException(val parameter: String) :
+    RuntimeException("Recipe variable $parameter is set twice"),
+    io.mszymanski.orknux.server.graphql.Refusal {
+    override val arguments get() = mapOf("parameter" to parameter)
+}
+
 class AgentCatalogNotLentException(val grant: String) :
     RuntimeException("$grant is not a catalog another workspace shares with this one"),
     io.mszymanski.orknux.server.graphql.Refusal {

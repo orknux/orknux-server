@@ -227,6 +227,11 @@ class VariableAPI(
                 agent.variableCatalogs = agent.variableCatalogs.map { if (it == previous) trimmed else it }.distinct().toMutableList()
                 agents.save(agent)
             }
+            // And a recipe slot reading a variable in it, which holds the catalog by name too.
+            agents.findReadingRecipeCatalog(catalog.workspaceId, previous).forEach { agent ->
+                agent.recipeVariables = agent.recipeVariables.map { if (it.catalog == previous) it.copy(catalog = trimmed) else it }.toMutableList()
+                agents.save(agent)
+            }
         }
         auditRecorder.record(
             catalog.workspaceId,
@@ -314,6 +319,7 @@ class VariableAPI(
          * Checked before the row changes, because the lookup flushes it.
          */
         val previousName = variable.name
+        val previousCatalog = catalogName(variable.catalogId)
         val catalog = input.catalogId?.let { requireCatalog(it, variable.workspaceId).id } ?: variable.catalogId
         val name = input.name?.let { requireNameable(it) } ?: variable.name
         if (catalog != variable.catalogId || name != variable.name) {
@@ -324,6 +330,16 @@ class VariableAPI(
         }
         variable.catalogId = catalog
         variable.name = name
+        // A recipe slot reads it by catalog and name, so it follows a rename or a move.
+        val nowCatalog = catalogName(catalog)
+        if (previousName != name || previousCatalog != nowCatalog) {
+            agents.findReadingRecipeCatalog(variable.workspaceId, previousCatalog).forEach { agent ->
+                agent.recipeVariables = agent.recipeVariables.map {
+                    if (it.catalog == previousCatalog && it.variable == previousName) it.copy(catalog = nowCatalog, variable = name) else it
+                }.toMutableList()
+                agents.save(agent)
+            }
+        }
         input.description?.let { variable.description = it.trim().ifEmpty { null } }
         input.type?.let { variable.type = it }
         input.elementType?.let { variable.elementType = it }
@@ -411,7 +427,7 @@ class VariableAPI(
          * kinds of holder, rather than joined to: there is no foreign key across
          * that boundary and there is not meant to be one.
          */
-        val credentialOf = credentialOf(variable)
+        val credentialOf = credentialOf(variable) + recipeReaders(variable)
         if (credentialOf.isNotEmpty()) throw VariableHeldAsCredentialException(variable.name, credentialOf)
 
         // Kept, value encrypted, so it can be put back; then removed as before.
@@ -507,6 +523,14 @@ class VariableAPI(
      * [ComponentDependants], which is the same set the variable's own screen
      * lists as links.
      */
+    /** The agents whose recipe slots read [variable], said as the credential holders are. */
+    private fun recipeReaders(variable: WorkspaceVariable): List<String> {
+        val catalog = catalogName(variable.catalogId)
+        return agents.findReadingRecipeCatalog(variable.workspaceId, catalog)
+            .filter { agent -> agent.recipeVariables.any { it.catalog == catalog && it.variable == variable.name } }
+            .map { "the agent ${it.name}" }
+    }
+
     private fun credentialOf(variable: WorkspaceVariable): List<String> =
         dependants.credentialOfVariable(requireNotNull(variable.id)).phrases()
 

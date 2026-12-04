@@ -32,6 +32,19 @@ enum class AgentType {
     LLM,
 }
 
+/** One `{{var:name}}` of a recipe, and the workspace variable it reads for an agent; see [Agent.recipeVariables]. */
+@jakarta.persistence.Embeddable
+data class AgentRecipeVariable(
+    @Column(name = "parameter", nullable = false, length = 80)
+    var parameter: String = "",
+
+    @Column(name = "catalog_name", nullable = false, length = 120)
+    var catalog: String = "",
+
+    @Column(name = "variable_name", nullable = false, length = 120)
+    var variable: String = "",
+)
+
 /** An AI agent configured by a workspace. */
 @Entity
 @Table(name = "agent")
@@ -259,6 +272,24 @@ class Agent(
     @OrderColumn(name = "position")
     @Column(name = "name", nullable = false)
     var variableCatalogs: MutableList<String> = mutableListOf(),
+
+    /**
+     * What each `{{var:name}}` in its boxes' recipes reads, for this agent.
+     *
+     * A recipe is the installation's, written once for every workspace that
+     * uses the box, so "push with the release bot's token" can only name a
+     * slot; which of this workspace's secrets fills it is the agent's to say.
+     * By catalog and name rather than id, as the catalog grants above are, so
+     * an exported agent and a copied workspace carry it and point it at their
+     * own variable of that name. Given here, it is a grant of that one variable
+     * on its own: the agent is handed it in every box command without holding
+     * its catalog. See [io.mszymanski.orknux.server.box.RecipeVariables].
+     */
+    @ElementCollection(fetch = FetchType.EAGER)
+    @Fetch(FetchMode.SELECT)
+    @CollectionTable(name = "agent_recipe_variable", joinColumns = [JoinColumn(name = "agent_id")])
+    @OrderColumn(name = "position")
+    var recipeVariables: MutableList<AgentRecipeVariable> = mutableListOf(),
 
     /**
      * The skills inside those catalogs this agent may not see, by id. Issue #480.

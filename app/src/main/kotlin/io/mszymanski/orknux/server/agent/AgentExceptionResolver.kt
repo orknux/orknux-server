@@ -46,6 +46,9 @@ class AgentExceptionResolver : DataFetcherExceptionResolverAdapter() {
             is io.mszymanski.orknux.server.action.ImportPythonException,
             is AgentModelUnusableException,
             is AgentCatalogNotLentException,
+            is AgentRecipeVariableNameException,
+            is AgentRecipeVariableUnknownException,
+            is AgentRecipeVariableTwiceException,
             is AgentMemoryShareUnusableException,
             /*
              * The two ways an agent grant can name something it may not: an

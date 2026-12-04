@@ -1560,6 +1560,7 @@ class AgentRunTools(
         memoryCatalogs = agent.memoryCatalogs.toMutableList(),
         secretCatalogs = agent.secretCatalogs.toMutableList(),
         variableCatalogs = agent.variableCatalogs.toMutableList(),
+        recipeVariables = agent.recipeVariables.toMutableList(),
         mcpServers = agent.mcpServers.toMutableList(),
         // The whole of the rule: nothing to ask, so nothing further to reach.
         agents = mutableListOf(),

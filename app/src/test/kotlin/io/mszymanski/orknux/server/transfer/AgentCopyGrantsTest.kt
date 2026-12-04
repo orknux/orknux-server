@@ -64,6 +64,8 @@ class AgentCopyGrantsTest(
                 requiredTools = mutableListOf("forecast", "orknux_issues", "jira_search"),
                 hiddenSkills = mutableListOf("escalating"),
                 requiredSkills = mutableListOf("answering"),
+                // By catalog and name, so a copy reads its own variable of that name.
+                recipeVariables = mutableListOf(io.mszymanski.orknux.server.agent.AgentRecipeVariable("git_token", "Vault", "GH_TOKEN")),
                 maxTools = 12, memoryShare = 30, maxRounds = 40, maxSubagentsAtOnce = 2,
                 reasoningEffort = "high", chattiness = Chattiness.NONE,
             ),
@@ -79,6 +81,7 @@ class AgentCopyGrantsTest(
         assertThat(copy.requiredTools).containsExactly("forecast", "orknux_issues", "jira_search")
         assertThat(copy.hiddenSkills).containsExactly("escalating")
         assertThat(copy.requiredSkills).containsExactly("answering")
+        assertThat(copy.recipeVariables).containsExactly(io.mszymanski.orknux.server.agent.AgentRecipeVariable("git_token", "Vault", "GH_TOKEN"))
         assertThat(copy.maxTools).isEqualTo(12)
         assertThat(copy.memoryShare).isEqualTo(30)
         assertThat(copy.maxRounds).isEqualTo(40)
@@ -125,7 +128,7 @@ class AgentCopyGrantsTest(
             "name", "type", "description", "systemPrompt", "enabled", "modelId", "memoryShare", "maxRounds",
             "maxSubagentsAtOnce", "reasoningEffort", "chattiness", "maxTools", "orknuxAccess", "mayAskForTools",
             "boxLabelsText", "mcpServers", "memoryCatalogs", "skillCatalogs", "secretCatalogs", "variableCatalogs",
-            "hiddenSkills", "requiredSkills", "tools", "requiredTools", "hiddenTools", "delegatedTools",
+            "recipeVariables", "hiddenSkills", "requiredSkills", "tools", "requiredTools", "hiddenTools", "delegatedTools",
             "creatableModelIds", "connections", "agents", "icon",
         )
         // Who and when, and what made a temporary agent: about the original, not the copy.
