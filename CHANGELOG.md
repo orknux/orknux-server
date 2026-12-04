@@ -24,6 +24,11 @@ have failed.
 ### 🔧 Changed
 
 - An exported connection, MCP server or workspace names the variable each referencing header reads, by catalog and name, and importing it points the header at the importing workspace's variable of that catalog and name. Before, the header arrived empty for somebody to point again. Where the workspace has no such variable, the header still arrives empty and the import lists it as needing a credential.
+- When an agent step fails and its retry policy will try again - a provider's rate limit, say - its conversation now says when: "Trying again at <time>, in <n>s: attempt 2 of 3." Before, the conversation said only that the agent could not answer, and a run waiting out its backoff looked the same as one that had given up.
+
+### 🐛 Fixed
+
+- `orknux_diagram_search` answered an internal error ("Collection contains no element matching the predicate") for a query whose words were all in a diagram's name and none in its description, which is most searches for a diagram by name.
 
 ## 1.4.13
 

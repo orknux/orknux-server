@@ -869,6 +869,29 @@ class AgentNodeRunnerTest(
     }
 
     /**
+     * A failed attempt the node's policy will try again says when, in the
+     * conversation: it read "could not answer" and then nothing while the run
+     * sat out its backoff, which looked the same as a run that had given up.
+     */
+    @Test
+    fun `a session says when a failed attempt is tried again`() {
+        val agentId = agent("Reviewer", model(serveAfter(refusals = 1, status = 429)), prompt = "You summarise incidents.")
+        withSession(agentId, attempts = 2)
+
+        start()
+
+        val session = sessions.findAll().single()
+        val notes = sessionEvents.findAll()
+            .filter { it.sessionId == session.id && it.kind == io.mszymanski.orknux.server.llm.LlmSessionEventKind.SYSTEM }
+            .sortedBy { it.id }
+            .mapNotNull { it.content }
+        val failed = notes.indexOfFirst { "Reviewer could not answer" in it }
+        assertThat(failed).isNotNegative()
+        assertThat(notes[failed + 1]).matches("""Trying again at \d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2} \S+, in 0s: attempt 2 of 2\.""")
+        assertThat(steps.findAll().single { it.nodeKey == "think" }.status).isEqualTo(StepStatus.COMPLETED)
+    }
+
+    /**
      * A node with a session writes that session's id onto its step, so the
      * run's page can link the step to the conversation it produced. Issue #387.
      */
@@ -899,7 +922,8 @@ class AgentNodeRunnerTest(
         assertThat(step.sessionId).isNull()
     }
 
-    private fun withSession(agentId: Long) {
+    private fun withSession(agentId: Long, attempts: Int? = null) {
+        val retries = if (attempts == null) "" else ", retryAttempts: $attempts, retryBackoffSeconds: 0"
         graphQlTester.document(
             """
             mutation {
@@ -910,7 +934,7 @@ class AgentNodeRunnerTest(
                       { name: "sessionKeyPrefix", expression: "node", mode: VALUE },
                       { name: "sessionKey", expression: "one", mode: VALUE }
                     ] },
-                  { key: "think", kind: AGENT, name: "Reviewer", agentId: $agentId, x: 200, y: 0 }
+                  { key: "think", kind: AGENT, name: "Reviewer", agentId: $agentId$retries, x: 200, y: 0 }
                 ],
                 edges: [{ source: "talk", target: "think" }]
               }) { nodes { key } problems { message } }

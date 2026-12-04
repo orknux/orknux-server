@@ -208,6 +208,11 @@ class DiagramToolsTest(
         assertThat(hits.get(0).path("found").stringValue()).isEqualTo("description")
         assertThat(hits.get(0).path("diagram").path("id").asLong()).isEqualTo(id)
 
+        // Every word in the name and none in the description: found by its name, not an internal error.
+        val byName = call(DiagramTools.SEARCH, """{"query":"payments"}""")
+        assertThat(byName.has("error")).describedAs(byName.toString()).isFalse()
+        assertThat(byName.path("hits").iterator().asSequence().map { it.path("found").stringValue() }.toList()).containsExactly("name")
+
         tunables.set(Tunable.DIAGRAM_DESCRIPTION_CHARACTERS, 100, "alice")
         try {
             assertThat(call(DiagramTools.CHANGE, """{"diagram":"$id","${DiagramTools.DESCRIPTION}":"${"x".repeat(101)}","addNodes":[{"label":"A"}]}""").path("error").stringValue())

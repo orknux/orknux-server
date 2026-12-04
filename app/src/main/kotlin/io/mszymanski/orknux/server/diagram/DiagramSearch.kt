@@ -75,7 +75,7 @@ class DiagramSearch(
                 words.all { label.contains(it) } -> hit(3.0, node.diagramId, "label", node.label, node)
                 notes.contains(phrase) -> hit(4.0, node.diagramId, "notes", around(node.notes.orEmpty(), phrase), node)
                 words.all { label.contains(it) || notes.contains(it) } ->
-                    hit(5.0, node.diagramId, "notes", around(node.notes.orEmpty(), words.first { notes.contains(it) }), node)
+                    hit(5.0, node.diagramId, "notes", around(node.notes.orEmpty(), words.firstOrNull { notes.contains(it) } ?: phrase), node)
             }
         }
         edges.matching(ids, narrowing).forEach { edge ->
@@ -94,8 +94,13 @@ class DiagramSearch(
             val described = diagram.description?.lowercase() ?: return@forEach
             when {
                 described.contains(phrase) -> hit(3.2, requireNotNull(diagram.id), "description", around(diagram.description.orEmpty(), phrase))
+                // Some of the words in the description, the rest in the name. All of them in the name
+                // and none in the description is the name's hit above, and has nothing here to show:
+                // "Prepaid" against a diagram called that, described without the word, threw here.
                 words.all { described.contains(it) || name.contains(it) } ->
-                    hit(4.8, requireNotNull(diagram.id), "description", around(diagram.description.orEmpty(), words.first { described.contains(it) }))
+                    words.firstOrNull { described.contains(it) }?.let { word ->
+                        hit(4.8, requireNotNull(diagram.id), "description", around(diagram.description.orEmpty(), word))
+                    }
             }
         }
         return ranked.sortedBy { it.first }.take(most.coerceAtLeast(1)).map { it.second }
