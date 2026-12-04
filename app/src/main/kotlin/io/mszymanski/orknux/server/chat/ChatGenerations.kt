@@ -85,6 +85,19 @@ class ChatGeneration(
         }
     }
 
+    /** Waits up to [millis] for the answer to end, and says whether it has. */
+    fun awaitOver(millis: Long): Boolean {
+        val until = System.nanoTime() + millis * 1_000_000
+        synchronized(lock) {
+            while (!over) {
+                val left = (until - System.nanoTime()) / 1_000_000
+                if (left <= 0) return false
+                lock.wait(left)
+            }
+            return true
+        }
+    }
+
     /** Whether the answer has ended, so there is nothing left to follow. */
     fun isOver(): Boolean = synchronized(lock) { over }
 
@@ -207,6 +220,22 @@ class ChatGenerations {
             held.ifEmpty { null }
         }
         if (!answering(chatId)) idle.forEach { listener -> runCatching { listener(chatId) } }
+    }
+
+    /**
+     * Waits up to [millis] for nothing to be answering on this chat, and says
+     * whether that is so. Stop waits on it, so the page reading the chat back
+     * after it reads a turn that has ended - and what that turn did with it.
+     */
+    fun awaitIdle(chatId: Long, millis: Long): Boolean {
+        val until = System.nanoTime() + millis * 1_000_000
+        while (true) {
+            val left = (until - System.nanoTime()) / 1_000_000
+            val held = current(chatId) ?: return true
+            if (left <= 0) return false
+            // Over is said a moment before the turn is let go; the loop reads it again rather than trusting the moment.
+            if (held.awaitOver(left)) Thread.sleep(5)
+        }
     }
 
     /** Whether a turn on this chat is being answered right now. */

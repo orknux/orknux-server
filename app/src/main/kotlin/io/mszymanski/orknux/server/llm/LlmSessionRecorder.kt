@@ -617,10 +617,16 @@ class LlmSessionRecorder(
         session: Long,
         before: OffsetDateTime,
         budget: SessionMemoryBudget = SessionMemoryBudget.DEFAULT,
+        /**
+         * Whether the calls after the last thing said are read too, up to [before]: a chat whose last turn ended
+         * on no answer - stopped, or failed - and whose lookups on the way would otherwise be read back by nothing.
+         */
+        trailing: Boolean = false,
     ): List<RememberedTurn> =
         withCalls(
             session,
             tail(session, budget) { events.latestBefore(session, SAID, before, PageRequest.of(0, budget.turns)) },
+            before.takeIf { trailing },
         ).map(::turn)
 
     /**
@@ -784,8 +790,8 @@ class LlmSessionRecorder(
      * filled in is the conversation without its working, which is exactly what
      * was shown before there was any of this.
      */
-    private fun withCalls(session: Long, said: List<LlmSessionEvent>): List<LlmSessionEvent> {
-        if (said.size < 2) return said
+    private fun withCalls(session: Long, said: List<LlmSessionEvent>, through: OffsetDateTime? = null): List<LlmSessionEvent> {
+        if (said.size < (if (through == null) 2 else 1)) return said
         val first = said.first()
         val last = said.last()
 
@@ -794,7 +800,7 @@ class LlmSessionRecorder(
                 session,
                 WORKING,
                 first.at,
-                last.at,
+                through ?: last.at,
                 PageRequest.of(0, MEMORY_CALLS),
             )
         } catch (failure: Exception) {
@@ -802,7 +808,7 @@ class LlmSessionRecorder(
             return said
         }
 
-        val inside = calls.filter { ORDER.compare(first, it) < 0 && ORDER.compare(it, last) < 0 }
+        val inside = calls.filter { ORDER.compare(first, it) < 0 && (through != null || ORDER.compare(it, last) < 0) }
         if (inside.isEmpty()) return said
         return (said + inside).sortedWith(ORDER)
     }

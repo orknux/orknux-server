@@ -1,5 +1,7 @@
 package io.mszymanski.orknux.server.chat
 
+import kotlin.math.ln
+import kotlin.math.roundToInt
 import io.mszymanski.orknux.server.tuning.Tuning
 import io.mszymanski.orknux.server.tuning.Tunable
 import io.mszymanski.orknux.connector.model.ToolCall
@@ -271,8 +273,10 @@ class ToolSearchTools(
             if (searches.isEmpty()) {
                 return "Say what you are looking for: $QUERIES is a list of words about the job."
             }
-            val byQuery = searches.associateWith { matching(it) }
-            val matches = interleaved(searches.map { byQuery.getValue(it) })
+            val byQuery = searches.associateWith { scored(it) }
+            // How well each matched, the best of the searches it came up in.
+            val how = byQuery.values.flatten().groupBy({ it.first.name }, { it.second }).mapValues { (_, all) -> all.max() }
+            val matches = interleaved(searches.map { query -> byQuery.getValue(query).map { it.first } })
             if (matches.isEmpty()) {
                 return "Nothing among the ${searchable.size} tools you can load matches " +
                     "\"${searches.joinToString(", ")}\". " +
@@ -280,10 +284,12 @@ class ToolSearchTools(
                         ?: "Try the name of the system rather than the action, or fewer words.")
             }
             return buildString {
-                append("These match. None is loaded yet: call ").append(FIND)
-                appendLine(" with the names you want.")
+                append("These match, each with how well it matches what you asked - 100% is every word, as well as any tool does. ")
+                append("None is loaded yet: call ").append(FIND)
+                appendLine(" with the names you want. Low matches may not be what you meant; search again with other words.")
                 matches.take(tuning[Tunable.TOOLS_LOADED_AT_ONCE]).forEach { spec ->
                     append("\n").append(spec.name)
+                    how[spec.name]?.let { append(" (").append((it * 100).roundToInt().coerceIn(1, 100)).append("%)") }
                     if (spec.name in found) append(" (already loaded)")
                     append(" - ").append(spec.description.take(DESCRIPTION))
                 }
@@ -524,56 +530,93 @@ class ToolSearchTools(
         /**
          * What matches, best first.
          *
-         * Every word of the query is looked for among the words of the name and
-         * of the description, and a tool is scored by how many it carries and
-         * where. A name match counts for more than a description match, because
-         * a model asking for "jira" means the tools called `jira_*` rather than
-         * every tool whose description mentions one.
+         * [scored], without the scores.
+         */
+        private fun matching(asked: String): List<ToolSpec> = scored(asked).map { it.first }
+
+        /**
+         * What matches, best first, each with how well: 1 for a tool that
+         * matches every word of the query as well as any tool does.
+         *
+         * Full-text ranking - BM25, the scheme search engines use - over the
+         * words of each tool's name and description. Every word of the query
+         * counts by how rare it is among the tools the agent can load, so the
+         * words a model pads a search with - "the", "read", "page", "person" -
+         * count for little and the one that names the thing counts for most.
+         * The plain sum it replaces counted every word alike, and an agent
+         * asking to "control the person's browser, click and read a page in
+         * their Chrome" was handed diagram and sheet tools, whose long
+         * descriptions carried more of the common words. A word in the name
+         * still counts for [NAME_WORTH] in the description, because a model
+         * asking for "jira" means the tools called `jira_*`.
          *
          * By the word rather than by the letters, the rule the memory search
-         * settled on: `contains` made "up" match half a list and "uploads" miss
-         * `slack_upload`. A name is split on `_` and on the case change inside
-         * it - `slack_uploadBinary` is slack, upload, binary - and a query word
-         * and a held word match when equal or when one is a prefix of the other
-         * from [STEM] letters on, which is as much stemming as is worth having
-         * without a language to do it in. Issue #451.
+         * settled on: a name is split on `_` and on the case change inside it -
+         * `slack_uploadBinary` is slack, upload, binary - and two words meet
+         * when equal or when one is a prefix of the other from [STEM] letters
+         * on. Issue #451.
          *
-         * Deliberately not an index. What is being searched is at most a few
-         * hundred short strings held in memory, and the thing asking is a model
-         * that will read the answer and search again if it was wrong - so what
-         * matters is that a reasonable query finds the right tool, not that the
-         * ranking is defensible to two decimal places.
+         * How well is said beside each match, so a model can tell a search that
+         * found what it wanted from one that found only what was nearest; and a
+         * match far below the best ([WEAK] of its score) is left out, being noise
+         * beside it. Still no index: a few hundred short strings in memory.
          */
-        private fun matching(asked: String): List<ToolSpec> {
-            val words = asked.lowercase().split(NOT_A_WORD).filter { it.length > 1 }.distinct()
-            if (words.isEmpty()) return emptyList()
+        private fun scored(asked: String): List<Pair<ToolSpec, Double>> {
+            val words = asked.lowercase().split(NOT_A_WORD).filter { it.length > 1 && it !in FILLER }.distinct()
+            if (words.isEmpty() || searchable.isEmpty()) return emptyList()
 
-            return searchable
-                .map { it to score(it, words) }
-                .filter { (_, score) -> score > 0 }
-                .sortedWith(compareByDescending<Pair<ToolSpec, Int>> { it.second }.thenBy { it.first.name })
-                .map { it.first }
-        }
-
-        private fun score(tool: ToolSpec, words: List<String>): Int {
-            val named = wordsOfName(tool.name)
-            val described = tool.description.lowercase().split(NOT_A_WORD).filter { it.isNotEmpty() }
-            return words.sumOf { word ->
-                when {
-                    named.any { carries(it, word) } -> NAME_WORTH
-                    described.any { carries(it, word) } -> DESCRIPTION_WORTH
-                    else -> 0
-                }
+            val docs = searchable.map { tool ->
+                Doc(tool, wordsOfName(tool.name), tool.description.lowercase().split(NOT_A_WORD).filter { it.isNotEmpty() })
             }
+            val averageLength = docs.map { it.described.size }.average().coerceAtLeast(1.0)
+            val count = docs.size.toDouble()
+            // Each word's contribution to each tool, weighted by how rare the word is.
+            val worth = words.map { word ->
+                val hits = docs.map { doc ->
+                    when {
+                        doc.named.any { carries(it, word) } -> NAME_WORTH * (K1 + 1)
+                        // Inside a part of the name - "box" in `orkbox_exec` - which is the name, if less plainly.
+                        word.length >= INSIDE && doc.named.any { it.contains(word) } -> NAME_WORTH / 2 * (K1 + 1)
+                        else -> {
+                            val often = doc.described.count { carries(it, word) }.toDouble()
+                            if (often == 0.0) 0.0 else DESCRIPTION_WORTH * often * (K1 + 1) /
+                                (often + K1 * (1 - B + B * doc.described.size / averageLength))
+                        }
+                    }
+                }
+                val holding = hits.count { it > 0 }
+                val rarity = if (holding == 0) 0.0 else ln(1 + (count - holding + 0.5) / (holding + 0.5))
+                hits.map { it * rarity }
+            }
+            /*
+             * What the best any tool does on every word, added up: a match of 1.
+             * A word no tool has counts as a whole match missed, at the weight
+             * of the rarest word - it is the word that names what is not
+             * there, and leaving it out said 43% of the nearest thing when an
+             * agent asked for a browser it did not hold.
+             */
+            val missed = NAME_WORTH * (K1 + 1) * ln(1 + (count + 0.5) / 0.5)
+            val perfect = worth.sumOf { it.maxOrNull()?.takeIf { best -> best > 0 } ?: missed }
+            if (perfect <= 0.0) return emptyList()
+            val ranked = docs.indices
+                .map { at -> docs[at].tool to worth.sumOf { it[at] } }
+                .filter { (_, score) -> score > 0 }
+                .sortedWith(compareByDescending<Pair<ToolSpec, Double>> { it.second }.thenBy { it.first.name })
+            val best = ranked.firstOrNull()?.second ?: return emptyList()
+            return ranked.filter { it.second >= best * WEAK }.map { (tool, score) -> tool to score / perfect }
         }
+
+        /** A tool as the search reads it: the words of its name, and of its description. */
+        private inner class Doc(val tool: ToolSpec, val named: List<String>, val described: List<String>)
 
         /** The words a tool's name is made of: `slack_uploadBinary` is slack, upload, binary. */
         private fun wordsOfName(name: String): List<String> =
             name.replace(CASE_CHANGE, "$1 $2").lowercase().split(NOT_A_WORD).filter { it.isNotEmpty() }
 
-        /** Equal, or one a prefix of the other from [STEM] letters on - so "uploads" and "upload" meet, "up" meets nothing. */
+        /** Equal, the one the other with an s, or one a prefix of the other from [STEM] letters on - so "uploads" and "upload" meet, "run" and "runs", and "up" meets nothing. */
         private fun carries(held: String, word: String): Boolean =
-            held == word || (minOf(held.length, word.length) >= STEM && (held.startsWith(word) || word.startsWith(held)))
+            held == word || held == word + "s" || word == held + "s" || held == word + "es" || word == held + "es" ||
+                (minOf(held.length, word.length) >= STEM && (held.startsWith(word) || word.startsWith(held)))
 
         /**
          * The searches asked for. Issue #517.
@@ -642,9 +685,27 @@ class ToolSearchTools(
         /** And what it used to take, still read so an older habit is not punished. */
         const val QUERY = "query"
 
-        /** A word in the name is worth three in the description; see `score`. */
-        private const val NAME_WORTH = 3
-        private const val DESCRIPTION_WORTH = 1
+        /** A word in the name is worth three in the description; see `scored`. */
+        private const val NAME_WORTH = 3.0
+        private const val DESCRIPTION_WORTH = 1.0
+
+        /** BM25's two constants, at the values it is usually run with: how fast repeating a word stops counting, and how much a long description is discounted. */
+        private const val K1 = 1.2
+        private const val B = 0.75
+
+        /**
+         * The words a search is padded with, which name nothing: dropped before
+         * scoring, so one that no tool carries is not counted as a miss. Plain
+         * English only - what a model writes its searches in.
+         */
+        private val FILLER = setOf(
+            "the", "an", "and", "or", "of", "in", "on", "to", "for", "with", "from", "by", "at", "as", "into", "about",
+            "is", "are", "be", "it", "its", "this", "that", "these", "those", "their", "them", "they", "my", "your",
+            "our", "his", "her", "me", "we", "you", "some", "any", "all", "can", "do", "does", "how", "what", "which",
+        )
+
+        /** A match under this share of the best one's score is left out: beside it, it is noise. */
+        private const val WEAK = 0.25
 
         /**
          * How much of a tool's description comes back per match.
@@ -692,5 +753,8 @@ class ToolSearchTools(
          * would "up" meet "upload", which is the substring rule back again.
          */
         private const val STEM = 4
+
+        /** From how many letters a word found inside a part of a name counts: "box" in `orkbox`, never "up" in `setup`. */
+        private const val INSIDE = 3
     }
 }

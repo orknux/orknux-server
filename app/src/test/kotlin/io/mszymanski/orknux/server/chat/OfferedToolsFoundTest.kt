@@ -122,4 +122,37 @@ class OfferedToolsFoundTest(
         val lost = jobs.filter { (job, name) -> name !in found(searchable, job) }
         assertThat(lost).describedAs("job -> tool not found among the matches").isEmpty()
     }
+
+    /**
+     * The person's own Chrome is found by the words a model uses for it.
+     *
+     * An agent under a ceiling of five asked "control the person's browser,
+     * click and read a page in their Chrome" and "browser extension session,
+     * tab, screenshot, navigate url", and was handed diagram and sheet tools:
+     * every common word - the, read, page, and - counted as much as "browser",
+     * so tools with long descriptions outranked the ones it wanted.
+     */
+    @Test
+    fun `the browser is found by how a model asks for it`() {
+        val searchable = searchable() + io.mszymanski.orknux.server.browser.BrowserTools.SPECS
+        val first = found(
+            searchable,
+            "control the person's browser, click and read a page in their Chrome",
+            "browser extension session, tab, screenshot, navigate url",
+        ).take(5)
+        assertThat(first).describedAs("the first five found").allMatch { it.startsWith("browser_") }
+
+        // Each match says how well it matches: high for the browser, and low for the nearest thing where there is none.
+        val with = said(searchable, "control the person's browser, click and read a page in their Chrome")
+        val without = said(searchable(), "control the person's browser, click and read a page in their Chrome")
+        assertThat(with.first().second).describedAs("the browser's match").isGreaterThanOrEqualTo(60)
+        assertThat(without.firstOrNull()?.second ?: 0).describedAs("the nearest thing to a browser, with none").isLessThan(40)
+    }
+
+    /** What tool_find answers: each name with the match it was given, in percent. */
+    private fun said(searchable: List<io.mszymanski.orknux.connector.model.ToolSpec>, query: String): List<Pair<String, Int>> {
+        val shed = searching.shed(searchable, mutableSetOf(), room = { 100 })
+        return shed.run(ToolCall("1", ToolSearchTools.SEARCH, mapper.writeValueAsString(mapOf(ToolSearchTools.QUERIES to listOf(query)))))
+            .lines().mapNotNull { Regex("""^(\S+) \((\d+)%\)""").find(it)?.let { m -> m.groupValues[1] to m.groupValues[2].toInt() } }
+    }
 }

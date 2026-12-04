@@ -258,6 +258,12 @@ class ChatStreamAPI(
         // Stop ends a goal as well: pressed during one, it is the goal somebody wants to stop.
         goals.stop(id, SecurityContextHolder.getContext().authentication?.name ?: "somebody")
         generations.interrupt(id)
+        /*
+         * Answered once the turn has ended, or a few seconds on where it has not - a tool already running is let
+         * finish. The page reads the chat back the moment this answers, and a turn still running is drawn without
+         * what it said on the way, which is kept only once it is over.
+         */
+        generations.awaitIdle(id, STOP_WAIT_MILLIS)
     }
 
     /**
@@ -699,6 +705,9 @@ class ChatStreamAPI(
 
         /** The header an Orknux Shell sends with a message, naming the running Shell that writes it. */
         const val SHELL_HEADER = "X-Orknux-Shell"
+
+        /** How long Stop waits for the turn it stopped to end before answering. */
+        const val STOP_WAIT_MILLIS = 8_000L
     }
 }
 

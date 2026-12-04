@@ -25,11 +25,14 @@ have failed.
 ### 🔧 Changed
 
 - An exported connection, MCP server or workspace names the variable each referencing header reads, by catalog and name, and importing it points the header at the importing workspace's variable of that catalog and name. Before, the header arrived empty for somebody to point again. Where the workspace has no such variable, the header still arrives empty and the import lists it as needing a credential.
+- `tool_find` ranks the way a full-text search does: each word of a search counts by how rare it is among the agent's tools, so padding such as "the", "read" or "page" no longer outranks the word that names the thing, and every match says how well it matches, in percent. A search for something the agent does not hold now shows low percentages instead of confident-looking unrelated tools. A word also matches inside a part of a name ("box" in `orkbox_exec`) and its plural ("run" and "runs").
 - When an agent step fails and its retry policy will try again - a provider's rate limit, say - its conversation now says when: "Trying again at <time>, in <n>s: attempt 2 of 3." Before, the conversation said only that the agent could not answer, and a run waiting out its backoff looked the same as one that had given up.
 
 ### 🐛 Fixed
 
 - A plugin's or function's HTTP call to an address with `[ ] { }` or a space in it - Jenkins's documented `?tree=jobs[name,url]{0,100}` - was refused as "not a url". Those characters are now escaped and sent, as curl and browsers send them; the Jenkins plugin could not list a folder's jobs.
+- Stopping a chat part way lost what the agent had already said and looked up during that turn: its remarks and tool calls disappeared from the chat the moment Stop was pressed, and on every reload after. They are now kept, under the question, as they were shown.
+- A connected Chrome extension was on no status bar in the desktop app, whose window is not Chrome: the Chrome pill now shows wherever a Chrome is connected.
 - `orknux_diagram_search` answered an internal error ("Collection contains no element matching the predicate") for a query whose words were all in a diagram's name and none in its description, which is most searches for a diagram by name.
 
 ## 1.4.13

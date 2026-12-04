@@ -85,6 +85,8 @@ class ChatService(
     private val links: ItemLinks,
     /** The turns being written, one of which [finishSend] ends. */
     private val turns: ChatTurnRepository,
+    /** Which chats are answering now: a turn still running draws its own working, and the read leaves it out. */
+    private val generations: ChatGenerations,
     transactions: PlatformTransactionManager,
 ) {
 
@@ -342,8 +344,12 @@ class ChatService(
          * is why an agent's lookups were on the screen while it made them and
          * gone the moment somebody reloaded the page.
          */
-        val upTo = if (ownSession(session)) OffsetDateTime.now() else session.createdAt
-        return carried(thread, recorder.readBefore(llmSessionId, upTo, budget(session)))
+        val own = ownSession(session)
+        val upTo = if (own) OffsetDateTime.now() else session.createdAt
+        // The working after the last question, where the turn it belongs to ended with no answer: only a chat's own
+        // session has it, and only once nothing is answering, since a turn still running is drawn off its stream.
+        val unanswered = own && thread.lastOrNull()?.role == USER_ROLE && !generations.answering(requireNotNull(session.id))
+        return carried(thread, recorder.readBefore(llmSessionId, upTo, budget(session), trailing = unanswered), unanswered)
     }
 
     /**
@@ -512,7 +518,7 @@ class ChatService(
      *
      * @param read the session as it stood when this chat opened, calls and all.
      */
-    private fun carried(thread: List<ChatMessage>, read: List<RememberedTurn>): List<ChatMessage> {
+    private fun carried(thread: List<ChatMessage>, read: List<RememberedTurn>, unanswered: Boolean = false): List<ChatMessage> {
         if (thread.isEmpty() || read.isEmpty()) return thread
 
         val where = read.indices.filter { !read[it].working }
@@ -573,6 +579,33 @@ class ChatService(
                 }
                 /* A line only the session holds - an aside between calls - takes its time from there, or it is drawn with none. */
                 else -> head += ChatMessage(role = line.role, content = line.content, actor = line.actor, at = sentAtOf(line))
+            }
+        }
+        /*
+         * And a turn that ended on no answer - stopped, or failed - with what it
+         * said and did on the way. The stretch above ends at the last turn the
+         * thread holds, the question, so everything after it was dropped: the
+         * remarks the agent wrote between its calls, read as they arrived, were
+         * gone the moment Stop was pressed, and on every reload after. Only the
+         * agent's own lines, up to the first one that is not, and only where
+         * the whole thread lined up, so they are this turn's and no other's.
+         */
+        if (unanswered && found == thread.size) {
+            var at = where[from + spans - 1] + 1
+            while (at < read.size) {
+                val line = read[at++]
+                head += when {
+                    line.called -> ChatMessage(
+                        role = RememberedTurn.CALL, content = line.content, actor = line.actor, at = sentAtOf(line),
+                        link = links.of(line.result), result = line.result,
+                    )
+                    line.thought -> ChatMessage(
+                        role = RememberedTurn.THOUGHT, content = "", actor = line.actor, thinking = line.content,
+                        thinkingMillis = line.millis?.takeIf { it > 0 }, at = sentAtOf(line),
+                    )
+                    line.role == AGENT_ROLE -> ChatMessage(role = line.role, content = line.content, actor = line.actor, at = sentAtOf(line))
+                    else -> break
+                }
             }
         }
         return head + thread.drop(found)
@@ -1825,6 +1858,7 @@ class ChatService(
          * anybody else's.
          */
         const val AGENT_ROLE = "assistant"
+        const val USER_ROLE = "user"
 
         /**
          * Who a drawn picture is signed by in a transcript.

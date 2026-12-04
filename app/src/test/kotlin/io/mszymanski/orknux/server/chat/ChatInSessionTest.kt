@@ -701,6 +701,59 @@ class ChatInSessionTest(
     }
 
     /**
+     * Stopped part way, a turn keeps what it said and did on the way.
+     *
+     * The chat drew the agent's remarks and lookups as they came; Stop took
+     * them all away, because the reading stretch ended at the last turn the
+     * thread holds - the question - and a stopped turn writes no answer. So
+     * what somebody had been reading for minutes was gone the moment they
+     * stopped it, and stayed gone on every reload.
+     */
+    @Test
+    fun `a turn stopped part way keeps what the agent said and looked up`() {
+        val catalogId = catalog("Reviews")
+        skill("codeReview", catalogId, "Read the diff twice before commenting.")
+        val asked = java.util.concurrent.CountDownLatch(1)
+        val release = java.util.concurrent.CountDownLatch(1)
+        val agentId = agent("Reviewer", model(serve { body ->
+            if (body.contains("tool_call_id")) {
+                asked.countDown()
+                release.await(10, java.util.concurrent.TimeUnit.SECONDS)
+                """{"choices":[{"message":{"role":"assistant","content":"Too late."}}]}"""
+            } else {
+                """
+                {"choices":[{"message":{"role":"assistant","content":"Let me read the review skill first.",
+                 "tool_calls":[{"id":"call_1","type":"function","function":{"name":"skill_load","arguments":"{\"name\":\"codeReview\"}"}}]
+                }}],"usage":{"prompt_tokens":7,"completion_tokens":2}}
+                """.trimIndent()
+            }
+        }), granted = "Reviews")
+        val chatId = startChat(llmSessionId = null, agentId = agentId)
+
+        val response = org.springframework.mock.web.MockHttpServletResponse()
+        val body = streaming.stream(chatId, ChatStreamRequest("What does the review skill say?"), response)
+        val reader = java.util.concurrent.Executors.newSingleThreadExecutor()
+        reader.submit { runCatching { body.writeTo(response.outputStream) } }
+        try {
+            assertThat(asked.await(10, java.util.concurrent.TimeUnit.SECONDS)).isTrue()
+            Thread.ofVirtual().start { Thread.sleep(300); release.countDown() }
+            streaming.interrupt(chatId)
+
+            graphQlTester.document("""{ chatMessages(id: $chatId) { role content actor } }""")
+                .execute()
+                .path("chatMessages[*].role").entityList(String::class.java).containsExactly("user", "assistant", "tool")
+                .path("chatMessages[1].content").entity(String::class.java).isEqualTo("Let me read the review skill first.")
+                .path("chatMessages[1].actor").entity(String::class.java).isEqualTo("Reviewer")
+                .path("chatMessages[2].actor").entity(String::class.java).isEqualTo("skill_load")
+        } finally {
+            release.countDown()
+            reader.shutdownNow()
+        }
+        // Nothing of the stopped turn is in the thread the model is sent: it is drawn off the session, and only there.
+        assertThat(history.findByConversationId(requireNotNull(chats.findByIdOrNull(chatId)).conversationId)).hasSize(1)
+    }
+
+    /**
      * And the open chat is told it as it happens, not on the next reload: what
      * the agent writes beside a call is how it keeps somebody posted on a long
      * piece of work, and it used to reach only the session.
