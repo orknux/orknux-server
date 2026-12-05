@@ -48,6 +48,7 @@ have failed.
 
 ### 🐛 Fixed
 
+- **A variable catalog takes more than one new secret or value at a time.** After **+ Add Secret** (or **+ Add Value**) opened a row, pressing it again did nothing, and typing into the new row again only renamed the first, so only one was ever saved. Each press now opens a row of its own; **Save** writes every one with its value, and a refused one - a name already taken - says why under its row.
 - A Python script an agent ran with `code_run` that returned its answer from the top level - the way models usually write one - failed with "'return' outside function", and an agent could lose several rounds to it. It now runs, as if its body were `main()`.
 
 - A tool that gained an argument after a conversation began could not be given it there: the agent was told to call it "by name or with tool_run", and by name a local model can send only the arguments the conversation started with, so `browser_query`'s `collect` was dropped every time. The agent is now told to call a changed tool through `tool_run` only.
