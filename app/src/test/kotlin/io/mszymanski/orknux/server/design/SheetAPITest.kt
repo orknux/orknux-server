@@ -564,6 +564,33 @@ class SheetAPITest(
             .contains("has no formatting called colour")
     }
 
+    /**
+     * The sheet being made takes formats by range as a write does: a model that formatted a header row with A1:G1
+     * on a create was refused and told a cell is a column and a row.
+     */
+    @Test
+    fun `a sheet made by the tools takes its formats by range as well as by cell`() {
+        SecurityContextHolder.clearContext()
+        val scope = OrknuxScope(workspaceId = workspaceId, mayWrite = true, actor = "Accountant")
+        fun call(name: String, arguments: String): JsonNode = mapper.readTree(tools.run(scope, name, arguments))
+
+        val made = call(
+            SheetTools.CREATE,
+            """{"name":"Carbs","tabs":[{"name":"Ranking","cells":{"A1":"Product","B1":"Carbs","C1":"Kcal"},""" +
+                """"formats":{"A1:C1":{"bold":true,"fill":"#dbeafe"},"A1":{"italic":true},"B2:B9":{"number":"number","decimals":1}}}]}""",
+        )
+        assertThat(made.has("error")).describedAs(made.toString()).isFalse()
+        val formats = tabsOf(made.path("id").asLong()).get(0).path("formats")
+        assertThat(formats.path("C1").toString()).isEqualTo("""{"bold":true,"fill":"#dbeafe"}""")
+        // A later entry adds to what an earlier range gave, as on a write.
+        assertThat(formats.path("A1").toString()).isEqualTo("""{"bold":true,"italic":true,"fill":"#dbeafe"}""")
+        assertThat(formats.has("B9")).isTrue()
+
+        assertThat(
+            call(SheetTools.CREATE, """{"name":"Wide","tabs":[{"name":"T","formats":{"A:A":{"bold":true}}}]}""").path("error").stringValue(),
+        ).contains("covers more cells than a sheet holds formatting for")
+    }
+
     /** The briefing names every tool it mentions off what is offered, and the chat is offered working in the sheet alone. */
     @Test
     fun `the chat names only the tools it is offered`() {

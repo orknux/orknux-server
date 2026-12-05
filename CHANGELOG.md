@@ -31,6 +31,8 @@ have failed.
 
 ### 🐛 Fixed
 
+- An agent making a sheet could format only cell by cell: a range such as `A1:G1` was refused there, though writing to a sheet took one. Both take a cell or a range now.
+
 - Stop pressed while an agent was still thinking cleared what it had said and looked up from the screen until a reload: the page read the chat back before the server had stopped the turn. It now waits for the stop first.
 - A key an agent pressed in your browser (`End`, `Enter`, `Control+A`) was shown as `***` in its session, hidden as if `key` named a credential.
 

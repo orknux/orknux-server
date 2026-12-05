@@ -84,7 +84,7 @@ class SheetTools(
                     ToolParameterSpec(
                         TABS,
                         "Its tabs, in order: [{\"name\": \"Budget\", \"cells\": {\"A1\": \"Item\", \"B2\": \"=SUM(B3:B9)\"}, " +
-                            "\"formats\": {\"A1\": {\"bold\": true}}}]. formats is optional, by cell; $FORMAT_SAID " +
+                            "\"formats\": {\"A1:B1\": {\"bold\": true}}}]. formats is optional, by cell or range; $FORMAT_SAID " +
                             "One empty tab called ${Sheets.FIRST_TAB} when left out.",
                         required = false,
                         TAB_LIST,
@@ -236,7 +236,8 @@ class SheetTools(
 
     private fun create(scope: OrknuxScope, asked: JsonNode): String {
         val name = text(asked.path("name")) ?: return refuse("What is it called? Give it a name.")
-        val tabs = node(asked.path(TABS))?.takeIf { !it.isEmpty }
+        val given = node(asked.path(TABS))?.takeIf { !it.isEmpty }
+        val tabs = given?.let { if (it.isArray) ranged(it) ?: return refuse(tooWide(it)) else it }
         val made = api.createSheet(scope.workspaceId, name, tabs?.let { mapper.writeValueAsString(mapOf("tabs" to it)) })
         return written(made, emptySet())
     }
@@ -303,6 +304,29 @@ class SheetTools(
             }
         }
         return formats
+    }
+
+    /**
+     * The tabs of a sheet being made, each one's formats taken by cell or range
+     * as a write takes them, and handed on by cell, which is how a sheet keeps
+     * them. The two tools are one surface to a model: a range that formats a
+     * header row on a write was refused on the create beside it, and the model
+     * was left to guess which rule held where.
+     */
+    private fun ranged(tabs: JsonNode): JsonNode? {
+        val out = mapper.createArrayNode()
+        for (tab in tabs) {
+            val formats = tab.path(FORMATS)
+            if (!tab.isObject || !formats.isObject) {
+                out.add(tab)
+                continue
+            }
+            val byCell = formatted(SheetTab(name = tab.path("name").asString(""), cells = emptyMap()), formats) ?: return null
+            val copy = tab.deepCopy() as tools.jackson.databind.node.ObjectNode
+            copy.set(FORMATS, mapper.valueToTree<JsonNode>(byCell.mapValues { it.value.asMap() }))
+            out.add(copy)
+        }
+        return out
     }
 
     private fun tooWide(given: JsonNode): String =
