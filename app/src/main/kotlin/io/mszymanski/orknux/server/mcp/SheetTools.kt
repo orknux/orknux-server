@@ -9,6 +9,8 @@ import io.mszymanski.orknux.server.design.SheetEngine
 import io.mszymanski.orknux.server.design.SheetFormats
 import io.mszymanski.orknux.server.design.SheetRepository
 import io.mszymanski.orknux.server.design.SheetTab
+import io.mszymanski.orknux.server.design.SheetTable
+import io.mszymanski.orknux.server.design.SheetTables
 import io.mszymanski.orknux.server.design.SheetView
 import io.mszymanski.orknux.server.design.SheetWorkbook
 import io.mszymanski.orknux.server.design.SheetWorkbookInvalidException
@@ -63,7 +65,7 @@ class SheetTools(
                 name = READ,
                 description = "One sheet's cells, tab by tab, row by row: each filled cell with what it shows and, for a " +
                     "formula or anything else not shown as typed, what was typed (`typed`), and its formatting " +
-                    "(`format`) where it has any. Errors such as #DIV/0! are " +
+                    "(`format`) where it has any, and each tab's tables and frozen rows and columns. Errors such as #DIV/0! are " +
                     "answered as they are shown, with the reason where there is one. Narrow it to a tab and a range " +
                     "such as A1:F40 for a large sheet. Answers links to download it as .xlsx and each tab as .csv.",
                 parameters = listOf(
@@ -85,10 +87,13 @@ class SheetTools(
                         TABS,
                         "Its tabs, in order: [{\"name\": \"Budget\", \"cells\": {\"A1\": \"Item\", \"B2\": \"=SUM(B3:B9)\"}, " +
                             "\"formats\": {\"A1:B1\": {\"bold\": true}}}]. formats is optional, by cell or range; $FORMAT_SAID " +
+                            "A tab may also hold tables and freeze, as $TABLES and $FREEZE below say. " +
                             "One empty tab called ${Sheets.FIRST_TAB} when left out.",
                         required = false,
                         TAB_LIST,
                     ),
+                    ToolParameterSpec(TABLES, "Tables on the first tab. $TABLES_SAID", required = false, TABLE_LIST),
+                    ToolParameterSpec(FREEZE, "Rows and columns of the first tab kept in view while scrolling. $FREEZE_SAID", required = false, FREEZE_SPEC),
                 ),
                 summary = "Makes a sheet (spreadsheet)",
             ),
@@ -98,7 +103,7 @@ class SheetTools(
                 name = WRITE,
                 description = "Writes cells in one tab of a sheet, keeping every cell not named. Give $CELLS by address, " +
                     "or $ROWS - a grid of rows written from $AT down and to the right, for a table - or $FORMATS to " +
-                    "format cells, or any of them at once. $CELLS_SAID " +
+                    "format cells, $TABLES to format a block as a table, $FREEZE to keep a header in view, or any of them at once. $CELLS_SAID " +
                     "An empty string clears a cell; its formatting stays. $ANSWERED",
                 parameters = listOf(
                     ToolParameterSpec(SHEET, "The sheet's name, or its id.", required = true),
@@ -114,6 +119,15 @@ class SheetTools(
                         required = false,
                         FORMAT_MAP,
                     ),
+                    ToolParameterSpec(
+                        TABLES,
+                        "Tables to make, change or remove in this tab, by name: a name not yet used makes one, a name in use " +
+                            "changes only the keys given, {\"name\": \"Ranking\", \"rename\": \"Top\"} renames it and " +
+                            "{\"name\": \"Ranking\", \"remove\": true} removes it, keeping its cells. $TABLES_SAID",
+                        required = false,
+                        TABLE_LIST,
+                    ),
+                    ToolParameterSpec(FREEZE, "Rows and columns kept in view while scrolling. $FREEZE_SAID null unfreezes.", required = false, FREEZE_SPEC),
                 ),
                 summary = "Writes cells in a sheet",
             ),
@@ -217,7 +231,14 @@ class SheetTools(
                 spent += size
                 cells[address] = cell
             }
-            mapOf("name" to tab.name, "index" to index, "cells" to cells, "csv" to csvLink(held, index))
+            buildMap<String, Any> {
+                put("name", tab.name)
+                put("index", index)
+                if (tab.tables.isNotEmpty()) put("tables", tab.tables.map { it.asMap() })
+                tab.freeze?.let { put("freeze", it.asMap()) }
+                put("cells", cells)
+                put("csv", csvLink(held, index))
+            }
         }
         return mapper.writeValueAsString(
             buildMap {
@@ -237,7 +258,18 @@ class SheetTools(
     private fun create(scope: OrknuxScope, asked: JsonNode): String {
         val name = text(asked.path("name")) ?: return refuse("What is it called? Give it a name.")
         val given = node(asked.path(TABS))?.takeIf { !it.isEmpty }
-        val tabs = given?.let { if (it.isArray) ranged(it) ?: return refuse(tooWide(it)) else it }
+        var tabs = given?.let { if (it.isArray) ranged(it) ?: return refuse(tooWide(it)) else it }
+        val tables = node(asked.path(TABLES))
+        val freeze = node(asked.path(FREEZE))
+        if (tables != null || freeze != null) {
+            // The first tab's, as a write without a tab is: a sheet made with one table needs no tab spelt out.
+            val list = (tabs?.takeIf { it.isArray && !it.isEmpty } ?: mapper.createArrayNode().also { it.add(mapper.createObjectNode().put("name", Sheets.FIRST_TAB)) })
+                .deepCopy() as tools.jackson.databind.node.ArrayNode
+            val first = list.get(0) as? tools.jackson.databind.node.ObjectNode ?: return refuse("Each tab in $TABS is an object")
+            tables?.let { first.set(TABLES, it) }
+            freeze?.let { first.set(FREEZE, it) }
+            tabs = list
+        }
         val made = api.createSheet(scope.workspaceId, name, tabs?.let { mapper.writeValueAsString(mapOf("tabs" to it)) })
         return written(made, emptySet())
     }
@@ -269,7 +301,15 @@ class SheetTools(
             if (!given.isObject) return refuse("Give $FORMATS as an object, from a cell or range to its formatting")
             formatted(tab, given) ?: return refuse(tooWide(given))
         }
-        if (writes.isEmpty() && formatting == null) return refuse("Nothing to write: give $CELLS, $ROWS or $FORMATS")
+        val tableChanges = node(asked.path(TABLES))?.let { given ->
+            if (!given.isArray) return refuse("Give $TABLES as a list of tables, each with its name")
+            tablesChanged(tabs, index, given)
+        }
+        val freezing = asked.has(FREEZE)
+        val freeze = node(asked.path(FREEZE))?.let { given -> workbook.read(mapper.writeValueAsString(mapOf("tabs" to listOf(mapOf("name" to tab.name, "freeze" to given))))).single().freeze }
+        if (writes.isEmpty() && formatting == null && tableChanges == null && !freezing) {
+            return refuse("Nothing to write: give $CELLS, $ROWS, $FORMATS, $TABLES or $FREEZE")
+        }
         val cells = LinkedHashMap(tab.cells)
         val touched = mutableSetOf<String>()
         writes.forEach { (cellAddress, value) ->
@@ -279,8 +319,60 @@ class SheetTools(
             workbook.cell(at.name, value, tab.name)?.let { (name, kept) -> cells[name] = kept }
             touched += "${index}!${at.name}"
         }
-        val changed = tabs.toMutableList().also { it[index] = tab.copy(cells = cells, formats = formatting ?: tab.formats) }
+        val changed = tabs.toMutableList().also {
+            it[index] = tab.copy(
+                cells = cells,
+                formats = formatting ?: tab.formats,
+                tables = tableChanges ?: tab.tables,
+                freeze = if (freezing) freeze else tab.freeze,
+            )
+        }
         return written(api.saveTabs(held.id, changed), touched)
+    }
+
+    /**
+     * The tables of tab [index] with [given] applied, change by change: a name
+     * not yet used is a table made, one in use is that table with the keys
+     * given changed - so a model can restyle a table without saying its range
+     * again - and remove takes it away and leaves its cells. Each comes out
+     * through [SheetWorkbook.table], so what it refuses is said as a saved
+     * workbook would say it.
+     */
+    private fun tablesChanged(tabs: List<SheetTab>, index: Int, given: JsonNode): List<SheetTable> {
+        val tab = tabs[index]
+        val tables = tab.tables.toMutableList()
+        for (change in given) {
+            if (!change.isObject) throw SheetWorkbookInvalidException("each table in $TABLES is an object with a name")
+            val name = text(change.path("name")) ?: throw SheetWorkbookInvalidException("each table in $TABLES needs its name")
+            tabs.forEachIndexed { at, other ->
+                if (at != index && other.tables.any { it.name.equals(name, ignoreCase = true) }) {
+                    throw SheetWorkbookInvalidException("table $name is in tab ${other.name}; change it by writing to that tab")
+                }
+            }
+            val at = tables.indexOfFirst { it.name.equals(name, ignoreCase = true) }
+            if (change.path("remove").let { it.isBoolean && it.booleanValue() }) {
+                if (at < 0) throw SheetWorkbookInvalidException("tab ${tab.name} has no table called $name")
+                tables.removeAt(at)
+                continue
+            }
+            val made = (if (at >= 0) mapper.valueToTree<JsonNode>(tables[at].asMap()) else mapper.createObjectNode()) as tools.jackson.databind.node.ObjectNode
+            if (at < 0) {
+                if (change.path("range").isMissingNode) throw SheetWorkbookInvalidException("tab ${tab.name} has no table called $name; give range to make one, such as A1:D20")
+                made.put("name", name)
+            }
+            change.properties().forEach { (key, value) ->
+                when (key) {
+                    "remove", "name" -> Unit
+                    "rename" -> made.set("name", value)
+                    else -> made.set(key, value)
+                }
+            }
+            // Filter buttons taken away take their filters with them, as Excel's do.
+            if (made.path("filterButtons").let { it.isBoolean && !it.booleanValue() } && !change.has("filters")) made.remove("filters")
+            val table = workbook.table(made, tab.name)
+            if (at >= 0) tables[at] = table else tables += table
+        }
+        return tables
     }
 
     /**
@@ -393,6 +485,8 @@ class SheetTools(
                 put("revision", view.revision)
                 put("tabs", tabs.map { it.name })
                 put("cells", view.cellCount)
+                tabs.flatMap { tab -> tab.tables.map { mapOf("tab" to tab.name, "name" to it.name, "range" to it.range, "style" to it.style) } }
+                    .takeIf { it.isNotEmpty() }?.let { put("tables", it) }
                 if (cells.isNotEmpty()) {
                     put("wrote", cells.associate { (cellAddress, value) -> cellAddress to value.shown })
                     val wrong = cells.filter { it.second.type == "e" }
@@ -517,6 +611,18 @@ class SheetTools(
         private const val REMOVE = "remove"
         private const val WIDTHS = "widths"
         private const val FORMATS = "formats"
+        private const val TABLES = "tables"
+        private const val FREEZE = "freeze"
+
+        /** What a table is, said wherever a model makes one. */
+        private val TABLES_SAID =
+            "A table: {\"name\": \"Ranking\", \"range\": \"A1:F58\", \"style\": \"blue\"} - its first row the header, at " +
+                "least one row under it, on no other table. name is the workbook's own: a letter or underscore first, then " +
+                "letters, digits, _ and ., no spaces. style is one of ${SheetTables.STYLES.keys.joinToString(", ")}; bandedRows " +
+                "and filterButtons are true or false (true when left out); filters, by column letter, lists the values whose " +
+                "rows are shown: {\"C\": [\"Poland\"]}. A table draws its look itself; do not format its cells to draw one."
+
+        private const val FREEZE_SAID = "{\"rows\": 1, \"columns\": 0} keeps the top row in view."
 
         /** What a cell's formatting may hold, said wherever a model sets one. */
         private val FORMAT_SAID =
@@ -577,11 +683,39 @@ class SheetTools(
             "items" to mapOf("type" to "array", "items" to mapOf("type" to listOf("string", "number", "boolean"))),
         )
 
+        private val TABLE: Map<String, Any?> = mapOf(
+            "type" to "object",
+            "properties" to mapOf(
+                "name" to mapOf("type" to "string"),
+                "range" to mapOf("type" to "string"),
+                "style" to mapOf("type" to "string", "enum" to SheetTables.STYLES.keys.toList()),
+                "bandedRows" to mapOf("type" to "boolean"),
+                "filterButtons" to mapOf("type" to "boolean"),
+                "filters" to mapOf("type" to "object", "additionalProperties" to mapOf("type" to "array", "items" to mapOf("type" to "string"))),
+                "rename" to mapOf("type" to "string"),
+                "remove" to mapOf("type" to "boolean"),
+            ),
+            "required" to listOf("name"),
+        )
+
+        private val TABLE_LIST: Map<String, Any?> = mapOf("type" to "array", "items" to TABLE)
+
+        private val FREEZE_SPEC: Map<String, Any?> = mapOf(
+            "type" to listOf("object", "null"),
+            "properties" to mapOf("rows" to mapOf("type" to "integer"), "columns" to mapOf("type" to "integer")),
+        )
+
         private val TAB_LIST: Map<String, Any?> = mapOf(
             "type" to "array",
             "items" to mapOf(
                 "type" to "object",
-                "properties" to mapOf("name" to mapOf("type" to "string"), "cells" to CELL_MAP, "formats" to FORMAT_MAP),
+                "properties" to mapOf(
+                    "name" to mapOf("type" to "string"),
+                    "cells" to CELL_MAP,
+                    "formats" to FORMAT_MAP,
+                    "tables" to TABLE_LIST,
+                    "freeze" to FREEZE_SPEC,
+                ),
             ),
         )
 

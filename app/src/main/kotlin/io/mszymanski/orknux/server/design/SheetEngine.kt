@@ -85,12 +85,19 @@ class SheetEngine {
     }
 
     /** The workbook as an .xlsx, formulas and all, with the values worked out stored beside them. */
-    fun xlsx(tabs: List<SheetTab>): ByteArray = built(tabs).use { (book, _) ->
+    fun xlsx(tabs: List<SheetTab>): ByteArray {
+        // What each cell shows, for a table's header names and the rows its filter hides; worked out only where there is a table.
+        val shown = if (tabs.any { it.tables.isNotEmpty() }) values(tabs).map { it.second } else tabs.map { emptyMap() }
+        return built(tabs).use { (book, _) -> file(book, tabs, shown) }
+    }
+
+    private fun file(book: XSSFWorkbook, tabs: List<SheetTab>, shown: List<Map<String, Value>>): ByteArray {
+        tabs.forEachIndexed { index, tab -> SheetXlsxTables.write(book.getSheetAt(index), tab, shown[index]) }
         val evaluator = book.creationHelper.createFormulaEvaluator()
         book.sheetIterator().forEach { sheet ->
             sheet.forEach { row -> row.forEach { cell -> if (cell.cellType == CellType.FORMULA) runCatching { evaluator.evaluateFormulaCell(cell) } } }
         }
-        ByteArrayOutputStream().also(book::write).toByteArray()
+        return ByteArrayOutputStream().also(book::write).toByteArray()
     }
 
     /**

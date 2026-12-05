@@ -152,7 +152,8 @@ class SheetAPI(
     @Transactional
     fun saveTabs(id: Long, tabs: List<SheetTab>): SheetView {
         val held = find(id)
-        return write(held, held(tabs))
+        // Read back through the same checks a workbook sent as text meets: a table a tool changed overlaps nothing, and is named once.
+        return write(held, held(workbook.read(workbook.write(tabs))))
     }
 
     @MutationMapping
@@ -219,9 +220,10 @@ class SheetAPI(
                 SheetReader.Reading.Refused("a CSV has one tab")
             }.map { it.copy(name = Sheets.FIRST_TAB) }
         } else {
-            engine.imported(reader.workbook(bytes, null, 1, null, limits, styled = true)) { tab ->
+            val read = engine.imported(reader.workbook(bytes, null, 1, null, limits, styled = true)) { tab ->
                 reader.workbook(bytes, tab, 1, null, limits, styled = true)
             }
+            withTablesOf(bytes, read, limits.unpackedBytes)
         }
         val called = cleanName(name?.takeIf { it.isNotBlank() } ?: filename.substringBeforeLast('.').ifBlank { filename })
         val made = make(workspaceId, called, held(formattedWithin(tabs)), catalogId)
@@ -357,6 +359,28 @@ class SheetAPI(
         val formatted = tabs.sumOf { it.formats.size }
         if (formatted > most) throw SheetFormatsTooManyException(formatted, most)
         return tabs
+    }
+
+    /**
+     * The tables and frozen panes an .xlsx held, put on the tabs read from it.
+     * A table that would not be one here - two of them called alike, one past
+     * the rules - is left out, and the data stays: a file is brought in for
+     * what is in it, and refusing it over how it was dressed would lose that.
+     */
+    private fun withTablesOf(bytes: ByteArray, tabs: List<SheetTab>, unpackedBytes: Long): List<SheetTab> {
+        val extras = SheetXlsxTables.read(bytes, unpackedBytes) ?: return tabs
+        val named = mutableSetOf<String>()
+        return tabs.mapIndexed { index, tab ->
+            val found = extras.getOrNull(index) ?: return@mapIndexed tab
+            val kept = mutableListOf<SheetTable>()
+            found.tables.forEach { node ->
+                val table = runCatching { workbook.table(node, tab.name) }.getOrNull() ?: return@forEach
+                if (table.name.lowercase() in named || kept.any { it.overlaps(table) }) return@forEach
+                named += table.name.lowercase()
+                kept += table
+            }
+            tab.copy(tables = kept, freeze = found.freeze)
+        }
     }
 
     /**

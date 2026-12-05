@@ -105,14 +105,116 @@ object Sheets {
 /**
  * One tab of a workbook: what was typed, by cell (`B4`), the widths given to
  * columns, by letter, and how cells are drawn, by cell - a cell may be
- * formatted and hold nothing, so [formats] is not keyed on [cells].
+ * formatted and hold nothing, so [formats] is not keyed on [cells]. [tables]
+ * are the blocks formatted as tables, and [freeze] the rows and columns that
+ * stay in view while the rest scrolls.
  */
 data class SheetTab(
     val name: String,
     val cells: Map<String, String>,
     val widths: Map<String, Int> = emptyMap(),
     val formats: Map<String, SheetCellFormat> = emptyMap(),
+    val tables: List<SheetTable> = emptyList(),
+    val freeze: SheetFreeze? = null,
 )
+
+/**
+ * A block of a tab formatted as a table, as Excel's Format as Table makes one:
+ * its first row the header, the rest its body. What it draws - a header in the
+ * style's colour, banded rows, an outline - is drawn from [style] rather than
+ * written into the cells' formats, so a table removed takes its look with it
+ * and leaves the data and whatever the cells were given by hand.
+ *
+ * [filters] is a view, not a change: by column letter, the values a body row
+ * may show in that column to be shown at all, as each cell writes it. It is
+ * kept so that what somebody filtered is still filtered when they come back,
+ * and goes out as the table's autoFilter.
+ */
+data class SheetTable(
+    val name: String,
+    val first: SheetCellAt,
+    val last: SheetCellAt,
+    val style: String = SheetTables.USUAL,
+    val bandedRows: Boolean = true,
+    val filterButtons: Boolean = true,
+    val filters: Map<String, List<String>> = emptyMap(),
+) {
+    val range: String get() = "${first.name}:${last.name}"
+
+    fun holds(at: SheetCellAt) = at.column in first.column..last.column && at.row in first.row..last.row
+
+    fun overlaps(other: SheetTable) =
+        first.column <= other.last.column && other.first.column <= last.column && first.row <= other.last.row && other.first.row <= last.row
+
+    /** As the workbook stores it and the tools answer it. */
+    fun asMap(): Map<String, Any> = buildMap {
+        put("name", name)
+        put("range", range)
+        put("style", style)
+        put("bandedRows", bandedRows)
+        put("filterButtons", filterButtons)
+        if (filters.isNotEmpty()) put("filters", filters.toSortedMap(compareBy({ it.length }, { it })))
+    }
+}
+
+/** The rows at the top and the columns at the left that stay in view while the rest of a tab scrolls. */
+data class SheetFreeze(val rows: Int, val columns: Int) {
+    fun asMap(): Map<String, Int> = mapOf("rows" to rows, "columns" to columns)
+}
+
+/** What a table may be called and look like. */
+object SheetTables {
+    /**
+     * The looks a table is drawn in, each one of Excel's built-in table styles
+     * in the colour of the same name, so a table exported is drawn by Excel in
+     * the colour it was drawn in here. A few words rather than Excel's sixty
+     * names: a model writes "green" reliably and TableStyleMedium7 unreliably.
+     */
+    val STYLES: Map<String, String> = linkedMapOf(
+        "blue" to "TableStyleMedium2",
+        "orange" to "TableStyleMedium3",
+        "grey" to "TableStyleMedium4",
+        "gold" to "TableStyleMedium5",
+        "green" to "TableStyleMedium7",
+    )
+
+    const val USUAL = "blue"
+
+    /** Excel's own most for a table's name. */
+    const val NAME_LENGTH = 255
+
+    /** Excel's rule: a letter or an underscore first, then letters, digits, underscores and periods. */
+    private val NAME = Regex("^[\\p{L}_][\\p{L}\\p{N}_.]*$")
+
+    /** Excel refuses these as names, as they mean a row or a column in R1C1 references. */
+    private val R1C1 = Regex("^([Rr]|[Cc])$|^[Rr][0-9]*[Cc][0-9]*$")
+
+    /** Why [name] cannot name a table, or null where it can. */
+    fun refusal(name: String): String? = when {
+        name.isEmpty() -> "a table needs a name"
+        name.length > NAME_LENGTH -> "table $name has a name longer than $NAME_LENGTH characters"
+        !NAME.matches(name) ->
+            "table $name has a name Excel refuses: it starts with a letter or an underscore and holds only letters, digits, underscores and periods, with no spaces"
+        SheetCellAt.of(name) != null || R1C1.matches(name) -> "table $name has a name that reads as a cell address"
+        else -> null
+    }
+
+    /**
+     * The look nearest to one of Excel's table style names, for a file brought
+     * in. Excel's Light, Medium and Dark styles go round its theme's colours in
+     * sevens - none, then its six accents - so the number says the colour.
+     */
+    fun closest(excel: String?): String {
+        val match = Regex("^TableStyle(Light|Medium|Dark)([0-9]+)$").matchEntire(excel?.trim().orEmpty()) ?: return USUAL
+        return when ((match.groupValues[2].toInt() - 1) % 7) {
+            2 -> "orange"
+            0, 3 -> "grey"
+            4 -> "gold"
+            6 -> "green"
+            else -> "blue"
+        }
+    }
+}
 
 /** A cell address taken apart: column and row from 0. */
 data class SheetCellAt(val column: Int, val row: Int) {
@@ -176,9 +278,17 @@ class SheetWorkbook(private val mapper: ObjectMapper) {
         if (list.isEmpty) throw SheetWorkbookInvalidException("a workbook needs at least one tab")
         if (list.size() > Sheets.TABS_MOST) throw SheetWorkbookInvalidException("a workbook holds at most ${Sheets.TABS_MOST} tabs")
         val taken = mutableSetOf<String>()
-        return (0 until list.size()).map { at ->
+        val tabs = (0 until list.size()).map { at ->
             tab(list.get(at), at, taken).also { taken += it.name.lowercase() }
         }
+        // A table's name is the workbook's, as Excel's is: a formula naming one must mean one table.
+        val named = mutableSetOf<String>()
+        tabs.forEach { tab ->
+            tab.tables.forEach { table ->
+                if (!named.add(table.name.lowercase())) throw SheetWorkbookInvalidException("two tables are called ${table.name}")
+            }
+        }
+        return tabs
     }
 
     /** The workbook as it is stored. */
@@ -191,6 +301,8 @@ class SheetWorkbook(private val mapper: ObjectMapper) {
         if (tab.widths.isNotEmpty()) put("widths", tab.widths.toSortedMap(compareBy({ it.length }, { it })))
         // Left out where there is none, so a workbook nobody formatted is written exactly as it was before there was formatting.
         if (tab.formats.isNotEmpty()) put("formats", ordered(tab.formats).mapValues { it.value.asMap() })
+        if (tab.tables.isNotEmpty()) put("tables", tab.tables.map { it.asMap() })
+        tab.freeze?.let { put("freeze", it.asMap()) }
     }
 
     /**
@@ -244,7 +356,111 @@ class SheetWorkbook(private val mapper: ObjectMapper) {
                 }
             }
         }
-        return SheetTab(name = name, cells = held, widths = widths(node.path("widths"), name), formats = formats(node.path("formats"), name))
+        return SheetTab(
+            name = name,
+            cells = held,
+            widths = widths(node.path("widths"), name),
+            formats = formats(node.path("formats"), name),
+            tables = tables(node.path("tables"), name),
+            freeze = freeze(node.path("freeze"), name),
+        )
+    }
+
+    /** A tab's tables, each checked, and none overlapping another: a cell is in one table or in none. */
+    private fun tables(node: JsonNode, tab: String): List<SheetTable> {
+        if (node.isMissingNode || node.isNull) return emptyList()
+        if (!node.isArray) throw SheetWorkbookInvalidException("the tables of tab $tab have to be a list")
+        val made = mutableListOf<SheetTable>()
+        node.forEach { said ->
+            val table = table(said, tab)
+            made.firstOrNull { it.overlaps(table) }?.let {
+                throw SheetWorkbookInvalidException("tables ${it.name} and ${table.name} in tab $tab overlap; a cell is in one table at most")
+            }
+            made += table
+        }
+        return made
+    }
+
+    /**
+     * One table as it is sent, checked and said back in words. Unknown keys are
+     * refused, as a format's are, so a model that wrote `colour` is told.
+     */
+    fun table(node: JsonNode, tab: String): SheetTable {
+        if (!node.isObject) throw SheetWorkbookInvalidException("a table in tab $tab has to be an object, such as {\"name\": \"Sales\", \"range\": \"A1:D20\"}")
+        val name = text(node.path("name"))?.trim().orEmpty()
+        SheetTables.refusal(name)?.let { throw SheetWorkbookInvalidException("$it (tab $tab)") }
+        node.propertyNames().firstOrNull { it !in TABLE_KEYS }?.let {
+            throw SheetWorkbookInvalidException("table $name has nothing called $it; a table has ${TABLE_KEYS.joinToString(", ")}")
+        }
+        val range = text(node.path("range"))?.trim().orEmpty()
+        val ends = range.split(':')
+        val a = ends.getOrNull(0)?.let { SheetCellAt.of(it) }
+        val b = ends.getOrNull(1)?.let { SheetCellAt.of(it) }
+        if (ends.size != 2 || a == null || b == null) {
+            throw SheetWorkbookInvalidException("the range of table $name is not a block of cells such as A1:D20")
+        }
+        val first = SheetCellAt(minOf(a.column, b.column), minOf(a.row, b.row))
+        val last = SheetCellAt(maxOf(a.column, b.column), maxOf(a.row, b.row))
+        if (last.row == first.row) {
+            throw SheetWorkbookInvalidException("table $name needs a header row and at least one row under it, and $range is one row")
+        }
+        val style = node.path("style").let { if (it.isMissingNode || it.isNull) SheetTables.USUAL else text(it)?.trim()?.lowercase().orEmpty() }
+        if (style !in SheetTables.STYLES) {
+            throw SheetWorkbookInvalidException("the style of table $name is one of ${SheetTables.STYLES.keys.joinToString(", ")}")
+        }
+        val banded = flag(node.path("bandedRows"), "bandedRows", name)
+        val buttons = flag(node.path("filterButtons"), "filterButtons", name)
+        val filters = filters(node.path("filters"), name, first, last)
+        if (!buttons && filters.isNotEmpty()) {
+            throw SheetWorkbookInvalidException("table $name is filtered and has no filter buttons; a filter needs them, or take the filters away")
+        }
+        return SheetTable(name, first, last, style, banded, buttons, filters)
+    }
+
+    private fun flag(node: JsonNode, key: String, table: String): Boolean = when {
+        node.isMissingNode || node.isNull -> true
+        node.isBoolean -> node.booleanValue()
+        else -> throw SheetWorkbookInvalidException("$key of table $table is true or false")
+    }
+
+    /** By column letter, the values a row shows in it to be shown; a column showing everything is not kept. */
+    private fun filters(node: JsonNode, table: String, first: SheetCellAt, last: SheetCellAt): Map<String, List<String>> {
+        if (node.isMissingNode || node.isNull) return emptyMap()
+        if (!node.isObject) throw SheetWorkbookInvalidException("the filters of table $table have to be an object, from column letter to the values shown")
+        val held = linkedMapOf<String, List<String>>()
+        node.properties().forEach { (letters, values) ->
+            val column = SheetCellAt.columnOf(letters.trim())
+                ?: throw SheetWorkbookInvalidException("$letters in the filters of table $table is not a column")
+            if (column !in first.column..last.column) {
+                throw SheetWorkbookInvalidException("column $letters is not in table $table, which is ${first.name}:${last.name}")
+            }
+            if (values.isNull) return@forEach
+            if (!values.isArray || values.any { !it.isString && !it.isNumber }) {
+                throw SheetWorkbookInvalidException("the filter on column $letters of table $table is a list of the values shown, such as [\"Poland\", \"\"]")
+            }
+            held[SheetCellAt.columnName(column)] = (0 until values.size()).map { at -> values.get(at).let { if (it.isString) it.stringValue() else it.asText() } }.distinct()
+        }
+        return held
+    }
+
+    private fun freeze(node: JsonNode, tab: String): SheetFreeze? {
+        if (node.isMissingNode || node.isNull) return null
+        if (!node.isObject) throw SheetWorkbookInvalidException("freeze in tab $tab is an object, such as {\"rows\": 1, \"columns\": 0}")
+        node.propertyNames().firstOrNull { it != "rows" && it != "columns" }?.let {
+            throw SheetWorkbookInvalidException("freeze in tab $tab has nothing called $it; it has rows and columns")
+        }
+        fun count(key: String, most: Int): Int {
+            val said = node.path(key)
+            if (said.isMissingNode || said.isNull) return 0
+            if (!said.isNumber || said.asDouble() != Math.rint(said.asDouble()) || said.asInt() !in 0 until most) {
+                throw SheetWorkbookInvalidException("$key in the freeze of tab $tab is a whole number from 0")
+            }
+            return said.asInt()
+        }
+        val rows = count("rows", Sheets.ROWS_MOST)
+        val columns = count("columns", Sheets.COLUMNS_MOST)
+        // Nothing frozen is no freeze, so a tab unfrozen is written as one that never was.
+        return if (rows == 0 && columns == 0) null else SheetFreeze(rows, columns)
     }
 
     /** A tab's formatting by cell; a cell given null, or formatting that draws nothing, is not kept. */
@@ -282,6 +498,8 @@ class SheetWorkbook(private val mapper: ObjectMapper) {
     }
 
     companion object {
+        val TABLE_KEYS = listOf("name", "range", "style", "bandedRows", "filterButtons", "filters")
+
         /** Cells row by row and, within a row, column by column - how a person reads a sheet, and how a model is handed one. */
         fun <T> ordered(cells: Map<String, T>): Map<String, T> =
             cells.entries

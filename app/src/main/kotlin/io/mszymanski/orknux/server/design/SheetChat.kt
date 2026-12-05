@@ -124,7 +124,9 @@ class SheetChat(
                 "Read it with ${tool(SheetTools.READ)} before changing it. Write cells with ${tool(SheetTools.WRITE)} - " +
                     "a table in one call, as rows - and format them with its formats in the same call: a bold header, " +
                     "money as currency, a share as a percent. Add, rename or remove tabs and set column widths with " +
-                    "${tool(SheetTools.TABS_TOOL)}. ",
+                    "${tool(SheetTools.TABS_TOOL)}. When the person asks for a table to look like one, or to be " +
+                    "sortable or filterable, make it a table with the same call's tables, and freeze its header row if it is " +
+                    "long, rather than colouring its cells by hand. ",
             )
             append(
                 "Put a header in the first row of a table, and work things out with formulas rather than typing in " +
