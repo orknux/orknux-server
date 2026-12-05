@@ -33,6 +33,8 @@ have failed.
 
 ### 🐛 Fixed
 
+- A tool that gained an argument after a conversation began could not be given it there: the agent was told to call it "by name or with tool_run", and by name a local model can send only the arguments the conversation started with, so `browser_query`'s `collect` was dropped every time. The agent is now told to call a changed tool through `tool_run` only.
+
 - A picture or a file sent while the agent was working was refused - "There is nothing to send" - and left an empty bubble: a message written mid-turn carried only its text. It now carries what is attached; the agent is told where each file is kept and, for a picture, to look at it with `picture_view`, and the files are drawn under the message.
 
 - An agent making a sheet could format only cell by cell: a range such as `A1:G1` was refused there, though writing to a sheet took one. Both take a cell or a range now.

@@ -123,9 +123,16 @@ internal object ConversationFrame {
         }
         if (reshaped.isNotEmpty()) {
             parts += buildString {
+                /*
+                 * Through tool_run only. Called by name, a call carries what the list declares and no more: on
+                 * llama.cpp the grammar holds the model to the old arguments, so browser_query's new `collect`
+                 * was dropped from every call and the model, sure it had sent it, tried four times.
+                 */
                 append("These tools have changed since your list of tools was written. Call them as they are now - ")
-                append("what follows holds over what your list says - with ").append(ToolRun.NAME)
-                append(" or by name:")
+                append("what follows holds over what your list says - and only with ").append(ToolRun.NAME)
+                append(", as ").append(ToolRun.NAME).append(" with {\"").append(ToolRun.TOOL).append("\": \"")
+                append(reshaped.first().name).append("\", \"").append(ToolRun.ARGUMENTS).append("\": {...}}: ")
+                append("called by its own name, a call can carry only the arguments your list gives it, and the new ones are lost.")
                 reshaped.forEach { append("\n\n").append(ToolRun.described(it)) }
             }
         }
