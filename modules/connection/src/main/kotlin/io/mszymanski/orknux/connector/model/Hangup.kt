@@ -29,6 +29,7 @@ class Hangup {
     private var gone = false
     private var close: (() -> Unit)? = null
     private var expected = false
+    private val listeners = ArrayList<() -> Unit>()
 
     /** Whether somebody has given up on this call. */
     val hungUp: Boolean
@@ -68,6 +69,24 @@ class Hangup {
     }
 
     /**
+     * Calls [listener] when this is hung up on - at once where it already has
+     * been - until the returned handle is closed.
+     *
+     * For something other than the model call that a turn is blocked in: a
+     * tool waiting on a command in a box, which a person pressing Stop means
+     * to stop as much as the model. Several at a time, and alongside [holding],
+     * because a tool's wait and a model's read are different things to end.
+     */
+    fun whenHungUp(listener: () -> Unit): AutoCloseable {
+        val already = synchronized(lock) {
+            if (!gone) listeners += listener
+            gone
+        }
+        if (already) runCatching(listener)
+        return AutoCloseable { synchronized(lock) { listeners.remove(listener) } }
+    }
+
+    /**
      * Gives up on the call, closing whatever is being read.
      *
      * Safe to call twice, and safe to call before the call has been made at
@@ -82,12 +101,36 @@ class Hangup {
     fun hangUpOrdinarily() = end(ordinary = true)
 
     private fun end(ordinary: Boolean) {
-        val held = synchronized(lock) {
+        val (held, told) = synchronized(lock) {
             if (gone) return
             gone = true
             expected = ordinary
-            close.also { close = null }
+            (close.also { close = null }) to listeners.toList().also { listeners.clear() }
         }
         held?.let { runCatching(it) }
+        told.forEach { runCatching(it) }
+    }
+
+    companion object {
+        private val carried = ThreadLocal<Hangup?>()
+
+        /**
+         * The hangup of the turn this thread is running a tool for, or null
+         * outside one. A tool is called through an interface that knows
+         * nothing of turns, so the turn says it here for the length of the
+         * call rather than every tool growing a parameter few of them need.
+         */
+        fun current(): Hangup? = carried.get()
+
+        /** Runs [body] with [hangup] as [current], and puts back what was there. */
+        fun <T> during(hangup: Hangup?, body: () -> T): T {
+            val was = carried.get()
+            carried.set(hangup)
+            try {
+                return body()
+            } finally {
+                carried.set(was)
+            }
+        }
     }
 }

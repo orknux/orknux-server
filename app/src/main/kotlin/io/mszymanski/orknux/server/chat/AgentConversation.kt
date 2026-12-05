@@ -1697,7 +1697,8 @@ class AgentConversation(
                                     mapOf("error" to "${call.name} was granted to you in this conversation and is usable from your next turn, not in this one"),
                                 )
                             } else {
-                                tools.run(current, call, into)
+                                // The turn's hangup goes with the call, so a tool blocked on something - a box command - can be stopped by Stop too.
+                                Hangup.during(hangup) { tools.run(current, call, into) }
                             }
                         } catch (halted: AgentRoundHalted) {
                             // The lent tool ended the round. What it did is

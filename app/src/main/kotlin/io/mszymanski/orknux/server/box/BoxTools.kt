@@ -606,11 +606,86 @@ class BoxTools(
             waitSeconds = (args.long("wait_seconds") ?: settings.commandWaitSeconds().toLong()).coerceIn(0, MOST_WAIT_SECONDS),
             maxOutputBytes = settings.outputBytes(),
         )
-        val ran = held.client.execute(held.row.remoteSessionId, request)
+        val hangup = io.mszymanski.orknux.connector.model.Hangup.current()
+        val stop = PersonStop()
+        val ran = if (!wait || hangup == null) {
+            held.client.execute(held.row.remoteSessionId, request)
+        } else {
+            /*
+             * Started without waiting, so its id is known while this call waits
+             * for it: a person pressing Stop while the turn sits here means the
+             * command too, and ending it needs the id. Then waited for as
+             * before. Only this - a command the agent is waiting on in the turn
+             * that was stopped. One started with wait=false is the agent's to
+             * leave running, and so is one still running when this call came
+             * back: neither is listening here any more.
+             */
+            val started = held.client.execute(held.row.remoteSessionId, request.copy(wait = false))
+            hangup.whenHungUp { stop.stop(held.client, held.row.remoteSessionId, started.id) }.use {
+                try {
+                    held.client.execution(held.row.remoteSessionId, started.id, request.waitSeconds, settings.outputBytes())
+                } catch (broken: RuntimeException) {
+                    // A workflow's stop interrupts the thread too, which can end the wait with a failure; what the command came to is still there to read.
+                    if (!stop.happened) throw broken
+                    Thread.interrupted()
+                    held.client.execution(held.row.remoteSessionId, started.id, null, settings.outputBytes())
+                }
+            }.let { seen ->
+                // Stopped while it ran: wait out the grace TERM gives it, so what is handed back is how it ended.
+                if (stop.happened && seen.status == "running") {
+                    runCatching {
+                        held.client.execution(held.row.remoteSessionId, started.id, STOP_GRACE_SECONDS + 2, settings.outputBytes())
+                    }.getOrDefault(seen)
+                } else {
+                    seen
+                }
+            }
+        }
         touch(held)
         // The names the command was given, so a model reads the one that is set rather than guessing its case.
         val given = handed.named.sorted()
-        return answer(executed(held.row, ran) + if (given.isEmpty()) emptyMap() else mapOf("environment" to given))
+        return answer(
+            executed(held.row, ran) +
+                (if (given.isEmpty()) emptyMap() else mapOf("environment" to given)) +
+                (
+                    if (!stop.happened) {
+                        emptyMap()
+                    } else {
+                        // Said in the result, which the session keeps: a conversation taken up again reads why it stopped.
+                        mapOf(
+                            "stoppedByPerson" to true,
+                            "note" to "The person stopped this turn while the command was running, so it was stopped " +
+                                "(TERM, then KILL if it had not ended within $STOP_GRACE_SECONDS seconds). Its output so far is above. " +
+                                "Do not run it again unless they ask.",
+                        )
+                    }
+                    ),
+        )
+    }
+
+    /**
+     * Ending a command a person stopped: TERM straight away, and KILL after
+     * [STOP_GRACE_SECONDS] if it is still running - on a thread of its own,
+     * because the thread that calls this is whoever pressed Stop, and that
+     * press should not wait out the grace.
+     */
+    private class PersonStop {
+        @Volatile var happened = false
+            private set
+
+        fun stop(client: BoxClient, session: String, execution: String) {
+            happened = true
+            runCatching { client.signal(session, execution, "TERM") }
+            STOPPER.schedule(
+                {
+                    runCatching {
+                        if (client.execution(session, execution, null, 1).status == "running") client.signal(session, execution, "KILL")
+                    }
+                },
+                STOP_GRACE_SECONDS,
+                java.util.concurrent.TimeUnit.SECONDS,
+            )
+        }
     }
 
     private fun execution(agent: Agent, args: JsonNode, sessionId: Long?): String {
@@ -1393,6 +1468,15 @@ class BoxTools(
 
     companion object {
         private val log = LoggerFactory.getLogger(BoxTools::class.java)
+
+        /** How long a command a person stopped is given after TERM before it is killed. */
+        const val STOP_GRACE_SECONDS = 3L
+
+        /** Where the KILL after a stop's grace waits; a daemon, so it never holds the server up. */
+        private val STOPPER: java.util.concurrent.ScheduledExecutorService =
+            java.util.concurrent.Executors.newSingleThreadScheduledExecutor { runnable ->
+                Thread(runnable, "orkbox-stop").apply { isDaemon = true }
+            }
 
         const val LIST = "orkbox_list"
         const val RECIPES = "orkbox_recipes"
