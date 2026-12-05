@@ -64,6 +64,13 @@ class AgentAPI(
     /** What a recipe's `{{var:name}}` reads; see [io.mszymanski.orknux.server.box.RecipeVariables]. */
     @param:org.springframework.context.annotation.Lazy
     private val recipeVariables: io.mszymanski.orknux.server.box.RecipeVariables,
+    /** What the boxes show of the recipes, which an agent's own marks are set over. */
+    @param:org.springframework.context.annotation.Lazy
+    private val boxRecipes: io.mszymanski.orknux.server.box.BoxRecipes,
+    @param:org.springframework.context.annotation.Lazy
+    private val boxes: io.mszymanski.orknux.server.box.Boxes,
+    /** Where a recipe mark set mid-conversation is taken in rather than framed again. */
+    private val frames: io.mszymanski.orknux.server.llm.SessionFrames,
 ) {
 
     /**
@@ -1144,6 +1151,113 @@ class AgentAPI(
         return recipeVariables.slotsOn(boxLabels)
     }
 
+    /**
+     * The recipes of the boxes carrying any of [boxLabels] - the agent's own
+     * when left out - each with the box's mark, the agent's own where it set
+     * one, and the one that holds. By label, as [recipeVariableSlots] is, so
+     * the form can show a box ticked and not yet saved.
+     */
+    @QueryMapping
+    fun agentBoxRecipes(@Argument agentId: Long, @Argument boxLabels: List<String>?): List<AgentBoxRecipesView> {
+        val agent = editable(agentId)
+        val wanted = (boxLabels ?: agent.boxLabels).map { it.trim() }.filter { it.isNotEmpty() }.toSet()
+        if (wanted.isEmpty()) return emptyList()
+        return boxes.all().filter { it.label != null && it.label in wanted }.mapNotNull { box ->
+            val own = agent.recipeMarks.filter { it.boxRef == box.id }.associate { it.recipeId to it.mark }
+            val shown = boxRecipes.ofBox(box.id)
+            if (shown.isEmpty()) return@mapNotNull null
+            AgentBoxRecipesView(
+                box.id,
+                box.name,
+                shown.map { one ->
+                    val override = own[one.recipe.id]
+                    AgentBoxRecipeView(
+                        recipeId = requireNotNull(one.recipe.id),
+                        key = one.recipe.key,
+                        name = one.recipe.name,
+                        description = one.recipe.description,
+                        catalogName = one.catalog,
+                        boxVisibility = one.visibility,
+                        override = override,
+                        visibility = override ?: one.visibility,
+                    )
+                },
+            )
+        }
+    }
+
+    /**
+     * Sets this agent's own mark on one recipe of one box, or with [mark] null
+     * takes it away so the box's holds again.
+     *
+     * A press on its own rather than a field of the form's save, and taken into
+     * every conversation's frame of the agent ([SessionFrames.absorbEverywhere]):
+     * a recipe shown Always or hidden mid-conversation reaches the model as a
+     * message saying what changed, not as a frame made again - a whole prompt
+     * read again for one line of the briefing. It is still a version of the
+     * agent, and an audit entry.
+     */
+    @MutationMapping
+    @Transactional
+    fun setAgentRecipeMark(
+        @Argument agentId: Long,
+        @Argument boxId: String,
+        @Argument recipeId: Long,
+        @Argument mark: io.mszymanski.orknux.server.box.RecipeVisibility?,
+    ): AgentBoxRecipeView {
+        val agent = editable(agentId)
+        val box = boxes.byId(boxId) ?: throw io.mszymanski.orknux.server.box.BoxNotFoundException(boxId)
+        val shown = boxRecipes.ofBox(box.id).firstOrNull { it.recipe.id == recipeId }
+            ?: throw AgentRecipeNotOnBoxException(recipeId.toString(), box.name)
+        val held = agent.recipeMarks.firstOrNull { it.boxRef == box.id && it.recipeId == recipeId }
+        val view = AgentBoxRecipeView(
+            recipeId = recipeId,
+            key = shown.recipe.key,
+            name = shown.recipe.name,
+            description = shown.recipe.description,
+            catalogName = shown.catalog,
+            boxVisibility = shown.visibility,
+            override = mark,
+            visibility = mark ?: shown.visibility,
+        )
+        if (held?.mark == mark) return view
+
+        revisions.saved(agent)
+        if (mark == null) {
+            agent.recipeMarks.removeIf { it.boxRef == box.id && it.recipeId == recipeId }
+        } else if (held != null) {
+            held.mark = mark
+        } else {
+            agent.recipeMarks.add(AgentRecipeMark(box.id, recipeId, mark))
+        }
+        val was = agent.lastModifiedAt
+        agent.lastModifiedAt = OffsetDateTime.now()
+        agent.lastModifiedBy = currentUser()
+        agents.save(agent)
+        frames.absorbEverywhere(agent.id, was, agent.lastModifiedAt)
+        auditRecorder.record(
+            agent.workspaceId,
+            WorkspaceAuditCategory.AGENT,
+            if (mark == null) {
+                "Agent ${agent.name}: recipe ${shown.recipe.name} on box ${box.name} follows the box again (${markWord(shown.visibility)})"
+            } else {
+                "Agent ${agent.name}: recipe ${shown.recipe.name} shown ${markWord(mark)} on box ${box.name}"
+            },
+        )
+        return view
+    }
+
+    private fun markWord(mark: io.mszymanski.orknux.server.box.RecipeVisibility) = when (mark) {
+        io.mszymanski.orknux.server.box.RecipeVisibility.ALWAYS -> "Always"
+        io.mszymanski.orknux.server.box.RecipeVisibility.OFFER -> "Offer"
+        io.mszymanski.orknux.server.box.RecipeVisibility.HIDE -> "Hide"
+    }
+
+    /** An agent somebody may change, as [updateAgent] decides it: in a workspace they can see, and not a temporary one. */
+    private fun editable(agentId: Long): Agent =
+        agents.findByIdOrNull(agentId)?.takeIf { access.canSee(it.workspaceId) && !it.temporary }
+            ?: throw AgentNotFoundException(agentId)
+
     private fun startingAlways(orknuxAccess: Boolean): MutableList<String> =
         (BuiltInTools.startingAlways() +
             (if (orknuxAccess) builtIns.orknuxNames() - builtIns.orknuxStartsHidden() else emptyList())
@@ -1545,6 +1659,27 @@ class AgentRecipeVariableUnknownException(val parameter: String, val catalog: St
 }
 
 /** A recipe slot given twice in one save. */
+/** One box's recipes as an agent's settings draw them. */
+class AgentBoxRecipesView(val boxId: String, val boxName: String, val recipes: List<AgentBoxRecipeView>)
+
+/** One recipe of one box for one agent: the box's mark, the agent's own, and the one that holds. */
+class AgentBoxRecipeView(
+    val recipeId: Long,
+    val key: String,
+    val name: String,
+    val description: String?,
+    val catalogName: String,
+    val boxVisibility: io.mszymanski.orknux.server.box.RecipeVisibility,
+    val override: io.mszymanski.orknux.server.box.RecipeVisibility?,
+    val visibility: io.mszymanski.orknux.server.box.RecipeVisibility,
+)
+
+class AgentRecipeNotOnBoxException(val recipe: String, val box: String) :
+    RuntimeException("Recipe $recipe is not one box $box shows: an agent marks only what its box's catalogs hold"),
+    io.mszymanski.orknux.server.graphql.Refusal {
+    override val arguments get() = mapOf("recipe" to recipe, "box" to box)
+}
+
 class AgentRecipeVariableTwiceException(val parameter: String) :
     RuntimeException("Recipe variable $parameter is set twice"),
     io.mszymanski.orknux.server.graphql.Refusal {

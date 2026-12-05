@@ -1,6 +1,7 @@
 package io.mszymanski.orknux.server.box
 
 import io.mszymanski.orknux.server.agent.Agent
+import io.mszymanski.orknux.server.agent.AgentRepository
 import io.mszymanski.orknux.server.agent.SkillKeys
 import jakarta.persistence.Column
 import jakarta.persistence.Entity
@@ -198,9 +199,26 @@ class BoxRecipes(
     private val grants: BoxRecipeCatalogGrantRepository,
     private val marks: BoxRecipeMarkRepository,
     private val boxes: Boxes,
+    private val agents: AgentRepository,
 ) {
 
-    /** Every enabled recipe in a catalog the box grants, with how it shows it; Hide included, for the box's own page. */
+    /**
+     * Every enabled recipe in a catalog the box grants, with how it shows it to
+     * [agent] - the agent's own mark where it set one, the box's otherwise - or
+     * as the box marks it where no agent is asked. Hide included, for the pages.
+     *
+     * The one place an agent's marks are applied, so the briefing, orkbox_open,
+     * orkbox_recipes and orkbox_recipe cannot disagree about what it sees.
+     */
+    @Transactional(readOnly = true)
+    fun ofBox(boxRef: String, agent: Agent? = null): List<BoxShownRecipe> {
+        val own = agent?.recipeMarks.orEmpty().filter { it.boxRef == boxRef }.associate { it.recipeId to it.mark }
+        val shown = ofBox(boxRef)
+        if (own.isEmpty()) return shown
+        return shown.map { one -> own[one.recipe.id]?.let { one.copy(visibility = it) } ?: one }
+    }
+
+    /** As the box itself marks them. */
     @Transactional(readOnly = true)
     fun ofBox(boxRef: String): List<BoxShownRecipe> {
         val granted = grants.findByBoxRef(boxRef).map { it.catalogId }.toSet()
@@ -221,13 +239,15 @@ class BoxRecipes(
     }
 
     /** What an agent may meet on a box: everything but Hide. */
-    fun shownOn(boxRef: String): List<BoxShownRecipe> = ofBox(boxRef).filter { it.visibility != RecipeVisibility.HIDE }
+    fun shownOn(boxRef: String, agent: Agent? = null): List<BoxShownRecipe> =
+        ofBox(boxRef, agent).filter { it.visibility != RecipeVisibility.HIDE }
 
-    fun alwaysOn(boxRef: String): List<BoxShownRecipe> = ofBox(boxRef).filter { it.visibility == RecipeVisibility.ALWAYS }
+    fun alwaysOn(boxRef: String, agent: Agent? = null): List<BoxShownRecipe> =
+        ofBox(boxRef, agent).filter { it.visibility == RecipeVisibility.ALWAYS }
 
-    /** Each box the agent may use, with what it shows; boxes showing nothing are left out. */
+    /** Each box the agent may use, with what it shows the agent; boxes showing it nothing are left out. */
     fun forAgent(agent: Agent): List<Pair<KnownBox, List<BoxShownRecipe>>> =
-        boxes.usableBy(agent).map { it to shownOn(it.id) }.filter { it.second.isNotEmpty() }
+        boxes.usableBy(agent).map { it to shownOn(it.id, agent) }.filter { it.second.isNotEmpty() }
 
     /**
      * Every recipe holding every word of [query] in its name, key, description
@@ -272,11 +292,36 @@ class BoxRecipes(
         marks.saveAll(marks.findByBoxRef(fromRef).map { BoxRecipeMark(toRef, it.recipeId, it.mark) })
     }
 
-    /** A box that is gone takes its grants and marks with it. */
+    /** A box that is gone takes its grants and marks with it, the agents' marks on it included. */
     @Transactional
     fun forgetBox(boxRef: String) {
         grants.deleteAll(grants.findByBoxRef(boxRef))
         marks.deleteAll(marks.findByBoxRef(boxRef))
+        agents.findByRecipeMarkOnBox(boxRef).forEach { agent ->
+            agent.recipeMarks.removeIf { it.boxRef == boxRef }
+            agents.save(agent)
+        }
+    }
+
+    /**
+     * Recipes that are gone take the agents' marks on them along.
+     *
+     * Cleaned up rather than left to be ignored, although a mark on a recipe
+     * that is gone matches nothing - ids are never handed out twice. Left, it
+     * would still be exported with the agent, kept in its history and copied
+     * with its workspace: a mark on nothing that every one of those carries and
+     * nobody can see to remove. A mark on a recipe whose catalog the box no
+     * longer grants is kept, as the box's own is not: the recipe still exists,
+     * and given back, the agent sees it as it said.
+     */
+    @Transactional
+    fun forgetRecipes(recipeIds: Collection<Long>) {
+        if (recipeIds.isEmpty()) return
+        val gone = recipeIds.toSet()
+        agents.findByRecipeMarkOn(gone).forEach { agent ->
+            agent.recipeMarks.removeIf { it.recipeId in gone }
+            agents.save(agent)
+        }
     }
 
     companion object {

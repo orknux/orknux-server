@@ -66,7 +66,9 @@ class LlmSessionFrame(
     var updatedAt: OffsetDateTime = OffsetDateTime.now(),
 )
 
-interface LlmSessionFrameRepository : JpaRepository<LlmSessionFrame, Long>
+interface LlmSessionFrameRepository : JpaRepository<LlmSessionFrame, Long> {
+    fun findByAgentIdAndAgentStamp(agentId: Long, agentStamp: Long): List<LlmSessionFrame>
+}
 
 /**
  * A session's frame: what its requests carry before the first message, held
@@ -188,6 +190,28 @@ class SessionFrames(
                 }
             }
         }.onFailure { log.warn("A grant in session {} could not be taken into its frame", session, it) }
+    }
+
+    /**
+     * Takes an edit of the agent into every frame made of it as it stood
+     * before, in every conversation: for a change that is said rather than
+     * framed - an agent's own mark on a box's recipe. It reaches the agent as
+     * the system turn it would be given now, compared with what it was told
+     * and appended as a message ([io.mszymanski.orknux.server.chat.ConversationFrame]),
+     * so a mark set while a long conversation runs costs one message there
+     * rather than the whole prompt read again. A frame of the agent as it was
+     * edited before that, elsewhere, is still made again.
+     */
+    fun absorbEverywhere(agentId: Long?, was: OffsetDateTime, stamp: OffsetDateTime) {
+        if (agentId == null) return
+        runCatching {
+            writing.executeWithoutResult {
+                frames.findByAgentIdAndAgentStamp(agentId, stampOf(was)).forEach { row ->
+                    row.agentStamp = stampOf(stamp)
+                    frames.save(row)
+                }
+            }
+        }.onFailure { log.warn("A change to agent {} could not be taken into its frames", agentId, it) }
     }
 
     companion object {

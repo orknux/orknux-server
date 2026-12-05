@@ -49,6 +49,7 @@ class AgentExceptionResolver : DataFetcherExceptionResolverAdapter() {
             is AgentRecipeVariableNameException,
             is AgentRecipeVariableUnknownException,
             is AgentRecipeVariableTwiceException,
+            is AgentRecipeNotOnBoxException,
             is AgentMemoryShareUnusableException,
             /*
              * The two ways an agent grant can name something it may not: an

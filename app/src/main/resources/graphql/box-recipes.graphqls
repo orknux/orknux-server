@@ -122,3 +122,43 @@ type RecipeRequirement {
     value: String!
     note: String
 }
+
+# An agent's own marks on its boxes' recipes, over the boxes'. Set from the
+# agent's settings by anybody who may change the agent; see Agent.recipeMarks.
+extend type Query {
+    """
+    The recipes of the boxes carrying any of `boxLabels` - the agent's own
+    labels when left out - each with the box's mark, the agent's own, and the
+    one that holds for it. Boxes showing no recipe are left out.
+    """
+    agentBoxRecipes(agentId: ID!, boxLabels: [String!]): [AgentBoxRecipes!]!
+}
+
+extend type Mutation {
+    """
+    Sets the agent's own mark on one recipe of one box; null takes it away, so
+    the box's mark holds again. A conversation already running is told the
+    change in a message rather than starting its frame again.
+    """
+    setAgentRecipeMark(agentId: ID!, boxId: ID!, recipeId: ID!, mark: RecipeVisibility): AgentBoxRecipe!
+}
+
+type AgentBoxRecipes {
+    boxId: ID!
+    boxName: String!
+    recipes: [AgentBoxRecipe!]!
+}
+
+type AgentBoxRecipe {
+    recipeId: ID!
+    key: String!
+    name: String!
+    description: String
+    catalogName: String!
+    "How the box shows it."
+    boxVisibility: RecipeVisibility!
+    "The agent's own mark, or null where it follows the box."
+    override: RecipeVisibility
+    "What holds for this agent: its own mark where it set one, the box's otherwise."
+    visibility: RecipeVisibility!
+}

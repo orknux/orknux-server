@@ -306,7 +306,7 @@ class BoxTools(
         )
         sessionLog.recordQuietly(row, client)
         // Handed over with the session whatever the agent did first, so a box's Always recipes are read before any command is.
-        val always = recipes.alwaysOn(box.id)
+        val always = recipes.alwaysOn(box.id, agent)
         return answer(
             described(row, opened) + buildMap {
                 if (always.isNotEmpty() && opened.status != "failed") {
@@ -356,7 +356,7 @@ class BoxTools(
             listOf(usable.firstOrNull { it.name.equals(asked, ignoreCase = true) } ?: throw Refused("You may not use a box called $asked"))
         }
         val query = args.text("query").orEmpty()
-        val found = inScope.map { box -> box to recipes.search(recipes.shownOn(box.id), query) }.filter { it.second.isNotEmpty() }
+        val found = inScope.map { box -> box to recipes.search(recipes.shownOn(box.id, agent), query) }.filter { it.second.isNotEmpty() }
         if (found.isEmpty()) {
             return answer(
                 mapOf(
@@ -425,8 +425,14 @@ class BoxTools(
         val wanted = args.text("name") ?: throw Refused("Say which recipe: name, its id from $RECIPES")
         val asked = args.text("box")
         val inScope = boxes.usableBy(agent).filter { asked == null || it.name.equals(asked, ignoreCase = true) }
+        var hiddenOn: String? = null
         for (box in inScope) {
-            val found = recipes.find(recipes.shownOn(box.id), wanted) ?: continue
+            val all = recipes.ofBox(box.id, agent)
+            val found = recipes.find(all.filter { it.visibility != RecipeVisibility.HIDE }, wanted)
+            if (found == null) {
+                if (hiddenOn == null && recipes.find(all, wanted) != null) hiddenOn = box.name
+                continue
+            }
             return answer(
                 buildMap {
                     put("id", found.recipe.key)
@@ -437,6 +443,8 @@ class BoxTools(
                 },
             )
         }
+        // Said rather than "no such recipe": the agent was told its name somewhere, and should stop looking for it, not search again.
+        hiddenOn?.let { throw Refused("The recipe $wanted is hidden from you on $it, so it is not yours to read or follow there. Call $RECIPES to see the ones you have") }
         throw Refused("None of your boxes has a recipe called $wanted. Call $RECIPES to see which there are")
     }
 

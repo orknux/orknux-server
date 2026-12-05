@@ -28,6 +28,14 @@ interface AgentRepository : JpaRepository<Agent, Long> {
     @Query("select c from Agent a join a.variableCatalogs c where a.id = :id")
     fun variableCatalogsOf(@Param("id") id: Long): List<String>
 
+    /** Every agent marking a recipe on [boxRef] its own way; for a box that is gone. */
+    @Query("select distinct a from Agent a join a.recipeMarks m where m.boxRef = :boxRef")
+    fun findByRecipeMarkOnBox(@Param("boxRef") boxRef: String): List<Agent>
+
+    /** Every agent marking any of [recipeIds] its own way; for recipes that are gone. */
+    @Query("select distinct a from Agent a join a.recipeMarks m where m.recipeId in :recipeIds")
+    fun findByRecipeMarkOn(@Param("recipeIds") recipeIds: Collection<Long>): List<Agent>
+
     /** The workspace's agents whose recipe slots read a variable of this catalog. */
     @Query("select distinct a from Agent a join a.recipeVariables r where a.workspaceId = :workspaceId and a.temporary = false and r.catalog = :catalog")
     fun findReadingRecipeCatalog(@Param("workspaceId") workspaceId: Long, @Param("catalog") catalog: String): List<Agent>

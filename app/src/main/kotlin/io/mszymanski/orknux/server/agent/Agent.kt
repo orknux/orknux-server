@@ -45,6 +45,25 @@ data class AgentRecipeVariable(
     var variable: String = "",
 )
 
+/**
+ * This agent's own mark on one recipe of one box, over the box's; see [Agent.recipeMarks].
+ * By the box's ref (`local`, or its row id) and the recipe's id, as the box's own
+ * marks are held: both are installation-wide and never reused, and an export
+ * carries them by box name and recipe id instead.
+ */
+@jakarta.persistence.Embeddable
+data class AgentRecipeMark(
+    @Column(name = "box_ref", nullable = false, length = 40)
+    var boxRef: String = "",
+
+    @Column(name = "recipe_id", nullable = false)
+    var recipeId: Long = 0,
+
+    @Enumerated(EnumType.STRING)
+    @Column(name = "mark", nullable = false, length = 10)
+    var mark: io.mszymanski.orknux.server.box.RecipeVisibility = io.mszymanski.orknux.server.box.RecipeVisibility.OFFER,
+)
+
 /** An AI agent configured by a workspace. */
 @Entity
 @Table(name = "agent")
@@ -290,6 +309,25 @@ class Agent(
     @CollectionTable(name = "agent_recipe_variable", joinColumns = [JoinColumn(name = "agent_id")])
     @OrderColumn(name = "position")
     var recipeVariables: MutableList<AgentRecipeVariable> = mutableListOf(),
+
+    /**
+     * Where this agent sees a box's recipe differently from the box: Offer,
+     * Always or Hide over the mark the box gives it. Only the exceptions, as
+     * the skill marks are - a recipe with no row here follows the box, so a
+     * mark the box changes later reaches this agent too, unless it said
+     * otherwise. A mark changes how a recipe the box shows is shown; it never
+     * shows a recipe from a catalog the box does not grant.
+     *
+     * Set one at a time from the agent's settings rather than with the form's
+     * save, so that changing one is said to a conversation already running
+     * rather than making its frame again; see
+     * [io.mszymanski.orknux.server.box.BoxRecipes.ofBox] for where it is read.
+     */
+    @ElementCollection(fetch = FetchType.EAGER)
+    @Fetch(FetchMode.SELECT)
+    @CollectionTable(name = "agent_recipe_mark", joinColumns = [JoinColumn(name = "agent_id")])
+    @OrderColumn(name = "position")
+    var recipeMarks: MutableList<AgentRecipeMark> = mutableListOf(),
 
     /**
      * The skills inside those catalogs this agent may not see, by id. Issue #480.

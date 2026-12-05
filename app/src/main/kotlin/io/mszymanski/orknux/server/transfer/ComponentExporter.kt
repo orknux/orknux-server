@@ -77,6 +77,11 @@ class ComponentExporter(
     private val externals: ComponentExternals,
     private val mapper: ObjectMapper,
     @Value("\${orknux.version:unknown}") private val version: String,
+    /** The boxes and recipes an agent's own recipe marks are named by in the file. */
+    @param:org.springframework.context.annotation.Lazy
+    private val boxes: io.mszymanski.orknux.server.box.Boxes,
+    @param:org.springframework.context.annotation.Lazy
+    private val boxRecipes: io.mszymanski.orknux.server.box.BoxRecipeRepository,
 ) {
 
     /**
@@ -662,6 +667,18 @@ class ComponentExporter(
             val recipeVariables = putArray("recipeVariables")
             held.recipeVariables.forEach {
                 recipeVariables.addObject().put("parameter", it.parameter).put("catalog", it.catalog).put("variable", it.variable)
+            }
+            /*
+             * Its own marks on its boxes' recipes, by box name and recipe id
+             * rather than the row ids it holds: a file may be read on another
+             * installation, where the same box and recipe have other ids or
+             * are not there. One whose box or recipe is gone is left out.
+             */
+            val recipeMarks = putArray("recipeMarks")
+            held.recipeMarks.forEach { one ->
+                val box = boxes.byId(one.boxRef) ?: return@forEach
+                val recipe = boxRecipes.findById(one.recipeId).orElse(null) ?: return@forEach
+                recipeMarks.addObject().put("box", box.name).put("recipe", recipe.key).put("mark", one.mark.name)
             }
             /*
              * The connections it may name and the agents it may ask, which the

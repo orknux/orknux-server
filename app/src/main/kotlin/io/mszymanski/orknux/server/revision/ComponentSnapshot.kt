@@ -173,6 +173,8 @@ object ComponentSnapshot {
             "secretCatalogs" to agent.secretCatalogs.toList(),
             "variableCatalogs" to agent.variableCatalogs.toList(),
             "recipeVariables" to agent.recipeVariables.map { mapOf("parameter" to it.parameter, "catalog" to it.catalog, "variable" to it.variable) },
+            // By box ref and recipe id, as the column holds them: a version is restored on the installation that wrote it.
+            "recipeMarks" to agent.recipeMarks.map { mapOf("box" to it.boxRef, "recipeId" to it.recipeId, "mark" to it.mark.name) },
             "skillCatalogs" to agent.skillCatalogs.toList(),
             "tools" to agent.tools.toList(),
             // By id, which is what the column holds; a grant whose connection
@@ -484,6 +486,8 @@ object ComponentSnapshot {
         agent.variableCatalogs = names(held, "variableCatalogs")
         // A version written before recipe variables set none, which is what it had.
         agent.recipeVariables = recipeVariablesIn(held)
+        // Only where the version recorded them: one written before they existed held none, but says nothing.
+        if (held.has("recipeMarks")) agent.recipeMarks = recipeMarksIn(held)
         agent.skillCatalogs = names(held, "skillCatalogs")
         agent.tools = names(held, "tools")
         // A version written before connections existed grants none, which is
@@ -569,6 +573,14 @@ object ComponentSnapshot {
                 it.path("parameter").asString(""), it.path("catalog").asString(""), it.path("variable").asString(""),
             )
         }.filter { it.parameter.isNotBlank() && it.variable.isNotBlank() }.toMutableList()
+
+    private fun recipeMarksIn(node: JsonNode): MutableList<io.mszymanski.orknux.server.agent.AgentRecipeMark> =
+        node.path("recipeMarks").values().mapNotNull {
+            val mark = runCatching { io.mszymanski.orknux.server.box.RecipeVisibility.valueOf(it.path("mark").asString("")) }.getOrNull()
+            val box = it.path("box").asString("")
+            if (mark == null || box.isBlank() || !it.path("recipeId").isNumber) null
+            else io.mszymanski.orknux.server.agent.AgentRecipeMark(box, it.path("recipeId").asLong(), mark)
+        }.toMutableList()
 
     private fun names(node: JsonNode, name: String): MutableList<String> =
         node.path(name).values().mapNotNull { if (it.isString) it.stringValue() else null }.toMutableList()

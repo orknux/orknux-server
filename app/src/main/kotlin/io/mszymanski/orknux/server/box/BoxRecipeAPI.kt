@@ -185,6 +185,7 @@ class BoxRecipeAPI(
         held.forEach { recipe -> marks.deleteAll(marks.findByRecipeId(requireNotNull(recipe.id))) }
         grants.deleteAll(grants.findByCatalogId(id))
         recipes.deleteAll(held)
+        shown.forgetRecipes(held.mapNotNull { it.id })
         catalogs.delete(catalog)
         val with = if (held.isEmpty()) "" else " with ${held.size} ${if (held.size == 1) "recipe" else "recipes"}"
         auditRecorder.record(null, WorkspaceAuditCategory.INTEGRATION, "Recipe catalog ${catalog.name} removed$with")
@@ -251,6 +252,7 @@ class BoxRecipeAPI(
         val recipe = recipes.findByIdOrNull(id) ?: return false
         marks.deleteAll(marks.findByRecipeId(id))
         recipes.delete(recipe)
+        shown.forgetRecipes(listOf(id))
         auditRecorder.record(null, WorkspaceAuditCategory.INTEGRATION, "Recipe ${recipe.name} removed")
         return true
     }

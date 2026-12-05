@@ -119,6 +119,11 @@ class ComponentImporter(
     private val declarations: io.mszymanski.orknux.server.plugin.PluginDeclarations,
     private val revisions: io.mszymanski.orknux.server.revision.ComponentRevisionRecorder,
     private val graphSource: io.mszymanski.orknux.server.workflow.AppWorkflowGraphSource,
+    /** The boxes and recipes an agent's own recipe marks name, found here by name and id. */
+    @param:org.springframework.context.annotation.Lazy
+    private val boxes: io.mszymanski.orknux.server.box.Boxes,
+    @param:org.springframework.context.annotation.Lazy
+    private val boxRecipes: io.mszymanski.orknux.server.box.BoxRecipeRepository,
 ) {
 
     /** What the confirmation dialog shows. Reads nothing into the workspace. */
@@ -1404,6 +1409,21 @@ class ComponentImporter(
                         if (parameter.isBlank() || variable.isBlank()) null
                         else io.mszymanski.orknux.server.agent.AgentRecipeVariable(parameter, held.path("catalog").asString(""), variable)
                     }.toMutableList(),
+                    /*
+                     * Its own recipe marks, by box name and recipe id, as
+                     * exported: kept where this installation has a box and a
+                     * recipe of those names, and dropped where not - a mark on
+                     * nothing does nothing, and boxes and recipes are an
+                     * administrator's to make, not an import's.
+                     */
+                    recipeMarks = node.path("recipeMarks").values().mapNotNull { held ->
+                        val mark = runCatching {
+                            io.mszymanski.orknux.server.box.RecipeVisibility.valueOf(held.path("mark").asString(""))
+                        }.getOrNull() ?: return@mapNotNull null
+                        val box = boxes.byName(held.path("box").asString("")) ?: return@mapNotNull null
+                        val recipe = boxRecipes.findByKeyIgnoreCase(held.path("recipe").asString("")) ?: return@mapNotNull null
+                        io.mszymanski.orknux.server.agent.AgentRecipeMark(box.id, requireNotNull(recipe.id), mark)
+                    }.distinctBy { it.boxRef to it.recipeId }.toMutableList(),
                     variableCatalogs = node.names("variableCatalogs")
                         .onEach { variableCatalogFor(workspaceId, it, who) }
                         .toMutableList(),
