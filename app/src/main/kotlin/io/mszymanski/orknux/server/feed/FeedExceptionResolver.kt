@@ -26,6 +26,7 @@ class FeedExceptionResolver : DataFetcherExceptionResolverAdapter() {
             is FeedOpmlTooLargeException,
             is FeedOpmlTooManyException,
             is FeedCatalogUnavailableException,
+            is FeedSearchUnavailableException,
             -> ErrorType.BAD_REQUEST
             else -> return null
         }

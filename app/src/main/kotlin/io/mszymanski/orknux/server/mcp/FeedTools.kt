@@ -31,7 +31,7 @@ class FeedTools(
     fun specs(): List<ToolSpec> = listOf(
         ToolSpec(
             name = SOURCES,
-            description = "The workspace's news feeds (Explore -> Feeds): each source's name, whether it is an RSS feed or a workflow, how many items it holds and whether its last read failed.",
+            description = "The workspace's news feeds (Explore -> Feeds): each source's name, whether it is an RSS feed, a workflow or a web search (with its query), how many items it holds and whether its last read failed.",
             parameters = emptyList(),
         ),
         ToolSpec(
@@ -60,6 +60,7 @@ class FeedTools(
                     "name" to source.name,
                     "kind" to source.kind.name,
                     "url" to source.url,
+                    "query" to source.searchQuery,
                     "items" to items.countBySourceId(requireNotNull(source.id)),
                     "lastRead" to source.lastFetchedAt?.format(DateTimeFormatter.ISO_OFFSET_DATE_TIME),
                     "lastError" to source.lastError,

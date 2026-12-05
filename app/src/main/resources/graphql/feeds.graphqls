@@ -12,6 +12,14 @@ extend type Query {
     feedArticle(itemId: ID!): FeedArticle!
     "What an address holds as a feed, without keeping anything: its title and its first few items, for the Add source dialog. A site's address is followed to the feed it names."
     feedPreview(workspaceId: ID!, url: String!): FeedPreview!
+    "Whether the workspace can run a web search source: a search engine set up, with a key it can read."
+    feedSearchConfigured(workspaceId: ID!): Boolean!
+    """
+    What query finds now, as a web search source would start - news only, over
+    the past week, where news is true. Nothing is kept. Refused with
+    FeedSearchUnavailable where the workspace has no search set up.
+    """
+    feedSearchPreview(workspaceId: ID!, query: String!, news: Boolean = false): [FeedSearchResult!]!
     "The workspace's workflows a source could read, the ones marking a node as their output first."
     feedWorkflows(workspaceId: ID!): [FeedWorkflow!]!
     "The summary kept for an item, written by answeredBy (`model:<id>` or `agent:<id>`) in language; null where none was asked for."
@@ -38,10 +46,12 @@ extend type Mutation {
     address is read first - refused where it is no feed, or another source of
     the workspace reads it - and its entries are merged in beside the items the
     source holds, which are kept with what anybody read of them. updateEvery is
-    how often the clock reads an RSS source again. Refused with a url or an
-    updateEvery on a workflow source, which its workflow's schedule reads.
+    how often the clock reads an RSS or search source again. query and news
+    change a web search source; a changed query keeps what the old one found.
+    Refused with a url or an updateEvery on a workflow source, which its
+    workflow's schedule reads, and with a query on anything but a search.
     """
-    updateFeedSource(id: ID!, name: String, url: String, updateEvery: FeedUpdateEvery): FeedSource!
+    updateFeedSource(id: ID!, name: String, url: String, updateEvery: FeedUpdateEvery, query: String, news: Boolean): FeedSource!
     "Removes a source, its items and what anybody kept of them."
     deleteFeedSource(id: ID!): Boolean!
     "Reads a source now: fetches an RSS one, runs a workflow one (its items arrive when the run finishes)."
@@ -83,6 +93,8 @@ enum FeedSourceKind {
     RSS
     "A workflow whose output is a list of items, read when a run of it finishes."
     WORKFLOW
+    "A web search the workspace's own engine runs on the clock and by Refresh; each result an item."
+    SEARCH
 }
 
 type FeedSource {
@@ -104,8 +116,12 @@ type FeedSource {
     itemCount: Int!
     "Of those, how many the person asking has not read."
     unreadCount: Int!
-    "How often the clock reads an RSS source again; DEFAULT on a workflow source."
+    "How often the clock reads an RSS or search source again; DEFAULT on a workflow source."
     updateEvery: FeedUpdateEvery!
+    "A SEARCH source's query."
+    query: String
+    "Whether a SEARCH source asks for recent news only."
+    news: Boolean!
     "The installation's feed.fetch.minutes: what DEFAULT means."
     defaultUpdateMinutes: Int!
 }
@@ -183,6 +199,19 @@ input AddFeedSourceInput {
     url: String
     "A WORKFLOW source's workflow."
     workflowId: ID
+    "A SEARCH source's query: run before it is kept, and refused where the workspace has no search set up."
+    query: String
+    "A SEARCH source asking for recent news only, over the past week."
+    news: Boolean
+}
+
+type FeedSearchResult {
+    title: String!
+    url: String!
+    "The index's own text about it."
+    snippet: String
+    "ISO-8601, where the index gives a date."
+    publishedAt: String
 }
 
 """

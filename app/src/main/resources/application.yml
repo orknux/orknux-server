@@ -251,6 +251,13 @@ orknux:
     native-memory-mb: ${ORKNUX_NATIVE_MEMORY_MB:1024}
     malloc-arenas: ${ORKNUX_MALLOC_ARENAS:2}
     nio-buffer-cache-kb: ${ORKNUX_NIO_BUFFER_CACHE_KB:256}
+  search:
+    # Where a workspace's web search is sent: Tavily's and Brave's public APIs,
+    # unless an operator puts a gateway in front of them - or a test a stand-in.
+    # The workspace's key goes with every request, so point these only at
+    # something trusted with it.
+    tavily-url: ${ORKNUX_SEARCH_TAVILY_URL:https://api.tavily.com/search}
+    brave-url: ${ORKNUX_SEARCH_BRAVE_URL:https://api.search.brave.com/res/v1}
   marketplace:
     # Where the plugin catalog is read from. This server holds no catalog of
     # its own: it asks, and installs from the URL the answer carries. Blank

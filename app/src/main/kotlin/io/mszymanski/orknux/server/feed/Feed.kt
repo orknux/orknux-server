@@ -34,6 +34,9 @@ enum class FeedSourceKind {
 
     /** A workflow whose output is a list of items, read when a run of it finishes. */
     WORKFLOW,
+
+    /** A web search the workspace's own engine runs on the clock and by Refresh; each result an item. */
+    SEARCH,
 }
 
 @Entity
@@ -81,6 +84,14 @@ class FeedSource(
     @Column(name = "fetch_minutes")
     var fetchMinutes: Int? = null,
 
+    /** What a SEARCH source searches for. */
+    @Column(name = "search_query", length = QUERY_LENGTH)
+    var searchQuery: String? = null,
+
+    /** Whether a SEARCH source asks for recent news only, rather than the whole web. */
+    @Column(name = "search_news", nullable = false)
+    var searchNews: Boolean = false,
+
     @Column(name = "created_by", nullable = false, length = 255)
     val createdBy: String,
 
@@ -90,6 +101,7 @@ class FeedSource(
     companion object {
         const val NAME_LENGTH = 200
         const val URL_LENGTH = 2000
+        const val QUERY_LENGTH = 500
         const val ERROR_LENGTH = 1000
     }
 }

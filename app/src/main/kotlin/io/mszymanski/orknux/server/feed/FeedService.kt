@@ -44,6 +44,7 @@ class FeedService(
     private val states: FeedItemStateRepository,
     private val summaries: FeedItemSummaryRepository,
     private val reader: FeedReader,
+    private val searches: FeedSearches,
     private val executions: WorkflowExecutionRepository,
     private val mapper: ObjectMapper,
     transactions: PlatformTransactionManager,
@@ -65,6 +66,7 @@ class FeedService(
      */
     fun fetch(sourceId: Long): FeedSource? {
         val source = sources.findByIdOrNull(sourceId) ?: return null
+        if (source.kind == FeedSourceKind.SEARCH) return search(source)
         if (source.kind != FeedSourceKind.RSS) return source
         val url = source.url ?: return source
         val read = runCatching { reader.read(url) }
@@ -83,10 +85,33 @@ class FeedService(
         }
     }
 
-    /** Every RSS source whose interval has passed; what the clock calls. */
+    /**
+     * Runs a SEARCH source's query and merges what it finds, as [fetch] reads
+     * an RSS one: the search outside any transaction, the merge in its own, a
+     * failure - no key, an index that refused - written on the source.
+     */
+    private fun search(source: FeedSource): FeedSource? {
+        val id = requireNotNull(source.id)
+        val query = source.searchQuery ?: return source
+        val found = runCatching { searches.entries(source.workspaceId, query, source.searchNews) }
+        return alone.execute {
+            val held = sources.findByIdOrNull(id) ?: return@execute null
+            found.onSuccess { entries ->
+                merge(held, entries)
+                held.lastError = null
+            }.onFailure { failed ->
+                held.lastError = (failed.message ?: failed.javaClass.simpleName).take(FeedSource.ERROR_LENGTH)
+                log.info("Search source {} not run: {}", id, failed.message)
+            }
+            held.lastFetchedAt = OffsetDateTime.now()
+            sources.save(held)
+        }
+    }
+
+    /** Every RSS and search source whose interval has passed; what the clock calls. */
     fun tick() {
         val now = OffsetDateTime.now()
-        sources.findByKind(FeedSourceKind.RSS)
+        (sources.findByKind(FeedSourceKind.RSS) + sources.findByKind(FeedSourceKind.SEARCH))
             .filter { isDue(it, now) }
             .forEach { source -> runCatching { fetch(requireNotNull(source.id)) }.onFailure { log.warn("Feed {} could not be read", source.id, it) } }
     }
@@ -97,7 +122,8 @@ class FeedService(
      * leaves it to Refresh. A source never read is due at once.
      */
     fun isDue(source: FeedSource, now: OffsetDateTime): Boolean {
-        if (source.kind != FeedSourceKind.RSS) return false
+        // A workflow source is read when a run of it ends, on the workflow's own schedule.
+        if (source.kind != FeedSourceKind.RSS && source.kind != FeedSourceKind.SEARCH) return false
         val minutes = source.fetchMinutes ?: tuning[Tunable.FEED_FETCH_MINUTES]
         if (minutes <= 0) return false
         val last = source.lastFetchedAt ?: return true

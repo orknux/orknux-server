@@ -8,6 +8,7 @@ import io.mszymanski.orknux.connector.security.HeldCredential
 import io.mszymanski.orknux.server.action.ValueType
 import io.mszymanski.orknux.workflow.script.ScriptResult
 import org.slf4j.LoggerFactory
+import org.springframework.beans.factory.annotation.Value
 import org.springframework.stereotype.Component
 import tools.jackson.databind.JsonNode
 import tools.jackson.databind.ObjectMapper
@@ -49,6 +50,13 @@ class SearchCapability(
     private val tuning: Tuning = Tuning.DEFAULTS,
     /** Where the addresses a picture search answered are recorded, so the viewer may fetch them. */
     private val pictures: PictureAddresses? = null,
+    /**
+     * Where each index is asked: their public APIs unless an operator says
+     * otherwise - a gateway in front of Tavily, or a stand-in for a test.
+     * ORKNUX_SEARCH_TAVILY_URL and ORKNUX_SEARCH_BRAVE_URL.
+     */
+    @Value("\${orknux.search.tavily-url:https://api.tavily.com/search}") private val tavilyUrl: String = TAVILY_URL,
+    @Value("\${orknux.search.brave-url:https://api.search.brave.com/res/v1}") private val braveUrl: String = BRAVE_URL,
 ) : EmbeddedCapability {
 
     private val log = LoggerFactory.getLogger(javaClass)
@@ -98,25 +106,7 @@ class SearchCapability(
         val limit = wholeNumber(asked.path(LIMIT))?.coerceIn(1, most) ?: minOf(SOME_RESULTS, most)
 
         val engine = settings.engineOf(workspaceId)
-        // Read here, at the moment of the call, so a variable's new value is the one sent.
-        val key = when (val held = settings.keyOf(workspaceId)) {
-            is HeldCredential.Held -> held.value
-            HeldCredential.Absent -> return refusal(
-                "This workspace has no search key set. An administrator sets the engine and its key under " +
-                    "the workspace's Search settings.",
-            )
-            is HeldCredential.Missing -> return refusal(
-                "This workspace's search key reads a workspace variable that no longer exists. An administrator " +
-                    "chooses another under the workspace's Search settings.",
-            )
-            is HeldCredential.Empty -> return refusal(
-                "This workspace's search key reads the variable ${held.name}, which has no value yet.",
-            )
-            is HeldCredential.Sealed -> return refusal(
-                "This workspace's search key cannot be read with this installation's secret key; " +
-                    "an administrator sets it again under the workspace's Search settings.",
-            )
-        }
+        val key = keyOrWhy(workspaceId).getOrElse { return refusal(it.message.orEmpty()) }
 
         val pictures = when (name) {
             SEARCH -> false
@@ -132,6 +122,84 @@ class SearchCapability(
         } catch (failure: Exception) {
             log.warn("A search did not finish: {}", failure.message)
             refusal("that search did not finish: " + (failure.message ?: "the index could not be reached"))
+        }
+    }
+
+    /**
+     * The key, read at the moment of the call so a variable's new value is the
+     * one sent - or, failing, why there is none, in the sentence a person
+     * reads: the ways there is none are told apart so it can say which.
+     */
+    private fun keyOrWhy(workspaceId: Long): Result<String> = when (val held = settings.keyOf(workspaceId)) {
+        is HeldCredential.Held -> Result.success(held.value)
+        HeldCredential.Absent -> Result.failure(SearchUnavailableException(
+            "This workspace has no search key set. An administrator sets the engine and its key under " +
+                "the workspace's Search settings.",
+        ))
+        is HeldCredential.Missing -> Result.failure(SearchUnavailableException(
+            "This workspace's search key reads a workspace variable that no longer exists. An administrator " +
+                "chooses another under the workspace's Search settings.",
+        ))
+        is HeldCredential.Empty -> Result.failure(SearchUnavailableException(
+            "This workspace's search key reads the variable ${held.name}, which has no value yet.",
+        ))
+        is HeldCredential.Sealed -> Result.failure(SearchUnavailableException(
+            "This workspace's search key cannot be read with this installation's secret key; " +
+                "an administrator sets it again under the workspace's Search settings.",
+        ))
+    }
+
+    /** Whether [workspaceId] can search at all: an engine and a key that can be read. */
+    fun configured(workspaceId: Long): Boolean = keyOrWhy(workspaceId).isSuccess
+
+    /**
+     * A search for code rather than for a model: the results as values, for a
+     * feed that runs a query on a schedule. The same key, engine, proxy rules
+     * and result cap as the tool; [news] asks for recent news only - Tavily's
+     * news topic over the last [days] days, Brave's news index over the past
+     * week. Throws [SearchUnavailableException] where the workspace cannot
+     * search, and anything else where the index failed.
+     */
+    fun hits(workspaceId: Long, query: String, limit: Int, news: Boolean, days: Int = NEWS_DAYS): List<SearchHit> {
+        val key = keyOrWhy(workspaceId).getOrThrow()
+        val most = limit.coerceIn(1, tuning[Tunable.SEARCH_RESULTS_MOST])
+        return when (settings.engineOf(workspaceId)) {
+            SearchEngine.TAVILY -> {
+                val asked = linkedMapOf<String, Any>("query" to query, "max_results" to most, "include_answer" to false)
+                if (news) {
+                    asked["topic"] = "news"
+                    asked["days"] = days
+                }
+                val read = mapper.readTree(post(tavilyUrl, mapper.writeValueAsString(asked), mapOf(
+                    "authorization" to "Bearer $key",
+                    "content-type" to "application/json",
+                )))
+                read.path("results").take(most).mapNotNull { one ->
+                    val url = one.path("url").stringValue() ?: return@mapNotNull null
+                    SearchHit(
+                        title = one.path("title").stringValue() ?: url,
+                        url = url,
+                        snippet = one.path("content").stringValue(),
+                        published = one.path("published_date").stringValue(),
+                    )
+                }
+            }
+            SearchEngine.BRAVE -> {
+                val where = if (news) "news" else "web"
+                val url = "$braveUrl/$where/search?q=" + java.net.URLEncoder.encode(query, Charsets.UTF_8) + "&count=" + most +
+                    (if (news) "&freshness=pw" else "")
+                val read = mapper.readTree(get(url, mapOf("x-subscription-token" to key, "accept" to "application/json")))
+                val results = if (news) read.path("results") else read.path("web").path("results")
+                results.take(most).mapNotNull { one ->
+                    val address = one.path("url").stringValue() ?: return@mapNotNull null
+                    SearchHit(
+                        title = one.path("title").stringValue() ?: address,
+                        url = address,
+                        snippet = one.path("description").stringValue(),
+                        published = one.path("page_age").stringValue(),
+                    )
+                }
+            }
         }
     }
 
@@ -163,7 +231,7 @@ class SearchCapability(
             "include_answer" to (compose && !pictures),
             "include_images" to pictures,
         )
-        val answered = post("https://api.tavily.com/search", mapper.writeValueAsString(asked), mapOf(
+        val answered = post(tavilyUrl, mapper.writeValueAsString(asked), mapOf(
             "authorization" to "Bearer $key",
             "content-type" to "application/json",
         ))
@@ -197,7 +265,7 @@ class SearchCapability(
 
     private fun brave(query: String, limit: Int, key: String, pictures: Boolean, sessionId: Long?): String {
         val where = if (pictures) "images" else "web"
-        val url = "https://api.search.brave.com/res/v1/$where/search?q=" +
+        val url = "$braveUrl/$where/search?q=" +
             java.net.URLEncoder.encode(query, Charsets.UTF_8) + "&count=" + limit
         val answered = get(url, mapOf("x-subscription-token" to key, "accept" to "application/json"))
         val read = mapper.readTree(answered)
@@ -290,6 +358,12 @@ class SearchCapability(
     private fun refusal(said: String): String = mapper.writeValueAsString(mapOf("error" to said))
 
     private companion object {
+        const val TAVILY_URL = "https://api.tavily.com/search"
+        const val BRAVE_URL = "https://api.search.brave.com/res/v1"
+
+        /** How far back "news only" reaches, in days: a week, as Brave's freshness=pw does. */
+        const val NEWS_DAYS = 7
+
         const val SEARCH = "search"
         const val SEARCH_IMAGES = "searchImages"
         const val QUERY = "query"
@@ -301,3 +375,9 @@ class SearchCapability(
         const val MOST_REASON = 300
     }
 }
+
+/** One result of [SearchCapability.hits]; [published] as the index wrote it, which differs by index. */
+data class SearchHit(val title: String, val url: String, val snippet: String?, val published: String?)
+
+/** The workspace cannot search: no key, or one that cannot be read. The sentence says which, and where to fix it. */
+class SearchUnavailableException(reason: String) : RuntimeException(reason)

@@ -48,6 +48,7 @@ class FeedAPI(
     private val summarizer: FeedSummaries,
     private val runs: ExecutionService,
     private val catalog: FeedCatalog,
+    private val searches: FeedSearches,
     private val access: WorkspaceAccess,
     private val audit: WorkspaceAuditRecorder,
     private val tuning: Tuning,
@@ -86,6 +87,26 @@ class FeedAPI(
                         ),
                     )
                     service.merge(source, feed.entries)
+                    source
+                }!!
+            }
+            FeedSourceKind.SEARCH -> {
+                val query = queryOf(input.query)
+                // Run before anything is kept, as an RSS address is read: no search set up, or an index that refuses, is said here.
+                val found = searches.entries(input.workspaceId, query, input.news == true)
+                writing.execute {
+                    val source = sources.save(
+                        FeedSource(
+                            workspaceId = input.workspaceId,
+                            kind = FeedSourceKind.SEARCH,
+                            name = nameOf(input.name ?: query),
+                            searchQuery = query,
+                            searchNews = input.news == true,
+                            lastFetchedAt = OffsetDateTime.now(),
+                            createdBy = who(),
+                        ),
+                    )
+                    service.merge(source, found)
                     source
                 }!!
             }
@@ -136,13 +157,19 @@ class FeedAPI(
         @Argument name: String?,
         @Argument url: String?,
         @Argument updateEvery: FeedUpdateEvery?,
+        @Argument query: String?,
+        @Argument news: Boolean?,
     ): FeedSourceView {
         val asked = source(id)
+        if ((query != null || news != null) && asked.kind != FeedSourceKind.SEARCH) {
+            throw FeedSourceInvalidException("Only a web search source has a query")
+        }
+        val newQuery = query?.let(::queryOf)
         val wanted = url?.trim()?.ifEmpty { null }
         if (wanted != null && asked.kind != FeedSourceKind.RSS) {
             throw FeedSourceInvalidException("A workflow source has no address: it reads its workflow's output")
         }
-        if (updateEvery != null && asked.kind != FeedSourceKind.RSS) {
+        if (updateEvery != null && asked.kind == FeedSourceKind.WORKFLOW) {
             throw FeedSourceInvalidException("A workflow source is read when its workflow runs, on the workflow's own schedule")
         }
         // Read outside the transaction: a slow feed must not hold the database's one writer.
@@ -152,6 +179,15 @@ class FeedAPI(
             var different = false
             name?.let(::nameOf)?.takeIf { it != held.name }?.let {
                 held.name = it
+                different = true
+            }
+            // A changed query keeps what the old one found: it is still news somebody may be reading.
+            if (newQuery != null && newQuery != held.searchQuery) {
+                held.searchQuery = newQuery
+                different = true
+            }
+            if (news != null && news != held.searchNews) {
+                held.searchNews = news
                 different = true
             }
             if (updateEvery != null && updateEvery.minutes != held.fetchMinutes) {
@@ -197,7 +233,7 @@ class FeedAPI(
     fun refreshFeedSource(@Argument id: Long): FeedSourceView {
         val held = source(id)
         when (held.kind) {
-            FeedSourceKind.RSS -> service.fetch(id)
+            FeedSourceKind.RSS, FeedSourceKind.SEARCH -> service.fetch(id)
             FeedSourceKind.WORKFLOW -> {
                 val workflowId = held.workflowId ?: throw FeedWorkflowNotFoundException(0)
                 workflows.assigned(held.workspaceId, workflowId) ?: throw FeedWorkflowNotFoundException(workflowId)
@@ -213,7 +249,7 @@ class FeedAPI(
     @MutationMapping
     fun refreshFeeds(@Argument workspaceId: Long): List<FeedSourceView> {
         access.requireVisible(workspaceId)
-        sources.findByWorkspaceIdOrderByNameAsc(workspaceId).filter { it.kind == FeedSourceKind.RSS }
+        sources.findByWorkspaceIdOrderByNameAsc(workspaceId).filter { it.kind != FeedSourceKind.WORKFLOW }
             .forEach { service.fetch(requireNotNull(it.id)) }
         return views(workspaceId, sources.findByWorkspaceIdOrderByNameAsc(workspaceId))
     }
@@ -252,6 +288,24 @@ class FeedAPI(
     fun feedWorkflows(@Argument workspaceId: Long): List<FeedWorkflowView> {
         access.requireVisible(workspaceId)
         return workflows.choices(workspaceId)
+    }
+
+    // ---- Web search ----
+
+    /** Whether the workspace can run a web search source: an engine and a key it can read. */
+    @QueryMapping
+    fun feedSearchConfigured(@Argument workspaceId: Long): Boolean {
+        access.requireVisible(workspaceId)
+        return searches.configured(workspaceId)
+    }
+
+    /** What [query] finds now, as a web search source would start; nothing is kept. */
+    @QueryMapping
+    fun feedSearchPreview(@Argument workspaceId: Long, @Argument query: String, @Argument news: Boolean?): List<FeedSearchResultView> {
+        access.requireVisible(workspaceId)
+        return searches.entries(workspaceId, queryOf(query), news == true).map {
+            FeedSearchResultView(it.title, it.link.orEmpty(), it.summary, it.publishedAt?.format(DateTimeFormatter.ISO_OFFSET_DATE_TIME))
+        }
     }
 
     // ---- Discover and OPML ----
@@ -540,6 +594,10 @@ class FeedAPI(
     private fun nameOf(name: String): String =
         name.trim().replace(Regex("\\s+"), " ").take(FeedSource.NAME_LENGTH).ifEmpty { throw FeedSourceInvalidException("A source needs a name") }
 
+    private fun queryOf(query: String?): String =
+        query?.trim()?.replace(Regex("\\s+"), " ")?.take(FeedSource.QUERY_LENGTH)?.ifEmpty { null }
+            ?: throw FeedSourceInvalidException("A web search source needs something to search for")
+
     private fun hostOf(url: String): String = runCatching { java.net.URI(url).host }.getOrNull() ?: url
 
     private fun languageOf(language: String): String = if (language.lowercase().startsWith("pl")) "pl" else "en"
@@ -564,6 +622,9 @@ data class AddFeedSourceInput(
     val name: String? = null,
     val url: String? = null,
     val workflowId: Long? = null,
+    /** A SEARCH source's query, and whether it asks for recent news only. */
+    val query: String? = null,
+    val news: Boolean? = null,
 )
 
 data class FeedSourceView(
@@ -583,6 +644,9 @@ data class FeedSourceView(
     val updateEvery: FeedUpdateEvery = FeedUpdateEvery.DEFAULT,
     /** The installation's `feed.fetch.minutes`, what DEFAULT means, for the dialog to say. */
     val defaultUpdateMinutes: Int = 0,
+    /** A SEARCH source's query, and whether it asks for news only. */
+    val query: String? = null,
+    val news: Boolean = false,
 ) {
     constructor(source: FeedSource, itemCount: Int, unreadCount: Int, workflowName: String?, defaultUpdateMinutes: Int) : this(
         id = requireNotNull(source.id),
@@ -599,6 +663,8 @@ data class FeedSourceView(
         unreadCount = unreadCount,
         updateEvery = FeedUpdateEvery.of(source.fetchMinutes),
         defaultUpdateMinutes = defaultUpdateMinutes,
+        query = source.searchQuery,
+        news = source.searchNews,
     )
 }
 
@@ -619,6 +685,9 @@ data class FeedItemView(
 data class FeedItemPageView(val items: List<FeedItemView>, val page: Int, val size: Int, val hasMore: Boolean)
 
 data class FeedPreviewView(val url: String, val title: String?, val siteUrl: String?, val titles: List<String>)
+
+/** One result a web search source would turn into an item. */
+data class FeedSearchResultView(val title: String, val url: String, val snippet: String?, val publishedAt: String?)
 
 /** Why an OPML feed was not added (`FeedOpmlSkipReason`). */
 enum class FeedOpmlSkipReason { ALREADY_A_SOURCE, DUPLICATE, INVALID_ADDRESS }
