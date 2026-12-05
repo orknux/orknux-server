@@ -421,9 +421,14 @@ class FeedAPI(
     // ---- Summaries ----
 
     @QueryMapping
-    fun feedSummary(@Argument itemId: Long, @Argument answeredBy: String, @Argument language: String): String? {
+    fun feedSummary(
+        @Argument itemId: Long,
+        @Argument answeredBy: String,
+        @Argument language: String,
+        @Argument depth: FeedSummaryDepth?,
+    ): String? {
         item(itemId)
-        return summaries.findByItemIdAndAnsweredByAndLanguage(itemId, answeredBy, languageOf(language))?.summary
+        return summaries.findByItemIdAndAnsweredByAndLanguageAndDepth(itemId, answeredBy, languageOf(language), depth ?: FeedSummaryDepth.DETAILED)?.summary
     }
 
     @MutationMapping
@@ -432,19 +437,22 @@ class FeedAPI(
         @Argument answeredBy: String,
         @Argument language: String,
         @Argument again: Boolean?,
+        @Argument depth: FeedSummaryDepth?,
     ): String {
+        // Left out by a client older than the choice, which asked for what there was: the long one.
+        val long = depth ?: FeedSummaryDepth.DETAILED
         val held = item(itemId)
         val answerer = FeedAnswerer.parse(answeredBy) ?: throw FeedSummaryAnswererInvalidException(answeredBy)
         summarizer.requireUsable(held.workspaceId, answerer)
         val said = languageOf(language)
-        if (again != true) summaries.findByItemIdAndAnsweredByAndLanguage(itemId, answerer.key, said)?.let { return it.summary }
+        if (again != true) summaries.findByItemIdAndAnsweredByAndLanguageAndDepth(itemId, answerer.key, said, long)?.let { return it.summary }
         // The same text the pane shows, so the summary is of what the person is reading.
         val article = feedArticle(itemId)
         val text = article.text.ifBlank { held.summary.orEmpty() }
-        val summary = summarizer.article(held.workspaceId, answerer, said, held.title, text)
+        val summary = summarizer.article(held.workspaceId, answerer, said, long, held.title, text)
         writing.executeWithoutResult {
-            val kept = summaries.findByItemIdAndAnsweredByAndLanguage(itemId, answerer.key, said)
-                ?: FeedItemSummary(itemId = itemId, answeredBy = answerer.key, language = said, summary = summary)
+            val kept = summaries.findByItemIdAndAnsweredByAndLanguageAndDepth(itemId, answerer.key, said, long)
+                ?: FeedItemSummary(itemId = itemId, answeredBy = answerer.key, language = said, depth = long, summary = summary)
             kept.summary = summary
             kept.createdAt = OffsetDateTime.now()
             summaries.save(kept)
@@ -458,6 +466,7 @@ class FeedAPI(
         @Argument itemIds: List<Long>,
         @Argument answeredBy: String,
         @Argument language: String,
+        @Argument depth: FeedSummaryDepth?,
     ): String {
         access.requireVisible(workspaceId)
         val answerer = FeedAnswerer.parse(answeredBy) ?: throw FeedSummaryAnswererInvalidException(answeredBy)
@@ -465,7 +474,7 @@ class FeedAPI(
         val lines = items.findAllById(itemIds.take(MOST_PAGE)).filter { it.workspaceId == workspaceId }
             .sortedByDescending { it.publishedAt }
             .map { listOfNotNull(names[it.sourceId], it.title, it.summary?.take(DIGEST_LINE)).joinToString(" - ") }
-        return summarizer.digest(workspaceId, answerer, languageOf(language), lines)
+        return summarizer.digest(workspaceId, answerer, languageOf(language), depth ?: FeedSummaryDepth.DETAILED, lines)
     }
 
     // ---- Reading ----

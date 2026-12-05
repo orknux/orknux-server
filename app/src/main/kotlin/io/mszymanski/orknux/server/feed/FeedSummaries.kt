@@ -82,20 +82,20 @@ class FeedSummaries(
     }
 
     /** One article's summary. */
-    fun article(workspaceId: Long, answerer: FeedAnswerer, language: String, title: String, text: String): String {
+    fun article(workspaceId: Long, answerer: FeedAnswerer, language: String, depth: FeedSummaryDepth, title: String, text: String): String {
         if (text.isBlank()) throw FeedSummaryNothingException()
         val most = tuning[Tunable.FEED_SUMMARY_CHARACTERS]
         val body = if (text.length > most) text.take(most) + "\n\n[cut here]" else text
         return ask(
             workspaceId, answerer,
-            "Summarize the article that follows in ${languageName(language)}: a few short paragraphs or bullet points " +
-                "covering what it says and why it matters. Write the summary only, in Markdown, with no preamble.",
+            "Summarize the article that follows in ${languageName(language)}, ${depth.article}. " +
+                "Write the summary only, in Markdown, with no preamble.",
             "Title: $title\n\n$body",
         )
     }
 
     /** What the listed items, taken together, are about: the sparkle at the top of the list. */
-    fun digest(workspaceId: Long, answerer: FeedAnswerer, language: String, lines: List<String>): String {
+    fun digest(workspaceId: Long, answerer: FeedAnswerer, language: String, depth: FeedSummaryDepth, lines: List<String>): String {
         if (lines.isEmpty()) throw FeedSummaryNothingException()
         val most = tuning[Tunable.FEED_SUMMARY_CHARACTERS]
         val body = buildString {
@@ -107,8 +107,7 @@ class FeedSummaries(
         return ask(
             workspaceId, answerer,
             "Below is a list of news items, one per line: source, title and a line of each. Write in " +
-                "${languageName(language)} a short digest of what they are about, grouping related items and leading " +
-                "with what matters most. Markdown, no preamble.",
+                "${languageName(language)} what they are about, ${depth.digest}. Markdown, no preamble.",
             body,
         )
     }

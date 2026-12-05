@@ -15,7 +15,7 @@ extend type Query {
     "The workspace's workflows a source could read, the ones marking a node as their output first."
     feedWorkflows(workspaceId: ID!): [FeedWorkflow!]!
     "The summary kept for an item, written by answeredBy (`model:<id>` or `agent:<id>`) in language; null where none was asked for."
-    feedSummary(itemId: ID!, answeredBy: String!, language: String!): String
+    feedSummary(itemId: ID!, answeredBy: String!, language: String!, depth: FeedSummaryDepth = DETAILED): String
     """
     The directory of known feeds the Add a source dialog's Discover tab offers,
     as orknux.ai answers it; kept for feed.catalog.hours. Refused with
@@ -62,12 +62,12 @@ extend type Mutation {
     """
     Summarizes an item's article with a chat model or an agent of the workspace
     (`model:<id>` or `agent:<id>`), in language (`en` or `pl`). The summary is
-    kept per item, per answerer and per language: asked again it is answered
-    from what was kept, unless again is true.
+    kept per item, per answerer, per language and per depth: asked again it is
+    answered from what was kept, unless again is true.
     """
-    summarizeFeedItem(itemId: ID!, answeredBy: String!, language: String!, again: Boolean = false): String!
+    summarizeFeedItem(itemId: ID!, answeredBy: String!, language: String!, again: Boolean = false, depth: FeedSummaryDepth = DETAILED): String!
     "A short digest of the listed items together, by the same choice of model or agent; not kept."
-    summarizeFeedItems(workspaceId: ID!, itemIds: [ID!]!, answeredBy: String!, language: String!): String!
+    summarizeFeedItems(workspaceId: ID!, itemIds: [ID!]!, answeredBy: String!, language: String!, depth: FeedSummaryDepth = DETAILED): String!
     """
     Adds the feeds an OPML file lists as RSS sources - those in urls, or all
     of them where it is left out - and says which were skipped and why. Nothing
@@ -253,4 +253,14 @@ type FeedOpmlSkipped {
     title: String!
     url: String!
     reason: FeedOpmlSkipReason!
+}
+
+"How long a summary is; a summary is kept per depth. Left out, DETAILED - what there was before the choice."
+enum FeedSummaryDepth {
+    "The gist: one or two sentences."
+    GIST
+    "A short paragraph, or three bullet points. What the interface starts on."
+    BRIEF
+    "A few short paragraphs or bullet points."
+    DETAILED
 }

@@ -213,6 +213,11 @@ class FeedItemSummary(
     @Column(nullable = false, length = 8)
     val language: String,
 
+    /** How long it was asked to be; a summary is kept per depth. */
+    @Enumerated(EnumType.STRING)
+    @Column(nullable = false, length = 16)
+    val depth: FeedSummaryDepth = FeedSummaryDepth.DETAILED,
+
     @Column(nullable = false, columnDefinition = "text")
     var summary: String,
 
@@ -264,7 +269,7 @@ interface FeedItemStateRepository : JpaRepository<FeedItemState, FeedItemStateId
 }
 
 interface FeedItemSummaryRepository : JpaRepository<FeedItemSummary, Long> {
-    fun findByItemIdAndAnsweredByAndLanguage(itemId: Long, answeredBy: String, language: String): FeedItemSummary?
+    fun findByItemIdAndAnsweredByAndLanguageAndDepth(itemId: Long, answeredBy: String, language: String, depth: FeedSummaryDepth): FeedItemSummary?
 
     @Modifying
     @Query("DELETE FROM FeedItemSummary s WHERE s.itemId IN :ids")
@@ -290,4 +295,28 @@ enum class FeedUpdateEvery(val minutes: Int?) {
         /** What a stored number reads as; a number no choice keeps (none should be) reads as the default. */
         fun of(minutes: Int?): FeedUpdateEvery = entries.firstOrNull { it.minutes == minutes } ?: DEFAULT
     }
+}
+
+/**
+ * How long a summary is (`FeedSummaryDepth`), chosen beside the model picker:
+ * what the prompt asks for, and part of what a summary is kept under.
+ */
+enum class FeedSummaryDepth(
+    /** What an article's summary is asked to be. */
+    val article: String,
+    /** What a digest of the list is asked to be. */
+    val digest: String,
+) {
+    GIST(
+        "in one or two sentences saying what it says and why it matters",
+        "in one or two sentences saying what the items are about",
+    ),
+    BRIEF(
+        "in one short paragraph, or three bullet points, covering what it says and why it matters",
+        "in one short paragraph, or three bullet points, grouping related items and leading with what matters most",
+    ),
+    DETAILED(
+        "in a few short paragraphs or bullet points covering what it says and why it matters",
+        "as a short digest, grouping related items and leading with what matters most",
+    ),
 }

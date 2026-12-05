@@ -55,6 +55,7 @@ class FeedAPITest(
     @Autowired val tools: OrknuxTools,
     @Autowired val articles: FeedArticles,
     @Autowired val feeds: FeedService,
+    @Autowired val summaries: FeedItemSummaryRepository,
 ) {
 
     private var workspaceId: Long = 0
@@ -324,6 +325,39 @@ class FeedAPITest(
         assertThat(agent.workflowOutput).isTrue()
         assertThat(agent.mappings.single { it.name == "prompt" }.expression).contains("the harbour").contains("JSON")
         assertThat(audit.findAll().map { it.message }).contains("Workflow Morning news created from the feed template")
+    }
+
+    @Test
+    fun `the depth chosen is what the model is asked for, and a summary is kept per depth`() {
+        addRss("$base/feed.xml")
+        val harbour = items.findAll().single { it.workspaceId == workspaceId && it.title.startsWith("Harbour") }
+        val model = model()
+        fun summarizeAt(depth: String?) = graphQlTester.document(
+            """mutation(${'$'}d: FeedSummaryDepth) { summarizeFeedItem(itemId: ${harbour.id}, answeredBy: "model:$model", language: "en", depth: ${'$'}d) }""",
+        ).variable("d", depth).execute().path("summarizeFeedItem").entity(String::class.java).get()
+
+        summarizeAt("GIST")
+        assertThat(asked.last()).contains("in one or two sentences saying what it says").doesNotContain("a few short paragraphs")
+        summarizeAt("BRIEF")
+        assertThat(asked.last()).contains("one short paragraph, or three bullet points")
+        // Left out, as an older client leaves it: the long one, as before.
+        summarizeAt(null)
+        assertThat(asked.last()).contains("a few short paragraphs or bullet points")
+        assertThat(asked).hasSize(3)
+
+        // Each depth kept on its own: asked again, none goes to the model.
+        listOf("GIST", "BRIEF", "DETAILED").forEach { summarizeAt(it) }
+        assertThat(asked).hasSize(3)
+        assertThat(summaries.findAll().filter { it.itemId == harbour.id }.map { it.depth })
+            .containsExactlyInAnyOrder(FeedSummaryDepth.GIST, FeedSummaryDepth.BRIEF, FeedSummaryDepth.DETAILED)
+        graphQlTester.document("""{ feedSummary(itemId: ${harbour.id}, answeredBy: "model:$model", language: "en", depth: GIST) }""").execute()
+            .path("feedSummary").entity(String::class.java).isEqualTo("Krótkie streszczenie.")
+
+        // The digest of the list takes the depth too.
+        graphQlTester.document(
+            """mutation { summarizeFeedItems(workspaceId: $workspaceId, itemIds: [${harbour.id}], answeredBy: "model:$model", language: "en", depth: GIST) }""",
+        ).execute().path("summarizeFeedItems").entity(String::class.java).isEqualTo("Krótkie streszczenie.")
+        assertThat(asked.last()).contains("in one or two sentences saying what the items are about")
     }
 
     @Test
