@@ -373,6 +373,8 @@ class BuiltInTools(
             HTTP_DOWNLOAD,
             "web_search",
             "web_searchImages",
+            // Reading an RSS or Atom feed at an address the agent chose: a fetch like http_get, fenced like it.
+            io.mszymanski.orknux.server.feed.FeedCapability.TOOL,
             /*
              * The person's own Chrome, through the Orknux extension. Reaching in
              * the plainest sense: it acts signed in as somebody, on any site they
