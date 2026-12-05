@@ -36,10 +36,11 @@ extend type Mutation {
     Changes a source's name, its address, or both; what is left out stays. A new
     address is read first - refused where it is no feed, or another source of
     the workspace reads it - and its entries are merged in beside the items the
-    source holds, which are kept with what anybody read of them. Refused with a
-    url on a workflow source.
+    source holds, which are kept with what anybody read of them. updateEvery is
+    how often the clock reads an RSS source again. Refused with a url or an
+    updateEvery on a workflow source, which its workflow's schedule reads.
     """
-    updateFeedSource(id: ID!, name: String, url: String): FeedSource!
+    updateFeedSource(id: ID!, name: String, url: String, updateEvery: FeedUpdateEvery): FeedSource!
     "Removes a source, its items and what anybody kept of them."
     deleteFeedSource(id: ID!): Boolean!
     "Reads a source now: fetches an RSS one, runs a workflow one (its items arrive when the run finishes)."
@@ -102,6 +103,23 @@ type FeedSource {
     itemCount: Int!
     "Of those, how many the person asking has not read."
     unreadCount: Int!
+    "How often the clock reads an RSS source again; DEFAULT on a workflow source."
+    updateEvery: FeedUpdateEvery!
+    "The installation's feed.fetch.minutes: what DEFAULT means."
+    defaultUpdateMinutes: Int!
+}
+
+"How often the clock reads an RSS source again. Refresh reads it at once whatever this says."
+enum FeedUpdateEvery {
+    "The installation's feed.fetch.minutes."
+    DEFAULT
+    MINUTES_15
+    MINUTES_30
+    HOUR
+    HOURS_6
+    DAY
+    "Never by the clock: only Refresh."
+    OFF
 }
 
 type FeedItem {

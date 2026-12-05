@@ -131,11 +131,19 @@ class FeedAPI(
      * then carry the same ids. A workflow source has no address to change.
      */
     @MutationMapping
-    fun updateFeedSource(@Argument id: Long, @Argument name: String?, @Argument url: String?): FeedSourceView {
+    fun updateFeedSource(
+        @Argument id: Long,
+        @Argument name: String?,
+        @Argument url: String?,
+        @Argument updateEvery: FeedUpdateEvery?,
+    ): FeedSourceView {
         val asked = source(id)
         val wanted = url?.trim()?.ifEmpty { null }
         if (wanted != null && asked.kind != FeedSourceKind.RSS) {
             throw FeedSourceInvalidException("A workflow source has no address: it reads its workflow's output")
+        }
+        if (updateEvery != null && asked.kind != FeedSourceKind.RSS) {
+            throw FeedSourceInvalidException("A workflow source is read when its workflow runs, on the workflow's own schedule")
         }
         // Read outside the transaction: a slow feed must not hold the database's one writer.
         val feed = if (wanted != null && wanted != asked.url) reader.read(wanted) else null
@@ -144,6 +152,10 @@ class FeedAPI(
             var different = false
             name?.let(::nameOf)?.takeIf { it != held.name }?.let {
                 held.name = it
+                different = true
+            }
+            if (updateEvery != null && updateEvery.minutes != held.fetchMinutes) {
+                held.fetchMinutes = updateEvery.minutes
                 different = true
             }
             if (feed != null && feed.url != held.url) {
@@ -469,10 +481,11 @@ class FeedAPI(
         val counts = items.countPerSource(workspaceId).associate { (it[0] as Number).toLong() to (it[1] as Number).toInt() }
         val read = states.readPerSource(workspaceId, who()).associate { (it[0] as Number).toLong() to (it[1] as Number).toInt() }
         val names = workflows.names(workspaceId)
+        val fallback = tuning[Tunable.FEED_FETCH_MINUTES]
         return held.map { source ->
             val id = requireNotNull(source.id)
             val count = counts[id] ?: 0
-            FeedSourceView(source, count, (count - (read[id] ?: 0)).coerceAtLeast(0), source.workflowId?.let(names::get))
+            FeedSourceView(source, count, (count - (read[id] ?: 0)).coerceAtLeast(0), source.workflowId?.let(names::get), fallback)
         }
     }
 
@@ -557,8 +570,12 @@ data class FeedSourceView(
     val lastError: String?,
     val itemCount: Int,
     val unreadCount: Int,
+    /** How often the clock reads an RSS source; DEFAULT on a workflow source, which its workflow's schedule reads. */
+    val updateEvery: FeedUpdateEvery = FeedUpdateEvery.DEFAULT,
+    /** The installation's `feed.fetch.minutes`, what DEFAULT means, for the dialog to say. */
+    val defaultUpdateMinutes: Int = 0,
 ) {
-    constructor(source: FeedSource, itemCount: Int, unreadCount: Int, workflowName: String?) : this(
+    constructor(source: FeedSource, itemCount: Int, unreadCount: Int, workflowName: String?, defaultUpdateMinutes: Int) : this(
         id = requireNotNull(source.id),
         workspaceId = source.workspaceId,
         kind = source.kind,
@@ -571,6 +588,8 @@ data class FeedSourceView(
         lastError = source.lastError,
         itemCount = itemCount,
         unreadCount = unreadCount,
+        updateEvery = FeedUpdateEvery.of(source.fetchMinutes),
+        defaultUpdateMinutes = defaultUpdateMinutes,
     )
 }
 

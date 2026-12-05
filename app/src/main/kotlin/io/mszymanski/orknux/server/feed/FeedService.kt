@@ -85,10 +85,23 @@ class FeedService(
 
     /** Every RSS source whose interval has passed; what the clock calls. */
     fun tick() {
-        val due = OffsetDateTime.now().minusMinutes(tuning[Tunable.FEED_FETCH_MINUTES].toLong())
+        val now = OffsetDateTime.now()
         sources.findByKind(FeedSourceKind.RSS)
-            .filter { it.lastFetchedAt?.isBefore(due) ?: true }
+            .filter { isDue(it, now) }
             .forEach { source -> runCatching { fetch(requireNotNull(source.id)) }.onFailure { log.warn("Feed {} could not be read", source.id, it) } }
+    }
+
+    /**
+     * Whether the clock should read [source] at [now]: its own interval, or the
+     * installation's where it chose none; never where it is set to Off, which
+     * leaves it to Refresh. A source never read is due at once.
+     */
+    fun isDue(source: FeedSource, now: OffsetDateTime): Boolean {
+        if (source.kind != FeedSourceKind.RSS) return false
+        val minutes = source.fetchMinutes ?: tuning[Tunable.FEED_FETCH_MINUTES]
+        if (minutes <= 0) return false
+        val last = source.lastFetchedAt ?: return true
+        return !last.isAfter(now.minusMinutes(minutes.toLong()))
     }
 
     /**

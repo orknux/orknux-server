@@ -73,6 +73,14 @@ class FeedSource(
     @Column(name = "last_error", length = ERROR_LENGTH)
     var lastError: String? = null,
 
+    /**
+     * How often the clock reads this RSS source again, in minutes: null for
+     * the installation's `feed.fetch.minutes`, 0 for never - only Refresh.
+     * See [FeedUpdateEvery] for the choices offered.
+     */
+    @Column(name = "fetch_minutes")
+    var fetchMinutes: Int? = null,
+
     @Column(name = "created_by", nullable = false, length = 255)
     val createdBy: String,
 
@@ -261,4 +269,25 @@ interface FeedItemSummaryRepository : JpaRepository<FeedItemSummary, Long> {
     @Modifying
     @Query("DELETE FROM FeedItemSummary s WHERE s.itemId IN :ids")
     fun deleteByItemIds(@Param("ids") ids: Collection<Long>): Int
+}
+
+/**
+ * The choices an RSS source's Edit dialog offers for how often the clock reads
+ * it again (`FeedUpdateEvery`), and the minutes each is kept as. A list rather
+ * than a free number, so a source cannot be set to be read every second.
+ */
+enum class FeedUpdateEvery(val minutes: Int?) {
+    DEFAULT(null),
+    MINUTES_15(15),
+    MINUTES_30(30),
+    HOUR(60),
+    HOURS_6(360),
+    DAY(1440),
+    OFF(0),
+    ;
+
+    companion object {
+        /** What a stored number reads as; a number no choice keeps (none should be) reads as the default. */
+        fun of(minutes: Int?): FeedUpdateEvery = entries.firstOrNull { it.minutes == minutes } ?: DEFAULT
+    }
 }

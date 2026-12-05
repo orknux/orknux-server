@@ -156,12 +156,56 @@ class FeedAPITest(
     }
 
     @Test
+    fun `an RSS source's update interval is kept, read back, audited, and decides when the clock reads it`() {
+        val source = addRss("$base/feed.xml")
+        val id = source["id"].toString()
+        val every = """mutation(${'$'}id: ID!, ${'$'}every: FeedUpdateEvery) {
+            updateFeedSource(id: ${'$'}id, updateEvery: ${'$'}every) { name url updateEvery defaultUpdateMinutes } }"""
+        graphQlTester.document("""{ feedSources(workspaceId: $workspaceId) { updateEvery defaultUpdateMinutes } }""").execute()
+            .path("feedSources[0].updateEvery").entity(String::class.java).isEqualTo("DEFAULT")
+            .path("feedSources[0].defaultUpdateMinutes").entity(Int::class.java).isEqualTo(30)
+
+        val changed = graphQlTester.document(every).variable("id", id).variable("every", "MINUTES_15").execute()
+        changed.path("updateFeedSource.updateEvery").entity(String::class.java).isEqualTo("MINUTES_15")
+        changed.path("updateFeedSource.url").entity(String::class.java).isEqualTo("$base/feed.xml")
+        assertThat(sources.findById(id.toLong()).get().fetchMinutes).isEqualTo(15)
+        graphQlTester.document("""{ feedSources(workspaceId: $workspaceId) { updateEvery } }""").execute()
+            .path("feedSources[0].updateEvery").entity(String::class.java).isEqualTo("MINUTES_15")
+        assertThat(audit.findAll().filter { it.workspaceId == workspaceId }.map { it.message }).contains("Feed source The Local Gazette changed")
+
+        // Read twenty minutes ago: due every fifteen, not by the installation's thirty, never when Off.
+        val now = java.time.OffsetDateTime.now()
+        val held = sources.findById(id.toLong()).get().apply { lastFetchedAt = now.minusMinutes(20) }
+        assertThat(feeds.isDue(held, now)).isTrue()
+        held.fetchMinutes = null
+        assertThat(feeds.isDue(held, now)).isFalse()
+        held.fetchMinutes = FeedUpdateEvery.OFF.minutes
+        assertThat(feeds.isDue(held, now)).isFalse()
+        held.lastFetchedAt = null
+        assertThat(feeds.isDue(held, now)).describedAs("Off, even never read").isFalse()
+
+        graphQlTester.document(every).variable("id", id).variable("every", "OFF").execute()
+            .path("updateFeedSource.updateEvery").entity(String::class.java).isEqualTo("OFF")
+        assertThat(sources.findById(id.toLong()).get().fetchMinutes).isEqualTo(0)
+        graphQlTester.document(every).variable("id", id).variable("every", "DEFAULT").execute()
+            .path("updateFeedSource.updateEvery").entity(String::class.java).isEqualTo("DEFAULT")
+        assertThat(sources.findById(id.toLong()).get().fetchMinutes).isNull()
+
+        // The clock itself: Off is left alone, the rest read.
+        sources.save(sources.findById(id.toLong()).get().apply { fetchMinutes = 0; lastFetchedAt = null; lastError = "untouched" })
+        feeds.tick()
+        assertThat(sources.findById(id.toLong()).get().lastError).isEqualTo("untouched")
+    }
+
+    @Test
     fun `a workflow source takes a new name, and is refused an address`() {
         val workflowSource = sources.save(
             FeedSource(workspaceId = workspaceId, kind = FeedSourceKind.WORKFLOW, name = "Briefing", workflowId = 1, createdBy = "alice"),
         )
         graphQlTester.document("""mutation { updateFeedSource(id: ${workflowSource.id}, url: "$base/feed.xml") { url } }""").execute()
             .errors().expect { it.extensions?.get("code") == "FeedSourceInvalid" && it.message!!.contains("has no address") }.verify()
+        graphQlTester.document("""mutation { updateFeedSource(id: ${workflowSource.id}, updateEvery: HOUR) { name } }""").execute()
+            .errors().expect { it.extensions?.get("code") == "FeedSourceInvalid" && it.message!!.contains("own schedule") }.verify()
         graphQlTester.document("""mutation { updateFeedSource(id: ${workflowSource.id}, name: "Morning briefing") { name url } }""").execute()
             .path("updateFeedSource.name").entity(String::class.java).isEqualTo("Morning briefing")
     }
