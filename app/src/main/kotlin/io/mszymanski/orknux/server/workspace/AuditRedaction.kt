@@ -325,7 +325,9 @@ object AuditRedaction {
 
     private fun jsonMembers(text: String): String = text.replace(JSON_MEMBER) { match ->
         val value = match.groupValues[3]
-        if (looksLikeCredentialName(match.groupValues[2]) && value.isNotEmpty() && !storeKey(match.groupValues[2], value)) {
+        if (looksLikeCredentialName(match.groupValues[2]) && value.isNotEmpty() && !storeKey(match.groupValues[2], value) &&
+            !keyboardKey(match.groupValues[2], value)
+        ) {
             "${match.groupValues[1]}$MARKER\""
         } else {
             match.value
@@ -344,6 +346,22 @@ object AuditRedaction {
 
     private fun storeKey(name: String, value: String): Boolean =
         name.lowercase().endsWith("key") && STORE_KEY.matches(value)
+
+    /**
+     * A member named `key` holding a key of the keyboard - `End`, `Enter`,
+     * `Control+A` - which is what `browser_press` and the desktop's keys take.
+     * Hidden, a session read `"key": "***"` beside an answer saying `End` was
+     * pressed. One character, a named key, or either behind modifiers: nothing a
+     * credential looks like.
+     */
+    private val KEYBOARD_KEY = Regex(
+        "(?i)(?:(?:control|ctrl|shift|alt|meta|cmd|command|option|win|super)\\+)*" +
+            "(?:.|f\\d{1,2}|enter|return|escape|esc|tab|space|backspace|delete|del|insert|home|end|pageup|pagedown|" +
+            "arrowup|arrowdown|arrowleft|arrowright|up|down|left|right|capslock|printscreen|contextmenu)",
+    )
+
+    private fun keyboardKey(name: String, value: String): Boolean =
+        name.lowercase() == "key" && KEYBOARD_KEY.matches(value)
 
     private val QUOTED_ASSIGNMENT = Regex("""([A-Za-z0-9_.\-]{1,64})=(["'])([^"']*)\2""")
     private val BARE_ASSIGNMENT = Regex("""([A-Za-z0-9_.\-]{1,64})=([^\s"']+)""")

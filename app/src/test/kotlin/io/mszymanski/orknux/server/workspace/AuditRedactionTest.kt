@@ -41,6 +41,12 @@ class AuditRedactionTest {
         assertThat(AuditRedaction.redact("""{"apiKey":"eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxIn0.c2lnbmF0dXJl"}""")).doesNotContain("eyJ")
         assertThat(AuditRedaction.redact("""{"name":"orders.csv","old":"X","newKey":"slack.1m50370","contentKey":"pad:a"}"""))
             .isEqualTo("""{"name":"orders.csv","old":"X","newKey":"slack.1m50370","contentKey":"pad:a"}""")
+        // A key of the keyboard, as browser_press takes it, is shown; a short word that is not one still is not.
+        listOf("End", "Enter", "a", "F5", "Control+Shift+T", "ArrowDown").forEach {
+            assertThat(AuditRedaction.redact("""{"tab":1,"key":"$it"}""")).isEqualTo("""{"tab":1,"key":"$it"}""")
+        }
+        assertThat(AuditRedaction.redact("""{"key":"hunter2"}""")).isEqualTo("""{"key":"***"}""")
+        assertThat(AuditRedaction.redact("""{"apiKey":"End"}""")).isEqualTo("""{"apiKey":"***"}""")
     }
 
     /**
