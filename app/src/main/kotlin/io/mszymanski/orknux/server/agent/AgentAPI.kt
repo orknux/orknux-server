@@ -71,6 +71,8 @@ class AgentAPI(
     private val boxes: io.mszymanski.orknux.server.box.Boxes,
     /** Where a recipe mark set mid-conversation is taken in rather than framed again. */
     private val frames: io.mszymanski.orknux.server.llm.SessionFrames,
+    @param:org.springframework.context.annotation.Lazy
+    private val boxRecipeRows: io.mszymanski.orknux.server.box.BoxRecipeRepository,
 ) {
 
     /**
@@ -862,7 +864,8 @@ class AgentAPI(
         (agent.recipeVariables - previousRecipeVariables.toSet()).forEach { bound ->
             auditRecorder.record(
                 agent.workspaceId, WorkspaceAuditCategory.AGENT,
-                "Agent ${agent.name}: recipe variable ${bound.parameter} reads ${bound.catalog} / ${bound.variable}",
+                if (bound.literal != null) "Agent ${agent.name}: recipe parameter ${bound.parameter} set to a typed value"
+                else "Agent ${agent.name}: recipe variable ${bound.parameter} reads ${bound.catalog} / ${bound.variable}",
             )
         }
         (previousRecipeVariables.map { it.parameter } - agent.recipeVariables.map { it.parameter }.toSet()).forEach { parameter ->
@@ -1114,11 +1117,22 @@ class AgentAPI(
         held: List<AgentRecipeVariable>,
     ): MutableList<AgentRecipeVariable> {
         val kept = given
-            .map { AgentRecipeVariable(it.parameter.trim(), it.catalog.trim(), it.variable.trim()) }
-            .filter { it.variable.isNotEmpty() }
+            .map { one ->
+                // A typed value, or a variable by catalog and name: never both.
+                val literal = one.literal?.takeIf { it.isNotEmpty() }?.take(2000)
+                if (literal != null) AgentRecipeVariable(one.parameter.trim(), "", "", literal)
+                else AgentRecipeVariable(one.parameter.trim(), one.catalog.trim(), one.variable.trim())
+            }
+            .filter { it.variable.isNotEmpty() || it.literal != null }
+        val secret by lazy { recipeVariables.secretNames() }
         kept.forEach { bound ->
             if (!io.mszymanski.orknux.server.box.RecipeVariables.NAME.matches(bound.parameter)) {
                 throw AgentRecipeVariableNameException(bound.parameter)
+            }
+            if (bound.literal != null) {
+                // A typed value is read by anybody reading the agent's settings or its export: a secret is a workspace secret or nothing.
+                if (bound.parameter in secret) throw AgentRecipeVariableSecretTypedException(bound.parameter)
+                return@forEach
             }
             if (bound !in held && recipeVariables.variableOf(workspaceId, bound) == null) {
                 throw AgentRecipeVariableUnknownException(bound.parameter, bound.catalog, bound.variable)
@@ -1251,6 +1265,14 @@ class AgentAPI(
         io.mszymanski.orknux.server.box.RecipeVisibility.ALWAYS -> "Always"
         io.mszymanski.orknux.server.box.RecipeVisibility.OFFER -> "Offer"
         io.mszymanski.orknux.server.box.RecipeVisibility.HIDE -> "Hide"
+    }
+
+    /** [recipeId]'s whole text as the agent reads it, parameters filled; what orkbox_recipe would hand it, for its settings to show. */
+    @QueryMapping
+    fun agentRecipePreview(@Argument agentId: Long, @Argument recipeId: Long): String {
+        val agent = editable(agentId)
+        val recipe = boxRecipeRows.findByIdOrNull(recipeId) ?: throw io.mszymanski.orknux.server.box.BoxRecipeNotFoundException(recipeId)
+        return recipeVariables.render(agent, recipe)
     }
 
     /** An agent somebody may change, as [updateAgent] decides it: in a workspace they can see, and not a temporary one. */
@@ -1491,7 +1513,7 @@ data class AgentView(
         memoryCatalogs = agent.memoryCatalogs.toList(),
         secretCatalogs = agent.secretCatalogs.toList(),
         variableCatalogs = agent.variableCatalogs.toList(),
-        recipeVariables = agent.recipeVariables.map { AgentRecipeVariableView(it.parameter, it.catalog, it.variable, agent.workspaceId) },
+        recipeVariables = agent.recipeVariables.map { AgentRecipeVariableView(it.parameter, it.catalog, it.variable, agent.workspaceId, it.literal) },
         skillCatalogs = agent.skillCatalogs.toList(),
         hiddenSkills = agent.hiddenSkills.toList(),
         requiredSkills = agent.requiredSkills.toList(),
@@ -1634,7 +1656,7 @@ class AgentModelUnusableException(message: String) : RuntimeException(message)
 
 /** A grant naming a catalog by share:<id> that no other workspace lends this one. */
 /** One recipe slot as the form sends it: the slot's name and the variable it reads, by catalog and name. */
-data class AgentRecipeVariableInput(val parameter: String, val catalog: String, val variable: String)
+data class AgentRecipeVariableInput(val parameter: String, val catalog: String, val variable: String, val literal: String? = null)
 
 /** One recipe slot as an agent holds it; its variable's kind and id are looked up when asked for, by [AgentAPI]. */
 data class AgentRecipeVariableView(
@@ -1642,6 +1664,7 @@ data class AgentRecipeVariableView(
     val catalog: String,
     val variable: String,
     val workspaceId: Long,
+    val literal: String? = null,
 )
 
 /** A recipe slot that is not a name an environment variable could have. */
@@ -1678,6 +1701,12 @@ class AgentRecipeNotOnBoxException(val recipe: String, val box: String) :
     RuntimeException("Recipe $recipe is not one box $box shows: an agent marks only what its box's catalogs hold"),
     io.mszymanski.orknux.server.graphql.Refusal {
     override val arguments get() = mapOf("recipe" to recipe, "box" to box)
+}
+
+class AgentRecipeVariableSecretTypedException(val parameter: String) :
+    RuntimeException("Recipe parameter $parameter is a secret: choose a workspace secret for it rather than typing a value"),
+    io.mszymanski.orknux.server.graphql.Refusal {
+    override val arguments get() = mapOf("parameter" to parameter)
 }
 
 class AgentRecipeVariableTwiceException(val parameter: String) :

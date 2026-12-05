@@ -162,3 +162,117 @@ type AgentBoxRecipe {
     "What holds for this agent: its own mark where it set one, the box's otherwise."
     visibility: RecipeVisibility!
 }
+
+# Recipes extend one another and declare parameters; see RecipeChain.kt and
+# RecipeVariables.kt. `{{var:name}}` is a parameter written without being declared.
+
+"Whether a parameter's value may be written into what an agent reads (TEXT), or only ever reaches its commands as an environment variable (SECRET)."
+enum RecipeParameterKind { TEXT SECRET }
+
+"Something a recipe asks for, written {{param:name}} in its text."
+type RecipeParameter {
+    "snake_case; set in a box command as the environment variable of its name upper-cased."
+    name: String!
+    label: String
+    description: String
+    kind: RecipeParameterKind!
+    "Text only."
+    default: String
+    "Said to the agent - ask for it - when nothing gives it a value."
+    required: Boolean!
+}
+
+"A value a recipe gives a parameter of a recipe it extends: typed, or a workspace variable by catalog and name, read in the agent's workspace."
+type RecipeBinding {
+    name: String!
+    value: String
+    catalog: String
+    variable: String
+}
+
+"A parameter as a recipe's whole chain has it."
+type RecipeChainParameter {
+    parameter: RecipeParameter!
+    "The recipe declaring it; null for one only written in a text."
+    declaredIn: String
+    "The nearest recipe binding of it, and which recipe that is on."
+    binding: RecipeBinding
+    boundBy: String
+    implicit: Boolean!
+}
+
+extend type BoxRecipe {
+    "The id (key) of the recipe it extends, and its name; null for none."
+    extendsKey: String
+    extendsName: String
+    "What it declares."
+    parameters: [RecipeParameter!]!
+    "What it gives the parameters of what it extends."
+    bindings: [RecipeBinding!]!
+    "What it inherits, as an agent reads it above its own text; null where it extends nothing."
+    inheritedText: String
+    "Its whole text, inherited and own, before anything is filled."
+    fullText: String!
+    "Every parameter of its chain, with the nearest recipe binding of each."
+    chainParameters: [RecipeChainParameter!]!
+    "The recipes extending it, by name."
+    children: [String!]!
+}
+
+input RecipeParameterInput {
+    name: String!
+    label: String
+    description: String
+    kind: RecipeParameterKind = TEXT
+    default: String
+    required: Boolean
+}
+
+input RecipeBindingInput {
+    name: String!
+    "A typed value; or leave it out and name a variable."
+    value: String
+    catalog: String
+    variable: String
+}
+
+extend input BoxRecipeInput {
+    "The id (key) of the recipe it extends; empty for none; left out to keep."
+    extendsKey: String
+    "What it declares; left out to keep."
+    parameters: [RecipeParameterInput!]
+    "What it gives the parameters of what it extends; left out to keep."
+    bindings: [RecipeBindingInput!]
+}
+
+extend type MarketRecipe {
+    "The slug of the orknux.ai recipe it extends; installing it installs that one too where it is not here."
+    extends: String
+    parameters: [RecipeParameter!]!
+}
+
+extend type AgentRecipeVariable {
+    "A value typed on the agent's settings instead of a variable, for a text parameter; null where a variable is named."
+    literal: String
+}
+
+extend input AgentRecipeVariableInput {
+    "A typed value instead of a variable; catalog and variable are then empty. Refused for a parameter a recipe declares secret."
+    literal: String
+}
+
+extend type RecipeVariableSlot {
+    label: String
+    description: String
+    "TEXT or SECRET where a recipe declares it; null for one only written as {{var:name}}."
+    kind: String
+    required: Boolean!
+    default: String
+    "The recipe that already gives it a value, which the agent's own binding wins over."
+    boundBy: String
+}
+
+extend type Query {
+    "A recipe's whole text as one agent reads it, parameters filled: what orkbox_recipe would hand it."
+    agentRecipePreview(agentId: ID!, recipeId: ID!): String!
+}

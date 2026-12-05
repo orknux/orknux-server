@@ -1406,8 +1406,9 @@ class ComponentImporter(
                     recipeVariables = node.path("recipeVariables").values().mapNotNull { held ->
                         val parameter = held.path("parameter").asString("")
                         val variable = held.path("variable").asString("")
-                        if (parameter.isBlank() || variable.isBlank()) null
-                        else io.mszymanski.orknux.server.agent.AgentRecipeVariable(parameter, held.path("catalog").asString(""), variable)
+                        val literal = held.path("literal").stringValue(null)
+                        if (parameter.isBlank() || (variable.isBlank() && literal == null)) null
+                        else io.mszymanski.orknux.server.agent.AgentRecipeVariable(parameter, held.path("catalog").asString(""), variable, literal)
                     }.toMutableList(),
                     /*
                      * Its own recipe marks, by box name and recipe id, as

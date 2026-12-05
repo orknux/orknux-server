@@ -667,6 +667,8 @@ class ComponentExporter(
             val recipeVariables = putArray("recipeVariables")
             held.recipeVariables.forEach {
                 recipeVariables.addObject().put("parameter", it.parameter).put("catalog", it.catalog).put("variable", it.variable)
+                    // A typed value travels as it is: only a text parameter takes one, never a secret.
+                    .also { one -> it.literal?.let { literal -> one.put("literal", literal) } }
             }
             /*
              * Its own marks on its boxes' recipes, by box name and recipe id

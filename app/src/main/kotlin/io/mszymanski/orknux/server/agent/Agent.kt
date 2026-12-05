@@ -43,6 +43,16 @@ data class AgentRecipeVariable(
 
     @Column(name = "variable_name", nullable = false, length = 120)
     var variable: String = "",
+
+    /**
+     * A value typed on the agent's settings instead of a variable, for a
+     * parameter that is text: written into the recipe as it is. Null for a
+     * binding that names a variable, as every binding did before; a secret is
+     * never typed here, because a typed value is one anybody reading the
+     * agent's settings or its export reads too.
+     */
+    @Column(name = "literal_value", length = 2000)
+    var literal: String? = null,
 )
 
 /**

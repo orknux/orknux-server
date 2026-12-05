@@ -31,6 +31,9 @@ class BoxRecipeAPI(
     private val access: WorkspaceAccess,
     private val auditRecorder: WorkspaceAuditRecorder,
     private val market: RecipeMarket,
+    private val chains: RecipeChain,
+    @param:org.springframework.context.annotation.Lazy
+    private val variables: RecipeVariables,
 ) {
 
     @QueryMapping
@@ -67,6 +70,32 @@ class BoxRecipeAPI(
     @SchemaMapping(typeName = "BoxRecipe", field = "lastModifiedAt")
     fun recipeModifiedAt(recipe: BoxRecipe): String = recipe.lastModifiedAt.toString()
 
+    @SchemaMapping(typeName = "BoxRecipe", field = "extendsKey")
+    fun extendsKey(recipe: BoxRecipe): String? = recipe.extendsId?.let { recipes.findByIdOrNull(it) }?.key
+
+    @SchemaMapping(typeName = "BoxRecipe", field = "extendsName")
+    fun extendsName(recipe: BoxRecipe): String? = recipe.extendsId?.let { recipes.findByIdOrNull(it) }?.name
+
+    @SchemaMapping(typeName = "BoxRecipe", field = "parameters")
+    fun ownParameters(recipe: BoxRecipe): List<RecipeParameter> = RecipeChain.parametersOf(recipe)
+
+    @SchemaMapping(typeName = "BoxRecipe", field = "bindings")
+    fun ownBindings(recipe: BoxRecipe): List<RecipeBinding> = RecipeChain.bindingsOf(recipe)
+
+    /** What it inherits, as an agent reads it above its own text; null where it extends nothing. */
+    @SchemaMapping(typeName = "BoxRecipe", field = "inheritedText")
+    fun inheritedText(recipe: BoxRecipe): String? = chains.inherited(recipe)
+
+    /** Its whole text, before anything is filled. */
+    @SchemaMapping(typeName = "BoxRecipe", field = "fullText")
+    fun fullText(recipe: BoxRecipe): String = chains.text(recipe)
+
+    @SchemaMapping(typeName = "BoxRecipe", field = "chainParameters")
+    fun chainParameters(recipe: BoxRecipe): List<ChainParameter> = chains.parameters(recipe)
+
+    @SchemaMapping(typeName = "BoxRecipe", field = "children")
+    fun children(recipe: BoxRecipe): List<String> = chains.children(recipe).map { it.name }
+
     @SchemaMapping(typeName = "BoxRecipe", field = "marketEdited")
     fun marketEdited(recipe: BoxRecipe): Boolean = RecipeMarket.edited(recipe)
 
@@ -99,8 +128,11 @@ class BoxRecipeAPI(
         val wanted = slug.trim()
         recipes.findByMarketSlug(wanted)?.let { throw MarketRecipeAlreadyInstalledException(wanted, it.name) }
         val offered = market.one(wanted) ?: throw MarketRecipeNotFoundException(wanted)
+        // What it extends comes first, installed into the same catalog where it is not here yet, so the child has a parent to read.
+        val parentId = offered.extends?.let { parentFor(it, requireNotNull(catalog.id), setOf(offered.slug)) }
         val recipe = BoxRecipe(catalogId = requireNotNull(catalog.id), lastModifiedBy = currentUser(), marketSlug = offered.slug)
         copy(offered, recipe)
+        recipe.extendsId = parentId
         // The slug is the id where it is free, so a recipe reads the same on every installation that has it.
         recipe.key = if (SkillKeys.usable(offered.slug) && recipes.findByKeyIgnoreCase(offered.slug) == null) {
             offered.slug
@@ -130,6 +162,7 @@ class BoxRecipeAPI(
         if (!edited && offered.version <= (recipe.marketVersion ?: 0)) return recipe
         if (edited && overwrite != true) throw MarketRecipeEditedException(recipe.name)
         copy(offered, recipe)
+        offered.extends?.let { slug -> recipe.extendsId = parentFor(slug, recipe.catalogId, setOf(slug)) ?: recipe.extendsId }
         recipe.lastModifiedAt = OffsetDateTime.now()
         recipe.lastModifiedBy = currentUser()
         auditRecorder.record(null, WorkspaceAuditCategory.INTEGRATION, "Recipe ${recipe.name} updated from orknux.ai")
@@ -141,8 +174,29 @@ class BoxRecipeAPI(
         recipe.name = offered.title.take(120)
         recipe.description = offered.summary.ifEmpty { null }?.take(500)
         recipe.content = offered.text
+        // Taken as orknux.ai declares them; one it declares wrongly is left out rather than refusing the recipe.
+        recipe.parameters = RecipeChain.writeParameters(offered.parameters.filter { runCatching { checkParameter(it) }.isSuccess }.distinctBy { it.name })
         recipe.marketVersion = offered.version
-        recipe.marketDigest = RecipeMarket.digest(recipe.name, recipe.description, recipe.content)
+        recipe.marketDigest = RecipeMarket.digest(recipe)
+    }
+
+    /**
+     * The recipe a market recipe extending [slug] is to extend here: the copy
+     * already installed, or one installed now into [catalogId], with what it
+     * extends in turn. [seen] stops a loop orknux.ai might answer.
+     */
+    private fun parentFor(slug: String, catalogId: Long, seen: Set<String>): Long? {
+        recipes.findByMarketSlug(slug)?.let { return it.id }
+        if (seen.size >= RecipeChain.MOST_DEPTH) return null
+        val offered = market.one(slug) ?: throw MarketRecipeNotFoundException(slug)
+        val grand = offered.extends?.takeIf { it !in seen }?.let { parentFor(it, catalogId, seen + it) }
+        val parent = BoxRecipe(catalogId = catalogId, lastModifiedBy = currentUser(), marketSlug = offered.slug)
+        copy(offered, parent)
+        parent.extendsId = grand
+        parent.key = if (SkillKeys.usable(offered.slug) && recipes.findByKeyIgnoreCase(offered.slug) == null) offered.slug else recipeKey(null, parent.name, null)
+        val saved = recipes.save(parent)
+        auditRecorder.record(null, WorkspaceAuditCategory.INTEGRATION, "Recipe ${saved.name} installed from orknux.ai, as what another extends")
+        return saved.id
     }
 
     @QueryMapping
@@ -181,6 +235,9 @@ class BoxRecipeAPI(
         val catalog = catalogs.findByIdOrNull(id) ?: return false
         if (catalog.isDefault) throw BoxRecipeCatalogNotRemovableException(catalog.name)
         val held = recipes.findByCatalogIdOrderByNameAsc(id)
+        // A recipe here that one elsewhere extends keeps the catalog; ones extending each other inside it go together.
+        val going = held.map { it.id }.toSet()
+        held.forEach { refuseWithChildren(it, going) }
         // Said in code as well as by the foreign keys, so neither engine is left to decide what goes first.
         held.forEach { recipe -> marks.deleteAll(marks.findByRecipeId(requireNotNull(recipe.id))) }
         grants.deleteAll(grants.findByCatalogId(id))
@@ -209,8 +266,10 @@ class BoxRecipeAPI(
                 lastModifiedBy = currentUser(),
             ),
         )
+        shape(recipe, input)
         auditRecorder.record(null, WorkspaceAuditCategory.INTEGRATION, "Recipe $name added")
-        return recipe
+        parentSaid(recipe, null)
+        return recipes.save(recipe)
     }
 
     @MutationMapping
@@ -226,10 +285,79 @@ class BoxRecipeAPI(
         recipe.key = recipeKey(input.key ?: recipe.key, recipe.name, id)
         recipe.description = input.description?.trim()?.ifEmpty { null }?.take(500)
         input.content?.let { recipe.content = it }
+        val parentBefore = recipe.extendsId
+        shape(recipe, input)
         recipe.lastModifiedAt = OffsetDateTime.now()
         recipe.lastModifiedBy = currentUser()
         auditRecorder.record(null, WorkspaceAuditCategory.INTEGRATION, "Recipe ${recipe.name} changed")
+        parentSaid(recipe, parentBefore)
         return recipes.save(recipe)
+    }
+
+    /**
+     * What a recipe extends, asks for and gives its parents, from [input]: each
+     * left as it was where the input says nothing of it. Checked as a whole -
+     * the parent first, since what may be bound depends on it.
+     */
+    private fun shape(recipe: BoxRecipe, input: BoxRecipeInput) {
+        input.extendsKey?.let { asked ->
+            val key = asked.trim()
+            recipe.extendsId = if (key.isEmpty()) null else {
+                val parent = recipes.findByKeyIgnoreCase(key) ?: throw BoxRecipeParentNotFoundException(key)
+                chains.checkParent(recipe.id, requireNotNull(parent.id), recipe.name)
+                parent.id
+            }
+        }
+        input.parameters?.let { given ->
+            val made = given.map { it.toParameter() }
+            made.forEach(::checkParameter)
+            made.groupBy { it.name }.entries.firstOrNull { it.value.size > 1 }
+                ?.let { throw BoxRecipeParameterInvalidException(it.key, "it is declared twice") }
+            recipe.parameters = RecipeChain.writeParameters(made)
+        }
+        input.bindings?.let { given ->
+            val inherited = recipe.extendsId?.let { recipes.findByIdOrNull(it) }?.let { chains.parameters(it) }.orEmpty().associateBy { it.name }
+            val made = given.map { it.toBinding() }.filter { it.value != null || (it.catalog != null && it.variable != null) }
+            made.forEach { binding ->
+                val parameter = inherited[binding.name]
+                    ?: throw BoxRecipeParameterInvalidException(binding.name, "the recipe it extends has no such parameter to give a value")
+                if (binding.literal && parameter.parameter.kind == RecipeParameterKind.SECRET) {
+                    throw BoxRecipeParameterInvalidException(binding.name, "it is a secret, so it takes a workspace secret rather than a typed value")
+                }
+            }
+            made.groupBy { it.name }.entries.firstOrNull { it.value.size > 1 }
+                ?.let { throw BoxRecipeParameterInvalidException(it.key, "it is given a value twice") }
+            recipe.bindings = RecipeChain.writeBindings(made)
+        }
+    }
+
+    private fun checkParameter(parameter: RecipeParameter) {
+        if (!PARAMETER_NAME.matches(parameter.name)) {
+            throw BoxRecipeParameterInvalidException(parameter.name, "a name is snake_case - lowercase letters, digits and underscores, starting with a letter - up to 60")
+        }
+        if ((parameter.label?.length ?: 0) > 120) throw BoxRecipeParameterInvalidException(parameter.name, "its label is longer than 120 characters")
+        if ((parameter.description?.length ?: 0) > 500) throw BoxRecipeParameterInvalidException(parameter.name, "its description is longer than 500 characters")
+        if ((parameter.default?.length ?: 0) > 2000) throw BoxRecipeParameterInvalidException(parameter.name, "its default is longer than 2000 characters")
+        if (parameter.kind == RecipeParameterKind.SECRET && parameter.default != null) {
+            throw BoxRecipeParameterInvalidException(parameter.name, "a secret has no default, since a default is written into the recipe for anybody to read")
+        }
+    }
+
+    /** The audit's word when what a recipe extends changed. */
+    private fun parentSaid(recipe: BoxRecipe, before: Long?) {
+        if (recipe.extendsId == before) return
+        val parent = recipe.extendsId?.let { recipes.findByIdOrNull(it) }
+        auditRecorder.record(
+            null,
+            WorkspaceAuditCategory.INTEGRATION,
+            if (parent == null) "Recipe ${recipe.name} no longer extends another" else "Recipe ${recipe.name} now extends ${parent.name}",
+        )
+    }
+
+    /** Refused while other recipes extend [recipe], naming them, as a variable in use is refused. */
+    private fun refuseWithChildren(recipe: BoxRecipe, going: Set<Long?> = setOf(recipe.id)) {
+        val staying = chains.children(recipe).filter { it.id !in going }
+        if (staying.isNotEmpty()) throw BoxRecipeHasChildrenException(recipe.name, staying.joinToString(", ") { it.name })
     }
 
     @MutationMapping
@@ -250,6 +378,7 @@ class BoxRecipeAPI(
     fun deleteBoxRecipe(@Argument id: Long): Boolean {
         access.requireAdmin()
         val recipe = recipes.findByIdOrNull(id) ?: return false
+        refuseWithChildren(recipe)
         marks.deleteAll(marks.findByRecipeId(id))
         recipes.delete(recipe)
         shown.forgetRecipes(listOf(id))
@@ -346,7 +475,43 @@ class BoxRecipeInput(
     val key: String? = null,
     val description: String? = null,
     val content: String? = null,
+    /** The id (key) of the recipe it extends; empty for none, left out to keep what it has. */
+    val extendsKey: String? = null,
+    /** What it asks for; left out to keep what it has. */
+    val parameters: List<RecipeParameterInput>? = null,
+    /** Values it gives the parameters of what it extends; left out to keep what it has. */
+    val bindings: List<RecipeBindingInput>? = null,
 )
+
+class RecipeParameterInput(
+    val name: String = "",
+    val label: String? = null,
+    val description: String? = null,
+    val kind: RecipeParameterKind = RecipeParameterKind.TEXT,
+    val default: String? = null,
+    val required: Boolean? = null,
+) {
+    fun toParameter() = RecipeParameter(
+        name = name.trim(),
+        label = label?.trim()?.ifEmpty { null },
+        description = description?.trim()?.ifEmpty { null },
+        kind = kind,
+        default = default?.ifEmpty { null },
+        required = required ?: false,
+    )
+}
+
+class RecipeBindingInput(val name: String = "", val value: String? = null, val catalog: String? = null, val variable: String? = null) {
+    fun toBinding() = RecipeBinding(
+        name.trim(),
+        value?.ifEmpty { null },
+        catalog?.trim()?.ifEmpty { null },
+        variable?.trim()?.ifEmpty { null },
+    ).let { if (it.value != null) it.copy(catalog = null, variable = null) else it }
+}
+
+/** A parameter name: snake_case, up to 60 - what it is set as in a command, upper-cased, has to be an environment variable's name too. */
+private val PARAMETER_NAME = Regex("[a-z][a-z0-9_]{0,59}")
 
 class BoxRecipeGrantsView(val boxId: String, val catalogIds: List<Long>, val recipes: List<BoxRecipeShownView>)
 

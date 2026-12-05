@@ -377,7 +377,7 @@ class BoxTools(
                                 match.shown.recipe.description?.let { put("description", it) }
                                 put("catalog", match.shown.catalog)
                                 if (match.shown.visibility == RecipeVisibility.ALWAYS) put("always", true)
-                                if (match.lines.isNotEmpty()) put("lines", match.lines.map { recipeVariables.render(agent, it) })
+                                if (match.lines.isNotEmpty()) put("lines", match.lines.map { recipeVariables.render(agent, match.shown.recipe, it) })
                             }
                         },
                     )
@@ -394,17 +394,21 @@ class BoxTools(
      * else's to fill, not a token to go looking for.
      */
     private fun read(agent: Agent, recipe: BoxRecipe): Map<String, Any> = buildMap {
-        put("content", recipeVariables.render(agent, recipe.content))
-        val slots = RecipeVariables.parameters(recipe.content)
-        if (slots.isEmpty()) return@buildMap
-        val unfilled = recipeVariables.unfilled(agent, recipe.content)
-        val filled = slots - unfilled.toSet()
+        // The whole chain's text - every recipe it extends, then its own - with its parameters filled for this agent.
+        val content = recipeVariables.render(agent, recipe)
+        put("content", content)
+        val filled = recipeVariables.filled(agent, recipe)
+        if (filled.isEmpty()) return@buildMap
+        val secrets = filled.filter { (one, held) -> held != null && (held.secret != null || one.parameter.kind == RecipeParameterKind.SECRET) }
+            .map { it.first.name }
+        val unfilled = recipeVariables.unfilled(agent, recipe)
+        if (secrets.isEmpty() && unfilled.isEmpty()) return@buildMap
         put(
             "variablesNote",
             buildString {
-                if (filled.isNotEmpty()) {
+                if (secrets.isNotEmpty()) {
                     append(
-                        "Where this recipe reads a \$NAME it was given for you (" + filled.joinToString(", ") { "\$" + RecipeVariables.envName(it) } +
+                        "Where this recipe reads a \$NAME it was given for you (" + secrets.joinToString(", ") { "\$" + RecipeVariables.envName(it) } +
                             "), that environment variable is already set in every command you run on a box - use it as written, " +
                             "never print it, and never ask for it.",
                     )
@@ -412,9 +416,12 @@ class BoxTools(
                 if (unfilled.isNotEmpty()) {
                     if (isNotEmpty()) append(' ')
                     append(
-                        "Nothing is set for " + unfilled.joinToString(", ") { "{{var:$it}}" } + " on your settings, so the steps " +
-                            "that use it cannot be done as written. Tell the person the agent needs it set under Boxes on its " +
-                            "settings, rather than guessing a value.",
+                        "Nothing is set for " + unfilled.joinToString(", ") { one ->
+                            // As the text spells it - {{var:...}} in a recipe written before parameters - since that is what the agent sees left unfilled.
+                            val written = RecipeVariables.PLACEHOLDER.findAll(content).firstOrNull { it.groupValues[1] == one.name }?.value
+                            (written ?: "{{param:${one.name}}}") + (one.parameter.label?.let { " ($it)" } ?: "")
+                        } + " on your settings, so the steps that use it cannot be done as written. Ask the person for it, " +
+                            "and tell them it is set under Boxes on the agent's settings, rather than guessing a value.",
                     )
                 }
             },

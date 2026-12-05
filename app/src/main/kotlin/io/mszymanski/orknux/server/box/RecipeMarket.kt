@@ -20,6 +20,10 @@ data class MarketRecipeView(
     val author: String,
     val tags: List<String>,
     val requires: List<RecipeRequirementView>,
+    /** The slug of the recipe it extends, or null; from an orknux.ai that answers the newer shape. */
+    val extends: String? = null,
+    /** What it asks for; empty from an orknux.ai that answers only the first shape. */
+    val parameters: List<RecipeParameter> = emptyList(),
 )
 
 /** What a box needs for a recipe to work: an image, the internet, a tool. A kind this server does not know is still passed on, for the interface to show as it came. */
@@ -86,6 +90,18 @@ class RecipeMarket(private val marketplace: Marketplace) {
                 val value = text(one, "value") ?: return@mapNotNull null
                 RecipeRequirementView(kind, value, text(one, "note"))
             }.toList(),
+            extends = text(node, "extends")?.takeIf { SLUG.matches(it) && it != slug },
+            parameters = node.path("parameters").values().mapNotNull { one ->
+                val name = text(one, "name") ?: return@mapNotNull null
+                RecipeParameter(
+                    name = name,
+                    label = text(one, "label"),
+                    description = text(one, "description"),
+                    kind = if (text(one, "kind").equals("secret", ignoreCase = true)) RecipeParameterKind.SECRET else RecipeParameterKind.TEXT,
+                    default = one.path("default").stringValue(null),
+                    required = one.path("required").asBoolean(false),
+                )
+            }.toList(),
         )
     }
 
@@ -105,7 +121,17 @@ class RecipeMarket(private val marketplace: Marketplace) {
                 .digest("$name\u0000${description.orEmpty()}\u0000$content".toByteArray(Charsets.UTF_8))
                 .joinToString("") { "%02x".format(it) }
 
-        fun edited(recipe: BoxRecipe): Boolean =
-            recipe.marketDigest != null && recipe.marketDigest != digest(recipe.name, recipe.description, recipe.content)
+        /**
+         * The digest of what [recipe] holds now. Its parameters count once it
+         * has some, and only then, so a recipe installed before recipes had
+         * parameters is not taken to be edited because the formula grew.
+         */
+        fun digest(recipe: BoxRecipe): String {
+            val base = digest(recipe.name, recipe.description, recipe.content)
+            val parameters = recipe.parameters ?: return base
+            return digest(base, null, parameters)
+        }
+
+        fun edited(recipe: BoxRecipe): Boolean = recipe.marketDigest != null && recipe.marketDigest != digest(recipe)
     }
 }

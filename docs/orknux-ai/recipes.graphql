@@ -10,20 +10,30 @@
 # https://orknux.ai/graphql by default), POSTed as JSON with the
 # X-Orknux-Install-Key header, as every other question this server asks there.
 #
-# The server sends exactly these two documents.
+# The server asks in rungs, newest first (Marketplace.RECIPE_LADDER): where
+# orknux.ai refuses a document as a GraphQL error - a field it does not know -
+# the server asks the rung below, so a newer server works with an older
+# orknux.ai and the other way round. An outage is not climbed down.
+#
+# Rung 2 (since recipes extend each other and declare parameters).
 #
 # Listing and searching (the dialog; also how the Recipes page learns that an
 # installed recipe has a newer version - it lists with both variables null):
 #
-#   query($q: String, $t: String) { marketRecipes(query: $q, tag: $t) { slug title summary version updatedAt author tags requires { kind value note } text } }
-#
-#   variables: {"q": "chromium", "t": null}
+#   query($q: String, $t: String) { marketRecipes(query: $q, tag: $t) { slug title summary version updatedAt author tags requires { kind value note } text extends parameters { name label description kind default required } } }
 #
 # Installing and updating one:
 #
+#   query($s: String!) { marketRecipe(slug: $s) { slug title summary text version updatedAt author tags requires { kind value note } extends parameters { name label description kind default required } } }
+#
+# Rung 1, the first shape, sent by every server before rung 2 and by a newer
+# one where rung 2 is refused:
+#
+#   query($q: String, $t: String) { marketRecipes(query: $q, tag: $t) { slug title summary version updatedAt author tags requires { kind value note } text } }
+#
 #   query($s: String!) { marketRecipe(slug: $s) { slug title summary text version updatedAt author tags requires { kind value note } } }
 #
-#   variables: {"s": "chromium-in-a-box"}
+#   variables: {"q": "chromium", "t": null} and {"s": "chromium-in-a-box"}
 #
 # Nothing is cached on the server, failures least of all: every opening of the
 # dialog, every Try again and every install asks again. A GraphQL error (orknux.ai
@@ -91,6 +101,45 @@ type MarketRecipe {
 
   "What a box needs for the recipe to work. Possibly empty."
   requires: [RecipeRequirement!]!
+
+  """
+  Rung 2. The slug of the recipe this one extends, or null. An agent reads the
+  parent's whole text, then this one's under a heading of its title, so a
+  child says only what it adds. The parent must be a recipe orknux.ai serves;
+  a server installing a child whose parent it has not installed installs the
+  parent too, into the same catalog. No loops: a recipe may not extend itself
+  or anything extending it, and a chain is at most 8 recipes long.
+  """
+  extends: String
+
+  """
+  Rung 2. What the recipe asks for, written {{param:name}} in its text. Never
+  null; an empty list for none. A child's parameters are added to its
+  parent's; it may not declare a name its parent declares.
+  """
+  parameters: [RecipeParameter!]!
+}
+
+"""
+Rung 2. Something a recipe asks for. Each agent's settings give it a value -
+typed, a workspace variable or a workspace secret - and failing that its
+default holds. A secret is never written into text the agent reads: it reaches
+the agent's box commands as the environment variable of its name upper-cased
+(reddit_password -> $REDDIT_PASSWORD), which the text should use.
+"""
+type RecipeParameter {
+  "snake_case, [a-z][a-z0-9_]*, at most 60 characters; unique within the recipe and its parents."
+  name: String!
+  "What an agent's settings show for it: 'Reddit user'. Null shows the name."
+  label: String
+  "A sentence on what it is for; null for none."
+  description: String
+  "\"text\" or \"secret\", lowercase. A server reads anything else as text."
+  kind: String!
+  "Text only, at most 2000 characters; null for none, and always null for a secret."
+  default: String
+  "Whether the agent is told to ask for it when nothing gives it a value."
+  required: Boolean!
 }
 
 """
@@ -129,9 +178,34 @@ type RecipeRequirement {
 #           {"kind": "image", "value": "orknux/orkbox-playwright:latest", "note": "Toolchain plus Playwright for Node and Python, with Chromium and fonts."},
 #           {"kind": "network", "value": "internet", "note": null}
 #         ],
-#         "text": "# Chromium in a box\n\nOpen the session on the Playwright image...\n"
+#         "text": "# Chromium in a box\n\nOpen the session on the Playwright image...\n",
+#         "extends": null,
+#         "parameters": []
 #       }
 #     ]
+#   }
+# }
+#
+# Example: a recipe extending another, with parameters, as rung 2 answers it:
+#
+# {
+#   "data": {
+#     "marketRecipe": {
+#       "slug": "open-reddit-com",
+#       "title": "Open reddit.com",
+#       "summary": "Sign in to reddit.com in a headless Chromium and read or post there.",
+#       "text": "Open https://www.reddit.com/login and sign in as {{param:reddit_user}} with the password in $REDDIT_PASSWORD...\n",
+#       "version": 1,
+#       "updatedAt": "2026-12-05T10:00:00Z",
+#       "author": "Orknux",
+#       "tags": ["browser", "reddit"],
+#       "requires": [{"kind": "network", "value": "internet", "note": null}],
+#       "extends": "chromium-in-a-box",
+#       "parameters": [
+#         {"name": "reddit_user", "label": "Reddit user", "description": "The account to sign in as.", "kind": "text", "default": null, "required": true},
+#         {"name": "reddit_password", "label": "Reddit password", "description": null, "kind": "secret", "default": null, "required": true}
+#       ]
+#     }
 #   }
 # }
 #
@@ -167,4 +241,6 @@ type RecipeRequirement {
 # name (recipes/chromium-in-a-box.md), with YAML front matter holding title,
 # summary (at most 140 characters), version, updated ("2026-12-05", which the site
 # turns into updatedAt), tags and requires; the body below it is `text`, and
-# `author` is "Orknux", filled in by the site.
+# `author` is "Orknux", filled in by the site. Rung 2 adds `extends` (a slug,
+# optional) and `parameters` (a list of name, label, description, kind,
+# default, required) to the front matter, served as they are.

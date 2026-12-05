@@ -45,11 +45,16 @@ class BoxExceptionResolver : DataFetcherExceptionResolverAdapter() {
             is MarketRecipeAlreadyInstalledException,
             is BoxRecipeNotFromMarketException,
             is MarketRecipeEditedException,
+            is BoxRecipeExtendsCycleException,
+            is BoxRecipeExtendsTooDeepException,
+            is BoxRecipeHasChildrenException,
+            is BoxRecipeParameterInvalidException,
             -> ErrorType.BAD_REQUEST
 
             is BoxNotFoundException, is BoxPortNotFoundException,
             is BoxRecipeCatalogNotFoundException, is BoxRecipeNotFoundException,
             is MarketRecipeNotFoundException,
+            is BoxRecipeParentNotFoundException,
             -> ErrorType.NOT_FOUND
 
             // A box that will not answer is not the caller's mistake, and calling

@@ -172,7 +172,10 @@ object ComponentSnapshot {
             "memoryCatalogs" to agent.memoryCatalogs.toList(),
             "secretCatalogs" to agent.secretCatalogs.toList(),
             "variableCatalogs" to agent.variableCatalogs.toList(),
-            "recipeVariables" to agent.recipeVariables.map { mapOf("parameter" to it.parameter, "catalog" to it.catalog, "variable" to it.variable) },
+            "recipeVariables" to agent.recipeVariables.map {
+                mapOf("parameter" to it.parameter, "catalog" to it.catalog, "variable" to it.variable) +
+                    (it.literal?.let { literal -> mapOf("literal" to literal) } ?: emptyMap())
+            },
             // By box ref and recipe id, as the column holds them: a version is restored on the installation that wrote it.
             "recipeMarks" to agent.recipeMarks.map { mapOf("box" to it.boxRef, "recipeId" to it.recipeId, "mark" to it.mark.name) },
             "skillCatalogs" to agent.skillCatalogs.toList(),
@@ -571,8 +574,9 @@ object ComponentSnapshot {
         node.path("recipeVariables").values().map {
             io.mszymanski.orknux.server.agent.AgentRecipeVariable(
                 it.path("parameter").asString(""), it.path("catalog").asString(""), it.path("variable").asString(""),
+                it.path("literal").stringValue(null),
             )
-        }.filter { it.parameter.isNotBlank() && it.variable.isNotBlank() }.toMutableList()
+        }.filter { it.parameter.isNotBlank() && (it.variable.isNotBlank() || it.literal != null) }.toMutableList()
 
     private fun recipeMarksIn(node: JsonNode): MutableList<io.mszymanski.orknux.server.agent.AgentRecipeMark> =
         node.path("recipeMarks").values().mapNotNull {

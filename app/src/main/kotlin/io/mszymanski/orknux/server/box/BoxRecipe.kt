@@ -119,6 +119,28 @@ class BoxRecipe(
      */
     @Column(name = "market_digest", length = 64)
     var marketDigest: String? = null,
+
+    /**
+     * The recipe this one extends, by id: what an agent reads is that one's
+     * text, whole and as it is now, followed by this one's under its name. A
+     * parent changed later - edited, or updated from orknux.ai - changes every
+     * child without touching it. See [RecipeChain].
+     */
+    @Column(name = "extends_id")
+    var extendsId: Long? = null,
+
+    /**
+     * What this recipe asks for, as JSON: a list of [RecipeParameter]. Its
+     * text reads one as `{{param:name}}`; null and an empty list are none.
+     * JSON rather than a table because it is the recipe's own shape, read and
+     * written whole with it, and never asked about on its own.
+     */
+    @Column(name = "parameters", columnDefinition = "TEXT")
+    var parameters: String? = null,
+
+    /** Values this recipe gives the parameters of the recipes it extends, as JSON: a list of [RecipeBinding]. */
+    @Column(name = "bindings", columnDefinition = "TEXT")
+    var bindings: String? = null,
 )
 
 interface BoxRecipeRepository : JpaRepository<BoxRecipe, Long> {
@@ -128,6 +150,7 @@ interface BoxRecipeRepository : JpaRepository<BoxRecipe, Long> {
     fun countByCatalogId(catalogId: Long): Long
     fun findByCatalogIdIn(catalogIds: Collection<Long>): List<BoxRecipe>
     fun findByMarketSlug(marketSlug: String): BoxRecipe?
+    fun findByExtendsId(extendsId: Long): List<BoxRecipe>
 }
 
 /** One box's grant of one catalog. `boxRef` is the box's id, or `local`. */
@@ -237,6 +260,9 @@ class BoxRecipes(
                 BoxShownRecipe(recipe, names[recipe.catalogId].orEmpty(), visibility)
             }
     }
+
+    /** Every recipe there is, for what is asked of all of them at once: which names some recipe declares secret. */
+    fun allRecipes(): List<BoxRecipe> = recipes.findAll()
 
     /** What an agent may meet on a box: everything but Hide. */
     fun shownOn(boxRef: String, agent: Agent? = null): List<BoxShownRecipe> =

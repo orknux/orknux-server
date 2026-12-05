@@ -371,11 +371,33 @@ class Marketplace(
      * words - there is nothing kept to fall back on, failures least of all.
      */
     fun marketRecipes(query: String?, tag: String?): tools.jackson.databind.JsonNode =
-        asked(MARKET_RECIPES_QUERY, mapOf("q" to query, "t" to tag)).path("data").path("marketRecipes")
+        climbing(RECIPES_LADDER) { fields ->
+            asked("query(\$q: String, \$t: String) { marketRecipes(query: \$q, tag: \$t) { $fields } }", mapOf("q" to query, "t" to tag))
+        }.path("data").path("marketRecipes")
 
     /** One box recipe by slug, `marketRecipe` as it answered: a null node where orknux.ai has none by that slug. */
     fun marketRecipe(slug: String): tools.jackson.databind.JsonNode =
-        asked(MARKET_RECIPE_QUERY, mapOf("s" to slug)).path("data").path("marketRecipe")
+        climbing(RECIPE_LADDER) { fields ->
+            asked("query(\$s: String!) { marketRecipe(slug: \$s) { $fields } }", mapOf("s" to slug))
+        }.path("data").path("marketRecipe")
+
+    /**
+     * The newest shape first, then each older one where orknux.ai refused the
+     * question - [LADDER]'s rule for recipes. Only a refused query climbs down;
+     * an outage is the same outage whatever is asked.
+     */
+    private fun climbing(ladder: List<String>, ask: (String) -> tools.jackson.databind.JsonNode): tools.jackson.databind.JsonNode {
+        var refusal: MarketplaceRefusedQueryException? = null
+        for (fields in ladder) {
+            try {
+                return ask(fields)
+            } catch (refused: MarketplaceRefusedQueryException) {
+                refusal = refused
+                log.info("orknux.ai refused a recipe query's fields, asking for fewer: {}", refused.message)
+            }
+        }
+        throw refusal ?: MarketplaceUnreachableException("it refused every shape of the query")
+    }
 
     private fun readIntegration(node: tools.jackson.databind.JsonNode): OfferedIntegration? {
         val key = node.path("key").asString("").takeIf { it.isNotBlank() } ?: return null
@@ -605,17 +627,23 @@ class Marketplace(
 
     private companion object {
         /*
-         * The recipe documents, word for word as docs/orknux-ai/recipes.graphql
-         * gives them: released servers send exactly these, so a field asked for
-         * later is a longer document tried first, falling back to these.
+         * The recipe fields, word for word as docs/orknux-ai/recipes.graphql
+         * gives them, newest rung first. A released server sends exactly its
+         * rungs, so a field asked for later is a new rung on top, never an
+         * edit to one below it: an orknux.ai that does not know `extends` or
+         * `parameters` refuses the first and answers the second.
          */
-        const val MARKET_RECIPES_QUERY =
-            "query(\$q: String, \$t: String) { marketRecipes(query: \$q, tag: \$t) " +
-                "{ slug title summary version updatedAt author tags requires { kind value note } text } }"
+        const val RECIPE_FIELDS_V1 = "slug title summary text version updatedAt author tags requires { kind value note }"
 
-        const val MARKET_RECIPE_QUERY =
-            "query(\$s: String!) { marketRecipe(slug: \$s) " +
-                "{ slug title summary text version updatedAt author tags requires { kind value note } } }"
+        /** The listing's first rung lists the same fields in another order; kept as it was sent. */
+        const val RECIPES_FIELDS_V1 = "slug title summary version updatedAt author tags requires { kind value note } text"
+
+        /** Rung 2: what a recipe extends, and the parameters it declares. */
+        const val RECIPE_FIELDS_V2_ADDS = "extends parameters { name label description kind default required }"
+
+        val RECIPE_LADDER = listOf("$RECIPE_FIELDS_V1 $RECIPE_FIELDS_V2_ADDS", RECIPE_FIELDS_V1)
+
+        val RECIPES_LADDER = listOf("$RECIPES_FIELDS_V1 $RECIPE_FIELDS_V2_ADDS", RECIPES_FIELDS_V1)
 
         const val FEED_CATALOG_QUERY =
             "query { feedCatalog { version updatedAt attribution license " +
