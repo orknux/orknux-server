@@ -171,6 +171,24 @@ class DeviceToolsTest(
         assertThat(arguments["maxCharacters"]).isEqualTo(tuning[Tunable.DEVICE_SNAPSHOT_CHARACTERS])
     }
 
+    /** A CSS selector goes to the extension's `query`, capped as a snapshot is, with what was asked as it was asked. */
+    @Test
+    fun `a query reaches the browser as the query action, capped like a snapshot`() {
+        connect { mapOf("result" to mapOf("count" to 1, "matches" to listOf(mapOf("ref" to "e9", "tag" to "a")))) }
+
+        val answered = mapper.readTree(
+            run(chatOf(user), BrowserTools.QUERY, """{"selector":"a.product","text":"milk","attributes":"href","maxCharacters":99999999}"""),
+        )
+
+        assertThat(answered.path("matches").path(0).path("ref").stringValue()).isEqualTo("e9")
+        val command = seen.single()
+        assertThat(command["action"]).isEqualTo("query")
+        @Suppress("UNCHECKED_CAST")
+        val arguments = command["arguments"] as Map<String, Any?>
+        assertThat(arguments).containsEntry("selector", "a.product").containsEntry("text", "milk").containsEntry("attributes", "href")
+        assertThat(arguments["maxCharacters"]).isEqualTo(tuning[Tunable.DEVICE_SNAPSHOT_CHARACTERS])
+    }
+
     /**
      * browser_scroll grew an amount, a box to scroll within, and an element to
      * scroll to. A plain call is still `scroll`, which every extension knows;

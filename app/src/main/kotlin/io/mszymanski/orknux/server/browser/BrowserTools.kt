@@ -28,6 +28,7 @@ class BrowserTools(parts: DeviceToolsParts) : DeviceTools(parts, DeviceKind.BROW
     override val specs: List<ToolSpec> get() = SPECS
     override val briefing: String get() = BRIEFING
     override val snapshotTool: String get() = SNAPSHOT
+    override val textTools: Set<String> get() = setOf(SNAPSHOT, QUERY)
     override val screenshotTool: String get() = SCREENSHOT
     override val prefix: String get() = "browser_"
 
@@ -55,6 +56,7 @@ class BrowserTools(parts: DeviceToolsParts) : DeviceTools(parts, DeviceKind.BROW
         const val TABS = "browser_tabs"
         const val OPEN = "browser_open"
         const val SNAPSHOT = "browser_snapshot"
+        const val QUERY = "browser_query"
         const val CLICK = "browser_click"
         const val TYPE = "browser_type"
         const val PRESS = "browser_press"
@@ -97,6 +99,26 @@ class BrowserTools(parts: DeviceToolsParts) : DeviceTools(parts, DeviceKind.BROW
                     number("maxCharacters", "How much of the page to answer at most; the installation sets the ceiling."),
                 ),
                 summary = "read a page's controls and text, with refs",
+                readOnly = true,
+            ),
+            ToolSpec(
+                name = QUERY,
+                description = "Finds elements in a tab by a CSS selector - the standard syntax, as " +
+                    "document.querySelectorAll takes it: a.product, table.nutrition td, [data-sku], li > a - and " +
+                    "answers each one's text, the attributes you ask for, and a ref browser_click and browser_type " +
+                    "take. For what a snapshot leaves out: the address behind a link (href), a table's cells, an " +
+                    "attribute. CSS cannot match by text, so text narrows the matches to those containing it. " +
+                    "Addresses come back whole, with https://." + DeviceTools.HOSTILE,
+                parameters = listOf(
+                    text("selector", "A CSS selector, like a[href*=\"/product/\"] or table tr.", required = true),
+                    text("text", "Only elements whose text contains this, ignoring case."),
+                    text("attributes", "Which attributes to answer, comma-separated, like href,data-sku; * for all. " +
+                        "href and src where it is left out."),
+                    number("limit", "How many matches to answer at most; 50 where it is left out, 200 at most."),
+                    TAB,
+                    number("maxCharacters", "How much to answer at most; the installation sets the ceiling."),
+                ),
+                summary = "find elements by a CSS selector",
                 readOnly = true,
             ),
             ToolSpec(
@@ -178,7 +200,8 @@ class BrowserTools(parts: DeviceToolsParts) : DeviceTools(parts, DeviceKind.BROW
         val BRIEFING: String =
             "You can use the person's own Chrome through the browser_* tools, while they have the Orknux extension " +
                 "connected: open a page with $OPEN, read it with $SNAPSHOT, then $CLICK and $TYPE by the refs it " +
-                "gives. Prefer doing a step on a web page yourself to describing it to them. You act as them, " +
+                "gives. $QUERY finds elements by a CSS selector, for what a snapshot leaves out, such as the " +
+                "address behind a link. Prefer doing a step on a web page yourself to describing it to them. You act as them, " +
                 "signed in as them, so ask before anything that spends money, deletes, or sends something in their " +
                 "name. When a browser tool says no browser is connected, tell them to open the Orknux side panel " +
                 "in Chrome and connect it."

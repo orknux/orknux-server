@@ -58,6 +58,9 @@ abstract class DeviceTools(protected val parts: DeviceToolsParts, val kind: Devi
     /** The tool whose answer is a page or a window read as text, which the installation caps. */
     abstract val snapshotTool: String
 
+    /** The tools whose answer is text the installation caps by [Tunable.DEVICE_SNAPSHOT_CHARACTERS]: the snapshot, unless a family has more. */
+    open val textTools: Set<String> get() = setOf(snapshotTool)
+
     /** The tool whose answer is a picture, kept under a key rather than handed over. */
     abstract val screenshotTool: String
 
@@ -128,7 +131,7 @@ abstract class DeviceTools(protected val parts: DeviceToolsParts, val kind: Devi
             val arguments = (runCatching { parts.mapper.readTree(call.arguments.ifBlank { "{}" }) }.getOrNull() as? ObjectNode)
                 ?: parts.mapper.createObjectNode()
             refusedArguments(call.name, arguments)?.let { return error(it) }
-            if (call.name == snapshotTool) {
+            if (call.name in textTools) {
                 val most = parts.tuning[Tunable.DEVICE_SNAPSHOT_CHARACTERS]
                 val asked = arguments.path("maxCharacters").asInt(most)
                 arguments.put("maxCharacters", asked.coerceIn(500, most))
