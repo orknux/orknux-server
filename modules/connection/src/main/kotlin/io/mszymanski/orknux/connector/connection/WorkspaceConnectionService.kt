@@ -27,6 +27,8 @@ class WorkspaceConnectionService(
     private val workspaceConnections: WorkspaceConnectionRepository,
     private val probe: ConnectionProbe,
     private val mail: OutgoingMail,
+    /** The mailbox an IMAP connection reads; asked only to log in and count, for Test. */
+    private val inbox: IncomingMail,
     private val events: ApplicationEventPublisher,
     /** The one place a stored credential is read; see [ConnectionCredentials]. */
     private val credentials: ConnectionCredentials,
@@ -133,7 +135,8 @@ class WorkspaceConnectionService(
                 smtpPort = input.smtpPort,
                 smtpUsername = input.smtpUsername?.trim()?.ifEmpty { null },
                 smtpFrom = input.smtpFrom?.trim()?.ifEmpty { null },
-                smtpSecurity = input.smtpSecurity ?: MailSecurity.STARTTLS,
+                smtpSecurity = input.smtpSecurity ?: defaultSecurity(input.type),
+                mailFolder = folderGiven(input.type, input.mailFolder),
                 headers = referencedHeaders(input.workspaceId, input.headers.orEmpty()),
                 pluginFields = if (pluginType == null) mutableListOf() else input.pluginFields.orEmpty().toConnectionFields(),
             ),
@@ -316,6 +319,8 @@ class WorkspaceConnectionService(
         input.smtpUsername?.let { connection.smtpUsername = it.trim().ifEmpty { null } }
         input.smtpFrom?.let { connection.smtpFrom = it.trim().ifEmpty { null } }
         input.smtpSecurity?.let { connection.smtpSecurity = it }
+        // Null leaves it as it is; an empty one goes back to the inbox.
+        input.mailFolder?.let { connection.mailFolder = folderGiven(connection.type, it) }
         input.headers?.let { connection.headers = referencedHeaders(connection.workspaceId, it) }
         input.pluginFields?.let { connection.pluginFields = if (connection.pluginType == null) mutableListOf() else it.toConnectionFields() }
         // Last, so that neither a URL in the input nor a type changed by this
@@ -423,7 +428,8 @@ class WorkspaceConnectionService(
             smtpPort = input.smtpPort,
             smtpUsername = input.smtpUsername?.trim()?.ifEmpty { null },
             smtpFrom = input.smtpFrom?.trim()?.ifEmpty { null },
-            smtpSecurity = input.smtpSecurity ?: MailSecurity.STARTTLS,
+            smtpSecurity = input.smtpSecurity ?: defaultSecurity(input.type),
+            mailFolder = folderGiven(input.type, input.mailFolder),
             headers = referencedHeaders(input.workspaceId, input.headers.orEmpty()),
             pluginFields = if (pluginType == null) mutableListOf() else input.pluginFields.orEmpty().toConnectionFields(),
         )
@@ -439,6 +445,9 @@ class WorkspaceConnectionService(
     private fun checkOf(connection: WorkspaceConnection, asTyped: Boolean = false): CheckResult =
         if (connection.type == ConnectionType.SMTP) {
             mail.check(connection)
+        } else if (connection.type == ConnectionType.IMAP) {
+            // Logs in, opens the folder and counts what is in it - read only, so nothing is marked.
+            inbox.check(connection)
         } else {
             connection.pluginType?.let { pluginChecks.ifAvailable?.check(connection, asTyped) }
                 ?: probe.check(credentials.target(connection), connection.type)
@@ -543,6 +552,18 @@ fun SecretReferences.boundHeaders(workspaceId: Long, given: List<HttpHeaderInput
     .filter { it.name.isNotEmpty() }
     .toMutableList()
 
+/**
+ * How a new mail connection is secured when the form does not say: STARTTLS on
+ * 587 for sending, as it always was, and TLS on 993 for reading - which is what
+ * every public mailbox provider listens on.
+ */
+private fun defaultSecurity(type: ConnectionType): MailSecurity =
+    if (type == ConnectionType.IMAP) MailSecurity.TLS else MailSecurity.STARTTLS
+
+/** The folder as it is kept: only on IMAP, trimmed, and nothing rather than blank or the inbox spelled out. */
+private fun folderGiven(type: ConnectionType, folder: String?): String? =
+    folder?.trim()?.takeIf { type == ConnectionType.IMAP && it.isNotEmpty() && !it.equals(INBOX, ignoreCase = true) }?.take(255)
+
 /** One header as a form sends it: typed, or [variableId] naming the workspace variable it reads. */
 data class HttpHeaderInput(val name: String, val value: String, val variableId: Long? = null)
 
@@ -602,6 +623,8 @@ data class CreateWorkspaceConnectionInput(
     val smtpUsername: String? = null,
     val smtpFrom: String? = null,
     val smtpSecurity: MailSecurity? = null,
+    /** The folder an IMAP connection reads; null or empty reads the inbox. */
+    val mailFolder: String? = null,
     val headers: List<HttpHeaderInput>? = null,
     /** Whether new agents start with it granted; null is no. */
     val grantNewAgents: Boolean? = null,
@@ -665,6 +688,8 @@ data class UpdateWorkspaceConnectionInput(
     val smtpUsername: String? = null,
     val smtpFrom: String? = null,
     val smtpSecurity: MailSecurity? = null,
+    /** The folder an IMAP connection reads. Null leaves it as it is; empty goes back to the inbox. */
+    val mailFolder: String? = null,
     val headers: List<HttpHeaderInput>? = null,
     /** Null leaves them as they are; a list replaces them all. */
     val pluginFields: List<ConnectionFieldInput>? = null,
@@ -770,6 +795,8 @@ data class WorkspaceConnectionView(
     val smtpUsername: String?,
     val smtpFrom: String?,
     val smtpSecurity: MailSecurity,
+    /** The folder an IMAP connection reads, as it will be read: `INBOX` where none was chosen. Null on any other type. */
+    val mailFolder: String?,
     val status: ConnectionStatus,
     /** What the last probe reported, for the settings screen. */
     val lastCheckMessage: String?,
@@ -841,10 +868,11 @@ data class WorkspaceConnectionView(
         clientKeyPasswordVariableMissing = connection.clientKeyPasswordVariableId != null && clientKeyPasswordHeld == null,
         // The port as it will be used, so the form shows what sending will do
         // rather than an empty field meaning a default nobody wrote down.
-        smtpPort = connection.smtpPort ?: connection.smtpSecurity.defaultPort,
+        smtpPort = connection.smtpPort ?: connection.smtpSecurity.defaultPortFor(connection.type),
         smtpUsername = connection.smtpUsername,
         smtpFrom = connection.smtpFrom,
         smtpSecurity = connection.smtpSecurity,
+        mailFolder = if (connection.type == ConnectionType.IMAP) connection.mailFolder ?: INBOX else null,
         status = connection.status,
         lastCheckMessage = connection.lastCheckMessage,
         lastCheckedAt = connection.lastCheckedAt?.format(DateTimeFormatter.ISO_OFFSET_DATE_TIME),

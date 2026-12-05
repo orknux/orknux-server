@@ -123,11 +123,11 @@ private fun ConnectionInput.slackAwareUrl(): String =
 
 /**
  * A connection's address as it is stored: an HTTP one typed without a scheme is
- * taken as http ([Addresses.withScheme]); a mail server's is a host name and is
- * only trimmed.
+ * taken as http ([Addresses.withScheme]); a mail server's - sending or read - is
+ * a host name and is only trimmed.
  */
 internal fun typedUrl(type: ConnectionType, url: String?): String =
-    if (type == ConnectionType.SMTP) url.orEmpty().trim() else Addresses.withScheme(url.orEmpty())
+    if (type == ConnectionType.SMTP || type == ConnectionType.IMAP) url.orEmpty().trim() else Addresses.withScheme(url.orEmpty())
 
 /** A description as it is kept: trimmed, at most [DESCRIPTION_LENGTH] characters, and nothing rather than blank. */
 internal fun String?.described(): String? = this?.trim()?.take(DESCRIPTION_LENGTH)?.ifEmpty { null }

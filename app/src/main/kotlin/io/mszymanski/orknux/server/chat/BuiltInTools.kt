@@ -115,6 +115,14 @@ enum class BuiltInGovernance {
      * for why the list of models is the switch rather than a row of its own.
      */
     CREATABLE_MODELS,
+
+    /**
+     * Offered while the agent holds any IMAP connection: the mail_* tools that
+     * read it. A grant of a mailbox is a grant of reading it, so the
+     * connection is the switch, as a box label is for the box tools; see
+     * [io.mszymanski.orknux.server.mail.MailboxTools].
+     */
+    MAIL_CONNECTIONS,
 }
 
 /** One of the server's own tools, and what switches it. */
@@ -183,6 +191,7 @@ class BuiltInTools(
         GrantRequestTools.SPECS.forEach { add(BuiltInTool(it.name, BuiltInGovernance.MAY_ASK_FOR_TOOLS)) }
         TemporaryAgentTools.SPECS.forEach { add(BuiltInTool(it.name, BuiltInGovernance.CREATABLE_MODELS)) }
         GoalTools.SPECS.forEach { add(BuiltInTool(it.name, BuiltInGovernance.CREATABLE_MODELS)) }
+        io.mszymanski.orknux.server.mail.MailboxTools.SPECS.forEach { add(BuiltInTool(it.name, BuiltInGovernance.MAIL_CONNECTIONS)) }
     }
 
     companion object {

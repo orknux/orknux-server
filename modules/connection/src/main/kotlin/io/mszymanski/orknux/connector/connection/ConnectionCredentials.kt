@@ -114,4 +114,24 @@ class ConnectionCredentials(private val references: SecretReferences) {
             security = connection.smtpSecurity,
         )
     }
+
+    /**
+     * The mailbox an IMAP connection reads, or null while it names no server
+     * and nobody to log in as. The password is read here like every other
+     * credential, and is null where it cannot be produced - which the reader
+     * says in words rather than logging in with nothing.
+     */
+    fun imapServer(connection: WorkspaceConnection): ImapServer? {
+        if (connection.type != ConnectionType.IMAP) return null
+        val host = connection.effectiveUrl.trim().ifEmpty { return null }
+        val user = connection.smtpUsername?.trim()?.ifEmpty { null } ?: return null
+        return ImapServer(
+            host = host,
+            port = connection.smtpPort ?: connection.smtpSecurity.defaultPortFor(ConnectionType.IMAP),
+            username = user,
+            password = secretOf(connection).credential,
+            security = connection.smtpSecurity,
+            folder = connection.mailFolder?.trim()?.ifEmpty { null } ?: INBOX,
+        )
+    }
 }

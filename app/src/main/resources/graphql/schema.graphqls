@@ -5348,6 +5348,13 @@ enum ConnectionType {
     "A mail server to send through. Its url is a host name, not a URL."
     SMTP
     """
+    A mailbox to read, over IMAP: its url is a host name, its port, user name and
+    security are the smtp* fields - they describe a mail server whichever way the
+    mail goes - and mailFolder is the folder it reads. Read only: agents granted
+    it list and read messages and never mark, move or send anything.
+    """
+    IMAP
+    """
     An HTTP endpoint this installation sends requests to: the generic outbound
     target, and what every connection that is not Slack or a mail server already
     was. It was called WEBHOOK, which named the wrong end of the wire - a webhook
@@ -5600,6 +5607,8 @@ type WorkspaceConnection {
     "The address a mail connection sends from."
     smtpFrom: String
     smtpSecurity: MailSecurity!
+    "The folder an IMAP connection reads, INBOX where none was chosen; null on any other kind."
+    mailFolder: String
     "What the last check found; CONNECTED only once the service has answered."
     status: ConnectionStatus!
     "What the last check reported."
@@ -5856,6 +5865,8 @@ input CreateWorkspaceConnectionInput {
     smtpUsername: String
     smtpFrom: String
     smtpSecurity: MailSecurity
+    "The folder an IMAP connection reads; null or empty reads INBOX."
+    mailFolder: String
     headers: [HttpHeaderInput!]
     "Whether a new agent starts with it granted. Null is no on create, and leaves it alone on update."
     grantNewAgents: Boolean
@@ -5913,6 +5924,8 @@ input UpdateWorkspaceConnectionInput {
     smtpUsername: String
     smtpFrom: String
     smtpSecurity: MailSecurity
+    "The folder an IMAP connection reads. Null leaves it as it is; empty goes back to INBOX."
+    mailFolder: String
     headers: [HttpHeaderInput!]
     "Whether a new agent starts with it granted. Null is no on create, and leaves it alone on update."
     grantNewAgents: Boolean
@@ -7379,6 +7392,8 @@ enum BuiltInToolGovernance {
     ADMIN_WORKSPACE
     "Any model the agent may create agents with: agent_create and agent_dismiss."
     CREATABLE_MODELS
+    "Any IMAP connection granted: the mail_* tools that read it."
+    MAIL_CONNECTIONS
 }
 
 """

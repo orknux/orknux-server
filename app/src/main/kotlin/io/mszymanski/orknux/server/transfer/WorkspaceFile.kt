@@ -252,6 +252,7 @@ internal val CONNECTION_FIELDS: List<FileField<WorkspaceConnection, *>> = listOf
     FileField("smtpUsername", { it.smtpUsername }, { c, v -> c.smtpUsername = v }, TEXT_OR_NULL),
     FileField("smtpFrom", { it.smtpFrom }, { c, v -> c.smtpFrom = v }, TEXT_OR_NULL),
     FileField("smtpSecurity", { it.smtpSecurity }, { c, v -> c.smtpSecurity = v }, choice<MailSecurity>()),
+    FileField("mailFolder", { it.mailFolder }, { c, v -> c.mailFolder = v }, TEXT_OR_NULL),
     // Public, so carried like the address; its private key is a credential and is not.
     FileField("clientCertificate", { it.clientCertificate }, { c, v -> c.clientCertificate = v }, TEXT_OR_NULL),
     FileField("headers", { it.headers }, { c, v -> c.headers = v }, HEADERS),

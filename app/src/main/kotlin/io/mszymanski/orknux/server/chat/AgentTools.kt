@@ -78,6 +78,8 @@ class AgentTools(
     private val adminTools: io.mszymanski.orknux.server.workspace.AdminWorkspaceTools,
     /** An HTTP tool's call through a granted connection, at a path the agent chose; see [ConnectionRequests]. */
     private val connectionRequests: ConnectionRequests,
+    /** Reading a mailbox, for an agent granted an IMAP connection; see [io.mszymanski.orknux.server.mail.MailboxTools]. */
+    private val mailbox: io.mszymanski.orknux.server.mail.MailboxTools,
 ) {
 
     /**
@@ -200,6 +202,9 @@ class AgentTools(
         // The boxes, for an agent granted a label. By label rather than by box:
         // which one a session lands on is said when it opens.
         if (boxes.offered(agent)) addAll(boxes.specs())
+
+        // The mailboxes, for an agent granted an IMAP connection: the grant is the switch.
+        if (mailbox.offered(agent)) addAll(mailbox.specs())
 
         // The workspace's variables, for an agent granted a secret or variable catalog.
         if (variables.offered(agent)) addAll(variables.specs())
@@ -500,6 +505,9 @@ class AgentTools(
         } else if (boxes.handles(call.name)) {
             // Checked by the thing that would run it as well as left off the menu.
             boxes.run(agent, call.name, call.arguments, sessionId)
+        } else if (mailbox.handles(call.name)) {
+            // The grant is read fresh by the tool itself, which refuses one held to no mailbox.
+            mailbox.run(agent, call.name, call.arguments, sessionId) { opener -> opens(agent, opener) }
         } else if (questions.handles(call.name)) {
             questions.run(agent, call.arguments, sessionId)
         } else if (grantRequests.handles(call.name)) {
@@ -702,6 +710,18 @@ class AgentTools(
         log.warn("Tool {} failed for agent {}", call.name, agent.name, failure)
         mapper.writeValueAsString(mapOf("error" to (failure.message ?: "That tool could not be run")))
     }
+
+    /**
+     * Whether this agent can call a tool that opens a page by that name, for a
+     * mail_read answer that names only what it holds: the box tools by their
+     * label grant, the rest by the Tools list and the HTTP tools' switch.
+     */
+    private fun opens(agent: Agent, name: String): Boolean =
+        if (io.mszymanski.orknux.server.chat.BuiltInTools.box(name)) {
+            boxes.offered(agent) && name !in agent.hiddenTools
+        } else {
+            BuiltInTools.granted(agent, name) && httpPolicy.offers(name)
+        }
 
     /** Arguments arrive as a JSON object in a string, whichever shape asked. */
     /**

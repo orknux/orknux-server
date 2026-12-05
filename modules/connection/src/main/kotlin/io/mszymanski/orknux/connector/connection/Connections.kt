@@ -70,6 +70,20 @@ enum class ConnectionType {
     SMTP,
 
     /**
+     * A mailbox to read: an IMAP server, logged into as one person, read and
+     * never written. The other half of [SMTP] - a host name in
+     * [WorkspaceConnection.url] rather than a URL, and the same port, user and
+     * security columns, because those describe a mail server whichever way the
+     * mail goes - plus the folder it reads, [WorkspaceConnection.mailFolder].
+     *
+     * Generic IMAP rather than one provider's API: Gmail, Outlook.com, Fastmail
+     * and every company mail server answer it, with an app password where the
+     * provider asks for one, and nobody has to register an OAuth client to read
+     * their own inbox. What an agent does with it is [IncomingMail]'s.
+     */
+    IMAP,
+
+    /**
      * An HTTP endpoint this installation sends requests to.
      *
      * The generic outbound target, and the type every connection that is not
@@ -407,6 +421,14 @@ class WorkspaceConnection(
     @Column(name = "smtp_security", nullable = false, length = 16)
     var smtpSecurity: MailSecurity = MailSecurity.STARTTLS,
 
+    /**
+     * The folder an [ConnectionType.IMAP] connection reads, where it is not
+     * `INBOX`. Null reads the inbox, which is what nearly everybody means; a
+     * name here is the server's own spelling - `[Gmail]/All Mail`, `Archive`.
+     */
+    @Column(name = "mail_folder", length = 255)
+    var mailFolder: String? = null,
+
     @ElementCollection(fetch = FetchType.EAGER)
     @CollectionTable(
         name = "workspace_connection_header",
@@ -480,6 +502,12 @@ class WorkspaceConnection(
              * user name without a password is the half-filled form it looks like.
              */
             ConnectionType.SMTP -> !smtpFrom.isNullOrBlank() && (smtpUsername.isNullOrBlank() || credentialSet)
+
+            /*
+             * A mailbox is somebody's, so there is always somebody to log in
+             * as: a user name and a password, or there is nothing to read.
+             */
+            ConnectionType.IMAP -> url.isNotBlank() && !smtpUsername.isNullOrBlank() && credentialSet
 
             else -> authType == AuthType.NONE || credentialSet
         }
