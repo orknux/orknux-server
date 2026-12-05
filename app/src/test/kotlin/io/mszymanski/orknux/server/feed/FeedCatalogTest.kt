@@ -27,8 +27,8 @@ import java.util.concurrent.CopyOnWriteArrayList
  *
  * Pinned: orknux.ai's answer is passed on, and kept rather than asked for on
  * every opening of the dialog; an orknux.ai that has not heard of the query, or
- * cannot be reached, leaves the copy in the jar answering, whole; and a stale
- * orknux.ai, with an edition older than the jar's, does not replace it.
+ * cannot be reached, is refused as FeedCatalogUnavailable - there is no copy to
+ * fall back on - and a failure is not kept, so the next ask goes out again.
  */
 @SpringBootTest
 @AutoConfigureGraphQlTester
@@ -75,31 +75,37 @@ class FeedCatalogTest(
     }
 
     @Test
-    fun `an orknux_ai that has not heard of the query leaves the bundled catalog answering`() {
+    fun `an orknux_ai that has not heard of the query is refused in words, with a code`() {
         answer = Answer.UNKNOWN_QUERY
-        val answered = ask()
-
-        answered.path("feedCatalog.version").entity(Int::class.java).isEqualTo(catalog.bundled.version)
-        answered.path("feedCatalog.license").entity(String::class.java).isEqualTo("CC0-1.0")
-        assertThat(answered.path("feedCatalog.attribution").entity(String::class.java).get()).contains("awesome-rss-feeds")
-        answered.path("feedCatalog.groups[*].key").entityList(String::class.java).containsExactly("topics", "countries")
-        val categories = answered.path("feedCatalog.groups[*].categories[*].key").entityList(String::class.java).get()
-        assertThat(categories).hasSize(66).contains("tech", "programming", "poland")
-        val feeds = answered.path("feedCatalog.groups[*].categories[*].feeds[*].url").entityList(String::class.java).get()
-        assertThat(feeds).hasSize(841).allMatch { it.startsWith("http://") || it.startsWith("https://") }
-        assertThat(catalog.bundled.groups[1].categories.first { it.key == "poland" }.feeds).allMatch { it.language == "pl" }
+        ask().errors().satisfy { errors ->
+            assertThat(errors).hasSize(1)
+            assertThat(errors.single().message).isEqualTo("The feed directory on orknux.ai can't be reached right now")
+            assertThat(errors.single().extensions?.get("code")).isEqualTo("FeedCatalogUnavailable")
+        }
     }
 
     @Test
-    fun `an orknux_ai that cannot be reached leaves the bundled catalog answering`() {
+    fun `an orknux_ai that cannot be reached is refused`() {
         answer = Answer.DOWN
-        ask().path("feedCatalog.groups[*].key").entityList(String::class.java).containsExactly("topics", "countries")
+        ask().errors().satisfy { errors -> assertThat(errors.single().extensions?.get("code")).isEqualTo("FeedCatalogUnavailable") }
     }
 
     @Test
-    fun `an orknux_ai with an older edition than the jar's does not replace it`() {
-        answer = Answer.STALE
-        ask().path("feedCatalog.groups[*].key").entityList(String::class.java).containsExactly("topics", "countries")
+    fun `a catalog with nothing usable in it is refused`() {
+        answer = Answer.EMPTY
+        ask().errors().satisfy { errors -> assertThat(errors.single().extensions?.get("code")).isEqualTo("FeedCatalogUnavailable") }
+    }
+
+    @Test
+    fun `a failure is not kept, so asking again asks orknux_ai again and is answered once it is back`() {
+        answer = Answer.DOWN
+        ask().errors().satisfy { errors -> assertThat(errors).hasSize(1) }
+        ask().errors().satisfy { errors -> assertThat(errors).hasSize(1) }
+        assertThat(asked).hasSize(2)
+
+        answer = Answer.CATALOG
+        ask().path("feedCatalog.version").entity(Int::class.java).isEqualTo(REMOTE_VERSION)
+        assertThat(asked).hasSize(3)
     }
 
     @Test
@@ -108,7 +114,7 @@ class FeedCatalogTest(
         ask().errors().expect { true }.verify()
     }
 
-    private enum class Answer { CATALOG, UNKNOWN_QUERY, DOWN, STALE }
+    private enum class Answer { CATALOG, UNKNOWN_QUERY, DOWN, EMPTY }
 
     companion object {
         @Volatile private var answer = Answer.CATALOG
@@ -135,7 +141,10 @@ class FeedCatalogTest(
                     asked += exchange.requestBody.readBytes().toString(StandardCharsets.UTF_8)
                     when (answer) {
                         Answer.CATALOG -> reply(exchange, 200, edition(REMOTE_VERSION))
-                        Answer.STALE -> reply(exchange, 200, edition(0))
+                        Answer.EMPTY -> reply(
+                            exchange, 200,
+                            """{"data":{"feedCatalog":{"version":1,"updatedAt":"x","attribution":"","license":"","groups":[]}}}""",
+                        )
                         Answer.UNKNOWN_QUERY ->
                             reply(exchange, 200, """{"errors":[{"message":"Validation error: Field 'feedCatalog' in type 'Query' is undefined"}]}""")
                         Answer.DOWN -> reply(exchange, 503, "down")

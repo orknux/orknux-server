@@ -1244,14 +1244,13 @@ enum class Tunable(
     ),
     /*
      * Discover's directory of known feeds is asked of orknux.ai and kept this
-     * long, so opening the dialog does not reach it every time - and so an
-     * installation that cannot reach it, which answers from the copy in the
-     * jar, does not wait on a timeout each time either.
+     * long, so opening the dialog does not reach it every time. Only an answer
+     * is kept: a failure is asked again, so Try again means it.
      */
     FEED_CATALOG_HOURS(
         "feed.catalog.hours", 24, 1, null, TuningSection.FEEDS, TuningUnit.HOURS,
         "How long the Discover list is kept",
-        "The directory of known feeds the Add a source dialog offers is asked of orknux.ai, or read from the copy this server brings where orknux.ai cannot be reached, and kept this long before it is asked again.",
+        "The directory of known feeds the Add a source dialog offers is asked of orknux.ai and kept this long before it is asked again. Where orknux.ai cannot be reached nothing is kept, and Discover offers Try again.",
     ),
     /*
      * An OPML file is read whole into memory and every feed it lists becomes a

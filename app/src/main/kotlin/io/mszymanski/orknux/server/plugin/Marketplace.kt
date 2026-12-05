@@ -358,9 +358,8 @@ class Marketplace(
      * answered; see `docs/orknux-ai/feeds.graphql` for the contract.
      *
      * Throws as every other question does - [MarketplaceRefusedQueryException]
-     * where orknux.ai has not heard of the query yet - and the caller answers
-     * from the copy it brings, because a directory is worth having offline and
-     * nothing about it is orknux.ai's alone to know.
+     * where orknux.ai has not heard of the query yet - and the caller refuses
+     * Discover in words, leaving an address or an OPML file to add a feed.
      */
     fun feedCatalog(): tools.jackson.databind.JsonNode =
         asked(FEED_CATALOG_QUERY, emptyMap()).path("data").path("feedCatalog")

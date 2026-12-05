@@ -10,13 +10,12 @@
 #   query { feedCatalog { version updatedAt attribution license
 #           groups { key name categories { key name feeds { title url description language } } } } }
 #
-# and keeps the answer for feed.catalog.hours (24 by default). A GraphQL error -
-# orknux.ai not knowing the query yet - or a host that cannot be reached means
-# the server answers from its own copy, app/src/main/resources/feeds/discover.json,
-# which is the `data.feedCatalog` value of this query word for word. Whichever of
-# the two has the higher `version` is shown, so an orknux.ai behind a newer release
-# cannot hand it an older list: raise `version` with every edition, here and in
-# the bundled file alike.
+# and keeps an answer for feed.catalog.hours (24 by default). The server holds
+# no copy of its own: a GraphQL error - orknux.ai not knowing the query yet - a
+# host that cannot be reached, or a catalog with nothing in it, is refused to the
+# dialog as FeedCatalogUnavailable ("The feed directory on orknux.ai can't be
+# reached right now"), is not kept, and is asked again on Try again. An address
+# and an OPML file still add a feed without it.
 #
 # The browser never talks to orknux.ai: the dialog asks the server's own
 # `feedCatalog(workspaceId)`, which answers this same shape.

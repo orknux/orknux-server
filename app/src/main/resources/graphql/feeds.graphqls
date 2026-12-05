@@ -17,9 +17,10 @@ extend type Query {
     "The summary kept for an item, written by answeredBy (`model:<id>` or `agent:<id>`) in language; null where none was asked for."
     feedSummary(itemId: ID!, answeredBy: String!, language: String!): String
     """
-    The directory of known feeds the Add a source dialog's Discover tab offers:
-    orknux.ai's where it answers, the copy this server brings where it does not
-    (or where that copy is newer). Kept for feed.catalog.hours.
+    The directory of known feeds the Add a source dialog's Discover tab offers,
+    as orknux.ai answers it; kept for feed.catalog.hours. Refused with
+    FeedCatalogUnavailable where orknux.ai cannot be had - nothing is kept
+    then, so asking again asks orknux.ai again.
     """
     feedCatalog(workspaceId: ID!): FeedCatalog!
     "The feeds an OPML file lists, each with why an import would skip it, for the dialog to show before anything is added. Nothing is kept."
@@ -185,12 +186,11 @@ input AddFeedSourceInput {
 }
 
 """
-The Discover directory. Its shape is orknux.ai's own `feedCatalog`, word for
-word - see docs/orknux-ai/feeds.graphql - so what this server answers from its
-bundled copy and what it passes on from orknux.ai are the same thing.
+The Discover directory, in orknux.ai's own `feedCatalog` shape, word for word -
+see docs/orknux-ai/feeds.graphql. This server passes it on and keeps no copy.
 """
 type FeedCatalog {
-    "Which edition; the higher of orknux.ai's and the bundled one is answered."
+    "Which edition, as orknux.ai numbers them."
     version: Int!
     updatedAt: String!
     "Where the list comes from, to be shown beside it."
