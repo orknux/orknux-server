@@ -1561,6 +1561,8 @@ class AgentRunTools(
         secretCatalogs = agent.secretCatalogs.toMutableList(),
         variableCatalogs = agent.variableCatalogs.toMutableList(),
         recipeVariables = agent.recipeVariables.toMutableList(),
+        // Its boxes come with it, and so does how it sees their recipes.
+        recipeMarks = agent.recipeMarks.toMutableList(),
         mcpServers = agent.mcpServers.toMutableList(),
         // The whole of the rule: nothing to ask, so nothing further to reach.
         agents = mutableListOf(),

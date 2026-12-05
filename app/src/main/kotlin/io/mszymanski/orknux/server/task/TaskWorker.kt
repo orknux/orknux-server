@@ -121,6 +121,8 @@ class TaskWorker(
             secretCatalogs = agent?.secretCatalogs?.toMutableList() ?: mutableListOf(),
             variableCatalogs = agent?.variableCatalogs?.toMutableList() ?: mutableListOf(),
             recipeVariables = agent?.recipeVariables?.toMutableList() ?: mutableListOf(),
+            // Its boxes come with it, and so does how it sees their recipes.
+            recipeMarks = agent?.recipeMarks?.toMutableList() ?: mutableListOf(),
             hiddenSkills = agent?.hiddenSkills?.toMutableList() ?: mutableListOf(),
             requiredSkills = agent?.requiredSkills?.toMutableList() ?: mutableListOf(),
             tools = merged(agent?.tools, named(TaskCapability.TOOL)),

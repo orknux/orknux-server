@@ -128,7 +128,8 @@ class AgentCopyGrantsTest(
             "name", "type", "description", "systemPrompt", "enabled", "modelId", "memoryShare", "maxRounds",
             "maxSubagentsAtOnce", "reasoningEffort", "chattiness", "maxTools", "orknuxAccess", "mayAskForTools",
             "boxLabelsText", "mcpServers", "memoryCatalogs", "skillCatalogs", "secretCatalogs", "variableCatalogs",
-            "recipeVariables", "hiddenSkills", "requiredSkills", "tools", "requiredTools", "hiddenTools", "delegatedTools",
+            // recipeMarks by box name and recipe id, kept where the boxes and recipes are there; AgentRecipeMarkTest round-trips it.
+            "recipeVariables", "recipeMarks", "hiddenSkills", "requiredSkills", "tools", "requiredTools", "hiddenTools", "delegatedTools",
             "creatableModelIds", "connections", "agents", "icon",
         )
         // Who and when, and what made a temporary agent: about the original, not the copy.
