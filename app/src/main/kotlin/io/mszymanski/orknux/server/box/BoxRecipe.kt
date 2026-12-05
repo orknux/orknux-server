@@ -223,6 +223,7 @@ class BoxRecipes(
     private val marks: BoxRecipeMarkRepository,
     private val boxes: Boxes,
     private val agents: AgentRepository,
+    private val chains: RecipeChain,
 ) {
 
     /**
@@ -276,20 +277,32 @@ class BoxRecipes(
         boxes.usableBy(agent).map { it to shownOn(it.id, agent) }.filter { it.second.isNotEmpty() }
 
     /**
-     * Every recipe holding every word of [query] in its name, key, description
-     * or text, most lines matching first, each with the lines that hold a word -
-     * so an agent can tell which one it needs without reading them all.
+     * Every recipe holding every word of [query] in what an agent would read
+     * of it - its name, key, description and text, and the names and texts of
+     * every recipe it extends - most lines matching first, each with the lines
+     * that hold a word, so an agent can tell which one it needs without
+     * reading them all. A line from a recipe it extends says which one, since
+     * that is where it is written; an agent would otherwise go looking for it
+     * in the recipe's own text and not find it.
+     *
+     * Only over [shown]: what is hidden from an agent stays unfound, the
+     * recipe's own mark deciding, whatever it extends.
      */
     fun search(shown: List<BoxShownRecipe>, query: String): List<BoxRecipeMatch> {
         val words = query.lowercase().split(Regex("\\s+")).filter { it.isNotBlank() }
         if (words.isEmpty()) return shown.map { BoxRecipeMatch(it, emptyList()) }
         return shown.mapNotNull { one ->
             val recipe = one.recipe
-            val whole = listOf(recipe.name, recipe.key, recipe.description.orEmpty(), recipe.content).joinToString("\n").lowercase()
+            val chain = chains.of(recipe)
+            val whole = (listOf(recipe.key, recipe.description.orEmpty()) + chain.flatMap { listOf(it.name, it.content) })
+                .joinToString("\n").lowercase()
             if (words.any { it !in whole }) return@mapNotNull null
-            val lines = recipe.content.lines()
-                .map { it.trim() }
-                .filter { line -> line.isNotEmpty() && words.any { it in line.lowercase() } }
+            // Its own lines first, then each parent's nearest first: what it says itself is the better answer.
+            val lines = chain.reversed().flatMap { from ->
+                from.content.lines().map { it.trim() }
+                    .filter { line -> line.isNotEmpty() && words.any { it in line.lowercase() } }
+                    .map { line -> if (from.id == recipe.id) line else "(from ${from.name}) $line" }
+            }
                 .take(MOST_LINES)
                 .map { if (it.length > MOST_LINE) it.take(MOST_LINE - 1) + "…" else it }
             BoxRecipeMatch(one, lines)

@@ -301,6 +301,29 @@ class RecipeInheritanceTest(
     }
 
     @Test
+    fun `orkbox_recipes finds a recipe by what it inherits, says where a line comes from, and never finds a hidden one`() {
+        recipe("Chromium in a box", "Launch it headless; the sandbox is off as root.")
+        val leaf = recipe("Open reddit.com", "Log in first.", extends = "chromium-in-a-box")
+
+        val bySandbox = call("orkbox_recipes", mapOf("query" to "sandbox")).path("boxes")[0].path("recipes")
+        val found = (0 until bySandbox.size()).associate { bySandbox[it].path("name").stringValue() to bySandbox[it].path("lines") }
+        assertThat(found.keys).describedAs(bySandbox.toString()).containsExactlyInAnyOrder("Chromium in a box", "Open reddit.com")
+        assertThat(found.getValue("Open reddit.com")[0].stringValue()).isEqualTo("(from Chromium in a box) Launch it headless; the sandbox is off as root.")
+        assertThat(found.getValue("Chromium in a box")[0].stringValue()).isEqualTo("Launch it headless; the sandbox is off as root.")
+
+        // A title along the chain counts, and words split between it and the recipe's own text still find it.
+        val byTitles = call("orkbox_recipes", mapOf("query" to "chromium reddit")).path("boxes")[0].path("recipes")
+        assertThat((0 until byTitles.size()).map { byTitles[it].path("name").stringValue() }).containsExactly("Open reddit.com")
+
+        // Hidden from the agent: never found, whatever it inherits.
+        graphQlTester.document(
+            """mutation { setAgentRecipeMark(agentId: $agentId, boxId: "local", recipeId: $leaf, mark: HIDE) { visibility } }""",
+        ).execute().path("setAgentRecipeMark.visibility").entity(String::class.java).isEqualTo("HIDE")
+        val hidden = call("orkbox_recipes", mapOf("query" to "sandbox")).path("boxes")[0].path("recipes")
+        assertThat((0 until hidden.size()).map { hidden[it].path("name").stringValue() }).containsExactly("Chromium in a box")
+    }
+
+    @Test
     fun `the agent's preview is what orkbox_recipe hands it`() {
         val leaf = reddit()
         bind(mapOf("parameter" to "reddit_user", "catalog" to "", "variable" to "", "literal" to "previewed"))
