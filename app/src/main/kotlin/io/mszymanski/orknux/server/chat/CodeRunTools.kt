@@ -122,10 +122,16 @@ class CodeRunTools(
          * for first is a form that works. Appended rather than indented in, so
          * a multi-line string in the script keeps its text.
          */
-        val program = if (language == ScriptLanguage.PYTHON && !PYTHON_MAIN.containsMatchIn(code)) {
-            code + SCRIPT_MAIN
-        } else {
-            code
+        val program = when {
+            language != ScriptLanguage.PYTHON || PYTHON_MAIN.containsMatchIn(code) -> code
+            /*
+             * A script that returns its answer from the top level, as a model writes one more often than not:
+             * Python refuses that when it compiles ("'return' outside function"), though it parses. So it is
+             * parsed and its body made the body of main(), as written - lines and strings untouched, which
+             * indenting the text would not keep. A chat's agent lost three rounds to that refusal in a row.
+             */
+            TOP_LEVEL_RETURN.containsMatchIn(code) -> topLevelReturning(code)
+            else -> code + SCRIPT_MAIN
         }
         val called = linkedMapOf<String, Int>()
         val result = runner.call(
@@ -198,6 +204,23 @@ class CodeRunTools(
         )
 
         private val PYTHON_MAIN = Regex("""(?m)^def\s+main\s*\(""")
+
+        /** A `return` at the start of a line, outside any def: a script answering from its top level. */
+        private val TOP_LEVEL_RETURN = Regex("""(?m)^return\b""")
+
+        /** [code], whose top level returns, run as the body of main(); a string literal of it is JSON's, which Python reads. */
+        private fun topLevelReturning(code: String): String {
+            val literal = tools.jackson.databind.json.JsonMapper.builder().build().writeValueAsString(code)
+            return """
+                |import ast as __orknux_ast
+                |__orknux_tree = __orknux_ast.parse($literal, "main.py")
+                |__orknux_main = __orknux_ast.parse("def main():\n    pass\n").body[0]
+                |__orknux_main.body = __orknux_tree.body + [__orknux_ast.parse("return globals().get('result')").body[0]]
+                |__orknux_module = __orknux_ast.Module(body=[__orknux_main], type_ignores=[])
+                |__orknux_ast.fix_missing_locations(__orknux_module)
+                |exec(compile(__orknux_module, "main.py", "exec"), globals())
+                |""".trimMargin()
+        }
 
         /** What a Python script with no main is run through: its own `result`, or nothing. */
         private const val SCRIPT_MAIN = "\n\ndef main():\n    return globals().get('result')\n"

@@ -201,6 +201,17 @@ class CodeRunTest(
         // What json cannot write by itself is written the way anybody would: a set as a sorted list, a date as ISO text.
         val plain = run("import datetime, decimal\nresult = {'s': {3, 1, 2}, 'd': datetime.date(2024, 1, 2), 'n': decimal.Decimal('1.5')}\n")
         assertThat(plain.path("returned").toString()).describedAs(plain.toString()).isEqualTo("{\"s\":[1,2,3],\"d\":\"2024-01-02\",\"n\":1.5}")
+
+        // A script that returns from its top level, as a model writes one: answered, not refused at compile time.
+        // Its strings keep their text and a function it defines is called.
+        val returned = run(
+            "import json\nA = [(\"a\", 3.8), (\"b\", 1.0)]\nnote = '''two\nlines'''\ndef low(x):\n    return x[1] < 2\n" +
+                "return {'low': [n for n, v in A if low((n, v))], 'note': note}\n",
+        )
+        assertThat(returned.path("returned").path("low").toString()).describedAs(returned.toString()).isEqualTo("[\"b\"]")
+        assertThat(returned.path("returned").path("note").stringValue()).isEqualTo("two\nlines")
+        val wrong = run("x = 1\nreturn undefined_name\n")
+        assertThat(wrong.path("error").stringValue()).describedAs(wrong.toString()).contains("undefined_name")
     }
 
     @Test

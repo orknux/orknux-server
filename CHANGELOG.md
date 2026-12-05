@@ -33,6 +33,8 @@ have failed.
 
 ### 🐛 Fixed
 
+- A Python script an agent ran with `code_run` that returned its answer from the top level - the way models usually write one - failed with "'return' outside function", and an agent could lose several rounds to it. It now runs, as if its body were `main()`.
+
 - A tool that gained an argument after a conversation began could not be given it there: the agent was told to call it "by name or with tool_run", and by name a local model can send only the arguments the conversation started with, so `browser_query`'s `collect` was dropped every time. The agent is now told to call a changed tool through `tool_run` only.
 
 - A picture or a file sent while the agent was working was refused - "There is nothing to send" - and left an empty bubble: a message written mid-turn carried only its text. It now carries what is attached; the agent is told where each file is kept and, for a picture, to look at it with `picture_view`, and the files are drawn under the message.
