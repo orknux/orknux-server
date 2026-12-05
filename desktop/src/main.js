@@ -16,6 +16,7 @@ const { Log } = require('./logs');
 const { Server } = require('./server');
 const { PackageUpdate, installKind, refusalFor } = require('./package-update');
 const { Tabs } = require('./tabs');
+const { Notices, appUserModelId, tabShowing, pageOf } = require('./notices');
 const { classify, linkMenu, shortcut, stepped, tabKeys, windowKeys, DEFAULT_TAB_KEYS, DEFAULT_WINDOW_KEYS } = require('./links');
 const windowState = require('./window-state');
 const look = require('./look');
@@ -81,6 +82,25 @@ let remote = null;
 let remoteTooOldForMenu = false;
 /** A newer package of this app, as the Updates page shows it; see package-update.js. */
 let packageUpdate = null;
+
+/*
+ * Windows shows a notification only for an app it can name, and names it by the
+ * AppUserModelID on its Start menu shortcut, which electron-builder writes as the
+ * package's appId. Set to the same here, or every notification is dropped
+ * without a word; notices.js holds both ids and a test reads them off the yml.
+ */
+if (process.platform === 'win32') app.setAppUserModelId(appUserModelId(isClient));
+
+/** The tray's Mute notifications, kept beside the data so a restart keeps quiet too. */
+const mutedFile = path.join(data, '.notifications-muted');
+/** What a page asked to be said as a system notification; notices.js decides what is. */
+const notices = new Notices({
+  show: (notice) => say(notice),
+  seen: (url) => inFront(url),
+  muted: () => fs.existsSync(mutedFile),
+});
+/** Notifications on screen, held until they go: one let go of is collected, and its click with it. */
+const showing = new Set();
 
 // One app, one server, one database: a second start brings the first one forward instead.
 if (!app.requestSingleInstanceLock()) {
@@ -458,6 +478,25 @@ function wire(tab, tabs) {
   contents.ipc.on('desktop:package-update-install', () => {
     if (fromUs()) packageUpdate?.install();
   });
+  /*
+   * Something new for the person, which the interface found and this says - in
+   * the system's own notifications, once, and never for the page in front of
+   * them. The address is the page's to name and this app's to check: a page of
+   * ours or none, read against the page it came from.
+   */
+  contents.ipc.on('desktop:notify', (_event, sent) => {
+    if (!fromUs() || sent === null || typeof sent !== 'object') return;
+    let url = null;
+    if (typeof sent.url === 'string' && sent.url !== '') {
+      try {
+        const link = classify(new URL(sent.url, contents.getURL()).href, port());
+        if (link.kind === 'ours') url = link.url;
+      } catch {
+        url = null;
+      }
+    }
+    notices.offer({ ...sent, url });
+  });
   contents.ipc.on('desktop:recording-keys', (_event, on) => {
     tab.recording = fromUs() && on === true;
   });
@@ -702,6 +741,49 @@ function openWindow(url) {
   created.focus();
 }
 
+/** Whether the page at `url` is in front of somebody: their window focused, on screen, with it in the tab they are looking at. */
+function inFront(url) {
+  const focused = BrowserWindow.getFocusedWindow();
+  if (url === null || focused === null || !windows.has(focused)) return false;
+  if (focused.isMinimized() || !focused.isVisible()) return false;
+  const active = windows.get(focused).active;
+  return active !== null && !active.splash && pageOf(active.contents.getURL()) === pageOf(url);
+}
+
+/** One system notification, with the app's mark, that brings the window back to its page when clicked. */
+function say(notice) {
+  if (!Notification.isSupported()) return;
+  const shown = new Notification({ title: notice.title, body: notice.body, icon: trayImage() });
+  showing.add(shown);
+  const done = () => showing.delete(shown);
+  shown.on('click', () => {
+    done();
+    reveal(notice.url);
+  });
+  shown.on('close', done);
+  shown.on('failed', done);
+  shown.show();
+}
+
+/**
+ * The window brought back - shown, restored, focused - on the page a notice was
+ * about: the tab already showing it if one is, a new tab beside the others if
+ * not. Never the tab somebody was in, loaded over: that could be an editor with
+ * work in it.
+ */
+function reveal(url) {
+  const found = url === null ? null : tabShowing([...windows.values()], url);
+  const window = found?.tabs.win ?? first();
+  if (window === null || window.isDestroyed()) return;
+  const tabs = windows.get(window);
+  if (found !== null) tabs.select(found.tab);
+  else if (url !== null && home !== null) open(tabs, url);
+  else if (tabs.list.length === 0) open(tabs, home);
+  if (window.isMinimized()) window.restore();
+  window.show();
+  window.focus();
+}
+
 function trayImage() {
   const file = path.join(resources, 'tray', 'tray.png');
   return fs.existsSync(file) ? nativeImage.createFromPath(file) : undefined;
@@ -722,6 +804,20 @@ function createTray() {
     // A client keeps nothing of anybody's there.
     ...(isClient ? [] : [{ label: 'Open data folder', click: () => shell.openPath(data) }]),
     ...(remote === null ? [] : [{ label: 'Disconnect from server', click: disconnect }]),
+    { type: 'separator' },
+    {
+      label: 'Mute notifications',
+      type: 'checkbox',
+      checked: fs.existsSync(mutedFile),
+      click: (item) => {
+        try {
+          if (item.checked) fs.writeFileSync(mutedFile, '');
+          else fs.rmSync(mutedFile, { force: true });
+        } catch (failure) {
+          log?.note(`could not keep Mute notifications: ${failure.message}`);
+        }
+      },
+    },
     { type: 'separator' },
     { label: 'Quit Orknux', click: () => app.quit() },
   ]));

@@ -18,6 +18,20 @@ contextBridge.exposeInMainWorld('orknuxDesktop', {
   disconnect: () => ipcRenderer.send('desktop:disconnect'),
   recordingKeys: (on) => ipcRenderer.send('desktop:recording-keys', on === true),
   /*
+   * Something new, as a system notification: the page decides what is news and
+   * the app whether and how it is said (notices.js). Strings only, and the
+   * address a path of this server's or nothing - the app checks it again.
+   */
+  notify: (notice) => {
+    if (notice === null || typeof notice !== 'object') return;
+    ipcRenderer.send('desktop:notify', {
+      id: String(notice.id ?? ''),
+      title: String(notice.title ?? ''),
+      body: notice.body == null ? '' : String(notice.body),
+      url: notice.url == null ? null : String(notice.url),
+    });
+  },
+  /*
    * A newer package of this app (package-update.js): where it stands, asking
    * orknux.ai, and download-then-install. The page names no address and no
    * file - the feed is fixed in the package - so all it can ask for is the
