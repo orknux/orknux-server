@@ -320,6 +320,22 @@ class ChatAPI(
         return true
     }
 
+    /**
+     * Send now: takes back what the caller wrote into the running turn and the
+     * agent has not read yet, so the page can stop the turn and send it as a
+     * turn of its own. Taken back first, before the interrupt, because a turn
+     * that ends with something unread wakes the chat to answer it (ChatWake) -
+     * and the page's own send would then be the second answer to one message.
+     * See [ChatService.takeBackDuringTurn].
+     */
+    @MutationMapping
+    fun takeBackChatMessages(@Argument id: Long): Int {
+        requireChat()
+        val session = chats.session(id) ?: throw ChatSessionNotFoundException(id)
+        requireOwn(session)
+        return chats.takeBackDuringTurn(id, currentUser())
+    }
+
     @MutationMapping
     fun sendChatMessage(@Argument id: Long, @Argument text: String): ChatAnswerView {
         requireChat()

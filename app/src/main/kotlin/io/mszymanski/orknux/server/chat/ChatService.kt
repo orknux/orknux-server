@@ -131,6 +131,19 @@ class ChatService(
     }
 
     /**
+     * Takes back what [saidBy] wrote into the chat's turn and the agent has not
+     * read yet, answering how many messages went. What the agent already read
+     * is in the turn and stays; so does anything somebody else left there.
+     * Files that came with a message stay with the chat, unplaced, so the page
+     * can send them again with the text.
+     */
+    fun takeBackDuringTurn(id: Long, saidBy: String): Int {
+        val session = sessions.findByIdOrNull(id) ?: throw ChatSessionNotFoundException(id)
+        val into = session.llmSessionId ?: return 0
+        return inbox.takeBackFromPerson(into, saidBy)
+    }
+
+    /**
      * A message the person wrote mid-turn, read by the agent: into the thread
      * now, so a reload shows it where the agent took it in, and the answer
      * written after it follows it.

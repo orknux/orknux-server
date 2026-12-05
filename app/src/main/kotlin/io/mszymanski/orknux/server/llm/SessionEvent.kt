@@ -203,6 +203,17 @@ class SessionInbox(
     }
 
     /**
+     * Takes back what one person left for the session's turn and nothing has
+     * read yet, each in one statement so a turn reading it meanwhile keeps it.
+     * Answers how many went.
+     */
+    @Transactional
+    fun takeBackFromPerson(sessionId: Long, saidBy: String): Int =
+        waiting(sessionId, SessionEventKind.PERSON)
+            .filter { it.saidBy == saidBy }
+            .count { events.deleteUnread(sessionId, requireNotNull(it.id)) == 1 }
+
+    /**
      * Leaves a message another run brought to a session whose turn is still
      * going - see [io.mszymanski.orknux.server.agent.SessionTurns]. Read at the
      * turn's next round as a person speaking, without a name: who wrote it is in

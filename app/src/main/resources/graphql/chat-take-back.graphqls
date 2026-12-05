@@ -1,0 +1,12 @@
+# Send now: what a person wrote into a running turn, taken back before the
+# agent reads it, so the page can stop the turn and send it as a turn of its own.
+
+extend type Mutation {
+    """
+    Takes back what the caller wrote into the chat's running turn and its agent
+    has not read yet, and answers how many messages that was. Nought where the
+    agent already read them - they are in the turn then, and stay. The chat's
+    owner only.
+    """
+    takeBackChatMessages(id: ID!): Int!
+}

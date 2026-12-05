@@ -1001,6 +1001,29 @@ class ChatInSessionTest(
     }
 
     /**
+     * Send now takes back what the person wrote into the turn before the agent
+     * read it: once, only theirs, and nothing where the agent already has it.
+     */
+    @Test
+    fun `a message written into a turn can be taken back until the agent reads it`() {
+        val chatId = startChat(llmSessionId = null, agentId = agent("Reviewer", model(serveAnswer("Hi."))))
+        // The session a running turn records into, which is where the inbox is.
+        val held = requireNotNull(chats.findByIdOrNull(chatId))
+        held.llmSessionId = recorder.open(workspaceId, "chat", held.conversationId)
+        chats.save(held)
+        chatService.postDuringTurn(chatId, "alice", "Actually, do this instead.")
+        chatService.postDuringTurn(chatId, "bob", "Not alice's.")
+        val takeBack = """mutation { takeBackChatMessages(id: $chatId) }"""
+        graphQlTester.document(takeBack).execute().path("takeBackChatMessages").entity(Int::class.java).isEqualTo(1)
+        // Taken once; and bob's is not alice's to take.
+        graphQlTester.document(takeBack).execute().path("takeBackChatMessages").entity(Int::class.java).isEqualTo(0)
+        // A chat with nothing waiting answers nought rather than refusing.
+        val quiet = startChat(llmSessionId = null, agentId = agent("Quiet", model(serveAnswer("Hi."), name = "Quiet stub")))
+        graphQlTester.document("""mutation { takeBackChatMessages(id: $quiet) }""").execute()
+            .path("takeBackChatMessages").entity(Int::class.java).isEqualTo(0)
+    }
+
+    /**
      * And a chat with a bare model still opens nothing.
      *
      * The rule being bent above is that a chat computes no key, and it is bent
