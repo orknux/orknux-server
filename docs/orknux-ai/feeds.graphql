@@ -1,9 +1,15 @@
 # The Discover directory of feeds: the contract between orknux.ai and an Orknux server.
 #
+# What it holds is edited in the orknux-guide repository, feeds/ - one file per
+# category - and sent to orknux.ai by that repository's Feeds workflow, which is
+# also where orknux.ai numbers the editions (version, updatedAt).
+#
+# Discover needs the install key: orknux.ai answers 401 without it, as for the
+# marketplace.
+#
 # Served from the same endpoint as the plugin marketplace (ORKNUX_MARKETPLACE_URL,
 # https://orknux.ai/graphql by default). It needs no sign-in; the server sends the
-# install key header with it as it does with every question, and orknux.ai may
-# ignore it here.
+# install key header with it as it does with every question.
 #
 # The server asks, with exactly:
 #
