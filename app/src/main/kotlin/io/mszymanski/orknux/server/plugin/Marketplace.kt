@@ -364,6 +364,19 @@ class Marketplace(
     fun feedCatalog(): tools.jackson.databind.JsonNode =
         asked(FEED_CATALOG_QUERY, emptyMap()).path("data").path("feedCatalog")
 
+    /**
+     * orknux.ai's box recipes matching [query] and [tag], the `marketRecipes`
+     * list as it answered; see `docs/orknux-ai/recipes.graphql` for the
+     * contract. Throws as every other question does, and the caller refuses in
+     * words - there is nothing kept to fall back on, failures least of all.
+     */
+    fun marketRecipes(query: String?, tag: String?): tools.jackson.databind.JsonNode =
+        asked(MARKET_RECIPES_QUERY, mapOf("q" to query, "t" to tag)).path("data").path("marketRecipes")
+
+    /** One box recipe by slug, `marketRecipe` as it answered: a null node where orknux.ai has none by that slug. */
+    fun marketRecipe(slug: String): tools.jackson.databind.JsonNode =
+        asked(MARKET_RECIPE_QUERY, mapOf("s" to slug)).path("data").path("marketRecipe")
+
     private fun readIntegration(node: tools.jackson.databind.JsonNode): OfferedIntegration? {
         val key = node.path("key").asString("").takeIf { it.isNotBlank() } ?: return null
         val setup = node.path("setup")
@@ -591,6 +604,19 @@ class Marketplace(
     }
 
     private companion object {
+        /*
+         * The recipe documents, word for word as docs/orknux-ai/recipes.graphql
+         * gives them: released servers send exactly these, so a field asked for
+         * later is a longer document tried first, falling back to these.
+         */
+        const val MARKET_RECIPES_QUERY =
+            "query(\$q: String, \$t: String) { marketRecipes(query: \$q, tag: \$t) " +
+                "{ slug title summary version updatedAt author tags requires { kind value note } text } }"
+
+        const val MARKET_RECIPE_QUERY =
+            "query(\$s: String!) { marketRecipe(slug: \$s) " +
+                "{ slug title summary text version updatedAt author tags requires { kind value note } } }"
+
         const val FEED_CATALOG_QUERY =
             "query { feedCatalog { version updatedAt attribution license " +
                 "groups { key name categories { key name feeds { title url description language } } } } }"
@@ -714,7 +740,10 @@ data class OfferedServerRelease(
 class MarketplaceRefusedQueryException(said: String) : MarketplaceUnreachableException(said)
 
 /** The marketplace could not be asked, in the words it or the network used. */
-open class MarketplaceUnreachableException(why: String) : RuntimeException("The marketplace could not be read: $why.")
+open class MarketplaceUnreachableException(
+    /** The reason alone, for a caller that says it in a sentence of its own. */
+    val why: String,
+) : RuntimeException("The marketplace could not be read: $why.")
 
 /** An integration's repository on GitHub, as orknux.ai last read it. */
 data class OfferedGitHubRepository(

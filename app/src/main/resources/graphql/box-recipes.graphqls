@@ -9,6 +9,13 @@ extend type Query {
     boxRecipe(id: ID!): BoxRecipe
     "What one box shows of the recipes: the catalogs it grants, and each recipe in them with its mark."
     boxRecipeGrants(boxId: ID!): BoxRecipeGrants!
+    """
+    The recipes orknux.ai offers, every word of `query` in a title, summary,
+    text or tag; `tag` filters exactly. Asked afresh every time, and refused as
+    RecipeMarketUnavailable where orknux.ai cannot be had. See
+    docs/orknux-ai/recipes.graphql.
+    """
+    marketRecipes(query: String, tag: String): [MarketRecipe!]!
 }
 
 extend type Mutation {
@@ -26,6 +33,13 @@ extend type Mutation {
     is Offer. Replaces what the box held.
     """
     setBoxRecipeGrants(boxId: ID!, catalogIds: [ID!]!, always: [ID!]!, hidden: [ID!]!): BoxRecipeGrants!
+    "Copies an orknux.ai recipe into a catalog - the default one when none is named - remembering its slug and version."
+    installMarketRecipe(slug: String!, catalogId: ID): BoxRecipe!
+    """
+    Replaces an installed recipe with orknux.ai's current version. Refused as
+    MarketRecipeEdited when it was edited here since, unless `overwrite` is true.
+    """
+    updateMarketRecipe(id: ID!, overwrite: Boolean): BoxRecipe!
 }
 
 type BoxRecipeCatalog {
@@ -53,6 +67,12 @@ type BoxRecipe {
     enabled: Boolean!
     lastModifiedAt: String!
     lastModifiedBy: String!
+    "The orknux.ai recipe this is a copy of; null for one written here."
+    marketSlug: String
+    "The orknux.ai version copied."
+    marketVersion: Int
+    "Whether it was edited here since that version was copied: an update would overwrite the edits."
+    marketEdited: Boolean!
 }
 
 input BoxRecipeInput {
@@ -78,4 +98,27 @@ type BoxRecipeGrants {
 type BoxRecipeShown {
     recipe: BoxRecipe!
     visibility: RecipeVisibility!
+}
+
+"A recipe orknux.ai offers, in orknux.ai's own shape."
+type MarketRecipe {
+    slug: String!
+    title: String!
+    summary: String!
+    "Markdown, as it would be installed."
+    text: String!
+    version: Int!
+    updatedAt: String!
+    author: String!
+    tags: [String!]!
+    requires: [RecipeRequirement!]!
+    "The copy installed here, if there is one."
+    installed: BoxRecipe
+}
+
+"What a box needs for a recipe to work. `kind` is image, network or tool; a kind not known here is shown as it came."
+type RecipeRequirement {
+    kind: String!
+    value: String!
+    note: String
 }

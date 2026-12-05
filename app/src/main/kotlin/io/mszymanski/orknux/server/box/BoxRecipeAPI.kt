@@ -30,6 +30,7 @@ class BoxRecipeAPI(
     private val boxes: Boxes,
     private val access: WorkspaceAccess,
     private val auditRecorder: WorkspaceAuditRecorder,
+    private val market: RecipeMarket,
 ) {
 
     @QueryMapping
@@ -65,6 +66,84 @@ class BoxRecipeAPI(
 
     @SchemaMapping(typeName = "BoxRecipe", field = "lastModifiedAt")
     fun recipeModifiedAt(recipe: BoxRecipe): String = recipe.lastModifiedAt.toString()
+
+    @SchemaMapping(typeName = "BoxRecipe", field = "marketEdited")
+    fun marketEdited(recipe: BoxRecipe): Boolean = RecipeMarket.edited(recipe)
+
+    /** What orknux.ai offers; asked afresh each time, and refused in words where it cannot be had. */
+    @QueryMapping
+    fun marketRecipes(@Argument query: String?, @Argument tag: String?): List<MarketRecipeView> {
+        access.requireAdmin()
+        return market.list(query, tag)
+    }
+
+    @SchemaMapping(typeName = "MarketRecipe", field = "installed")
+    fun marketInstalled(offered: MarketRecipeView): BoxRecipe? = recipes.findByMarketSlug(offered.slug)
+
+    /**
+     * Copies an orknux.ai recipe into a catalog, the default one where none is
+     * named. A copy and not a link: it is an ordinary recipe from here on,
+     * editable and granted like any other, that remembers which slug and
+     * version it was so [updateMarketRecipe] can find a newer one.
+     */
+    // Not @Transactional: orknux.ai is asked in here, and a database connection
+    // held across a call that may take thirty seconds is one the pool goes without.
+    @MutationMapping
+    fun installMarketRecipe(@Argument slug: String, @Argument catalogId: Long?): BoxRecipe {
+        access.requireAdmin()
+        val catalog = if (catalogId == null) {
+            catalogs.findFirstByIsDefaultTrue() ?: throw BoxRecipeCatalogRequiredException()
+        } else {
+            catalogs.findByIdOrNull(catalogId) ?: throw BoxRecipeCatalogNotFoundException(catalogId)
+        }
+        val wanted = slug.trim()
+        recipes.findByMarketSlug(wanted)?.let { throw MarketRecipeAlreadyInstalledException(wanted, it.name) }
+        val offered = market.one(wanted) ?: throw MarketRecipeNotFoundException(wanted)
+        val recipe = BoxRecipe(catalogId = requireNotNull(catalog.id), lastModifiedBy = currentUser(), marketSlug = offered.slug)
+        copy(offered, recipe)
+        // The slug is the id where it is free, so a recipe reads the same on every installation that has it.
+        recipe.key = if (SkillKeys.usable(offered.slug) && recipes.findByKeyIgnoreCase(offered.slug) == null) {
+            offered.slug
+        } else {
+            recipeKey(null, recipe.name, null)
+        }
+        val saved = recipes.save(recipe)
+        auditRecorder.record(null, WorkspaceAuditCategory.INTEGRATION, "Recipe ${saved.name} installed from orknux.ai")
+        return saved
+    }
+
+    /**
+     * Replaces an installed recipe's name, description and text with orknux.ai's
+     * current version. A recipe edited here since it was copied is refused
+     * unless [overwrite] says the edits may go - an update that silently threw
+     * away somebody's changes would teach them never to edit, or never to update.
+     */
+    // Not @Transactional: orknux.ai is asked in here, and a database connection
+    // held across a call that may take thirty seconds is one the pool goes without.
+    @MutationMapping
+    fun updateMarketRecipe(@Argument id: Long, @Argument overwrite: Boolean?): BoxRecipe {
+        access.requireAdmin()
+        val recipe = recipes.findByIdOrNull(id) ?: throw BoxRecipeNotFoundException(id)
+        val slug = recipe.marketSlug ?: throw BoxRecipeNotFromMarketException(recipe.name)
+        val offered = market.one(slug) ?: throw MarketRecipeNotFoundException(slug)
+        val edited = RecipeMarket.edited(recipe)
+        if (!edited && offered.version <= (recipe.marketVersion ?: 0)) return recipe
+        if (edited && overwrite != true) throw MarketRecipeEditedException(recipe.name)
+        copy(offered, recipe)
+        recipe.lastModifiedAt = OffsetDateTime.now()
+        recipe.lastModifiedBy = currentUser()
+        auditRecorder.record(null, WorkspaceAuditCategory.INTEGRATION, "Recipe ${recipe.name} updated from orknux.ai")
+        return recipes.save(recipe)
+    }
+
+    /** orknux.ai's words into the recipe, and the digest of them that tells a later edit apart. */
+    private fun copy(offered: MarketRecipeView, recipe: BoxRecipe) {
+        recipe.name = offered.title.take(120)
+        recipe.description = offered.summary.ifEmpty { null }?.take(500)
+        recipe.content = offered.text
+        recipe.marketVersion = offered.version
+        recipe.marketDigest = RecipeMarket.digest(recipe.name, recipe.description, recipe.content)
+    }
 
     @QueryMapping
     fun boxRecipeGrants(@Argument boxId: String): BoxRecipeGrantsView {
@@ -304,4 +383,30 @@ class BoxRecipeKeyInvalidException(val key: String) :
 class BoxRecipeKeyTakenException(val key: String) :
     RuntimeException("Another recipe already has the id \"$key\""), Refusal {
     override val arguments get() = mapOf("key" to key)
+}
+
+/** orknux.ai's recipes could not be had: not configured, not reachable, or a question it does not know yet. */
+class RecipeMarketUnavailableException(val why: String) :
+    RuntimeException("Recipes on orknux.ai can't be reached right now: $why."), Refusal {
+    override val arguments get() = mapOf("why" to why)
+}
+
+class MarketRecipeNotFoundException(val slug: String) :
+    RuntimeException("orknux.ai has no recipe \"$slug\""), Refusal {
+    override val arguments get() = mapOf("slug" to slug)
+}
+
+class MarketRecipeAlreadyInstalledException(val slug: String, val name: String) :
+    RuntimeException("\"$slug\" from orknux.ai is already installed as $name; update that one instead."), Refusal {
+    override val arguments get() = mapOf("slug" to slug, "name" to name)
+}
+
+class BoxRecipeNotFromMarketException(val name: String) :
+    RuntimeException("$name was written here rather than installed from orknux.ai, so there is nothing to update it from."), Refusal {
+    override val arguments get() = mapOf("name" to name)
+}
+
+class MarketRecipeEditedException(val name: String) :
+    RuntimeException("$name has been edited here since it was installed. Updating it from orknux.ai overwrites those edits."), Refusal {
+    override val arguments get() = mapOf("name" to name)
 }

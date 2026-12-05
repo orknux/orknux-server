@@ -42,16 +42,22 @@ class BoxExceptionResolver : DataFetcherExceptionResolverAdapter() {
             is BoxRecipeNameInvalidException,
             is BoxRecipeKeyInvalidException,
             is BoxRecipeKeyTakenException,
+            is MarketRecipeAlreadyInstalledException,
+            is BoxRecipeNotFromMarketException,
+            is MarketRecipeEditedException,
             -> ErrorType.BAD_REQUEST
 
             is BoxNotFoundException, is BoxPortNotFoundException,
             is BoxRecipeCatalogNotFoundException, is BoxRecipeNotFoundException,
+            is MarketRecipeNotFoundException,
             -> ErrorType.NOT_FOUND
 
             // A box that will not answer is not the caller's mistake, and calling
             // it a bad request would have somebody checking what they typed
             // instead of checking the box.
-            is BoxUnreachableException, is BoxPortUnreachableException -> ErrorType.INTERNAL_ERROR
+            is BoxUnreachableException, is BoxPortUnreachableException,
+            is RecipeMarketUnavailableException,
+            -> ErrorType.INTERNAL_ERROR
 
             else -> return null
         }

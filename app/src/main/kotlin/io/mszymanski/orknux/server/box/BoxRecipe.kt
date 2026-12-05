@@ -97,6 +97,27 @@ class BoxRecipe(
 
     @Column(name = "last_modified_by", nullable = false, length = 255)
     var lastModifiedBy: String = "",
+
+    /**
+     * The orknux.ai recipe this is a copy of, by its slug, which orknux.ai
+     * keeps for ever; null for a recipe written here. What an update finds it
+     * again by, and what stops the same one being installed twice.
+     */
+    @Column(name = "market_slug", length = 120)
+    var marketSlug: String? = null,
+
+    /** The orknux.ai version copied, so a higher one can be offered as an update. */
+    @Column(name = "market_version")
+    var marketVersion: Int? = null,
+
+    /**
+     * A digest of the name, description and text as orknux.ai's version left
+     * them. An installed recipe stays editable, and comparing this with what
+     * it holds now is how an update knows it would overwrite somebody's edits -
+     * a digest rather than a flag, so an edit taken back again is no edit.
+     */
+    @Column(name = "market_digest", length = 64)
+    var marketDigest: String? = null,
 )
 
 interface BoxRecipeRepository : JpaRepository<BoxRecipe, Long> {
@@ -105,6 +126,7 @@ interface BoxRecipeRepository : JpaRepository<BoxRecipe, Long> {
     fun findByKeyIgnoreCase(key: String): BoxRecipe?
     fun countByCatalogId(catalogId: Long): Long
     fun findByCatalogIdIn(catalogIds: Collection<Long>): List<BoxRecipe>
+    fun findByMarketSlug(marketSlug: String): BoxRecipe?
 }
 
 /** One box's grant of one catalog. `boxRef` is the box's id, or `local`. */

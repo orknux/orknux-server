@@ -1,0 +1,170 @@
+# Official box recipes from orknux.ai: the contract between orknux.ai and an Orknux server.
+#
+# A recipe is markdown telling an agent how work is done in a box - which image
+# to open a session on, the command that works there. An administrator browses
+# orknux.ai's from Admin -> Boxes -> Recipes -> From orknux.ai and installs one
+# into a recipe catalog of their own; the server copies it and remembers where it
+# came from (its slug and version), so a newer version can be offered later.
+#
+# Served from the same endpoint as the plugin marketplace (ORKNUX_MARKETPLACE_URL,
+# https://orknux.ai/graphql by default), POSTed as JSON with the
+# X-Orknux-Install-Key header, as every other question this server asks there.
+#
+# The server sends exactly these two documents.
+#
+# Listing and searching (the dialog; also how the Recipes page learns that an
+# installed recipe has a newer version - it lists with both variables null):
+#
+#   query($q: String, $t: String) { marketRecipes(query: $q, tag: $t) { slug title summary version updatedAt author tags requires { kind value note } text } }
+#
+#   variables: {"q": "chromium", "t": null}
+#
+# Installing and updating one:
+#
+#   query($s: String!) { marketRecipe(slug: $s) { slug title summary text version updatedAt author tags requires { kind value note } } }
+#
+#   variables: {"s": "chromium-in-a-box"}
+#
+# Nothing is cached on the server, failures least of all: every opening of the
+# dialog, every Try again and every install asks again. A GraphQL error (orknux.ai
+# not knowing the query or a field yet), a non-2xx status, an answer that is not
+# JSON, or a host that cannot be reached is refused to the person in words, with
+# the Refusal code RecipeMarketUnavailable ("Recipes on orknux.ai can't be reached
+# right now: <why>"). Recipes already installed are unaffected: they are copies.
+#
+# Additive from here on. A field orknux.ai adds costs this server nothing until
+# it asks for it; a field this server starts asking for is a new, longer query it
+# tries first and falls back from where it is refused (Marketplace.LADDER's rule),
+# never an edit to the documents above, which servers already released send.
+#
+# The browser never talks to orknux.ai: the dialog asks the server's own
+# `marketRecipes`, which answers this same MarketRecipe shape.
+
+type Query {
+  """
+  Every recipe matching `query`, case-insensitively, in its title, summary, text
+  or tags - every word of it, or the whole string: orknux.ai's choice, as long
+  as a single word that appears in a title finds that recipe. Null or empty
+  lists all. `tag` filters exactly (one of a recipe's `tags`, case-sensitive);
+  null does not filter. Ordered by title. Never null; an empty list where
+  nothing matches.
+  """
+  marketRecipes(query: String, tag: String): [MarketRecipe!]!
+
+  "One recipe by slug; null for a slug orknux.ai has never had or no longer offers."
+  marketRecipe(slug: String!): MarketRecipe
+}
+
+type MarketRecipe {
+  """
+  Lowercase kebab-case, [a-z0-9]+(-[a-z0-9]+)*, at most 120 characters, and
+  stable for ever: it is what an installed copy remembers, and how an update
+  finds it again. A recipe that is renamed keeps its slug.
+  """
+  slug: String!
+
+  "What the recipe is called; becomes the installed recipe's name. At most 120 characters."
+  title: String!
+
+  "One or two sentences saying when an agent wants this; becomes the installed recipe's description. At most 500 characters."
+  summary: String!
+
+  """
+  The recipe itself, markdown, written to the agent. May hold `{{var:name}}`
+  slots (name: letters, digits, underscores), which an installation fills per
+  agent from a workspace variable exactly as it does for a recipe written
+  locally. Carried by the listing too, so a preview needs no second call.
+  """
+  text: String!
+
+  "Starts at 1 and goes up by at least one with every change to title, summary, text or requires. An installation offers Update when this is higher than the version it copied."
+  version: Int!
+
+  "When this version was published, ISO 8601 with a zone: 2026-12-05T10:00:00Z."
+  updatedAt: String!
+
+  "Who wrote it, as it should be shown: a name or a handle."
+  author: String!
+
+  "Lowercase words or kebab-case: browser, playwright, python. Possibly empty."
+  tags: [String!]!
+
+  "What a box needs for the recipe to work. Possibly empty."
+  requires: [RecipeRequirement!]!
+}
+
+"""
+One thing a box needs. `kind` is one of:
+
+- "image": `value` is a Docker image an orkbox session is opened on, e.g.
+  "orknux/orkbox-playwright:latest". The box's administrator may have to allow it.
+- "network": `value` is "internet" - the session needs to reach the internet.
+- "tool": `value` is a command that must be on the box, e.g. "docker".
+
+A kind this server does not know is shown as plain "kind: value", so orknux.ai
+may add kinds without breaking an older server.
+"""
+type RecipeRequirement {
+  kind: String!
+  value: String!
+  "Why, or what to do about it, in a sentence; null where the value says enough."
+  note: String
+}
+
+# ---------------------------------------------------------------------------
+# Example: the listing, answered for {"q": "chromium", "t": null}
+#
+# {
+#   "data": {
+#     "marketRecipes": [
+#       {
+#         "slug": "chromium-in-a-box",
+#         "title": "Chromium in a box",
+#         "summary": "Drive a headless Chromium with Playwright from Python or Node in an orkbox session: open pages, wait for them, take screenshots and hand them back.",
+#         "version": 1,
+#         "updatedAt": "2026-12-05T10:00:00Z",
+#         "author": "Orknux",
+#         "tags": ["browser", "chromium", "playwright", "screenshots"],
+#         "requires": [
+#           {"kind": "image", "value": "orknux/orkbox-playwright:latest", "note": "Toolchain plus Playwright for Node and Python, with Chromium and fonts."},
+#           {"kind": "network", "value": "internet", "note": null}
+#         ],
+#         "text": "# Chromium in a box\n\nOpen the session on the Playwright image...\n"
+#       }
+#     ]
+#   }
+# }
+#
+# Example: one recipe, answered for {"s": "chromium-in-a-box"} - the same object,
+# fields in the order asked:
+#
+# {
+#   "data": {
+#     "marketRecipe": {
+#       "slug": "chromium-in-a-box",
+#       "title": "Chromium in a box",
+#       "summary": "Drive a headless Chromium with Playwright from Python or Node in an orkbox session: open pages, wait for them, take screenshots and hand them back.",
+#       "text": "# Chromium in a box\n\nOpen the session on the Playwright image...\n",
+#       "version": 1,
+#       "updatedAt": "2026-12-05T10:00:00Z",
+#       "author": "Orknux",
+#       "tags": ["browser", "chromium", "playwright", "screenshots"],
+#       "requires": [
+#         {"kind": "image", "value": "orknux/orkbox-playwright:latest", "note": "Toolchain plus Playwright for Node and Python, with Chromium and fonts."},
+#         {"kind": "network", "value": "internet", "note": null}
+#       ]
+#     }
+#   }
+# }
+#
+# Example: an unknown slug.
+#
+# {"data": {"marketRecipe": null}}
+#
+# Where the recipes come from: orknux.ai serves the official recipes from the
+# orknux-guide repository's recipes/ folder (github.com/orknux/orknux-guide), as it
+# does the integration cards. One markdown file per recipe, the slug its file
+# name (recipes/chromium-in-a-box.md), with YAML front matter holding title,
+# summary (at most 140 characters), version, updated ("2026-12-05", which the site
+# turns into updatedAt), tags and requires; the body below it is `text`, and
+# `author` is "Orknux", filled in by the site.
