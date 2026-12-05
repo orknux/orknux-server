@@ -966,7 +966,7 @@ class AgentTools(
 
         /** Looking at the picture a key names. Issue #561. */
         const val VIEW = "picture_view"
-        private const val KEY = "contentKey"
+        const val KEY = "contentKey"
 
         /** What `picture_view` takes an image's address by. */
         const val VIEW_URL = "url"

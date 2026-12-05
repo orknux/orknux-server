@@ -309,13 +309,14 @@ class ChatAPI(
      * its own. See [ChatService.postDuringTurn].
      */
     @MutationMapping
-    fun postChatMessageDuringTurn(@Argument id: Long, @Argument text: String): Boolean {
+    fun postChatMessageDuringTurn(@Argument id: Long, @Argument text: String, @Argument attachmentIds: List<Long>?): Boolean {
         requireChat()
         val session = chats.session(id) ?: throw ChatSessionNotFoundException(id)
         requireOwn(session)
-        if (text.isBlank()) throw ChatMessageEmptyException()
+        // A picture or a file is something said, as it is on a send.
+        if (text.isBlank() && attachmentIds.isNullOrEmpty()) throw ChatMessageEmptyException()
         if (!generations.answering(id)) return false
-        chats.postDuringTurn(id, currentUser(), text)
+        chats.postDuringTurn(id, currentUser(), text, attachmentIds.orEmpty())
         return true
     }
 

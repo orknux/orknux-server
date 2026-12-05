@@ -2285,7 +2285,7 @@ type Mutation {
     False where no turn is running, and the message is then to be sent as a turn
     of its own.
     """
-    postChatMessageDuringTurn(id: ID!, text: String!): Boolean!
+    postChatMessageDuringTurn(id: ID!, text: String!, attachmentIds: [ID!]): Boolean!
     "Says something and answers it, with the whole thread as context."
     sendChatMessage(id: ID!, text: String!): ChatAnswer!
     "Defines a default connection, assigned to workspaces created from now on."

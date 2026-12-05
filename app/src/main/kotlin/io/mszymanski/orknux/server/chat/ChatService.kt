@@ -106,11 +106,22 @@ class ChatService(
      * @throws ChatCannotBeToldMidTurnException for a chat with no agent: a bare
      *   model answers in one call and has no round to read anything between.
      */
-    fun postDuringTurn(id: Long, saidBy: String, text: String) {
+    fun postDuringTurn(id: Long, saidBy: String, text: String, attachmentIds: List<Long> = emptyList()) {
         val session = sessions.findByIdOrNull(id) ?: throw ChatSessionNotFoundException(id)
         if (session.agentId == null) throw ChatCannotBeToldMidTurnException()
         val into = writing.execute { recording(session) } ?: throw ChatCannotBeToldMidTurnException()
-        inbox.postFromPerson(into, saidBy, text)
+        /*
+         * What came with it, kept where the agent's tools reach it and said under the text - a picture too, since
+         * this is read between rounds as text and not handed to the model as a turn's picture is. A picture pasted
+         * while the agent worked used to arrive as an empty message: the page queued it, the server took the text
+         * alone, and the agent never had the picture. Placed under the message when the turn reads it; see
+         * [personSaidInTurn].
+         */
+        val files = if (attachmentIds.isEmpty()) emptyList() else files.findAllById(attachmentIds).filter { it.chatSessionId == id && it.messageIndex == null }
+        val note = files.takeIf { it.isNotEmpty() }?.let { shelf.shelve(into, it, pictures = true) }
+        val body = listOfNotNull(text.trim().takeIf { it.isNotEmpty() }, note).joinToString("\n\n")
+        if (body.isEmpty()) throw ChatMessageEmptyException()
+        inbox.postFromPerson(into, saidBy, body)
     }
 
     /**
@@ -122,7 +133,17 @@ class ChatService(
     fun personSaidInTurn(said: io.mszymanski.orknux.server.llm.PersonSaidInTurn) {
         val session = sessions.findFirstByLlmSessionId(said.sessionId) ?: return
         val thread = history.findByConversationId(session.conversationId)
-        history.saveAll(session.conversationId, thread + UserMessage(said.text))
+        // The note on what came with it is the agent's; the person's thread shows the files under the message instead.
+        val noted = said.text.indexOf(io.mszymanski.orknux.server.attachment.ChatAttachmentShelf.NOTE)
+        val shown = if (noted < 0) said.text else said.text.substring(0, noted).trim()
+        if (noted >= 0) {
+            val ids = ATTACHED_KEY.findAll(said.text.substring(noted)).map { it.groupValues[1].toLong() }.toList()
+            files.findAllById(ids).filter { it.chatSessionId == session.id && it.messageIndex == null }.forEach {
+                it.messageIndex = thread.size
+                files.save(it)
+            }
+        }
+        history.saveAll(session.conversationId, thread + UserMessage(shown))
         session.lastMessageAt = OffsetDateTime.now()
         sessions.save(session)
     }
@@ -1858,6 +1879,9 @@ class ChatService(
          * anybody else's.
          */
         const val AGENT_ROLE = "assistant"
+        /** An attachment's key in the note a mid-turn message carries, by its id. */
+        private val ATTACHED_KEY = Regex(Regex.escape(io.mszymanski.orknux.server.attachment.ChatAttachmentShelf.KEY_PREFIX) + "(\\d+)")
+
         const val USER_ROLE = "user"
 
         /**

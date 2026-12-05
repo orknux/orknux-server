@@ -32,6 +32,8 @@ have failed.
 
 ### 🐛 Fixed
 
+- A picture or a file sent while the agent was working was refused - "There is nothing to send" - and left an empty bubble: a message written mid-turn carried only its text. It now carries what is attached; the agent is told where each file is kept and, for a picture, to look at it with `picture_view`, and the files are drawn under the message.
+
 - An agent making a sheet could format only cell by cell: a range such as `A1:G1` was refused there, though writing to a sheet took one. Both take a cell or a range now.
 
 - Stop pressed while an agent was still thinking cleared what it had said and looked up from the screen until a reload: the page read the chat back before the server had stopped the turn. It now waits for the stop first.

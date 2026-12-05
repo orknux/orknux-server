@@ -67,6 +67,8 @@ class ChatInSessionTest(
     @Autowired val titles: ChatTitles,
     @Autowired val transactions: org.springframework.transaction.PlatformTransactionManager,
     @Autowired val address: io.mszymanski.orknux.server.security.InstallationAddress,
+    @Autowired val attachmentRows: io.mszymanski.orknux.server.attachment.ChatAttachmentRepository,
+    @Autowired val attachmentFiles: io.mszymanski.orknux.server.attachment.AttachmentStore,
 ) {
 
     private var workspaceId: Long = 0
@@ -837,6 +839,52 @@ class ChatInSessionTest(
         val session = requireNotNull(chats.findByIdOrNull(chatId)?.llmSessionId)
         assertThat(events.findAll().filter { it.sessionId == session && it.kind == LlmSessionEventKind.USER }.map { it.actor to it.content })
             .contains("alice" to "Use the blue one, please.")
+    }
+
+    /**
+     * A picture pasted while the agent works reaches it: kept where its tools
+     * read it, with how to look at it, and drawn under the person's message.
+     * It used to arrive as an empty message the server refused.
+     */
+    @Test
+    fun `a picture sent while the agent works reaches it, with how to look at it`() {
+        val catalogId = catalog("Reviews")
+        skill("codeReview", catalogId, "Read the diff twice before commenting.")
+        var chatId = 0L
+        var pictureId = 0L
+        val endpoint = serve { body ->
+            if (body.contains("tool_call_id")) {
+                """{"choices":[{"message":{"role":"assistant","content":"I see the screenshot."}}],"usage":{"prompt_tokens":9,"completion_tokens":4}}"""
+            } else {
+                val picture = attachmentRows.save(
+                    io.mszymanski.orknux.server.attachment.ChatAttachment(
+                        workspaceId = workspaceId, filename = "image.png", contentType = "image/png", sizeBytes = 4,
+                        location = attachmentFiles.put(workspaceId, "image.png", byteArrayOf(-119, 80, 78, 71)),
+                    ).also { it.chatSessionId = chatId },
+                )
+                pictureId = requireNotNull(picture.id)
+                chatService.postDuringTurn(chatId, "alice", "", listOf(pictureId))
+                """{"choices":[{"message":{"role":"assistant","content":"Let me read the review skill first.",
+                 "tool_calls":[{"id":"call_1","type":"function","function":{"name":"skill_load","arguments":"{\"name\":\"codeReview\"}"}}]}}],
+                 "usage":{"prompt_tokens":7,"completion_tokens":2}}"""
+            }
+        }
+        val agentId = agent("Reviewer", model(endpoint), granted = "Reviews")
+        chatId = startChat(llmSessionId = null, agentId = agentId)
+
+        send(chatId, "Look at this when it comes.")
+
+        assertThat(received.last()).contains("alice wrote this while you were working")
+            .contains("attachment.$pictureId: image.png").contains("picture_view").contains("contentKey")
+        assertThat(attachmentRows.findById(pictureId).get().messageIndex).isNotNull()
+        graphQlTester.document("""{ chatMessages(id: $chatId) { role content attachments { filename } } }""").execute()
+            .path("chatMessages[*].attachments[*].filename").entityList(String::class.java).contains("image.png")
+        // The door takes the files too; with no turn running it says so, for the page to send them as a turn.
+        graphQlTester.document("""mutation { postChatMessageDuringTurn(id: $chatId, text: "", attachmentIds: ["$pictureId"]) }""")
+            .execute().path("postChatMessageDuringTurn").entity(Boolean::class.java).isEqualTo(false)
+        // Nothing at all is still refused.
+        graphQlTester.document("""mutation { postChatMessageDuringTurn(id: $chatId, text: " ") }""").execute()
+            .errors().expect { it.message?.contains("nothing to send") == true }
     }
 
     /**

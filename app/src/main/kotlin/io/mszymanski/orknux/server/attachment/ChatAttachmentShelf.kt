@@ -48,9 +48,13 @@ class ChatAttachmentShelf(
      * the agent then hunted for with `find /` - though the upload limit had
      * already said it was a file this installation takes.
      */
-    fun shelve(sessionId: Long, attached: List<ChatAttachment>): String? {
+    fun shelve(sessionId: Long, attached: List<ChatAttachment>, pictures: Boolean = false): String? {
         // Pictures go to the model as part of the turn; an SVG goes drawn, and its markup is kept here too, to be read or edited.
-        val files = attached.filter { !it.contentType.startsWith("image/") || it.contentType.substringBefore(';').trim().equals("image/svg+xml", ignoreCase = true) }
+        // Unless [pictures]: a message written while the agent works is read between its rounds, as text, so a picture
+        // there is kept here as well and the agent told to look at it.
+        val files = attached.filter {
+            pictures || !it.contentType.startsWith("image/") || it.contentType.substringBefore(';').trim().equals("image/svg+xml", ignoreCase = true)
+        }
         if (files.isEmpty()) return null
 
         val lines = files.map { file ->
@@ -65,7 +69,12 @@ class ChatAttachmentShelf(
                 scratch.putAttachment(sessionId, key, requireNotNull(file.id), StoredKind(type, !isText(type)))
             }
             if (refused != null) log.warn("Attachment {} could not be put in session {}'s store: {}", file.filename, sessionId, refused)
-            if (refused == null) "- $key: $described${readWith(type, key, pages)}" else "- $described could not be kept for tools: $refused"
+            val reading = if (pictures && type.startsWith("image/") && !type.startsWith("image/svg")) {
+                " - look at it with ${io.mszymanski.orknux.server.chat.AgentTools.VIEW} {\"${io.mszymanski.orknux.server.chat.AgentTools.KEY}\": \"$key\"}"
+            } else {
+                readWith(type, key, pages)
+            }
+            if (refused == null) "- $key: $described$reading" else "- $described could not be kept for tools: $refused"
         }
         return (listOf(NOTE) + lines).joinToString("\n")
     }
