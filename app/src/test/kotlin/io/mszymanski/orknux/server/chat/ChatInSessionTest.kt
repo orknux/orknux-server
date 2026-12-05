@@ -860,7 +860,9 @@ class ChatInSessionTest(
                     io.mszymanski.orknux.server.attachment.ChatAttachment(
                         workspaceId = workspaceId, filename = "image.png", contentType = "image/png", sizeBytes = 4,
                         location = attachmentFiles.put(workspaceId, "image.png", byteArrayOf(-119, 80, 78, 71)),
-                    ).also { it.chatSessionId = chatId },
+                        // As the composer uploads it: the person's, tied to no chat until the message goes.
+                        uploadedBy = "alice",
+                    ),
                 )
                 pictureId = requireNotNull(picture.id)
                 chatService.postDuringTurn(chatId, "alice", "", listOf(pictureId))

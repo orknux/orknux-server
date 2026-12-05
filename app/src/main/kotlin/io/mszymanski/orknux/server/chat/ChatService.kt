@@ -79,6 +79,8 @@ class ChatService(
     private val inbox: io.mszymanski.orknux.server.llm.SessionInbox,
     /** Puts a message's non-picture files where the agent's tools can read them. */
     private val shelf: io.mszymanski.orknux.server.attachment.ChatAttachmentShelf,
+    /** Ties what a message brought to its chat, by the rule a send uses: the chat's workspace, the person's own uploads. */
+    private val attaching: io.mszymanski.orknux.server.attachment.ChatAttachments,
     /** What plan and auto mode lend the agent; see [ChatModes]. Issue #653. */
     private val modes: ChatModes,
     /** The page a call read back out of the session named. Issue #660. */
@@ -117,7 +119,11 @@ class ChatService(
          * alone, and the agent never had the picture. Placed under the message when the turn reads it; see
          * [personSaidInTurn].
          */
-        val files = if (attachmentIds.isEmpty()) emptyList() else files.findAllById(attachmentIds).filter { it.chatSessionId == id && it.messageIndex == null }
+        val files = if (attachmentIds.isEmpty()) {
+            emptyList()
+        } else {
+            writing.execute { attaching.attach(session, attachmentIds).filter { it.messageIndex == null }.also { files.saveAll(it) } }.orEmpty()
+        }
         val note = files.takeIf { it.isNotEmpty() }?.let { shelf.shelve(into, it, pictures = true) }
         val body = listOfNotNull(text.trim().takeIf { it.isNotEmpty() }, note).joinToString("\n\n")
         if (body.isEmpty()) throw ChatMessageEmptyException()
