@@ -7,6 +7,7 @@ import io.mszymanski.orknux.server.device.DeviceTools.Companion.flag
 import io.mszymanski.orknux.server.device.DeviceTools.Companion.number
 import io.mszymanski.orknux.server.device.DeviceTools.Companion.text
 import io.mszymanski.orknux.server.device.DeviceToolsParts
+import io.mszymanski.orknux.server.tuning.Tunable
 import org.springframework.stereotype.Service
 import tools.jackson.databind.node.ObjectNode
 
@@ -42,14 +43,31 @@ class BrowserTools(parts: DeviceToolsParts) : DeviceTools(parts, DeviceKind.BROW
      * says so instead.
      */
     override fun actionOf(name: String, arguments: ObjectNode): String {
-        if (name != SCROLL) return super.actionOf(name, arguments)
         fun given(key: String) = arguments.get(key)?.let { !it.isNull && it.asString("").isNotBlank() } == true
+        if (name == QUERY) return queryActionOf(arguments, ::given)
+        if (name != SCROLL) return super.actionOf(name, arguments)
         if (given("to")) {
             arguments.put("ref", arguments.remove("to").asString(""))
             return "scroll_to"
         }
         val across = arguments.path("direction").asString("").trim().lowercase().let { it == "left" || it == "right" }
         return if (given("amount") || given("within") || across) "scroll_by" else "scroll"
+    }
+
+    /**
+     * browser_query grew the same way in 1.0.8. `collect` goes to `query_collect`, and whole texts or a part of
+     * a script's JSON to `query_read`: an older extension would run either as a plain query - one look, texts
+     * cut at 300 characters - and answer as if that were what was asked. A collect is told how long it may
+     * scroll, well inside the time this server waits for the answer.
+     */
+    private fun queryActionOf(arguments: ObjectNode, given: (String) -> Boolean): String {
+        val collect = arguments.path("collect").let { it.asBoolean(false) || it.asString("") == "true" }
+        if (collect) {
+            val wait = parts.tuning[Tunable.DEVICE_CALL_SECONDS]
+            arguments.put("seconds", (wait - COLLECT_MARGIN_SECONDS).coerceIn(MIN_COLLECT_SECONDS, MOST_COLLECT_SECONDS))
+            return "query_collect"
+        }
+        return if (given("textLength") || given("json")) "query_read" else "query"
     }
 
     companion object {
@@ -64,6 +82,13 @@ class BrowserTools(parts: DeviceToolsParts) : DeviceTools(parts, DeviceKind.BROW
         const val BACK = "browser_back"
         const val SCREENSHOT = "browser_screenshot"
         const val CLOSE = "browser_close"
+
+        /** What a collect leaves of the server's wait for an answer to the round trip and the reading of refs. */
+        private const val COLLECT_MARGIN_SECONDS = 20
+        private const val MIN_COLLECT_SECONDS = 3
+
+        /** Under what the extension lets one command take, so the collect is what stops first and says why. */
+        private const val MOST_COLLECT_SECONDS = 30
 
         private val TAB = number("tab", "The tab's id from browser_tabs or browser_open. Leave it out for the tab you used last.")
 
@@ -108,13 +133,26 @@ class BrowserTools(parts: DeviceToolsParts) : DeviceTools(parts, DeviceKind.BROW
                     "answers each one's text, the attributes you ask for, and a ref browser_click and browser_type " +
                     "take. For what a snapshot leaves out: the address behind a link (href), a table's cells, an " +
                     "attribute. CSS cannot match by text, so text narrows the matches to those containing it. " +
-                    "Addresses come back whole, with https://." + DeviceTools.HOSTILE,
+                    "Addresses come back whole, with https://. A list that loads or redraws as it scrolls - a shop's " +
+                    "products - is read whole with collect, in one call rather than a scroll and a query per screen. " +
+                    "Many pages keep their data as JSON in a script: script[type*=json] with json reads a part of it." +
+                    DeviceTools.HOSTILE,
                 parameters = listOf(
                     text("selector", "A CSS selector, like a[href*=\"/product/\"] or table tr.", required = true),
                     text("text", "Only elements whose text contains this, ignoring case."),
                     text("attributes", "Which attributes to answer, comma-separated, like href,data-sku; * for all. " +
                         "href and src where it is left out."),
                     number("limit", "How many matches to answer at most; 50 where it is left out, 200 at most."),
+                    flag("collect", "Scroll from the top to the end - the page, or the box the matches sit in - and " +
+                        "gather every match once, for a list that keeps only what is near the view."),
+                    text("within", "With collect: a ref inside the box to scroll, where it is not the one the matches sit in."),
+                    text("key", "What makes two matches one: href, text or an attribute's name. With collect, href " +
+                        "where the matches have one, else text; without it, every element counts."),
+                    number("textLength", "How much of each match's text to answer; 300 where it is left out, up to " +
+                        "maxCharacters for one whole text, such as a script's JSON."),
+                    text("json", "Read each match's text as JSON - or as name = JSON, as pages embed it - and answer " +
+                        "the part at this path: a.b.0, * for every item, {name,price} for some fields, like " +
+                        "itemListElement.*.name or products.*.{name,price}."),
                     TAB,
                     number("maxCharacters", "How much to answer at most; the installation sets the ceiling."),
                 ),
@@ -201,7 +239,7 @@ class BrowserTools(parts: DeviceToolsParts) : DeviceTools(parts, DeviceKind.BROW
             "You can use the person's own Chrome through the browser_* tools, while they have the Orknux extension " +
                 "connected: open a page with $OPEN, read it with $SNAPSHOT, then $CLICK and $TYPE by the refs it " +
                 "gives. $QUERY finds elements by a CSS selector, for what a snapshot leaves out, such as the " +
-                "address behind a link. Prefer doing a step on a web page yourself to describing it to them. You act as them, " +
+                "address behind a link; with collect it scrolls a whole list and gathers it in one call. Prefer doing a step on a web page yourself to describing it to them. You act as them, " +
                 "signed in as them, so ask before anything that spends money, deletes, or sends something in their " +
                 "name. When a browser tool says no browser is connected, tell them to open the Orknux side panel " +
                 "in Chrome and connect it."

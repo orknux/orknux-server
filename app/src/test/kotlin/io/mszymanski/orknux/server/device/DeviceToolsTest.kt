@@ -190,6 +190,44 @@ class DeviceToolsTest(
     }
 
     /**
+     * browser_query grew collect, whole texts and a JSON path. A plain query is still `query`; one using what
+     * grew goes to an action an extension before 1.0.8 refuses in words, rather than to `query`, where it would
+     * look once and cut every text at 300 characters as if that were what was asked. A collect is told how long
+     * it may scroll, inside the installation's wait for the answer.
+     */
+    @Test
+    fun `a query that collects or reads whole goes to an action an older extension refuses`() {
+        connect { command -> mapOf("result" to mapOf("action" to command["action"])) }
+        val session = chatOf(user)
+
+        fun sent(arguments: String): Map<String, Any?> {
+            seen.clear()
+            run(session, BrowserTools.QUERY, arguments)
+            return seen.single()
+        }
+        @Suppress("UNCHECKED_CAST")
+        fun argumentsOf(command: Map<String, Any?>) = command["arguments"] as Map<String, Any?>
+
+        assertThat(sent("""{"selector":"a"}""")["action"]).isEqualTo("query")
+        assertThat(sent("""{"selector":"a","collect":false}""")["action"]).isEqualTo("query")
+        val collect = sent("""{"selector":"a.item","collect":true,"within":"e4","key":"href"}""")
+        assertThat(collect["action"]).isEqualTo("query_collect")
+        assertThat(argumentsOf(collect)).containsEntry("within", "e4").containsEntry("key", "href")
+        // Twenty seconds inside the installation's wait, and never more than 30, so the collect stops first and says why.
+        assertThat(argumentsOf(collect)["seconds"]).isEqualTo((tuning[Tunable.DEVICE_CALL_SECONDS] - 20).coerceIn(3, 30))
+        val whole = sent("""{"selector":"script[type*=json]","textLength":20000}""")
+        assertThat(whole["action"]).isEqualTo("query_read")
+        assertThat(argumentsOf(whole)["textLength"]).isEqualTo(20000)
+        val json = sent("""{"selector":"script[type*=json]","json":"itemListElement.*.name"}""")
+        assertThat(json["action"]).isEqualTo("query_read")
+        assertThat(argumentsOf(json)["json"]).isEqualTo("itemListElement.*.name")
+        assertThat(sent("""{"selector":"script","collect":true,"json":"a"}""")["action"]).isEqualTo("query_collect")
+        // Named on the spec, so a model is offered them.
+        val names = BrowserTools.SPECS.single { it.name == BrowserTools.QUERY }.parameters.map { it.name }
+        assertThat(names).contains("collect", "within", "key", "textLength", "json")
+    }
+
+    /**
      * browser_scroll grew an amount, a box to scroll within, and an element to
      * scroll to. A plain call is still `scroll`, which every extension knows;
      * one using what grew goes to an action an older extension refuses in
