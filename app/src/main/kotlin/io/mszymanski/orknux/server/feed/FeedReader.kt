@@ -32,6 +32,10 @@ data class FeedEntry(
     val author: String?,
     val imageUrl: String?,
     val publishedAt: OffsetDateTime?,
+    /** Where it is discussed, where that is not [link]: a Reddit post's thread. */
+    val discussionUrl: String? = null,
+    val points: Int? = null,
+    val comments: Int? = null,
 )
 
 /** What reading a feed's address found: the feed's own address (after discovery), its title and site, and its entries. */

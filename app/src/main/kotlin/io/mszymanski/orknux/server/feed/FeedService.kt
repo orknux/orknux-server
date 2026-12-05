@@ -45,6 +45,7 @@ class FeedService(
     private val summaries: FeedItemSummaryRepository,
     private val reader: FeedReader,
     private val searches: FeedSearches,
+    private val reddits: FeedReddits,
     private val executions: WorkflowExecutionRepository,
     private val mapper: ObjectMapper,
     transactions: PlatformTransactionManager,
@@ -67,6 +68,7 @@ class FeedService(
     fun fetch(sourceId: Long): FeedSource? {
         val source = sources.findByIdOrNull(sourceId) ?: return null
         if (source.kind == FeedSourceKind.SEARCH) return search(source)
+        if (source.kind == FeedSourceKind.REDDIT) return reddit(source)
         if (source.kind != FeedSourceKind.RSS) return source
         val url = source.url ?: return source
         val read = runCatching { reader.read(url) }
@@ -108,10 +110,28 @@ class FeedService(
         }
     }
 
-    /** Every RSS and search source whose interval has passed; what the clock calls. */
+    /** Reads a REDDIT source, as [search] runs a search one: Reddit asked outside any transaction, a refusal written on the source. */
+    private fun reddit(source: FeedSource): FeedSource? {
+        val id = requireNotNull(source.id)
+        val found = runCatching { reddits.entries(source.workspaceId, FeedReddits.listingOf(source)) }
+        return alone.execute {
+            val held = sources.findByIdOrNull(id) ?: return@execute null
+            found.onSuccess { entries ->
+                merge(held, entries)
+                held.lastError = null
+            }.onFailure { failed ->
+                held.lastError = (failed.message ?: failed.javaClass.simpleName).take(FeedSource.ERROR_LENGTH)
+                log.info("Reddit source {} not read: {}", id, failed.message)
+            }
+            held.lastFetchedAt = OffsetDateTime.now()
+            sources.save(held)
+        }
+    }
+
+    /** Every RSS, search and Reddit source whose interval has passed; what the clock calls. */
     fun tick() {
         val now = OffsetDateTime.now()
-        (sources.findByKind(FeedSourceKind.RSS) + sources.findByKind(FeedSourceKind.SEARCH))
+        (sources.findByKind(FeedSourceKind.RSS) + sources.findByKind(FeedSourceKind.SEARCH) + sources.findByKind(FeedSourceKind.REDDIT))
             .filter { isDue(it, now) }
             .forEach { source -> runCatching { fetch(requireNotNull(source.id)) }.onFailure { log.warn("Feed {} could not be read", source.id, it) } }
     }
@@ -123,7 +143,7 @@ class FeedService(
      */
     fun isDue(source: FeedSource, now: OffsetDateTime): Boolean {
         // A workflow source is read when a run of it ends, on the workflow's own schedule.
-        if (source.kind != FeedSourceKind.RSS && source.kind != FeedSourceKind.SEARCH) return false
+        if (source.kind == FeedSourceKind.WORKFLOW) return false
         val minutes = source.fetchMinutes ?: tuning[Tunable.FEED_FETCH_MINUTES]
         if (minutes <= 0) return false
         val last = source.lastFetchedAt ?: return true
@@ -241,6 +261,9 @@ class FeedService(
                         imageUrl = entry.imageUrl?.take(FeedSource.URL_LENGTH),
                         publishedAt = entry.publishedAt ?: now,
                         fetchedAt = now,
+                        discussionUrl = entry.discussionUrl?.take(FeedSource.URL_LENGTH),
+                        points = entry.points,
+                        commentCount = entry.comments,
                     ),
                 )
                 added++
@@ -259,6 +282,10 @@ class FeedService(
                 item.imageUrl = entry.imageUrl?.take(FeedSource.URL_LENGTH) ?: item.imageUrl
                 // A feed that leaves its dates out says nothing about when an item was published; the first sighting stands.
                 entry.publishedAt?.let { item.publishedAt = it }
+                // A post's score and comments move on every read; what was read last is what is shown.
+                entry.discussionUrl?.let { item.discussionUrl = it.take(FeedSource.URL_LENGTH) }
+                entry.points?.let { item.points = it }
+                entry.comments?.let { item.commentCount = it }
                 if (changed) item.fetchedAt = now
                 items.save(item)
             }

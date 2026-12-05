@@ -369,6 +369,8 @@ installation starts from.
 | `ORKNUX_ATTACHMENTS_MAX_FILE_SIZE_MB` | The largest file any upload may be, in MB (1 or more) - a chat's, an issue's, the Artifacts page's, a research's, a picture or document imported. A larger one is refused with its size, the limit and where it is raised. Where a fresh installation starts; Admin -> Settings -> Attachments holds what it is now. The desktop app sets it `500`. | `25` |
 | `ORKNUX_UPLOAD_MAX_FILE_SIZE` | Spring's multipart cap on one file, fixed at start-up. Kept above the largest upload, because what it refuses Tomcat refuses before any code runs, and a browser reports that as "Failed to fetch". `-1` is no cap. | `-1` |
 | `ORKNUX_UPLOAD_MAX_REQUEST_SIZE` | Spring's cap on one whole upload request; the interface sends one file per request. | `-1` |
+| `ORKNUX_REDDIT_TOKEN_URL` | Where a Reddit feed source asks Reddit for a token, with the workspace's Reddit app's client id and secret. | `https://www.reddit.com/api/v1/access_token` |
+| `ORKNUX_REDDIT_API_URL` | Where a Reddit feed source reads its listings with that token. | `https://oauth.reddit.com` |
 | `ORKNUX_SEARCH_TAVILY_URL` | Where a Tavily search is sent - its public API unless a gateway stands in front of it. The workspace's key goes with it. | `https://api.tavily.com/search` |
 | `ORKNUX_SEARCH_BRAVE_URL` | Where Brave's search API is asked, `/web/search`, `/news/search` and `/images/search` beneath it. | `https://api.search.brave.com/res/v1` |
 | `ORKNUX_GRAMMAR_SERVER_URL` | A LanguageTool server the document editor's grammar check sends its text to, such as `http://languagetool:8010`; empty checks with the LanguageTool library inside the server, loading a language the first time it is checked. Admin Settings can set it too. | empty |

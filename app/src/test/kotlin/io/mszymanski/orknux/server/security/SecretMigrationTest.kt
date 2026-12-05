@@ -265,6 +265,8 @@ class SecretMigrationTest(
             "workspace_connection.user_token",
             // A workspace's web search key, V315.
             "workspace_search.api_key",
+            // A workspace's Reddit app's secret, which its Reddit feed sources read with, V714.
+            "workspace_reddit.client_secret",
             "workspace_variable.value",
         )
 

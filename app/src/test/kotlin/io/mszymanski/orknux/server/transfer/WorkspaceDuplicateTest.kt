@@ -672,6 +672,22 @@ class WorkspaceDuplicateTest(
     }
 
     /**
+     * The workspace's Reddit app is not carried by a copy, as its web search key
+     * is not: the app is somebody's on Reddit, and a copy that read Reddit as
+     * them would be a second client on their quota that nobody chose. Every
+     * field is named here as left on purpose, so one added to the app fails
+     * until somebody decides whether a copy carries it.
+     */
+    @Test
+    fun `every field of the workspace's Reddit app is left out of a copy on purpose`() {
+        val fields = io.mszymanski.orknux.server.feed.WorkspaceReddit::class.java.declaredFields
+            .filter { !java.lang.reflect.Modifier.isStatic(it.modifiers) && !it.isSynthetic }
+            .map { it.name }.toSet()
+        val left = setOf("workspaceId", "clientId", "clientSecret", "clientSecretVariableId", "lastModifiedAt", "lastModifiedBy")
+        assertThat(fields - left).describedAs("fields of WorkspaceReddit a workspace copy has not decided on").isEmpty()
+    }
+
+    /**
      * And every setting of the workspace itself. Issue #590: the copy carried a
      * hand-kept list that had fallen behind the entity - the timeouts and the
      * voice settings stayed with the original - and a file has to carry the same

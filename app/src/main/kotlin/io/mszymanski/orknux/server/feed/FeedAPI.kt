@@ -49,6 +49,7 @@ class FeedAPI(
     private val runs: ExecutionService,
     private val catalog: FeedCatalog,
     private val searches: FeedSearches,
+    private val reddits: FeedReddits,
     private val access: WorkspaceAccess,
     private val audit: WorkspaceAuditRecorder,
     private val tuning: Tuning,
@@ -110,6 +111,29 @@ class FeedAPI(
                     source
                 }!!
             }
+            FeedSourceKind.REDDIT -> {
+                val listing = redditListingOf(input.workspaceId, input.redditTarget, input.redditQuery, input.redditSort, input.redditTime, input.redditNsfw)
+                // Read before anything is kept, as an RSS address is: no app, or a subreddit Reddit refuses, is said here.
+                val found = reddits.entries(input.workspaceId, listing)
+                writing.execute {
+                    val source = sources.save(
+                        FeedSource(
+                            workspaceId = input.workspaceId,
+                            kind = FeedSourceKind.REDDIT,
+                            name = nameOf(input.name ?: redditNameOf(listing)),
+                            redditTarget = listing.target,
+                            redditQuery = listing.query,
+                            redditSort = listing.sort,
+                            redditTime = listing.time,
+                            redditNsfw = listing.nsfw,
+                            lastFetchedAt = OffsetDateTime.now(),
+                            createdBy = who(),
+                        ),
+                    )
+                    service.merge(source, found)
+                    source
+                }!!
+            }
             FeedSourceKind.WORKFLOW -> writing.execute {
                 val workflowId = input.workflowId ?: throw FeedSourceInvalidException("A workflow source needs a workflow")
                 val assigned = workflows.assigned(input.workspaceId, workflowId) ?: throw FeedWorkflowNotFoundException(workflowId)
@@ -159,8 +183,11 @@ class FeedAPI(
         @Argument updateEvery: FeedUpdateEvery?,
         @Argument query: String?,
         @Argument news: Boolean?,
+        @Argument reddit: RedditSourceInput?,
     ): FeedSourceView {
         val asked = source(id)
+        if (reddit != null && asked.kind != FeedSourceKind.REDDIT) throw FeedSourceInvalidException("Only a Reddit source reads Reddit")
+        val newListing = reddit?.let { redditListingOf(asked.workspaceId, it.target, it.query, it.sort, it.time, it.nsfw) }
         if ((query != null || news != null) && asked.kind != FeedSourceKind.SEARCH) {
             throw FeedSourceInvalidException("Only a web search source has a query")
         }
@@ -188,6 +215,15 @@ class FeedAPI(
             }
             if (news != null && news != held.searchNews) {
                 held.searchNews = news
+                different = true
+            }
+            // A Reddit source's listing, changed whole; what it read before stays, as a search's does.
+            if (newListing != null && newListing != FeedReddits.listingOf(held)) {
+                held.redditTarget = newListing.target
+                held.redditQuery = newListing.query
+                held.redditSort = newListing.sort
+                held.redditTime = newListing.time
+                held.redditNsfw = newListing.nsfw
                 different = true
             }
             if (updateEvery != null && updateEvery.minutes != held.fetchMinutes) {
@@ -233,7 +269,7 @@ class FeedAPI(
     fun refreshFeedSource(@Argument id: Long): FeedSourceView {
         val held = source(id)
         when (held.kind) {
-            FeedSourceKind.RSS, FeedSourceKind.SEARCH -> service.fetch(id)
+            FeedSourceKind.RSS, FeedSourceKind.SEARCH, FeedSourceKind.REDDIT -> service.fetch(id)
             FeedSourceKind.WORKFLOW -> {
                 val workflowId = held.workflowId ?: throw FeedWorkflowNotFoundException(0)
                 workflows.assigned(held.workspaceId, workflowId) ?: throw FeedWorkflowNotFoundException(workflowId)
@@ -306,6 +342,41 @@ class FeedAPI(
         return searches.entries(workspaceId, queryOf(query), news == true).map {
             FeedSearchResultView(it.title, it.link.orEmpty(), it.summary, it.publishedAt?.format(DateTimeFormatter.ISO_OFFSET_DATE_TIME))
         }
+    }
+
+    // ---- Reddit ----
+
+    /** What a Reddit listing finds now, as a Reddit source would start; nothing is kept. */
+    @QueryMapping
+    fun feedRedditPreview(@Argument workspaceId: Long, @Argument reddit: RedditSourceInput): List<FeedSearchResultView> {
+        access.requireVisible(workspaceId)
+        val listing = redditListingOf(workspaceId, reddit.target, reddit.query, reddit.sort, reddit.time, reddit.nsfw)
+        return reddits.entries(workspaceId, listing).map {
+            FeedSearchResultView(it.title, it.discussionUrl ?: it.link.orEmpty(), it.summary, it.publishedAt?.format(DateTimeFormatter.ISO_OFFSET_DATE_TIME))
+        }
+    }
+
+    private fun redditListingOf(
+        workspaceId: Long,
+        target: String?,
+        query: String?,
+        sort: FeedRedditSort?,
+        time: FeedRedditTime?,
+        nsfw: Boolean?,
+    ): RedditListing {
+        val read = FeedReddits.targetOf(target)
+        val asked = query?.trim()?.replace(Regex("\\s+"), " ")?.take(FeedSource.QUERY_LENGTH)?.ifEmpty { null }
+        if (read == null && asked == null) throw FeedSourceInvalidException("A Reddit source needs a subreddit, a user or something to search for")
+        if (read != null && read.startsWith("u/") && asked != null) throw FeedSourceInvalidException("A search can be within a subreddit, not within a user's posts")
+        val chosen = sort ?: FeedRedditSort.HOT
+        return RedditListing(read, asked, chosen, if (chosen == FeedRedditSort.TOP) time ?: FeedRedditTime.WEEK else null, nsfw == true)
+    }
+
+    /** What a Reddit source is called when nobody names it: what it reads, as Reddit writes it. */
+    private fun redditNameOf(listing: RedditListing): String = when {
+        listing.query != null && listing.target != null -> "${listing.target}: ${listing.query}"
+        listing.query != null -> "Reddit: ${listing.query}"
+        else -> listing.target.orEmpty()
     }
 
     // ---- Discover and OPML ----
@@ -572,6 +643,9 @@ class FeedAPI(
                 publishedAt = item.publishedAt.format(DateTimeFormatter.ISO_OFFSET_DATE_TIME),
                 read = state?.readAt != null,
                 bookmarked = state?.bookmarked == true,
+                discussionUrl = item.discussionUrl,
+                points = item.points,
+                commentCount = item.commentCount,
             )
         }
     }
@@ -625,6 +699,21 @@ data class AddFeedSourceInput(
     /** A SEARCH source's query, and whether it asks for recent news only. */
     val query: String? = null,
     val news: Boolean? = null,
+    /** A REDDIT source's subreddit or user as typed or pasted, its search, sort and range, and whether NSFW posts are kept. */
+    val redditTarget: String? = null,
+    val redditQuery: String? = null,
+    val redditSort: FeedRedditSort? = null,
+    val redditTime: FeedRedditTime? = null,
+    val redditNsfw: Boolean? = null,
+)
+
+/** What a Reddit source reads, as the Edit dialog and the preview send it. */
+data class RedditSourceInput(
+    val target: String? = null,
+    val query: String? = null,
+    val sort: FeedRedditSort? = null,
+    val time: FeedRedditTime? = null,
+    val nsfw: Boolean? = null,
 )
 
 data class FeedSourceView(
@@ -647,6 +736,8 @@ data class FeedSourceView(
     /** A SEARCH source's query, and whether it asks for news only. */
     val query: String? = null,
     val news: Boolean = false,
+    /** What a REDDIT source reads. */
+    val reddit: RedditSourceInput? = null,
 ) {
     constructor(source: FeedSource, itemCount: Int, unreadCount: Int, workflowName: String?, defaultUpdateMinutes: Int) : this(
         id = requireNotNull(source.id),
@@ -665,6 +756,11 @@ data class FeedSourceView(
         defaultUpdateMinutes = defaultUpdateMinutes,
         query = source.searchQuery,
         news = source.searchNews,
+        reddit = if (source.kind == FeedSourceKind.REDDIT) {
+            RedditSourceInput(source.redditTarget, source.redditQuery, source.redditSort, source.redditTime, source.redditNsfw)
+        } else {
+            null
+        },
     )
 }
 
@@ -680,6 +776,10 @@ data class FeedItemView(
     val publishedAt: String,
     val read: Boolean,
     val bookmarked: Boolean,
+    /** Where it is discussed, where that is not [link]: a Reddit post's thread. */
+    val discussionUrl: String? = null,
+    val points: Int? = null,
+    val commentCount: Int? = null,
 )
 
 data class FeedItemPageView(val items: List<FeedItemView>, val page: Int, val size: Int, val hasMore: Boolean)

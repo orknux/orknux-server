@@ -37,6 +37,9 @@ enum class FeedSourceKind {
 
     /** A web search the workspace's own engine runs on the clock and by Refresh; each result an item. */
     SEARCH,
+
+    /** Reddit, through its OAuth API with the workspace's Reddit app: a subreddit, a user's posts, or a search. */
+    REDDIT,
 }
 
 @Entity
@@ -92,6 +95,27 @@ class FeedSource(
     @Column(name = "search_news", nullable = false)
     var searchNews: Boolean = false,
 
+    /** What a REDDIT source lists: `r/name` or `u/name`; null for a search of all of Reddit. */
+    @Column(name = "reddit_target", length = REDDIT_TARGET_LENGTH)
+    var redditTarget: String? = null,
+
+    /** A REDDIT source's search, within [redditTarget] where that is a subreddit. */
+    @Column(name = "reddit_query", length = QUERY_LENGTH)
+    var redditQuery: String? = null,
+
+    @Enumerated(EnumType.STRING)
+    @Column(name = "reddit_sort", length = 8)
+    var redditSort: FeedRedditSort? = null,
+
+    /** The range a TOP listing covers. */
+    @Enumerated(EnumType.STRING)
+    @Column(name = "reddit_time", length = 8)
+    var redditTime: FeedRedditTime? = null,
+
+    /** Whether posts Reddit marks NSFW are kept; skipped unless the source says so. */
+    @Column(name = "reddit_nsfw", nullable = false)
+    var redditNsfw: Boolean = false,
+
     @Column(name = "created_by", nullable = false, length = 255)
     val createdBy: String,
 
@@ -102,6 +126,7 @@ class FeedSource(
         const val NAME_LENGTH = 200
         const val URL_LENGTH = 2000
         const val QUERY_LENGTH = 500
+        const val REDDIT_TARGET_LENGTH = 300
         const val ERROR_LENGTH = 1000
     }
 }
@@ -156,6 +181,21 @@ class FeedItem(
     /** When the feed says it was published, or when it was first seen where it says nothing. */
     @Column(name = "published_at", nullable = false)
     var publishedAt: OffsetDateTime,
+
+    /**
+     * Where the item is discussed, where that is not [link]: a Reddit post's
+     * thread, while [link] is the article a link post points at - read in the
+     * pane - and Open original goes to the thread.
+     */
+    @Column(name = "discussion_url", length = FeedSource.URL_LENGTH)
+    var discussionUrl: String? = null,
+
+    /** A Reddit post's score and how many comments it has, as last read. */
+    @Column(name = "points")
+    var points: Int? = null,
+
+    @Column(name = "comment_count")
+    var commentCount: Int? = null,
 
     @Column(name = "fetched_at", nullable = false)
     var fetchedAt: OffsetDateTime = OffsetDateTime.now(),

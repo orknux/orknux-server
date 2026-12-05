@@ -251,6 +251,12 @@ orknux:
     native-memory-mb: ${ORKNUX_NATIVE_MEMORY_MB:1024}
     malloc-arenas: ${ORKNUX_MALLOC_ARENAS:2}
     nio-buffer-cache-kb: ${ORKNUX_NIO_BUFFER_CACHE_KB:256}
+  reddit:
+    # Where Reddit is asked: its token address, and the API a token is used on.
+    # Reddit's own unless an operator puts a gateway in front of them - or a test
+    # a stand-in. The workspace's Reddit app's id and secret go to the first.
+    token-url: ${ORKNUX_REDDIT_TOKEN_URL:https://www.reddit.com/api/v1/access_token}
+    api-url: ${ORKNUX_REDDIT_API_URL:https://oauth.reddit.com}
   search:
     # Where a workspace's web search is sent: Tavily's and Brave's public APIs,
     # unless an operator puts a gateway in front of them - or a test a stand-in.

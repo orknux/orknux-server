@@ -40,7 +40,13 @@ class FeedArticles(
     /** The article for [item], from what it holds where that is enough, else from its page. */
     fun of(item: FeedItem): FeedArticle {
         item.article?.let { held -> return FeedArticle(held, item.articleText.orEmpty(), fromFeed = false) }
-        val carried = item.content?.takeIf { FeedText.plain(it).length >= CARRIED_ENOUGH }
+        /*
+         * A Reddit self post's text is the whole of it, however short: its link
+         * is its own thread, which Reddit refuses an anonymous reader, so there
+         * is no page to read instead.
+         */
+        val whole = item.discussionUrl != null && item.link == item.discussionUrl
+        val carried = item.content?.takeIf { whole || FeedText.plain(it).length >= CARRIED_ENOUGH }
         if (carried != null) return FeedArticle(carried, FeedText.plain(carried), fromFeed = true)
         val link = item.link ?: return fallback(item, null)
         return try {

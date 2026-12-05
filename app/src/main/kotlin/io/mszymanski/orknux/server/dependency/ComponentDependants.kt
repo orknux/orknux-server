@@ -78,6 +78,7 @@ class ComponentDependants(
     private val workflows: io.mszymanski.orknux.server.workflow.WorkflowRepository,
     private val assignments: io.mszymanski.orknux.server.workflow.WorkspaceWorkflowRepository,
     private val search: io.mszymanski.orknux.server.embedded.SearchSettings,
+    private val reddit: io.mszymanski.orknux.server.feed.RedditSettings,
 ) {
 
     /**
@@ -317,6 +318,19 @@ class ComponentDependants(
                     published = false,
                     phrase = "the workspace's web search key",
                     section = "search",
+                )
+            },
+            // And its Reddit app's secret, which the feed sources on Reddit read; on the same page, beside it.
+            workspaces.findByIdOrNull(workspaceId)?.takeIf { reddit.reads(workspaceId, id) }?.let { held ->
+                Dependant(
+                    kind = DependencyKind.WORKSPACE,
+                    id = workspaceId,
+                    name = "Reddit secret",
+                    workspaceId = workspaceId,
+                    workspaceName = held.name,
+                    published = false,
+                    phrase = "the workspace's Reddit secret",
+                    section = "reddit",
                 )
             },
         )

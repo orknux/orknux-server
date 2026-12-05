@@ -20,6 +20,10 @@ extend type Query {
     FeedSearchUnavailable where the workspace has no search set up.
     """
     feedSearchPreview(workspaceId: ID!, query: String!, news: Boolean = false): [FeedSearchResult!]!
+    "What a Reddit listing finds now, as a Reddit source would start; nothing is kept. Refused with RedditUnavailable without the workspace's Reddit app, and RedditRefused where Reddit says no."
+    feedRedditPreview(workspaceId: ID!, reddit: RedditSourceInput!): [FeedSearchResult!]!
+    "The workspace's Reddit app, which its Reddit sources read with: never the secret, only whether there is one."
+    workspaceReddit(workspaceId: ID!): WorkspaceReddit!
     "The workspace's workflows a source could read, the ones marking a node as their output first."
     feedWorkflows(workspaceId: ID!): [FeedWorkflow!]!
     "The summary kept for an item, written by answeredBy (`model:<id>` or `agent:<id>`) in language; null where none was asked for."
@@ -51,7 +55,13 @@ extend type Mutation {
     Refused with a url or an updateEvery on a workflow source, which its
     workflow's schedule reads, and with a query on anything but a search.
     """
-    updateFeedSource(id: ID!, name: String, url: String, updateEvery: FeedUpdateEvery, query: String, news: Boolean): FeedSource!
+    updateFeedSource(id: ID!, name: String, url: String, updateEvery: FeedUpdateEvery, query: String, news: Boolean, reddit: RedditSourceInput): FeedSource!
+    """
+    The workspace's Reddit app - a client id, and its secret as its own copy or
+    a workspace variable secret (never both); what is left out stays, and an
+    empty secret clears it. Administrators only; audited.
+    """
+    setWorkspaceReddit(workspaceId: ID!, clientId: String, clientSecret: String, clientSecretVariableId: ID): WorkspaceReddit!
     "Removes a source, its items and what anybody kept of them."
     deleteFeedSource(id: ID!): Boolean!
     "Reads a source now: fetches an RSS one, runs a workflow one (its items arrive when the run finishes)."
@@ -95,6 +105,48 @@ enum FeedSourceKind {
     WORKFLOW
     "A web search the workspace's own engine runs on the clock and by Refresh; each result an item."
     SEARCH
+    "Reddit, through its OAuth API with the workspace's Reddit app: a subreddit, a user's posts, or a search."
+    REDDIT
+}
+
+"Which posts a Reddit source lists."
+enum FeedRedditSort { HOT NEW TOP }
+
+"The range a TOP listing covers."
+enum FeedRedditTime { DAY WEEK MONTH YEAR ALL }
+
+"What a Reddit source reads."
+type FeedRedditListing {
+    "r/name or u/name; null for a search of all of Reddit."
+    target: String
+    "A search, within target where that is a subreddit."
+    query: String
+    sort: FeedRedditSort
+    "The range of a TOP listing."
+    time: FeedRedditTime
+    "Whether posts Reddit marks NSFW are kept."
+    nsfw: Boolean
+}
+
+"What a Reddit source is to read: a subreddit or user as typed or pasted (r/name, u/name or a reddit.com address), a search, the sort, its range, NSFW."
+input RedditSourceInput {
+    target: String
+    query: String
+    sort: FeedRedditSort
+    time: FeedRedditTime
+    nsfw: Boolean
+}
+
+type WorkspaceReddit {
+    clientId: String
+    "Whether the row holds a secret of its own; false for one reading a variable. Never the secret."
+    secretSet: Boolean!
+    clientSecretVariableId: ID
+    clientSecretVariableName: String
+    clientSecretVariableCatalog: String
+    clientSecretVariableMissing: Boolean!
+    "Whether a Reddit source can be read with it now."
+    ready: Boolean!
 }
 
 type FeedSource {
@@ -122,6 +174,8 @@ type FeedSource {
     query: String
     "Whether a SEARCH source asks for recent news only."
     news: Boolean!
+    "What a REDDIT source reads; null on any other kind."
+    reddit: FeedRedditListing
     "The installation's feed.fetch.minutes: what DEFAULT means."
     defaultUpdateMinutes: Int!
 }
@@ -154,6 +208,11 @@ type FeedItem {
     "For the person asking."
     read: Boolean!
     bookmarked: Boolean!
+    "Where it is discussed, where that is not link: a Reddit post's thread, which Open original goes to."
+    discussionUrl: String
+    "A Reddit post's score and comment count, as last read."
+    points: Int
+    commentCount: Int
 }
 
 type FeedItemPage {
@@ -203,6 +262,13 @@ input AddFeedSourceInput {
     query: String
     "A SEARCH source asking for recent news only, over the past week."
     news: Boolean
+    "A REDDIT source's subreddit or user, as typed or pasted: r/name, u/name or a reddit.com address."
+    redditTarget: String
+    "A REDDIT source's search, within redditTarget where that is a subreddit."
+    redditQuery: String
+    redditSort: FeedRedditSort
+    redditTime: FeedRedditTime
+    redditNsfw: Boolean
 }
 
 type FeedSearchResult {
