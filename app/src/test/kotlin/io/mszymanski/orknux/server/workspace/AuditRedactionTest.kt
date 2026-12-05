@@ -46,6 +46,11 @@ class AuditRedactionTest {
             assertThat(AuditRedaction.redact("""{"tab":1,"key":"$it"}""")).isEqualTo("""{"tab":1,"key":"$it"}""")
         }
         assertThat(AuditRedaction.redact("""{"key":"hunter2"}""")).isEqualTo("""{"key":"***"}""")
+        // And a field a list is keyed on, as browser_query's collect takes it.
+        listOf("href", "text", "data-sku").forEach {
+            assertThat(AuditRedaction.redact("""{"collect":true,"key":"$it"}""")).isEqualTo("""{"collect":true,"key":"$it"}""")
+        }
+        assertThat(AuditRedaction.redact("""{"key":"sk-Abc123xyz"}""")).isEqualTo("""{"key":"***"}""")
         assertThat(AuditRedaction.redact("""{"apiKey":"End"}""")).isEqualTo("""{"apiKey":"***"}""")
     }
 

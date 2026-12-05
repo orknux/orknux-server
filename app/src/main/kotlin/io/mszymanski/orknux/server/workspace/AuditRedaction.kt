@@ -361,7 +361,15 @@ object AuditRedaction {
     )
 
     private fun keyboardKey(name: String, value: String): Boolean =
-        name.lowercase() == "key" && KEYBOARD_KEY.matches(value)
+        name.lowercase() == "key" && (KEYBOARD_KEY.matches(value) || FIELD_NAME.matches(value))
+
+    /**
+     * A member named `key` naming a field: `href`, `text`, `data-sku` - what
+     * browser_query's collect drops repeats by. Lowercase letters and hyphens,
+     * no digits: nothing a token or a password is made of. Hidden, a session
+     * read `"key": "***"` and nobody could tell what the list was keyed on.
+     */
+    private val FIELD_NAME = Regex("[a-z][a-z-]{0,31}")
 
     private val QUOTED_ASSIGNMENT = Regex("""([A-Za-z0-9_.\-]{1,64})=(["'])([^"']*)\2""")
     private val BARE_ASSIGNMENT = Regex("""([A-Za-z0-9_.\-]{1,64})=([^\s"']+)""")

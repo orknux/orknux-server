@@ -40,7 +40,7 @@ have failed.
 - An agent making a sheet could format only cell by cell: a range such as `A1:G1` was refused there, though writing to a sheet took one. Both take a cell or a range now.
 
 - Stop pressed while an agent was still thinking cleared what it had said and looked up from the screen until a reload: the page read the chat back before the server had stopped the turn. It now waits for the stop first.
-- A key an agent pressed in your browser (`End`, `Enter`, `Control+A`) was shown as `***` in its session, hidden as if `key` named a credential.
+- A key an agent pressed in your browser (`End`, `Enter`, `Control+A`), or the field it keyed a collected list on (`href`), was shown as `***` in its session, hidden as if `key` named a credential.
 - Orknux for Chrome disconnected when you switched Chrome windows. The connection lived in the side panel, which Chrome slows down when its window is minimized or covered, and it stopped asking for work while one command ran - so a slow command, or a screenshot of a window nobody could see, which never finished, read on the server as the browser gone. In 1.0.8 the extension keeps the connection itself, bounds every command, and every window's panel shows the one connection; the browser is lent until the last panel is closed. Scrolling now brings the agent's tab to the front of its own window, since a tab behind another loads nothing as it scrolls.
 
 - A plugin's or function's HTTP call to an address with `[ ] { }` or a space in it - Jenkins's documented `?tree=jobs[name,url]{0,100}` - was refused as "not a url". Those characters are now escaped and sent, as curl and browsers send them; the Jenkins plugin could not list a folder's jobs.
