@@ -32,7 +32,7 @@ have failed.
 
 - A plugin's or function's HTTP call to an address with `[ ] { }` or a space in it - Jenkins's documented `?tree=jobs[name,url]{0,100}` - was refused as "not a url". Those characters are now escaped and sent, as curl and browsers send them; the Jenkins plugin could not list a folder's jobs.
 - Stopping a chat part way lost what the agent had already said and looked up during that turn: its remarks and tool calls disappeared from the chat the moment Stop was pressed, and on every reload after. They are now kept, under the question, as they were shown.
-- A connected Chrome extension was on no status bar in the desktop app, whose window is not Chrome: the Chrome pill now shows wherever a Chrome is connected.
+- The desktop app had no Chrome pill at all, its window not being Chrome: it now always shows one, grey with a link to get the extension until a Chrome is connected. A connected Chrome is shown in any other browser too.
 - `orknux_diagram_search` answered an internal error ("Collection contains no element matching the predicate") for a query whose words were all in a diagram's name and none in its description, which is most searches for a diagram by name.
 
 ## 1.4.13
