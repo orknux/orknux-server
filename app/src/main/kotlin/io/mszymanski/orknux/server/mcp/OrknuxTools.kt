@@ -226,6 +226,8 @@ class OrknuxTools(
     private val buildTools: WorkflowBuildTools,
     /** The manual, read-only and the same for every workspace; see [ManualTools]. */
     private val manualTools: ManualTools,
+    /** The feeds page's sources and latest items, read-only. */
+    private val feedTools: FeedTools,
     /** Reading and drawing wireframes; see [WireframeTools]. Issue #655. */
     private val wireframeTools: WireframeTools,
     /** Reading, writing, searching and exporting documents; see [DocumentTools]. */
@@ -321,7 +323,7 @@ class OrknuxTools(
 
     /** What to offer, which depends on whether this caller may start anything. */
     fun specs(scope: OrknuxScope): List<ToolSpec> =
-        ownSpecs(scope) + buildTools.specs(scope) + wireframeTools.specs(scope) + diagramTools.specs(scope) + skillTools.specs(scope) + documentTools.specs(scope) + sheetTools.specs(scope) + fileTools.specs(scope) + manualTools.specs()
+        ownSpecs(scope) + buildTools.specs(scope) + wireframeTools.specs(scope) + diagramTools.specs(scope) + skillTools.specs(scope) + documentTools.specs(scope) + sheetTools.specs(scope) + fileTools.specs(scope) + manualTools.specs() + feedTools.specs()
 
     /**
      * The orknux_* tools an agent starts with hidden, which its owner turns on
@@ -1105,6 +1107,8 @@ class OrknuxTools(
                 access.actingIn(scope.workspaceId, scope.actor) { diagramTools.run(scope, name, arguments) }
             } else if (fileTools.handles(name)) {
                 fileTools.run(scope, name, arguments)
+            } else if (feedTools.handles(name)) {
+                feedTools.run(scope, name, arguments)
             } else if (sheetTools.handles(name)) {
                 access.actingIn(scope.workspaceId, scope.actor) { sheetTools.run(scope, name, arguments) }
             } else {

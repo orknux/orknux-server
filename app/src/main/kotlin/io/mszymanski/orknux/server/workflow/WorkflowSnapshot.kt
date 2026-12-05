@@ -64,6 +64,7 @@ object WorkflowSnapshot {
                     "retryJitter" to node.retryJitter,
                     "retryBudgetSeconds" to node.retryBudgetSeconds,
                     "repeatTimes" to node.repeatTimes,
+                    "workflowOutput" to node.workflowOutput,
                     "timeoutSeconds" to node.timeoutSeconds,
                     "enabled" to node.enabled,
                     "x" to node.x,
@@ -158,6 +159,8 @@ object WorkflowSnapshot {
                     retryBudgetSeconds = number(node, "retryBudgetSeconds")?.toInt(),
                     // Absent from every snapshot published before a node could repeat: once.
                     repeatTimes = number(node, "repeatTimes")?.toInt(),
+                    // Absent from every snapshot published before a workflow could have an output: none.
+                    workflowOutput = node.path("workflowOutput").asBoolean(false),
                     // Absent from every snapshot published before a node could time out: no timeout.
                     timeoutSeconds = number(node, "timeoutSeconds")?.toInt(),
                     // Absent from every snapshot published before a node could

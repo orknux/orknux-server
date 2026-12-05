@@ -461,7 +461,9 @@ class StepRunner(
         // of everything the run was holding, so a step down the "no" path was
         // handed that sentence and nothing it reads.
         val directionOnly = result.halt && result.branch != null
-        if (result.status == StepStatus.COMPLETED && !directionOnly) carry(executionId, result.output)
+        if (result.status == StepStatus.COMPLETED && !directionOnly) {
+            carry(executionId, result.output, if (step.workflowOutput == true) Payloads.returned(step.outputName, result.output) else null)
+        }
 
         log.write(
             executionId,
@@ -924,10 +926,12 @@ class StepRunner(
      * relies on finding. Written on its own, too, so nothing else on the run
      * this step read when it began - a stop asked for since - is written back.
      */
-    private fun carry(executionId: Long, produced: String?) {
+    private fun carry(executionId: Long, produced: String?, returned: String? = null) {
         transactions.executeWithoutResult {
             val run = executions.lockById(executionId) ?: throw ExecutionNotFoundException(executionId)
             run.carried = Payloads.carry(run.carried ?: run.input, produced)
+            // The output node's answer, written in the same breath as what the run carries, so neither can be seen without the other.
+            if (returned != null) run.output = returned
             executions.save(run)
         }
     }

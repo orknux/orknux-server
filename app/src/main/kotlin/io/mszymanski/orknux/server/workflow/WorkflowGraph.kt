@@ -502,6 +502,20 @@ class WorkflowNode(
     var repeatTimes: Int? = null,
 
     /**
+     * Whether what this node hands on is the workflow's output - what a run of
+     * it returns, kept on the run and read by whatever asked for it: a feed
+     * reading a workflow's items, an API caller, a person on the run page. At
+     * most one node of a graph is marked; a save marking two is refused,
+     * because two answers to "what did this return" is none.
+     *
+     * A marker on a node rather than a node of its own: the answer already
+     * comes out of a node, and a box whose only job was to point at another
+     * one would be one more thing to wire for nothing it could do.
+     */
+    @Column(name = "workflow_output", nullable = false)
+    var workflowOutput: Boolean = false,
+
+    /**
      * How long one attempt of this node's work may take, in seconds, a wait
      * inside it included; null is as long as it takes. A step past it is cut
      * short and fails. On a node that does work, and saved at no more than the
@@ -574,6 +588,7 @@ class WorkflowNode(
         retryMaxWaitSeconds = retryMaxWaitSeconds,
         retryJitter = retryJitter,
         retryBudgetSeconds = retryBudgetSeconds,
+        workflowOutput = workflowOutput,
         enabled = enabled,
     )
 }
@@ -655,6 +670,9 @@ enum class EdgeBranch {
 interface WorkflowNodeRepository : JpaRepository<WorkflowNode, Long> {
     fun findByWorkflowId(workflowId: Long): List<WorkflowNode>
     fun deleteByWorkflowId(workflowId: Long)
+
+    /** Which of these workflows' drafts mark a node as the workflow's output; what the feeds' workflow picker asks. */
+    fun findByWorkflowIdInAndWorkflowOutputTrue(workflowIds: Collection<Long>): List<WorkflowNode>
 
     /** What an arriving event asks: which workflows instance this trigger? */
     fun findByTriggerId(triggerId: Long): List<WorkflowNode>

@@ -421,6 +421,26 @@
             <artifactId>jsoup</artifactId>
             <version>1.19.1</version>
         </dependency>
+        <!--
+          The feeds page. Rome reads RSS 0.9x/1.0/2.0 and Atom into one model, and
+          is what Java feed readers read with: dates in every format a feed has
+          been seen to use, namespaces (content:encoded, dc:creator, media) and
+          the encodings feeds declare wrongly. Readability4J is Mozilla's
+          Readability - what Firefox's Reader View runs - ported over jsoup, and
+          is what reduces an article page to its text when the feed carries only
+          a line of it. Both are Apache 2.0; Readability4J brings no Jackson, only
+          the jsoup above, which Maven's nearest-wins keeps at this version.
+        -->
+        <dependency>
+            <groupId>com.rometools</groupId>
+            <artifactId>rome</artifactId>
+            <version>2.1.0</version>
+        </dependency>
+        <dependency>
+            <groupId>net.dankito.readability4j</groupId>
+            <artifactId>readability4j</artifactId>
+            <version>1.0.8</version>
+        </dependency>
         <dependency>
             <groupId>org.commonmark</groupId>
             <artifactId>commonmark</artifactId>

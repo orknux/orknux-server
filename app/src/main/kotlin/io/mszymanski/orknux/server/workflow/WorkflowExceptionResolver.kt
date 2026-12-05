@@ -243,6 +243,7 @@ class WorkflowExceptionResolver : DataFetcherExceptionResolverAdapter() {
             is ConditionNotInCatalogueException,
             is CalledWorkflowNotInWorkspaceException,
             is WorkflowCallsItselfException,
+            is WorkflowOutputTakenException,
             is AgentOutputNodeInvalidException,
             /* A decision node's question keys, options and model, refused at save. Issue #577. */
             is DecisionQuestionKeyInvalidException,

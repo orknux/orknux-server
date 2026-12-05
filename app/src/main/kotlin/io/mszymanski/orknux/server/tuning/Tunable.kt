@@ -17,6 +17,7 @@ enum class TuningSection(val title: String) {
     PLUGINS("Plugins and libraries"),
     FILES("Temporary files"),
     MCP("MCP clients"),
+    FEEDS("Feeds"),
 }
 
 /** What a [Tunable]'s number counts, as the box beside it says. */
@@ -1209,6 +1210,37 @@ enum class Tunable(
         "recycle.bin.retention.days", 7, 1, null, TuningSection.FILES, TuningUnit.DAYS,
         "How long a deleted object is kept in the recycle bin",
         "A deleted agent, tool, function, skill, document or diagram waits in its workspace's recycle bin, where it can be restored. Older than this, it is purged for good.",
+    ),
+
+    /*
+     * Explore's Feeds page. The interval is how stale an RSS source may get on
+     * its own - Refresh reads it at once whatever this says - and the cap is per
+     * source, oldest first, so one busy feed cannot crowd the others out.
+     */
+    FEED_FETCH_MINUTES(
+        "feed.fetch.minutes", 30, 1, null, TuningSection.FEEDS, TuningUnit.MINUTES,
+        "How often an RSS feed is read again",
+        "Each RSS or Atom source is fetched again once this long has passed since it was last read. Refresh on the feeds page reads it at once whatever this says; a workflow source is read when a run of its workflow finishes.",
+    ),
+    FEED_FETCH_SECONDS(
+        "feed.fetch.seconds", 20, 1, null, TuningSection.FEEDS, TuningUnit.SECONDS,
+        "How long fetching a feed or an article may take",
+        "A feed or an article page that has not answered in this long is given up on, and the source shows why.",
+    ),
+    FEED_PAGE_MB(
+        "feed.page.mb", 5, 1, null, TuningSection.FEEDS, TuningUnit.MB,
+        "The largest feed or article page read",
+        "A feed or an article page larger than this is not read; the source or the preview says so.",
+    ),
+    FEED_ITEMS_KEPT(
+        "feed.items.kept", 500, 10, null, TuningSection.FEEDS, TuningUnit.ITEMS,
+        "How many items each feed source keeps",
+        "The oldest items of a source go first, with what anybody had read or bookmarked of them, once it holds more than this.",
+    ),
+    FEED_SUMMARY_CHARACTERS(
+        "feed.summary.characters", 12000, 500, null, TuningSection.FEEDS, TuningUnit.CHARACTERS,
+        "How much of an article a summary is asked about",
+        "Summarize sends the article's readable text to the chosen model or agent, cut to this many characters, so a long page does not outgrow a small model's window.",
     ),
     ;
 

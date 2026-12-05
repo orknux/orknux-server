@@ -3146,6 +3146,11 @@ type WorkflowNode {
     timeoutSeconds: Int
     x: Float!
     y: Float!
+    """
+    Whether what this node hands on is the workflow's output: the value a run
+    returns, kept on the run as `Execution.output`. At most one node of a graph.
+    """
+    workflowOutput: Boolean!
     "What the node needs, read off whatever it points at."
     inputs: [ActionParam!]!
     "What it hands on."
@@ -3627,6 +3632,12 @@ input WorkflowNodeInput {
     mappings: [NodeMappingInput!]
     x: Float!
     y: Float!
+    """
+    Whether what this node hands on is the workflow's output. Kept on a node
+    that hands on something of its own - not a trigger, a condition or a
+    session - and refused on a second node of the same graph. Omitted is no.
+    """
+    workflowOutput: Boolean
 }
 
 input NodeMappingInput {
@@ -6705,6 +6716,13 @@ type ExecutionDetail {
     parameters: [StepParameter!]!
     "What its model calls cost: every step's session, the agents those asked, and every run a WORKFLOW node called."
     cost: RunCost!
+    """
+    What the run returned: what the node marked as the workflow's output handed
+    on, under its output name where it has one - JSON where that node produced
+    JSON. Null while that node has not completed, and for a workflow that marks
+    no node as its output.
+    """
+    output: String
 }
 
 "What a run's model calls cost, in dollars."

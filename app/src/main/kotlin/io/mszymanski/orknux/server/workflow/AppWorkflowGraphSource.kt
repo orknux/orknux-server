@@ -173,6 +173,7 @@ class AppWorkflowGraphSource(
                     retryJitter = node.retryJitter,
                     retryBudgetSeconds = node.retryBudgetSeconds,
                     repeatTimes = node.repeatTimes,
+                    workflowOutput = node.workflowOutput,
                     timeoutSeconds = node.timeoutSeconds,
                     // Carried to the run rather than folded out of the graph
                     // here: a skipped step is a fact about what happened, and

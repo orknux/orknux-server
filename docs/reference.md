@@ -522,6 +522,11 @@ allows, the variable is ignored and the default applies.
 | `ORKNUX_TUNING_DIAGRAM_PICTURE_PIXELS` | How wide the picture of a diagram may be, in pixels. | `1600` |
 | `ORKNUX_TUNING_DIAGRAM_VERSIONS_KEPT` | How many versions of each diagram its history keeps, in items; 0 keeps them all. | `50` |
 | `ORKNUX_TUNING_DIAGRAM_VERSION_MINUTES` | How often a diagram being edited keeps a version while the visit goes on, in minutes. | `5` |
+| `ORKNUX_TUNING_FEED_FETCH_MINUTES` | How often an RSS or Atom source on the feeds page is fetched again, in minutes; Refresh reads it at once. | `30` |
+| `ORKNUX_TUNING_FEED_FETCH_SECONDS` | How long fetching a feed or an article page may take, in seconds. | `20` |
+| `ORKNUX_TUNING_FEED_PAGE_MB` | The largest feed or article page read, in MB. | `5` |
+| `ORKNUX_TUNING_FEED_ITEMS_KEPT` | How many items each feed source keeps, in items; the oldest go first. | `500` |
+| `ORKNUX_TUNING_FEED_SUMMARY_CHARACTERS` | How much of an article's readable text Summarize sends to the model or agent, in characters. | `12000` |
 | `ORKNUX_TUNING_ACTION_RETRY_SECONDS` | How often a waiting action asks again, in seconds. | `30` |
 | `ORKNUX_TUNING_ACTION_WAIT_SECONDS` | How long a waiting action waits when it does not say, in seconds. | `3600` |
 | `ORKNUX_TUNING_TRIGGER_REMEMBER_MINUTES` | How long a trigger remembers an event it ran on, in minutes. | `10` |

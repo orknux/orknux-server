@@ -1,0 +1,141 @@
+# Feeds, in Explore: news from RSS and Atom addresses and from workflows that
+# return a list of items, read one entry at a time with a reading pane. Sources
+# are the workspace's; what each person has read and bookmarked is their own.
+# Anybody who can see the workspace.
+
+extend type Query {
+    "A workspace's feed sources, by name, each with how many items it holds and how many of them the person has not read."
+    feedSources(workspaceId: ID!): [FeedSource!]!
+    "A page of items, newest first: every source of the workspace, or one with sourceId."
+    feedItems(workspaceId: ID!, sourceId: ID, page: Int = 0, size: Int = 50): FeedItemPage!
+    "What the reading pane shows for one item: the article as the feed carried it, or its page reduced to the article. Fetches the page the first time; read again from what was kept after that."
+    feedArticle(itemId: ID!): FeedArticle!
+    "What an address holds as a feed, without keeping anything: its title and its first few items, for the Add source dialog. A site's address is followed to the feed it names."
+    feedPreview(workspaceId: ID!, url: String!): FeedPreview!
+    "The workspace's workflows a source could read, the ones marking a node as their output first."
+    feedWorkflows(workspaceId: ID!): [FeedWorkflow!]!
+    "The summary kept for an item, written by answeredBy (`model:<id>` or `agent:<id>`) in language; null where none was asked for."
+    feedSummary(itemId: ID!, answeredBy: String!, language: String!): String
+}
+
+extend type Mutation {
+    "Adds a source. An RSS source is read at once; its name is the feed's own title where none is given."
+    addFeedSource(input: AddFeedSourceInput!): FeedSource!
+    renameFeedSource(id: ID!, name: String!): FeedSource!
+    "Removes a source, its items and what anybody kept of them."
+    deleteFeedSource(id: ID!): Boolean!
+    "Reads a source now: fetches an RSS one, runs a workflow one (its items arrive when the run finishes)."
+    refreshFeedSource(id: ID!): FeedSource!
+    "Fetches every RSS source of the workspace now; workflow sources are left to their schedules."
+    refreshFeeds(workspaceId: ID!): [FeedSource!]!
+    "Marks an item read or unread, for the person asking."
+    markFeedItemRead(id: ID!, read: Boolean!): FeedItem!
+    "Marks every item of the workspace, or of one source, read for the person asking; how many were marked."
+    markFeedRead(workspaceId: ID!, sourceId: ID): Int!
+    bookmarkFeedItem(id: ID!, bookmarked: Boolean!): FeedItem!
+    """
+    Draws a new workflow from the feed template - a schedule, an agent asked for
+    the items as JSON, its answer marked as the workflow's output - and a source
+    reading it. The workflow is a draft: the schedule runs it once it is published.
+    """
+    createFeedWorkflow(workspaceId: ID!, name: String!, topic: String): FeedSource!
+    """
+    Summarizes an item's article with a chat model or an agent of the workspace
+    (`model:<id>` or `agent:<id>`), in language (`en` or `pl`). The summary is
+    kept per item, per answerer and per language: asked again it is answered
+    from what was kept, unless again is true.
+    """
+    summarizeFeedItem(itemId: ID!, answeredBy: String!, language: String!, again: Boolean = false): String!
+    "A short digest of the listed items together, by the same choice of model or agent; not kept."
+    summarizeFeedItems(workspaceId: ID!, itemIds: [ID!]!, answeredBy: String!, language: String!): String!
+}
+
+enum FeedSourceKind {
+    "An RSS or Atom address, fetched on the clock and by Refresh."
+    RSS
+    "A workflow whose output is a list of items, read when a run of it finishes."
+    WORKFLOW
+}
+
+type FeedSource {
+    id: ID!
+    workspaceId: ID!
+    kind: FeedSourceKind!
+    name: String!
+    "The feed's address, on an RSS source."
+    url: String
+    "The site the feed belongs to, as it says."
+    siteUrl: String
+    "The workflow a WORKFLOW source reads, and its name; null where it has since been removed."
+    workflowId: ID
+    workflowName: String
+    "ISO-8601; null before it was first read."
+    lastFetchedAt: String
+    "Why the last read failed, in words; null when it worked."
+    lastError: String
+    itemCount: Int!
+    "Of those, how many the person asking has not read."
+    unreadCount: Int!
+}
+
+type FeedItem {
+    id: ID!
+    sourceId: ID!
+    sourceName: String!
+    title: String!
+    link: String
+    "The feed's own line about it, as text."
+    summary: String
+    author: String
+    imageUrl: String
+    "ISO-8601."
+    publishedAt: String!
+    "For the person asking."
+    read: Boolean!
+    bookmarked: Boolean!
+}
+
+type FeedItemPage {
+    items: [FeedItem!]!
+    page: Int!
+    size: Int!
+    "Whether a later page holds anything."
+    hasMore: Boolean!
+}
+
+type FeedArticle {
+    "Sanitized HTML: no script, style, iframe or form; links open in a new tab, images load without a referrer."
+    html: String!
+    text: String!
+    "True where the feed carried the article; false where the page was fetched and reduced to it."
+    fromFeed: Boolean!
+    "Why the page could not be read, where what is shown is only the feed's own line."
+    problem: String
+}
+
+type FeedPreview {
+    "The feed's own address, after following a site's address to it."
+    url: String!
+    title: String
+    siteUrl: String
+    "Its first few items' titles."
+    titles: [String!]!
+}
+
+type FeedWorkflow {
+    workflowId: ID!
+    name: String!
+    "Whether a node of its draft is marked as the workflow's output - what a feed reads."
+    returnsOutput: Boolean!
+}
+
+input AddFeedSourceInput {
+    workspaceId: ID!
+    kind: FeedSourceKind!
+    "Left out, the feed's own title, or the workflow's name."
+    name: String
+    "An RSS source's address: the feed's, or a site's that names one."
+    url: String
+    "A WORKFLOW source's workflow."
+    workflowId: ID
+}

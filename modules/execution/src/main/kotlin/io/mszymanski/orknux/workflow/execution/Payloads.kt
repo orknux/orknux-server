@@ -47,4 +47,19 @@ object Payloads {
     /** Null unless the text is a JSON object; an array or a number is neither mergeable nor an error. */
     private fun parse(json: String): ObjectNode? =
         runCatching { mapper.readTree(json) as? ObjectNode }.getOrNull()
+
+    /**
+     * What an output node returns: the value it handed on under its output
+     * name, where it has one and handed on an object holding it, and otherwise
+     * everything it handed on. A text value is returned as the text itself
+     * rather than as a quoted JSON string, so an agent that answered with JSON
+     * returns that JSON and one that answered in prose returns the prose.
+     */
+    fun returned(outputName: String?, produced: String?): String? {
+        if (produced.isNullOrBlank()) return null
+        val name = outputName?.trim().orEmpty()
+        if (name.isEmpty()) return produced
+        val field = parse(produced)?.get(name) ?: return produced
+        return if (field.isTextual) field.stringValue() else mapper.writeValueAsString(field)
+    }
 }

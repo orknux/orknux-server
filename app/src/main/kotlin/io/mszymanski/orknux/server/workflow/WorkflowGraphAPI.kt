@@ -172,6 +172,7 @@ class WorkflowGraphAPI(
         input.nodes.forEach { requireOutputShapeBelongsToWorkspace(workspaceId, it) }
         input.nodes.forEach { requireDecisionModelBelongsToWorkspace(workspaceId, it) }
         input.nodes.forEach { requireCalledWorkflowBelongsToWorkspace(workspaceId, workflowId, it) }
+        requireOneOutput(input.nodes)
 
         // A graph is drawn before it is finished, so only the shapes that could
         // never run are refused; everything else comes back as advice.
@@ -570,9 +571,25 @@ class WorkflowGraphAPI(
             // and what an older client that sends no flag still means. A
             // disabled trigger never gets this far: the validator refuses it.
             enabled = node.enabled ?: true,
+            // Only a node that hands something on has anything to return.
+            workflowOutput = node.workflowOutput == true && returns(node.kind),
             mappings = mappingsFor(workspaceId, node, refusing),
         )
     }
+
+    /**
+     * Two nodes marked as the workflow's output is refused: a run returns one
+     * value, and which of two it returned would depend on which finished last.
+     */
+    private fun requireOneOutput(nodes: List<WorkflowNodeInput>) {
+        val marked = nodes.filter { it.workflowOutput == true && returns(it.kind) }
+        if (marked.size > 1) throw WorkflowOutputTakenException(marked.map { it.name.trim().ifEmpty { it.key } })
+    }
+
+    /** The kinds whose answer can be a workflow's output: every kind that hands on something of its own. */
+    private fun returns(kind: NodeKind): Boolean =
+        kind == NodeKind.AGENT || kind == NodeKind.ACTION || kind == NodeKind.OBJECT ||
+            kind == NodeKind.IMAGE || kind == NodeKind.DECISION || kind == NodeKind.WORKFLOW
 
     /**
      * What a decision node asks, tidied into the document it is kept as, or
@@ -1056,6 +1073,8 @@ data class WorkflowNodeInput(
      * node was. Off is refused on a trigger. Issue #439.
      */
     val enabled: Boolean? = null,
+    /** Whether what this node hands on is the workflow's output; null is no, which an older client means. */
+    val workflowOutput: Boolean? = null,
     val x: Double,
     val y: Double,
 )
@@ -1191,6 +1210,8 @@ data class WorkflowNodeView(
     val enabled: Boolean,
     val x: Double,
     val y: Double,
+    /** Whether what this node hands on is the workflow's output. */
+    val workflowOutput: Boolean = false,
     /** What the node needs, read off whatever it points at. */
     val inputs: List<ActionParamView> = emptyList(),
     /** What it hands on. */
@@ -1251,6 +1272,7 @@ data class WorkflowNodeView(
         enabled = node.enabled,
         x = node.positionX,
         y = node.positionY,
+        workflowOutput = node.workflowOutput,
         inputs = inputs,
         outputs = outputs,
         mappings = node.mappings.map {
@@ -1476,6 +1498,12 @@ class CalledWorkflowNotInWorkspaceException(val id: Long) :
     RuntimeException("Workflow $id is not one of this workspace's, so a Workflow node cannot run it"), Refusal {
 
     override val arguments get() = mapOf("id" to id)
+}
+
+class WorkflowOutputTakenException(val nodes: List<String>) :
+    RuntimeException("Only one node can be the workflow's output, and ${nodes.joinToString(" and ")} are both marked"), Refusal {
+
+    override val arguments get() = mapOf("nodes" to nodes.joinToString(", "))
 }
 
 class WorkflowCallsItselfException(val node: String) :

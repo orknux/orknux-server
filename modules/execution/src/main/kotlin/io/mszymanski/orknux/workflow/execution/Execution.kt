@@ -149,6 +149,20 @@ class WorkflowExecution(
     var carried: String? = null,
 
     /**
+     * What the run returns: what its output node handed on, under that node's
+     * output name where it has one. Null where the graph marks no node as its
+     * output, or that node has not completed.
+     *
+     * Kept apart from [carried], which is everything the run produced on the
+     * way - a caller that wants an answer should not have to know which of a
+     * graph's fields is the answer, and a graph that renames an intermediate
+     * field should not change what it returns. Text, as a step's output is:
+     * JSON where the node produced JSON.
+     */
+    @Column(columnDefinition = "text")
+    var output: String? = null,
+
+    /**
      * The edges this run was planned with, as JSON - the graph it ran, which a
      * later edit of the workflow does not change. A run kept its own copy of
      * its nodes and read its edges off the workflow as it is now, so an old run
@@ -372,6 +386,15 @@ class ExecutionStep(
     /** How many times this step does its work in one pass; null is once. Issue #661. */
     @Column(name = "repeat_times")
     val repeatTimes: Int? = null,
+
+    /**
+     * Whether this step's node is the workflow's output: what it hands on is
+     * written to [WorkflowExecution.output] when it completes. The run's own
+     * copy, as every other setting here is. Null on steps from before it was
+     * kept, which means no.
+     */
+    @Column(name = "workflow_output")
+    val workflowOutput: Boolean? = null,
 
     /**
      * How long one attempt of this step may take, in seconds, waits included;

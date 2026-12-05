@@ -1,0 +1,264 @@
+package io.mszymanski.orknux.server.feed
+
+import jakarta.persistence.Column
+import jakarta.persistence.Embeddable
+import jakarta.persistence.EmbeddedId
+import jakarta.persistence.Entity
+import jakarta.persistence.EnumType
+import jakarta.persistence.Enumerated
+import jakarta.persistence.GeneratedValue
+import jakarta.persistence.GenerationType
+import jakarta.persistence.Id
+import jakarta.persistence.Table
+import org.springframework.data.domain.Pageable
+import org.springframework.data.jpa.repository.JpaRepository
+import org.springframework.data.jpa.repository.JpaSpecificationExecutor
+import org.springframework.data.jpa.repository.Modifying
+import org.springframework.data.jpa.repository.Query
+import org.springframework.data.repository.query.Param
+import java.io.Serializable
+import java.time.OffsetDateTime
+
+/**
+ * Where a feed's items come from.
+ *
+ * Two kinds, because there are two ways news arrives: somebody else publishes
+ * it as RSS or Atom, or the workspace makes it - a workflow that reads, filters
+ * or writes, and returns a list. Both end as the same rows in [FeedItem], so the
+ * page, the read marks and the agents' tools never ask which kind an item came
+ * from.
+ */
+enum class FeedSourceKind {
+    /** An RSS or Atom address, fetched on the clock and by Refresh. */
+    RSS,
+
+    /** A workflow whose output is a list of items, read when a run of it finishes. */
+    WORKFLOW,
+}
+
+@Entity
+@Table(name = "feed_source")
+class FeedSource(
+    @Id
+    @GeneratedValue(strategy = GenerationType.IDENTITY)
+    val id: Long? = null,
+
+    @Column(name = "workspace_id", nullable = false)
+    val workspaceId: Long,
+
+    @Enumerated(EnumType.STRING)
+    @Column(nullable = false, length = 16)
+    val kind: FeedSourceKind,
+
+    @Column(nullable = false, length = NAME_LENGTH)
+    var name: String,
+
+    /** The feed's own address, on an RSS source; a page's address is resolved to its feed before it is kept. */
+    @Column(length = URL_LENGTH)
+    var url: String? = null,
+
+    /** The site the feed belongs to, as the feed says; for the menu's tooltip and nothing else. */
+    @Column(name = "site_url", length = URL_LENGTH)
+    var siteUrl: String? = null,
+
+    /** The workflow a WORKFLOW source reads the output of. */
+    @Column(name = "workflow_id")
+    var workflowId: Long? = null,
+
+    /** When it was last read - fetched, or a run's output merged - whether or not that worked. */
+    @Column(name = "last_fetched_at")
+    var lastFetchedAt: OffsetDateTime? = null,
+
+    /** Why the last read failed, in words; null when it worked. */
+    @Column(name = "last_error", length = ERROR_LENGTH)
+    var lastError: String? = null,
+
+    @Column(name = "created_by", nullable = false, length = 255)
+    val createdBy: String,
+
+    @Column(name = "created_at", nullable = false)
+    val createdAt: OffsetDateTime = OffsetDateTime.now(),
+) {
+    companion object {
+        const val NAME_LENGTH = 200
+        const val URL_LENGTH = 2000
+        const val ERROR_LENGTH = 1000
+    }
+}
+
+/**
+ * One entry of a feed: an article, a post, a line of news.
+ *
+ * Identified within its source by [guid] - the feed's own id where it gives
+ * one, the link where it does not, and the title as a last resort - so the same
+ * feed read twice updates the entry rather than listing it twice.
+ *
+ * [article] and [articleText] are the readable page, extracted the first time
+ * somebody opens an entry whose feed carried only a line of it; kept so the
+ * second reader and the summary read the same text without fetching it again.
+ */
+@Entity
+@Table(name = "feed_item")
+class FeedItem(
+    @Id
+    @GeneratedValue(strategy = GenerationType.IDENTITY)
+    val id: Long? = null,
+
+    @Column(name = "source_id", nullable = false)
+    val sourceId: Long,
+
+    @Column(name = "workspace_id", nullable = false)
+    val workspaceId: Long,
+
+    @Column(nullable = false, length = GUID_LENGTH)
+    val guid: String,
+
+    @Column(nullable = false, length = TITLE_LENGTH)
+    var title: String,
+
+    @Column(length = FeedSource.URL_LENGTH)
+    var link: String? = null,
+
+    /** The feed's own one-paragraph description, as plain text. */
+    @Column(columnDefinition = "text")
+    var summary: String? = null,
+
+    /** The whole article as the feed carried it, sanitized HTML; null where it carried none. */
+    @Column(columnDefinition = "text")
+    var content: String? = null,
+
+    @Column(length = AUTHOR_LENGTH)
+    var author: String? = null,
+
+    @Column(name = "image_url", length = FeedSource.URL_LENGTH)
+    var imageUrl: String? = null,
+
+    /** When the feed says it was published, or when it was first seen where it says nothing. */
+    @Column(name = "published_at", nullable = false)
+    var publishedAt: OffsetDateTime,
+
+    @Column(name = "fetched_at", nullable = false)
+    var fetchedAt: OffsetDateTime = OffsetDateTime.now(),
+
+    /** The readable page, sanitized HTML; see the class. */
+    @Column(columnDefinition = "text")
+    var article: String? = null,
+
+    /** The same as plain text: what a summary is asked about. */
+    @Column(name = "article_text", columnDefinition = "text")
+    var articleText: String? = null,
+) {
+    companion object {
+        const val GUID_LENGTH = 1000
+        const val TITLE_LENGTH = 1000
+        const val AUTHOR_LENGTH = 300
+    }
+}
+
+@Embeddable
+data class FeedItemStateId(
+    @Column(name = "item_id", nullable = false)
+    val itemId: Long = 0,
+
+    @Column(name = "user_name", nullable = false, length = 255)
+    val userName: String = "",
+) : Serializable
+
+/**
+ * What one person has done with one item: read it, bookmarked it. Written
+ * only when they do something, so an item nobody opened has no row and is
+ * unread for everybody.
+ */
+@Entity
+@Table(name = "feed_item_state")
+class FeedItemState(
+    @EmbeddedId
+    val id: FeedItemStateId,
+
+    @Column(name = "read_at")
+    var readAt: OffsetDateTime? = null,
+
+    @Column(nullable = false)
+    var bookmarked: Boolean = false,
+)
+
+/**
+ * What a model or an agent made of one item, in one language.
+ *
+ * [answeredBy] is `model:<id>` or `agent:<id>`: a summary is kept per what
+ * wrote it, so choosing another model shows that model's rather than passing
+ * one model's words off as another's.
+ */
+@Entity
+@Table(name = "feed_item_summary")
+class FeedItemSummary(
+    @Id
+    @GeneratedValue(strategy = GenerationType.IDENTITY)
+    val id: Long? = null,
+
+    @Column(name = "item_id", nullable = false)
+    val itemId: Long,
+
+    @Column(name = "answered_by", nullable = false, length = 64)
+    val answeredBy: String,
+
+    @Column(nullable = false, length = 8)
+    val language: String,
+
+    @Column(nullable = false, columnDefinition = "text")
+    var summary: String,
+
+    @Column(name = "created_at", nullable = false)
+    var createdAt: OffsetDateTime = OffsetDateTime.now(),
+)
+
+interface FeedSourceRepository : JpaRepository<FeedSource, Long> {
+    fun findByWorkspaceIdOrderByNameAsc(workspaceId: Long): List<FeedSource>
+    fun findByWorkflowId(workflowId: Long): List<FeedSource>
+    fun findByKind(kind: FeedSourceKind): List<FeedSource>
+    fun findByWorkspaceIdAndUrl(workspaceId: Long, url: String): FeedSource?
+    fun findByWorkspaceIdAndWorkflowId(workspaceId: Long, workflowId: Long): FeedSource?
+}
+
+interface FeedItemRepository : JpaRepository<FeedItem, Long>, JpaSpecificationExecutor<FeedItem> {
+    fun findBySourceIdAndGuidIn(sourceId: Long, guids: Collection<String>): List<FeedItem>
+    fun findBySourceIdOrderByPublishedAtDescIdDesc(sourceId: Long): List<FeedItem>
+    fun findBySourceIdOrderByPublishedAtDescIdDesc(sourceId: Long, page: Pageable): List<FeedItem>
+    fun findByWorkspaceIdOrderByPublishedAtDescIdDesc(workspaceId: Long, page: Pageable): List<FeedItem>
+    fun countBySourceId(sourceId: Long): Long
+
+    @Query("SELECT i.sourceId, COUNT(i.id) FROM FeedItem i WHERE i.workspaceId = :workspaceId GROUP BY i.sourceId")
+    fun countPerSource(@Param("workspaceId") workspaceId: Long): List<Array<Any>>
+
+    @Query("SELECT i.id FROM FeedItem i WHERE i.sourceId = :sourceId")
+    fun idsOf(@Param("sourceId") sourceId: Long): List<Long>
+
+    @Query("SELECT i.id FROM FeedItem i WHERE i.workspaceId = :workspaceId")
+    fun idsIn(@Param("workspaceId") workspaceId: Long): List<Long>
+}
+
+interface FeedItemStateRepository : JpaRepository<FeedItemState, FeedItemStateId> {
+    fun findByIdUserNameAndIdItemIdIn(userName: String, itemIds: Collection<Long>): List<FeedItemState>
+
+    /** How many of a source's items this person has read, per source; what the menu subtracts from its counts. */
+    @Query(
+        """
+        SELECT i.sourceId, COUNT(i.id) FROM FeedItem i, FeedItemState s
+        WHERE s.id.itemId = i.id AND s.id.userName = :user AND s.readAt IS NOT NULL AND i.workspaceId = :workspaceId
+        GROUP BY i.sourceId
+        """,
+    )
+    fun readPerSource(@Param("workspaceId") workspaceId: Long, @Param("user") user: String): List<Array<Any>>
+
+    @Modifying
+    @Query("DELETE FROM FeedItemState s WHERE s.id.itemId IN :ids")
+    fun deleteByItemIds(@Param("ids") ids: Collection<Long>): Int
+}
+
+interface FeedItemSummaryRepository : JpaRepository<FeedItemSummary, Long> {
+    fun findByItemIdAndAnsweredByAndLanguage(itemId: Long, answeredBy: String, language: String): FeedItemSummary?
+
+    @Modifying
+    @Query("DELETE FROM FeedItemSummary s WHERE s.itemId IN :ids")
+    fun deleteByItemIds(@Param("ids") ids: Collection<Long>): Int
+}

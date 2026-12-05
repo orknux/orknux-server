@@ -750,6 +750,7 @@ class ComponentExporter(
         put("retryJitter", held.retryJitter)
         put("retryBudgetSeconds", held.retryBudgetSeconds)
         put("repeatTimes", held.repeatTimes)
+        put("workflowOutput", held.workflowOutput)
         put("timeoutSeconds", held.timeoutSeconds)
         put("enabled", held.enabled)
         // The one the node's kind uses, and only that one: an id left behind by

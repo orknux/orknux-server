@@ -1566,6 +1566,8 @@ class ComponentImporter(
                     retryJitter = drawn.path("retryJitter").let { if (it.isNumber) it.asDouble() else null },
                     retryBudgetSeconds = drawn.path("retryBudgetSeconds").let { if (it.isNumber) it.asInt() else null },
                     repeatTimes = drawn.path("repeatTimes").let { if (it.isNumber) it.asInt() else null },
+                    // Absent from every envelope written before a workflow could have an output: none.
+                    workflowOutput = drawn.path("workflowOutput").asBoolean(false),
                     timeoutSeconds = drawn.path("timeoutSeconds").let { if (it.isNumber) it.asInt() else null },
                     // Absent from every envelope written before a node could be
                     // switched off, and read as on - which is what it was. A

@@ -614,6 +614,8 @@ data class RunDetailView(
     val version: RanVersionView? = null,
     /** What each step was handed for its parameters; see [WorkflowExecutionAPI.parametersOf]. */
     val parameters: List<StepParameterView> = emptyList(),
+    /** What the run returned; see [io.mszymanski.orknux.workflow.execution.WorkflowExecution.output]. */
+    val output: String? = null,
 ) {
     constructor(
         run: ExecutionDetailView,
@@ -644,6 +646,7 @@ data class RunDetailView(
         workflowAssigned = workflowAssigned,
         pictures = pictures,
         speeches = speeches,
+        output = run.output,
     )
 }
 

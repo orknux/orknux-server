@@ -460,6 +460,8 @@ data class ExecutionDetailView(
     val ranBehindDraft: Boolean? = null,
     /** The run whose Workflow node started this one; null for every run nothing called. */
     val parentExecutionId: Long? = null,
+    /** What the run returned; see [WorkflowExecution.output]. */
+    val output: String? = null,
 ) {
     constructor(execution: WorkflowExecution, steps: List<ExecutionStep>, logs: List<ExecutionLog>) : this(
         id = requireNotNull(execution.id),
@@ -484,6 +486,7 @@ data class ExecutionDetailView(
         publicationId = execution.publicationId,
         ranBehindDraft = execution.ranBehindDraft,
         parentExecutionId = execution.parentExecutionId,
+        output = execution.output,
     )
 }
 

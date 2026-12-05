@@ -184,6 +184,13 @@ data class GraphNode(
      */
     val repeatTimes: Int? = null,
     /**
+     * Whether what this node hands on is the workflow's output: the value a run
+     * of it returns to whatever asked for it, kept on the run once the step
+     * finishes. At most one node of a graph says so; see
+     * [WorkflowExecution.output].
+     */
+    val workflowOutput: Boolean = false,
+    /**
      * How long one attempt of this node's work may take, in seconds, a wait
      * inside it included; null is as long as it takes. A step past it is cut
      * short and fails, which its retry policy and failure edge treat as any

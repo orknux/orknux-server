@@ -1061,6 +1061,14 @@ orknux:
     diagram.versions.kept: ${ORKNUX_TUNING_DIAGRAM_VERSIONS_KEPT:50}
     # How often a diagram being edited keeps a version while the visit goes on, in minutes.
     diagram.version.minutes: ${ORKNUX_TUNING_DIAGRAM_VERSION_MINUTES:5}
+    # How often an RSS feed on the feeds page is read again, in minutes; Refresh reads it at once.
+    feed.fetch.minutes: ${ORKNUX_TUNING_FEED_FETCH_MINUTES:30}
+    feed.fetch.seconds: ${ORKNUX_TUNING_FEED_FETCH_SECONDS:20}
+    feed.page.mb: ${ORKNUX_TUNING_FEED_PAGE_MB:5}
+    # How many items each feed source keeps; the oldest go first.
+    feed.items.kept: ${ORKNUX_TUNING_FEED_ITEMS_KEPT:500}
+    # How much of an article's text Summarize sends to the model or agent, in characters.
+    feed.summary.characters: ${ORKNUX_TUNING_FEED_SUMMARY_CHARACTERS:12000}
     action.retry.seconds: ${ORKNUX_TUNING_ACTION_RETRY_SECONDS:30}
     action.wait.seconds: ${ORKNUX_TUNING_ACTION_WAIT_SECONDS:3600}
     trigger.remember.minutes: ${ORKNUX_TUNING_TRIGGER_REMEMBER_MINUTES:10}
