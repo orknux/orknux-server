@@ -16,12 +16,30 @@ extend type Query {
     feedWorkflows(workspaceId: ID!): [FeedWorkflow!]!
     "The summary kept for an item, written by answeredBy (`model:<id>` or `agent:<id>`) in language; null where none was asked for."
     feedSummary(itemId: ID!, answeredBy: String!, language: String!): String
+    """
+    The directory of known feeds the Add a source dialog's Discover tab offers:
+    orknux.ai's where it answers, the copy this server brings where it does not
+    (or where that copy is newer). Kept for feed.catalog.hours.
+    """
+    feedCatalog(workspaceId: ID!): FeedCatalog!
+    "The feeds an OPML file lists, each with why an import would skip it, for the dialog to show before anything is added. Nothing is kept."
+    feedOpml(workspaceId: ID!, opml: String!): [FeedOpmlEntry!]!
+    "The workspace's RSS sources as an OPML 2.0 file. Workflow sources are left out: they have no address another reader could follow."
+    feedOpmlExport(workspaceId: ID!): String!
 }
 
 extend type Mutation {
     "Adds a source. An RSS source is read at once; its name is the feed's own title where none is given."
     addFeedSource(input: AddFeedSourceInput!): FeedSource!
     renameFeedSource(id: ID!, name: String!): FeedSource!
+    """
+    Changes a source's name, its address, or both; what is left out stays. A new
+    address is read first - refused where it is no feed, or another source of
+    the workspace reads it - and its entries are merged in beside the items the
+    source holds, which are kept with what anybody read of them. Refused with a
+    url on a workflow source.
+    """
+    updateFeedSource(id: ID!, name: String, url: String): FeedSource!
     "Removes a source, its items and what anybody kept of them."
     deleteFeedSource(id: ID!): Boolean!
     "Reads a source now: fetches an RSS one, runs a workflow one (its items arrive when the run finishes)."
@@ -48,6 +66,14 @@ extend type Mutation {
     summarizeFeedItem(itemId: ID!, answeredBy: String!, language: String!, again: Boolean = false): String!
     "A short digest of the listed items together, by the same choice of model or agent; not kept."
     summarizeFeedItems(workspaceId: ID!, itemIds: [ID!]!, answeredBy: String!, language: String!): String!
+    """
+    Adds the feeds an OPML file lists as RSS sources - those in urls, or all
+    of them where it is left out - and says which were skipped and why. Nothing
+    is fetched first: each source is read by the clock or by Refresh. Refused
+    whole past feed.opml.feeds feeds or feed.opml.mb MB, or where the file
+    declares a DOCTYPE.
+    """
+    importFeedOpml(workspaceId: ID!, opml: String!, urls: [String!]): FeedOpmlImport!
 }
 
 enum FeedSourceKind {
@@ -138,4 +164,75 @@ input AddFeedSourceInput {
     url: String
     "A WORKFLOW source's workflow."
     workflowId: ID
+}
+
+"""
+The Discover directory. Its shape is orknux.ai's own `feedCatalog`, word for
+word - see docs/orknux-ai/feeds.graphql - so what this server answers from its
+bundled copy and what it passes on from orknux.ai are the same thing.
+"""
+type FeedCatalog {
+    "Which edition; the higher of orknux.ai's and the bundled one is answered."
+    version: Int!
+    updatedAt: String!
+    "Where the list comes from, to be shown beside it."
+    attribution: String!
+    "An SPDX identifier."
+    license: String!
+    groups: [FeedCatalogGroup!]!
+}
+
+type FeedCatalogGroup {
+    "A lowercase slug: topics, countries."
+    key: String!
+    name: String!
+    categories: [FeedCatalogCategory!]!
+}
+
+type FeedCatalogCategory {
+    "A lowercase slug: tech, poland."
+    key: String!
+    name: String!
+    feeds: [FeedCatalogEntry!]!
+}
+
+type FeedCatalogEntry {
+    title: String!
+    "The feed's own address, ready for addFeedSource."
+    url: String!
+    description: String
+    "BCP 47 where the category's feeds are written in one language; null otherwise."
+    language: String
+}
+
+enum FeedOpmlSkipReason {
+    "The workspace already reads that address."
+    ALREADY_A_SOURCE
+    "The file lists the address more than once; the first is the one added."
+    DUPLICATE
+    "Not an http or https address the reader could fetch."
+    INVALID_ADDRESS
+}
+
+type FeedOpmlEntry {
+    title: String!
+    url: String!
+    siteUrl: String
+    "The folders it sits in, joined with ' / '; null at the top level."
+    category: String
+    "Already a source of the workspace."
+    added: Boolean!
+    "Why an import would skip it; null where it would be added."
+    problem: FeedOpmlSkipReason
+}
+
+type FeedOpmlImport {
+    added: [FeedSource!]!
+    skipped: [FeedOpmlSkipped!]!
+}
+
+type FeedOpmlSkipped {
+    title: String!
+    url: String!
+    reason: FeedOpmlSkipReason!
 }

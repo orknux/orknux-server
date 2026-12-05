@@ -1,0 +1,67 @@
+# The Discover directory of feeds: the contract between orknux.ai and an Orknux server.
+#
+# Served from the same endpoint as the plugin marketplace (ORKNUX_MARKETPLACE_URL,
+# https://orknux.ai/graphql by default). It needs no sign-in; the server sends the
+# install key header with it as it does with every question, and orknux.ai may
+# ignore it here.
+#
+# The server asks, with exactly:
+#
+#   query { feedCatalog { version updatedAt attribution license
+#           groups { key name categories { key name feeds { title url description language } } } } }
+#
+# and keeps the answer for feed.catalog.hours (24 by default). A GraphQL error -
+# orknux.ai not knowing the query yet - or a host that cannot be reached means
+# the server answers from its own copy, app/src/main/resources/feeds/discover.json,
+# which is the `data.feedCatalog` value of this query word for word. Whichever of
+# the two has the higher `version` is shown, so an orknux.ai behind a newer release
+# cannot hand it an older list: raise `version` with every edition, here and in
+# the bundled file alike.
+#
+# The browser never talks to orknux.ai: the dialog asks the server's own
+# `feedCatalog(workspaceId)`, which answers this same shape.
+#
+# The first edition is converted from awesome-rss-feeds by Plenary
+# (https://github.com/plenaryapp/awesome-rss-feeds), dedicated to the public
+# domain under CC0 1.0: its recommended/with_category files are the "topics"
+# group and its countries/with_category files the "countries" group.
+
+type Query {
+  feedCatalog: FeedCatalog!
+}
+
+type FeedCatalog {
+  "The edition; an integer that only rises."
+  version: Int!
+  "When this edition was made, an ISO-8601 date."
+  updatedAt: String!
+  "Where the feeds come from, in a sentence the dialog shows beneath the list."
+  attribution: String!
+  "An SPDX identifier, e.g. CC0-1.0."
+  license: String!
+  groups: [FeedCatalogGroup!]!
+}
+
+type FeedCatalogGroup {
+  "A lowercase slug: topics, countries."
+  key: String!
+  "Its English name: Topics, Countries. The interface translates the two it knows."
+  name: String!
+  categories: [FeedCatalogCategory!]!
+}
+
+type FeedCatalogCategory {
+  "A lowercase slug, unique within its group: tech, business-economy, poland."
+  key: String!
+  name: String!
+  feeds: [FeedCatalogEntry!]!
+}
+
+type FeedCatalogEntry {
+  title: String!
+  "The feed's own address, http or https. A feed whose address is neither is dropped by the server."
+  url: String!
+  description: String
+  "BCP 47 where it is known - pl for the Poland category - and null otherwise."
+  language: String
+}

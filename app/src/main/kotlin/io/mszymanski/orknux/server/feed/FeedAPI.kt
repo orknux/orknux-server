@@ -3,6 +3,8 @@ package io.mszymanski.orknux.server.feed
 import io.mszymanski.orknux.server.graphql.Refusal
 import io.mszymanski.orknux.server.security.ActingIn
 import io.mszymanski.orknux.server.security.WorkspaceAccess
+import io.mszymanski.orknux.server.tuning.Tunable
+import io.mszymanski.orknux.server.tuning.Tuning
 import io.mszymanski.orknux.server.workspace.WorkspaceAuditCategory
 import io.mszymanski.orknux.server.workspace.WorkspaceAuditRecorder
 import io.mszymanski.orknux.workflow.execution.ExecutionService
@@ -45,8 +47,10 @@ class FeedAPI(
     private val workflows: FeedWorkflows,
     private val summarizer: FeedSummaries,
     private val runs: ExecutionService,
+    private val catalog: FeedCatalog,
     private val access: WorkspaceAccess,
     private val audit: WorkspaceAuditRecorder,
+    private val tuning: Tuning,
     transactions: PlatformTransactionManager,
 ) {
 
@@ -114,6 +118,47 @@ class FeedAPI(
             sources.save(held)
         }!!
         return view(renamed)
+    }
+
+    /**
+     * Changes a source's name, its address, or both: the Edit dialog's door.
+     *
+     * A new address is read before anything is kept, as Add reads one, so an
+     * address that is no feed is refused where somebody can fix it. What the
+     * source already holds stays - its items and what anybody read or kept of
+     * them - and the new feed's entries are merged in beside them, because a
+     * feed that moved is usually the same feed at a new address, and its items
+     * then carry the same ids. A workflow source has no address to change.
+     */
+    @MutationMapping
+    fun updateFeedSource(@Argument id: Long, @Argument name: String?, @Argument url: String?): FeedSourceView {
+        val asked = source(id)
+        val wanted = url?.trim()?.ifEmpty { null }
+        if (wanted != null && asked.kind != FeedSourceKind.RSS) {
+            throw FeedSourceInvalidException("A workflow source has no address: it reads its workflow's output")
+        }
+        // Read outside the transaction: a slow feed must not hold the database's one writer.
+        val feed = if (wanted != null && wanted != asked.url) reader.read(wanted) else null
+        val changed = writing.execute {
+            val held = source(id)
+            var different = false
+            name?.let(::nameOf)?.takeIf { it != held.name }?.let {
+                held.name = it
+                different = true
+            }
+            if (feed != null && feed.url != held.url) {
+                sources.findByWorkspaceIdAndUrl(held.workspaceId, feed.url)?.takeIf { it.id != held.id }?.let { throw FeedSourceTakenException(it.name) }
+                held.url = feed.url.take(FeedSource.URL_LENGTH)
+                held.siteUrl = feed.siteUrl?.take(FeedSource.URL_LENGTH)
+                held.lastFetchedAt = OffsetDateTime.now()
+                held.lastError = null
+                service.merge(held, feed.entries)
+                different = true
+            }
+            if (different) audit.record(held.workspaceId, WorkspaceAuditCategory.WORKSPACE, "Feed source ${held.name} changed")
+            sources.save(held)
+        }!!
+        return view(changed)
     }
 
     @MutationMapping
@@ -195,6 +240,98 @@ class FeedAPI(
     fun feedWorkflows(@Argument workspaceId: Long): List<FeedWorkflowView> {
         access.requireVisible(workspaceId)
         return workflows.choices(workspaceId)
+    }
+
+    // ---- Discover and OPML ----
+
+    /** The directory of known feeds the dialog's Discover tab offers; see [FeedCatalog]. */
+    @QueryMapping
+    fun feedCatalog(@Argument workspaceId: Long): FeedCatalogView {
+        access.requireVisible(workspaceId)
+        return catalog.catalog()
+    }
+
+    /** What an OPML file lists, each feed marked as the import would treat it, so somebody can choose before anything is kept. */
+    @QueryMapping
+    fun feedOpml(@Argument workspaceId: Long, @Argument opml: String): List<FeedOpmlEntryView> {
+        access.requireVisible(workspaceId)
+        val held = sources.findByWorkspaceIdOrderByNameAsc(workspaceId).mapNotNull { it.url }.toSet()
+        val seen = mutableSetOf<String>()
+        return opmlFeeds(opml).map { feed ->
+            val problem = when {
+                !FeedOpml.isWebAddress(feed.url) -> FeedOpmlSkipReason.INVALID_ADDRESS
+                feed.url in held -> FeedOpmlSkipReason.ALREADY_A_SOURCE
+                !seen.add(feed.url) -> FeedOpmlSkipReason.DUPLICATE
+                else -> null
+            }
+            FeedOpmlEntryView(feed.title, feed.url, feed.siteUrl, feed.category, problem)
+        }
+    }
+
+    /**
+     * Adds the feeds an OPML file lists - those in [urls], or every one where
+     * it is left out - as RSS sources, in one transaction.
+     *
+     * Unlike Add, nothing is fetched first: a file of two hundred feeds read
+     * one after another would hold the request for minutes, and one feed that
+     * is down would say nothing about the rest. Each source is kept as it is
+     * named and read by the clock, or by Refresh, like any other; one that
+     * turns out not to be a feed says so on its row.
+     */
+    @MutationMapping
+    fun importFeedOpml(@Argument workspaceId: Long, @Argument opml: String, @Argument urls: List<String>?): FeedOpmlImportView {
+        access.requireVisible(workspaceId)
+        val listed = opmlFeeds(opml)
+        val wanted = urls?.toSet()
+        val skipped = mutableListOf<FeedOpmlSkippedView>()
+        val added = writing.execute {
+            val held = sources.findByWorkspaceIdOrderByNameAsc(workspaceId).mapNotNull { it.url }.toSet()
+            val now = mutableSetOf<String>()
+            listed.filter { wanted == null || it.url in wanted }.mapNotNull { feed ->
+                val problem = when {
+                    !FeedOpml.isWebAddress(feed.url) -> FeedOpmlSkipReason.INVALID_ADDRESS
+                    feed.url in held -> FeedOpmlSkipReason.ALREADY_A_SOURCE
+                    feed.url in now -> FeedOpmlSkipReason.DUPLICATE
+                    else -> null
+                }
+                if (problem != null) {
+                    skipped += FeedOpmlSkippedView(feed.title, feed.url, problem)
+                    return@mapNotNull null
+                }
+                now += feed.url
+                sources.save(
+                    FeedSource(
+                        workspaceId = workspaceId,
+                        kind = FeedSourceKind.RSS,
+                        name = nameOf(feed.title.takeUnless { it == feed.url } ?: hostOf(feed.url)),
+                        url = feed.url,
+                        siteUrl = feed.siteUrl?.takeIf(FeedOpml::isWebAddress),
+                        createdBy = who(),
+                    ),
+                )
+            }
+        }!!
+        if (added.isNotEmpty()) {
+            audit.record(workspaceId, WorkspaceAuditCategory.WORKSPACE, "${added.size} ${if (added.size == 1) "feed" else "feeds"} imported from OPML")
+        }
+        return FeedOpmlImportView(views(workspaceId, added), skipped)
+    }
+
+    /** The workspace's RSS sources as an OPML file; a workflow source has no address another reader could follow. */
+    @QueryMapping
+    fun feedOpmlExport(@Argument workspaceId: Long): String {
+        access.requireVisible(workspaceId)
+        val rss = sources.findByWorkspaceIdOrderByNameAsc(workspaceId).filter { it.kind == FeedSourceKind.RSS }
+        return FeedOpml.write("Orknux feeds", rss)
+    }
+
+    private fun opmlFeeds(opml: String): List<OpmlFeed> {
+        val most = tuning[Tunable.FEED_OPML_MB]
+        if (opml.toByteArray(Charsets.UTF_8).size > most * 1024L * 1024L) throw FeedOpmlTooLargeException(most)
+        val found = FeedOpml.read(opml)
+        val cap = tuning[Tunable.FEED_OPML_FEEDS]
+        if (found.size > cap) throw FeedOpmlTooManyException(cap)
+        return found
     }
 
     // ---- Items ----
@@ -454,6 +591,17 @@ data class FeedItemView(
 data class FeedItemPageView(val items: List<FeedItemView>, val page: Int, val size: Int, val hasMore: Boolean)
 
 data class FeedPreviewView(val url: String, val title: String?, val siteUrl: String?, val titles: List<String>)
+
+/** Why an OPML feed was not added (`FeedOpmlSkipReason`). */
+enum class FeedOpmlSkipReason { ALREADY_A_SOURCE, DUPLICATE, INVALID_ADDRESS }
+
+data class FeedOpmlEntryView(val title: String, val url: String, val siteUrl: String?, val category: String?, val problem: FeedOpmlSkipReason?) {
+    val added: Boolean get() = problem == FeedOpmlSkipReason.ALREADY_A_SOURCE
+}
+
+data class FeedOpmlSkippedView(val title: String, val url: String, val reason: FeedOpmlSkipReason)
+
+data class FeedOpmlImportView(val added: List<FeedSourceView>, val skipped: List<FeedOpmlSkippedView>)
 
 class FeedSourceNotFoundException(val id: Long) : RuntimeException("Feed source $id not found"), Refusal {
     override val arguments get() = mapOf("id" to id)

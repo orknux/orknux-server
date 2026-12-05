@@ -527,6 +527,9 @@ allows, the variable is ignored and the default applies.
 | `ORKNUX_TUNING_FEED_PAGE_MB` | The largest feed or article page read, in MB. | `5` |
 | `ORKNUX_TUNING_FEED_ITEMS_KEPT` | How many items each feed source keeps, in items; the oldest go first. | `500` |
 | `ORKNUX_TUNING_FEED_SUMMARY_CHARACTERS` | How much of an article's readable text Summarize sends to the model or agent, in characters. | `12000` |
+| `ORKNUX_TUNING_FEED_CATALOG_HOURS` | How long the Discover list of known feeds - asked of orknux.ai, or the copy in the jar where it cannot be reached - is kept before it is asked again, in hours. | `24` |
+| `ORKNUX_TUNING_FEED_OPML_FEEDS` | The most feeds one OPML file may import; a file listing more is refused whole. | `500` |
+| `ORKNUX_TUNING_FEED_OPML_MB` | The largest OPML file read, in MB. | `2` |
 | `ORKNUX_TUNING_ACTION_RETRY_SECONDS` | How often a waiting action asks again, in seconds. | `30` |
 | `ORKNUX_TUNING_ACTION_WAIT_SECONDS` | How long a waiting action waits when it does not say, in seconds. | `3600` |
 | `ORKNUX_TUNING_TRIGGER_REMEMBER_MINUTES` | How long a trigger remembers an event it ran on, in minutes. | `10` |

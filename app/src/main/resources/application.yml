@@ -1069,6 +1069,11 @@ orknux:
     feed.items.kept: ${ORKNUX_TUNING_FEED_ITEMS_KEPT:500}
     # How much of an article's text Summarize sends to the model or agent, in characters.
     feed.summary.characters: ${ORKNUX_TUNING_FEED_SUMMARY_CHARACTERS:12000}
+    # How long Discover's directory of feeds, asked of orknux.ai or read from the jar's copy, is kept, in hours.
+    feed.catalog.hours: ${ORKNUX_TUNING_FEED_CATALOG_HOURS:24}
+    # The most feeds one OPML import may add, and the largest OPML file read, in MB.
+    feed.opml.feeds: ${ORKNUX_TUNING_FEED_OPML_FEEDS:500}
+    feed.opml.mb: ${ORKNUX_TUNING_FEED_OPML_MB:2}
     action.retry.seconds: ${ORKNUX_TUNING_ACTION_RETRY_SECONDS:30}
     action.wait.seconds: ${ORKNUX_TUNING_ACTION_WAIT_SECONDS:3600}
     trigger.remember.minutes: ${ORKNUX_TUNING_TRIGGER_REMEMBER_MINUTES:10}

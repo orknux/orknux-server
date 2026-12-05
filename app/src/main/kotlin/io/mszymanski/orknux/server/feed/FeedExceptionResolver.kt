@@ -22,6 +22,9 @@ class FeedExceptionResolver : DataFetcherExceptionResolverAdapter() {
             is FeedSummaryAnswererInvalidException,
             is FeedSummaryFailedException,
             is FeedSummaryNothingException,
+            is FeedOpmlInvalidException,
+            is FeedOpmlTooLargeException,
+            is FeedOpmlTooManyException,
             -> ErrorType.BAD_REQUEST
             else -> return null
         }

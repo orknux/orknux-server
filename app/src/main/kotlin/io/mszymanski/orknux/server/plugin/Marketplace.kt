@@ -353,6 +353,18 @@ class Marketplace(
         null
     }
 
+    /**
+     * orknux.ai's directory of known feeds, the `feedCatalog` value as it
+     * answered; see `docs/orknux-ai/feeds.graphql` for the contract.
+     *
+     * Throws as every other question does - [MarketplaceRefusedQueryException]
+     * where orknux.ai has not heard of the query yet - and the caller answers
+     * from the copy it brings, because a directory is worth having offline and
+     * nothing about it is orknux.ai's alone to know.
+     */
+    fun feedCatalog(): tools.jackson.databind.JsonNode =
+        asked(FEED_CATALOG_QUERY, emptyMap()).path("data").path("feedCatalog")
+
     private fun readIntegration(node: tools.jackson.databind.JsonNode): OfferedIntegration? {
         val key = node.path("key").asString("").takeIf { it.isNotBlank() } ?: return null
         val setup = node.path("setup")
@@ -580,6 +592,10 @@ class Marketplace(
     }
 
     private companion object {
+        const val FEED_CATALOG_QUERY =
+            "query { feedCatalog { version updatedAt attribution license " +
+                "groups { key name categories { key name feeds { title url description language } } } } }"
+
         /**
          * The fields every marketplace has ever answered with.
          *

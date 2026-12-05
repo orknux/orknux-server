@@ -71,11 +71,38 @@ class FeedFetcher(
         .followRedirects(HttpClient.Redirect.NORMAL)
         .build()
 
-    /** The body and what it says it is; throws with the reason where the page could not be had. */
+    /**
+     * The body and what it says it is; throws with the reason where the page
+     * could not be had.
+     *
+     * An address typed without a scheme - `huggingface.co/blog/feed.xml` - is
+     * read as a browser's address bar reads it: https first, and http only
+     * where https could not be reached at all, so a site answering only on
+     * http (or a feed on the office network) is still found. Refused as "not
+     * an http or https address" it read as nothing happening.
+     */
     fun fetch(url: String, accept: String): Fetched {
-        val uri = runCatching { URI(url.trim()) }.getOrNull()
+        val given = url.trim()
+        val bare = !SCHEME.containsMatchIn(given)
+        val answer = if (!bare) {
+            send(addressOf(url, given), accept, url)
+        } else {
+            try {
+                send(addressOf(url, "https://$given"), accept, null)
+            } catch (_: java.io.IOException) {
+                send(addressOf(url, "http://$given"), accept, url)
+            }
+        }
+        return read(answer, url)
+    }
+
+    private fun addressOf(url: String, candidate: String): URI =
+        runCatching { URI(candidate) }.getOrNull()
             ?.takeIf { it.scheme?.lowercase() in setOf("http", "https") && !it.host.isNullOrBlank() }
             ?: throw FeedUnreadableException(url, "it is not an http or https address")
+
+    /** One request; an IOException is rethrown as it is where [said] is null, for the caller to try another way. */
+    private fun send(uri: URI, accept: String, said: String?): HttpResponse<java.io.InputStream> {
         val request = HttpRequest.newBuilder(uri)
             .timeout(Duration.ofSeconds(tuning[Tunable.FEED_FETCH_SECONDS].toLong()))
             .header("Accept", accept)
@@ -83,14 +110,18 @@ class FeedFetcher(
             .header("User-Agent", USER_AGENT)
             .GET()
             .build()
-        val answer = try {
+        return try {
             http.send(request, HttpResponse.BodyHandlers.ofInputStream())
         } catch (failed: java.io.IOException) {
-            throw FeedUnreadableException(url, failed.message ?: failed.javaClass.simpleName)
+            if (said == null) throw failed
+            throw FeedUnreadableException(said, failed.message ?: failed.javaClass.simpleName)
         } catch (failed: InterruptedException) {
             Thread.currentThread().interrupt()
-            throw FeedUnreadableException(url, "it was interrupted")
+            throw FeedUnreadableException(said ?: uri.toString(), "it was interrupted")
         }
+    }
+
+    private fun read(answer: HttpResponse<java.io.InputStream>, url: String): Fetched {
         val most = tuning[Tunable.FEED_PAGE_MB].toLong() * 1024 * 1024
         val bytes = answer.body().use { it.readNBytes((most + 1).coerceAtMost(Int.MAX_VALUE.toLong()).toInt()) }
         if (answer.statusCode() !in 200..299) throw FeedUnreadableException(url, "it answered ${answer.statusCode()}")
@@ -105,6 +136,9 @@ class FeedFetcher(
     private companion object {
         const val CONNECT_SECONDS = 10L
         const val USER_AGENT = "Orknux feed reader"
+
+        /** A scheme written out, `https://`; what an address typed without one lacks. */
+        val SCHEME = Regex("^[a-zA-Z][a-zA-Z0-9+.-]*://")
     }
 }
 

@@ -1242,6 +1242,32 @@ enum class Tunable(
         "How much of an article a summary is asked about",
         "Summarize sends the article's readable text to the chosen model or agent, cut to this many characters, so a long page does not outgrow a small model's window.",
     ),
+    /*
+     * Discover's directory of known feeds is asked of orknux.ai and kept this
+     * long, so opening the dialog does not reach it every time - and so an
+     * installation that cannot reach it, which answers from the copy in the
+     * jar, does not wait on a timeout each time either.
+     */
+    FEED_CATALOG_HOURS(
+        "feed.catalog.hours", 24, 1, null, TuningSection.FEEDS, TuningUnit.HOURS,
+        "How long the Discover list is kept",
+        "The directory of known feeds the Add a source dialog offers is asked of orknux.ai, or read from the copy this server brings where orknux.ai cannot be reached, and kept this long before it is asked again.",
+    ),
+    /*
+     * An OPML file is read whole into memory and every feed it lists becomes a
+     * row, so both are bounded; a reader's export of a few hundred feeds is
+     * well inside either.
+     */
+    FEED_OPML_FEEDS(
+        "feed.opml.feeds", 500, 1, null, TuningSection.FEEDS, TuningUnit.ITEMS,
+        "The most feeds one OPML file may import",
+        "An OPML file listing more feeds than this is refused as a whole, before anything is added; the person can split it or an administrator can raise this.",
+    ),
+    FEED_OPML_MB(
+        "feed.opml.mb", 2, 1, null, TuningSection.FEEDS, TuningUnit.MB,
+        "The largest OPML file read",
+        "An OPML file larger than this is refused before it is parsed.",
+    ),
     ;
 
     constructor(

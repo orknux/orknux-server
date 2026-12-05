@@ -109,6 +109,64 @@ class FeedAPITest(
     }
 
     @Test
+    fun `an address typed without its scheme is read as a browser would, and kept with it`() {
+        val bare = base.removePrefix("http://")
+        val preview = graphQlTester.document("""query(${'$'}w: ID!, ${'$'}u: String!) { feedPreview(workspaceId: ${'$'}w, url: ${'$'}u) { url title } }""")
+            .variable("w", workspaceId).variable("u", "$bare/feed.xml").execute()
+        // The stub has no https: that attempt fails to connect, and http is tried next.
+        preview.path("feedPreview.url").entity(String::class.java).isEqualTo("$base/feed.xml")
+
+        val source = addRss("  $bare/feed.xml ")
+        assertThat(source["name"]).isEqualTo("The Local Gazette")
+        assertThat(source["itemCount"]).isEqualTo(2)
+        assertThat(sources.findById(source["id"].toString().toLong()).get().url).isEqualTo("$base/feed.xml")
+    }
+
+    @Test
+    fun `a source's address and name are changed together, and what it held is kept`() {
+        val source = addRss("$base/feed.xml")
+        val id = source["id"].toString()
+        val first = itemIds().first()
+        graphQlTester.document("""mutation { markFeedItemRead(id: $first, read: true) { read } }""").execute()
+
+        val update = """mutation(${'$'}id: ID!, ${'$'}name: String, ${'$'}url: String) {
+            updateFeedSource(id: ${'$'}id, name: ${'$'}name, url: ${'$'}url) { name url siteUrl lastFetchedAt itemCount unreadCount } }"""
+        val changed = graphQlTester.document(update).variable("id", id).variable("name", "Harbour news").variable("url", "${base.removePrefix("http://")}/moved.xml").execute()
+        changed.path("updateFeedSource.name").entity(String::class.java).isEqualTo("Harbour news")
+        changed.path("updateFeedSource.url").entity(String::class.java).isEqualTo("$base/moved.xml")
+        changed.path("updateFeedSource.siteUrl").entity(String::class.java).isEqualTo("$base/moved/")
+        changed.path("updateFeedSource.lastFetchedAt").hasValue()
+        // Two items kept, one new; the harbour item is the same item, still read.
+        changed.path("updateFeedSource.itemCount").entity(Int::class.java).isEqualTo(3)
+        changed.path("updateFeedSource.unreadCount").entity(Int::class.java).isEqualTo(2)
+        assertThat(itemTitles()).containsExactly("Ferry timetable changes", "Harbour reopens after storm", "Library extends its hours")
+        assertThat(audit.findAll().map { it.message }).contains("Feed source Harbour news changed")
+
+        // Only the name: the address stays.
+        graphQlTester.document(update).variable("id", id).variable("name", "Harbour").execute()
+            .path("updateFeedSource.url").entity(String::class.java).isEqualTo("$base/moved.xml")
+
+        // An address another source reads, and one that is no feed, are refused in words, and change nothing.
+        addRss("$base/feed.xml")
+        graphQlTester.document(update).variable("id", id).variable("url", "$base/feed.xml").execute()
+            .errors().expect { it.extensions?.get("code") == "FeedSourceTaken" && it.message!!.contains("The Local Gazette") }.verify()
+        graphQlTester.document(update).variable("id", id).variable("url", "$base/plain").execute()
+            .errors().expect { it.extensions?.get("code") == "FeedUnreadable" && it.message!!.contains("names no feed") }.verify()
+        assertThat(sources.findById(id.toLong()).get().url).isEqualTo("$base/moved.xml")
+    }
+
+    @Test
+    fun `a workflow source takes a new name, and is refused an address`() {
+        val workflowSource = sources.save(
+            FeedSource(workspaceId = workspaceId, kind = FeedSourceKind.WORKFLOW, name = "Briefing", workflowId = 1, createdBy = "alice"),
+        )
+        graphQlTester.document("""mutation { updateFeedSource(id: ${workflowSource.id}, url: "$base/feed.xml") { url } }""").execute()
+            .errors().expect { it.extensions?.get("code") == "FeedSourceInvalid" && it.message!!.contains("has no address") }.verify()
+        graphQlTester.document("""mutation { updateFeedSource(id: ${workflowSource.id}, name: "Morning briefing") { name url } }""").execute()
+            .path("updateFeedSource.name").entity(String::class.java).isEqualTo("Morning briefing")
+    }
+
+    @Test
     fun `a site's address is followed to the feed its page names, and something that is no feed is refused in words`() {
         val preview = graphQlTester.document("""query(${'$'}w: ID!, ${'$'}u: String!) { feedPreview(workspaceId: ${'$'}w, url: ${'$'}u) { url title titles } }""")
             .variable("w", workspaceId).variable("u", "$base/").execute()
@@ -272,6 +330,7 @@ class FeedAPITest(
         val source = sources.save(FeedSource(workspaceId = workspaceId, kind = FeedSourceKind.RSS, name = "Hidden", url = "$base/feed.xml", createdBy = "alice"))
         graphQlTester.document("""{ feedSources(workspaceId: $workspaceId) { name } }""").execute().errors().expect { true }.verify()
         graphQlTester.document("""mutation { deleteFeedSource(id: ${source.id}) }""").execute().errors().expect { true }.verify()
+        graphQlTester.document("""mutation { updateFeedSource(id: ${source.id}, name: "Mine") { name } }""").execute().errors().expect { true }.verify()
         graphQlTester.document(addMutation).variable("input", mapOf("workspaceId" to workspaceId, "kind" to "RSS", "url" to "$base/feed.xml"))
             .execute().errors().expect { true }.verify()
         assertThat(sources.findById(requireNotNull(source.id))).isPresent
@@ -349,6 +408,7 @@ class FeedAPITest(
         }
         answer("/feed.xml", "application/rss+xml") { feed.replace("BASE", base) }
         answer("/article/harbour", "text/html; charset=utf-8") { ARTICLE_PAGE }
+        answer("/moved.xml", "application/rss+xml") { MOVED.replace("BASE", base) }
         answer("/plain", "text/html") { "<html><body><p>Nothing to see.</p></body></html>" }
         answer("/", "text/html") { """<html><head><link rel="alternate" type="application/rss+xml" href="/feed.xml"></head><body>Home</body></html>""" }
         server.createContext("/chat/completions") { exchange ->
@@ -373,6 +433,16 @@ class FeedAPITest(
                 <description>The quay is open again.</description><pubDate>Mon, 05 Jan 2026 09:00:00 GMT</pubDate></item>
               <item><title>Library extends its hours</title><link>BASE/article/library</link><guid>library-1</guid>
                 <description>Open until nine.</description><pubDate>Sun, 04 Jan 2026 09:00:00 GMT</pubDate></item>
+            </channel></rss>"""
+
+        /** The same paper at a new address: one item it already had, one new, and a new title the source's own name does not follow. */
+        val MOVED = """<?xml version="1.0" encoding="UTF-8"?>
+            <rss version="2.0"><channel>
+              <title>The Gazette, moved</title><link>BASE/moved/</link><description>News</description>
+              <item><title>Ferry timetable changes</title><link>BASE/article/ferry</link><guid>ferry-1</guid>
+                <description>New sailings.</description><pubDate>Wed, 07 Jan 2026 09:00:00 GMT</pubDate></item>
+              <item><title>Harbour reopens after storm</title><link>BASE/article/harbour</link><guid>harbour-1</guid>
+                <description>The quay is open again.</description><pubDate>Mon, 05 Jan 2026 09:00:00 GMT</pubDate></item>
             </channel></rss>"""
 
         val SECOND_EDITION = """<?xml version="1.0" encoding="UTF-8"?>
