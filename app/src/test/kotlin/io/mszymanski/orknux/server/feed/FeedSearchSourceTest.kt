@@ -80,7 +80,10 @@ class FeedSearchSourceTest(
         ).variable("w", workspaceId).execute()
         preview.path("feedSearchPreview[*].title").entityList(String::class.java).containsExactly("Harbour 1", "Harbour 2")
         preview.path("feedSearchPreview[0].snippet").entity(String::class.java).isEqualTo("About the harbour, 1.")
-        preview.path("feedSearchPreview[0].publishedAt").entity(String::class.java).isEqualTo("2026-12-01T09:00:00Z")
+        // The first result came with no date, as an ordinary Tavily search's do; the second with one.
+        val found = preview.path("feedSearchPreview").entity(List::class.java).get()
+        assertThat(found.map { (it as Map<*, *>)["title"] to it["publishedAt"] })
+            .containsExactly("Harbour 1" to null, "Harbour 2" to "2026-12-01T09:00:00Z")
         assertThat(sources.findByWorkspaceIdOrderByNameAsc(workspaceId)).isEmpty()
         assertThat(asked.last()).contains("\"query\":\"harbour news\"").contains("Bearer tvly-test")
 
@@ -186,8 +189,11 @@ class FeedSearchSourceTest(
                         return@createContext
                     }
                     val base = "http://${address.hostString}:${address.port}"
+                    // Tavily gives a date only on its news topic: an ordinary search's results have no
+                    // published_date at all, which is the shape the first one here takes.
                     val results = (1..2 + more).map { n ->
-                        """{"title":"Harbour $n","url":"$base/a/$n","content":"About the harbour, $n.","published_date":"Tue, 0$n Dec 2026 09:00:00 GMT"}"""
+                        if (n == 1) """{"title":"Harbour $n","url":"$base/a/$n","content":"About the harbour, $n."}"""
+                        else """{"title":"Harbour $n","url":"$base/a/$n","content":"About the harbour, $n.","published_date":"Tue, 01 Dec 2026 09:00:00 GMT"}"""
                     }
                     reply(exchange, 200, """{"query":"q","results":[${results.joinToString(",")}]}""")
                 }

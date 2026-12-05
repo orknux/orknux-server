@@ -159,6 +159,10 @@ class SearchCapability(
      * news topic over the last [days] days, Brave's news index over the past
      * week. Throws [SearchUnavailableException] where the workspace cannot
      * search, and anything else where the index failed.
+     *
+     * Every field is read with a default: Jackson 3 throws on a missing one, and
+     * Tavily gives `published_date` only on its news topic, so an ordinary
+     * search used to fail whole.
      */
     fun hits(workspaceId: Long, query: String, limit: Int, news: Boolean, days: Int = NEWS_DAYS): List<SearchHit> {
         val key = keyOrWhy(workspaceId).getOrThrow()
@@ -175,12 +179,12 @@ class SearchCapability(
                     "content-type" to "application/json",
                 )))
                 read.path("results").take(most).mapNotNull { one ->
-                    val url = one.path("url").stringValue() ?: return@mapNotNull null
+                    val url = one.path("url").stringValue(null) ?: return@mapNotNull null
                     SearchHit(
-                        title = one.path("title").stringValue() ?: url,
+                        title = one.path("title").stringValue(null) ?: url,
                         url = url,
-                        snippet = one.path("content").stringValue(),
-                        published = one.path("published_date").stringValue(),
+                        snippet = one.path("content").stringValue(null),
+                        published = one.path("published_date").stringValue(null),
                     )
                 }
             }
@@ -191,12 +195,12 @@ class SearchCapability(
                 val read = mapper.readTree(get(url, mapOf("x-subscription-token" to key, "accept" to "application/json")))
                 val results = if (news) read.path("results") else read.path("web").path("results")
                 results.take(most).mapNotNull { one ->
-                    val address = one.path("url").stringValue() ?: return@mapNotNull null
+                    val address = one.path("url").stringValue(null) ?: return@mapNotNull null
                     SearchHit(
-                        title = one.path("title").stringValue() ?: address,
+                        title = one.path("title").stringValue(null) ?: address,
                         url = address,
-                        snippet = one.path("description").stringValue(),
-                        published = one.path("page_age").stringValue(),
+                        snippet = one.path("description").stringValue(null),
+                        published = one.path("page_age").stringValue(null),
                     )
                 }
             }
