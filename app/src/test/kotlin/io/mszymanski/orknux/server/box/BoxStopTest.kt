@@ -140,7 +140,26 @@ class BoxStopTest(
             .describedAs("ended by the signal, not by itself: $result").isTrue()
         assertThat(result.path("stoppedByPerson").asBoolean()).isTrue()
         assertThat(result.path("note").stringValue()).contains("The person stopped this turn")
-        assertThat(result.path("stdout").stringValue()).contains("started")
+        assertThat(result.path("stdout").stringValue()).contains("started").doesNotContain("finished")
+    }
+
+    @Test
+    fun `a sequence stopped mid-way does not go on to its next command`() {
+        val session = opened()
+        val hangup = Hangup()
+        val worker = Executors.newSingleThreadExecutor()
+        val answer = worker.submit<JsonNode> {
+            Hangup.during(hangup) {
+                call("orkbox_exec", mapOf("session" to session, "command" to "echo a; sleep 25; echo b > after.marker", "wait_seconds" to 40))
+            }
+        }
+        Thread.sleep(1_500)
+        hangup.hangUp()
+        answer.get(20, TimeUnit.SECONDS)
+        worker.shutdownNow()
+        Thread.sleep(1_500)
+        assertThat(call("orkbox_read", mapOf("session" to session, "path" to "after.marker")).path("error").isMissingNode)
+            .describedAs("the command after the stopped one never ran").isFalse()
     }
 
     @Test
@@ -182,7 +201,7 @@ class BoxStopTest(
 
         val kept = lines.findAll().mapNotNull { it.result }.firstOrNull { "stoppedByPerson" in it }
         assertThat(kept).describedAs("the stopped result is in the session").isNotNull()
-        assertThat(kept).contains("started")
+        assertThat(kept).contains("started").doesNotContain("finished")
     }
 
     /**
@@ -249,12 +268,7 @@ class BoxStopTest(
     }
 
     private companion object {
-        /**
-         * Prints, then sleeps far longer than any assertion waits. Nothing after
-         * the sleep: the local runtime sends TERM to a command's children before
-         * the shell itself, so `; echo finished` can run in the moment between -
-         * orkbox's to change, and not what this is about.
-         */
-        const val LONG = "echo started; sleep 25"
+        /** Prints, then sleeps far longer than any assertion waits, then prints again: "finished" seen is a sequence that went on after Stop. */
+        const val LONG = "echo started; sleep 25; echo finished"
     }
 }
