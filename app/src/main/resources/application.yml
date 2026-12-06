@@ -1138,6 +1138,7 @@ orknux:
     chat.resumes: ${ORKNUX_TUNING_CHAT_RESUMES:3}
     device.call.seconds: ${ORKNUX_TUNING_DEVICE_CALL_SECONDS:60}
     device.snapshot.characters: ${ORKNUX_TUNING_DEVICE_SNAPSHOT_CHARACTERS:20000}
+    quick.chat.subject.characters: ${ORKNUX_TUNING_QUICK_CHAT_SUBJECT_CHARACTERS:20000}
     device.connected.seconds: ${ORKNUX_TUNING_DEVICE_CONNECTED_SECONDS:45}
     # A command an agent runs on the person's computer through Orknux Shell, the approval it may wait for included.
     shell.command.seconds: ${ORKNUX_TUNING_SHELL_COMMAND_SECONDS:900}

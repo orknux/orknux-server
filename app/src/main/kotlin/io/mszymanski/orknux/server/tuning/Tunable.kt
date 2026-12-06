@@ -1102,6 +1102,11 @@ enum class Tunable(
         "How much of a page or a window a snapshot hands a model",
         "browser_snapshot and desktop_snapshot read what is shown as a list of its controls and text; the rest is cut, and the agent is told to look for a part instead. A model pays for every character.",
     ),
+    QUICK_CHAT_SUBJECT_CHARACTERS(
+        "quick.chat.subject.characters", 20_000, 1_000, null, TuningSection.AGENTS, TuningUnit.CHARACTERS,
+        "How much of what a page has open the quick chat hands its model",
+        "An article open in the reading pane of Explore -> Feeds goes to the model with the question, so it can be asked about; the rest is cut, and the model told so. A model pays for every character.",
+    ),
     DEVICE_CONNECTED_SECONDS(
         "device.connected.seconds", 45, 10, null, TuningSection.AGENTS, TuningUnit.SECONDS,
         "How long since it last asked for work a browser or computer still counts as connected",

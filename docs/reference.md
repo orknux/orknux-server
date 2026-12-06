@@ -581,6 +581,7 @@ allows, the variable is ignored and the default applies.
 | `ORKNUX_TUNING_DEVICE_CALL_SECONDS` | How long an agent waits for the person's browser or computer to answer one tool, in seconds. | `60` |
 | `ORKNUX_TUNING_SHELL_COMMAND_SECONDS` | How long an agent waits for a command it ran in Orknux Shell, the person's approval included, in seconds. | `900` |
 | `ORKNUX_TUNING_DEVICE_SNAPSHOT_CHARACTERS` | How much of a page or a window a snapshot hands a model, in characters. | `20000` |
+| `ORKNUX_TUNING_QUICK_CHAT_SUBJECT_CHARACTERS` | How much of what a page has open - an article in the reading pane - the quick chat hands its model, in characters. | `20000` |
 | `ORKNUX_TUNING_DEVICE_CONNECTED_SECONDS` | How long since it last asked for work a browser or computer still counts as connected, in seconds. | `45` |
 | `ORKNUX_TUNING_CLAUDE_CODE_TURN_SECONDS` | How long a chat with My Claude Code waits for its reply, in seconds. | `300` |
 | `ORKNUX_TUNING_CLIENT_PAIRING_CODE_MINUTES` | How long a pairing code for an Orknux client stays valid, in minutes. | `5` |

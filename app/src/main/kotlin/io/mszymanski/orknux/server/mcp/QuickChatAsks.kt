@@ -63,6 +63,10 @@ class QuickChatAsk(
     @Column(name = "page_path", length = 2000)
     val pagePath: String? = null,
 
+    /** What the page had open when it was asked, as JSON - a [PageSubject]; null where it said nothing. */
+    @Column(name = "page_subject", columnDefinition = "text")
+    val pageSubject: String? = null,
+
     /** CLAUDE_CODE where the person's own Claude Code answers it; null for the workspace's model. */
     @Column(name = "answered_by", length = 32)
     val answeredBy: String? = null,
@@ -153,6 +157,8 @@ class QuickChatAsks(
     private val mapper: ObjectMapper,
     /** Whether this server is stopping, when an answer cut off is one to ask again rather than a failure. */
     private val ledger: ChatTurnLedger,
+    /** What the page had open, said to My Claude Code in a line. */
+    private val subjects: PageSubjects,
     transactions: PlatformTransactionManager,
 ) : SmartLifecycle {
 
@@ -184,6 +190,7 @@ class QuickChatAsks(
                         messages = mapper.writeValueAsString(messages.map { mapOf("role" to it.role, "content" to it.content) }),
                         pageLabel = page?.label?.take(500),
                         pagePath = page?.path?.take(2000),
+                        pageSubject = page?.subject?.let { mapper.writeValueAsString(it.trimmed()) },
                         answeredBy = answeredBy,
                     ),
                 )
@@ -322,11 +329,12 @@ class QuickChatAsks(
         val workspace = workspaces.findById(ask.workspaceId).orElse(null)
             ?: return settle(id, QuickChatAskStatus.FAILED, error = "The workspace is gone.")
         val turns = conversationOf(ask).map { ChatTurn(role = it.role, content = it.content) }
-        val page = if (ask.pageLabel != null || ask.pagePath != null) PageContext(ask.pageLabel, ask.pagePath) else null
+        val subject = ask.pageSubject?.let { held -> runCatching { mapper.readValue(held, PageSubject::class.java) }.getOrNull() }
+        val page = if (ask.pageLabel != null || ask.pagePath != null || subject != null) PageContext(ask.pageLabel, ask.pagePath, subject) else null
 
         if (ask.answeredBy == io.mszymanski.orknux.server.chat.ANSWERED_BY_CLAUDE_CODE) {
             val question = turns.lastOrNull { it.role == "user" }?.content.orEmpty()
-            val answered = claudeCode.askAbout(ask.userId, ask.workspaceId, page?.label, page?.path, question)
+            val answered = claudeCode.askAbout(ask.userId, ask.workspaceId, page?.label, page?.path, question, subject = subjects.line(subject))
             return settle(id, QuickChatAskStatus.ANSWERED, result = mapOf("answer" to answered))
         }
 

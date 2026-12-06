@@ -116,7 +116,16 @@ class ClaudeCodeChats(
      * side: those panels keep their conversation in the page, and a reply that
      * comes after the wait has nowhere to go, which the answer says.
      */
-    fun askAbout(user: String, workspaceId: Long, label: String?, path: String?, text: String, hangup: Hangup = Hangup()): String {
+    fun askAbout(
+        user: String,
+        workspaceId: Long,
+        label: String?,
+        path: String?,
+        text: String,
+        hangup: Hangup = Hangup(),
+        /** What the page has open inside it, as one line; null where it says nothing. */
+        subject: String? = null,
+    ): String {
         if (!availability().available) throw ClaudeCodeUnavailableException()
         val place = "page-" + UUID.randomUUID()
         val address = path?.takeIf { it.startsWith("/") }?.let { base() + it }
@@ -124,7 +133,9 @@ class ClaudeCodeChats(
             append(text.trim())
             append("\n\n(Sent from ").append(label?.takeIf { it.isNotBlank() } ?: "a page").append(" in Orknux")
             address?.let { append(", ").append(it) }
-            append(". Workspace ").append(workspaceId)
+            append(".")
+            subject?.let { append(" ").append(it) }
+            append(" Workspace ").append(workspaceId)
             append(": read and change what this is about with the plugin's orknux_tools and orknux_call, passing that workspace_id. ")
             append("The page reloads after your reply, so make the change itself rather than describing it.)")
         }

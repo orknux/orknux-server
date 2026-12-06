@@ -64,6 +64,8 @@ class QuickChat(
     /** The tool or function on the page, if the page is one, for the language its code is to be offered in. */
     private val agentTools: io.mszymanski.orknux.server.agent.AgentToolRepository,
     private val functions: io.mszymanski.orknux.server.action.WorkflowFunctionRepository,
+    /** What the page has open, read in the workspace and said to the model. */
+    private val subjects: PageSubjects,
 ) {
 
     /**
@@ -113,7 +115,10 @@ class QuickChat(
         var offeringTool: ToolSuggestion? = null
         val offered = orknux.specs(scope)
         val conversation = mutableListOf(
-            ChatTurn(role = "system", content = briefing(page, mayWrite, pythonOn(page, workspaceId))),
+            ChatTurn(
+                role = "system",
+                content = briefing(page, mayWrite, pythonOn(page, workspaceId), subjects.describe(page?.subject, workspaceId)),
+            ),
         )
         conversation += said
 
@@ -268,7 +273,13 @@ class QuickChat(
      *   TypeScript, whatever the code in front of it is, and an offer in the
      *   wrong language cannot be saved.
      */
-    private fun briefing(page: PageContext?, mayWrite: Boolean, python: PythonOnPage? = null): String = buildString {
+    private fun briefing(
+        page: PageContext?,
+        mayWrite: Boolean,
+        python: PythonOnPage? = null,
+        /** What the page has open, as [PageSubjects] says it; null where it says nothing. */
+        subject: String? = null,
+    ): String = buildString {
         append(
             "You are the quick assistant inside orknux, a workflow and agent platform. " +
                 "Answer in one or two sentences unless asked for more. " +
@@ -474,6 +485,7 @@ class QuickChat(
                 ". Take \"this\", \"here\" and \"it\" to mean whatever that page is showing, " +
                     "and use the ids in the path when they help.",
             )
+            subject?.let { append("\n\n").append(it) }
         }
     }
 
@@ -710,6 +722,7 @@ class QuickChatAPI(
     private val claudeCode: io.mszymanski.orknux.server.claude.ClaudeCodeChats,
     /** Questions answered on the server rather than inside the request, so they outlive it. */
     private val asks: QuickChatAsks,
+    private val subjects: PageSubjects,
 ) {
 
     @PostMapping("/api/workspaces/{workspaceId}/quick-chat")
@@ -729,7 +742,7 @@ class QuickChatAPI(
             val question = asked.messages.lastOrNull { it.role != "assistant" && it.content.isNotBlank() }?.content
                 ?: return refuse(HttpStatus.BAD_REQUEST, "There is nothing to answer.")
             val person = SecurityContextHolder.getContext().authentication?.name ?: return refuse(HttpStatus.UNAUTHORIZED, "Nobody is signed in.")
-            return ResponseEntity.ok(mapOf("answer" to claudeCode.askAbout(person, workspaceId, asked.page?.label, asked.page?.path, question)))
+            return ResponseEntity.ok(mapOf("answer" to claudeCode.askAbout(person, workspaceId, asked.page?.label, asked.page?.path, question, subject = subjects.line(asked.page?.subject))))
         }
 
         val modelId = quickChatModels.of(workspace)
@@ -888,6 +901,8 @@ class QuickChatAPI(
 data class PageContext @JsonCreator constructor(
     @JsonProperty("label") val label: String?,
     @JsonProperty("path") val path: String?,
+    /** What the page has open inside it, where it says; absent from an older interface. */
+    @JsonProperty("subject") val subject: PageSubject? = null,
 )
 
 data class QuickChatMessage @JsonCreator constructor(
