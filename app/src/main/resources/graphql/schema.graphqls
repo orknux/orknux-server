@@ -169,6 +169,14 @@ type Query {
     """
     pluginConnectionTypes: [PluginConnectionType!]!
     """
+    The presets of built-in kinds the loaded plugins declare - Gmail's SMTP and
+    IMAP servers - for the connection form's type menu. Choosing one opens the
+    built-in kind's own form with the preset's values filled in, and what is
+    saved is an ordinary connection of that kind wearing the preset's id.
+    Only plugins that are switched on.
+    """
+    pluginConnectionPresets: [PluginConnectionPreset!]!
+    """
     The workflow actions the loaded plugins declare, for the editor's Action node
     to offer beside the built-in subtypes. A plugin belongs to the installation,
     so the list is the same for every workspace; the argument is who is asking.
@@ -5541,6 +5549,8 @@ type WorkspaceConnection {
     authType: AuthType!
     "Which plugin-declared kind of host this is, as key/name; null for a core type or a plain HTTP endpoint. Issue #363."
     pluginType: String
+    "Which plugin's preset of a built-in kind it was made from, as key/name - gmail/gmail_smtp; null for one typed in by hand."
+    preset: String
     headers: [HttpHeader!]!
     "The values of the fields its plugin kind declares, by name."
     pluginFields: [ConnectionFieldValue!]!
@@ -5830,6 +5840,12 @@ input CreateWorkspaceConnectionInput {
     type: ConnectionType!
     "A plugin-declared kind of host, as key/name; needs type HTTP. Issue #363."
     pluginType: String
+    """
+    A plugin's preset of a built-in kind, as key/name, which `type` has to be.
+    The preset's host is written over `url`; its port, security and folder fill
+    in what was left out.
+    """
+    preset: String
     "Required, except for the types that have one address: Slack is filled in."
     url: String
     "Ignored for Slack, which is always a bearer token."
@@ -5896,6 +5912,8 @@ input UpdateWorkspaceConnectionInput {
     type: ConnectionType
     "Null leaves the plugin kind alone; an empty string clears it. Issue #363."
     pluginType: String
+    "Null leaves the preset alone, and its host is kept the preset's; an empty string takes it off."
+    preset: String
     url: String
     urlOverride: String
     authType: AuthType
@@ -6959,6 +6977,34 @@ type PluginConnectionType {
     pluginName: String!
 }
 
+"""
+A preset of a built-in kind of connection a plugin declares: Gmail's SMTP
+server, say. Not a kind of its own - a connection made from it is an ordinary
+connection of `basedOn`, with these values filled in and the preset's id kept in
+its `preset` so a list can label it. The host is the preset's; the port, the
+security and the folder are where the form starts.
+"""
+type PluginConnectionPreset {
+    "The plugin key and the declared name joined - gmail/gmail_smtp - which a connection stores as preset."
+    id: String!
+    name: String!
+    "What a person reads on the type menu and the list."
+    label: String!
+    description: String
+    "How to set one up, as markdown - where the app password comes from."
+    guide: String
+    "The built-in kind it makes: SMTP or IMAP."
+    basedOn: ConnectionType!
+    "The mail server's host name, fixed by the preset."
+    url: String
+    smtpPort: Int
+    smtpSecurity: MailSecurity
+    "For a mailbox, the folder it starts reading."
+    mailFolder: String
+    pluginKey: String!
+    pluginName: String!
+}
+
 "One value a plugin's kind of connection asks for - GitHub's default organization."
 type PluginConnectionField {
     "What the value is stored and handed to the plugin under."
@@ -7063,6 +7109,8 @@ type Plugin {
     permissions: [PluginPermission!]!
     "The kinds of host it declares, for a workspace to hold connections of. Issue #363."
     connectionTypes: [PluginConnectionType!]!
+    "The presets of built-in kinds it declares - a provider's mail servers."
+    connectionPresets: [PluginConnectionPreset!]!
     "The workflow actions it declares, for an Action node to be pointed at. Issue #438."
     actions: [PluginAction!]!
     "ISO-8601 offset date-time. Null when the plugin asked for nothing."

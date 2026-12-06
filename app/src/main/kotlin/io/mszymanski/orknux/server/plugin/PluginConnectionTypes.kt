@@ -37,4 +37,20 @@ class PluginConnectionTypes(
 
     /** The address a connection of kind [id] takes when none is typed, or null where the kind names none. */
     fun defaultUrl(id: String): String? = all().firstOrNull { it.id == id }?.defaultUrl
+
+    /**
+     * Every preset of a built-in kind an enabled plugin declares - Gmail's two
+     * mail servers - for the Add Connection menu, beside the kinds above and
+     * apart from them: a preset makes an SMTP or IMAP connection, and nothing
+     * that offers a plugin's HTTP kinds should offer one.
+     */
+    @QueryMapping
+    fun pluginConnectionPresets(): List<PluginConnectionPresetView> = presets()
+
+    fun presets(): List<PluginConnectionPresetView> = plugins.declared()
+        .filter { it.enabled }
+        .flatMap { declarations.readConnectionPresets(it.declaredConnectionTypes, it.key, it.name) }
+
+    /** The preset [id] names, where an enabled plugin declares it. */
+    fun preset(id: String): PluginConnectionPresetView? = presets().firstOrNull { it.id == id }
 }

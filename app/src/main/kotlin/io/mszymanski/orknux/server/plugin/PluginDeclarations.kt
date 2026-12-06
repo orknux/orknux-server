@@ -328,6 +328,10 @@ class PluginDeclarations(private val mapper: ObjectMapper) {
             node.put("name", name)
             node.put("label", label)
             kind.description?.trim()?.takeIf { it.isNotEmpty() }?.let { node.put("description", it) }
+            presetOf(name, kind)?.let { (basedOn, values) ->
+                node.put("basedOn", basedOn.name)
+                node.set("preset", values)
+            }
             kind.urlPlaceholder?.trim()?.takeIf { it.isNotEmpty() }?.let { node.put("urlPlaceholder", it) }
             kind.defaultUrl?.trim()?.takeIf { it.isNotEmpty() }?.let { address ->
                 // The extension package refuses the same: a default is filled into the URL as it is.
@@ -372,11 +376,97 @@ class PluginDeclarations(private val mapper: ObjectMapper) {
         return mapper.writeValueAsString(array)
     }
 
+    /**
+     * A preset of a built-in kind, checked: the kind it is based on and the values
+     * it fills in, as the JSON kept for it - or null where the kind is a kind of
+     * HTTP host, as every one was before presets.
+     *
+     * Only the kinds in [PRESET_FIELDS] take a preset, and only their server's
+     * fields: a preset says where a provider's mail server is, never whose
+     * account it is, so a login, an address and above all a credential are
+     * refused rather than filled in for everybody who chooses it. Nor does a
+     * preset take what only an HTTP host has - a URL placeholder, a default
+     * address, fields, a check, a client certificate - since what it makes is a
+     * connection of the built-in kind and nothing would read them.
+     */
+    private fun presetOf(name: String, kind: DeclaredConnectionType): Pair<ConnectionType, tools.jackson.databind.node.ObjectNode>? {
+        val named = kind.basedOn?.trim()?.ifEmpty { null }
+        if (named == null) {
+            if (kind.preset != null) {
+                throw PluginDeclarationInvalidException(
+                    "the connection type $name has a preset but no basedOn, so there is no kind of connection to fill it into",
+                )
+            }
+            return null
+        }
+        val basedOn = connectionType(named)?.takeIf { it in PRESET_FIELDS }
+            ?: throw PluginDeclarationInvalidException(
+                "the connection type $name is based on $named, and a preset can be based on ${PRESET_FIELDS.keys.joinToString(" or ")}",
+            )
+        val httpOnly = listOfNotNull(
+            "urlPlaceholder".takeIf { kind.urlPlaceholder != null },
+            "defaultUrl".takeIf { kind.defaultUrl != null },
+            "fields".takeIf { kind.fields.isNotEmpty() },
+            "check".takeIf { kind.checks },
+            "clientCertificate".takeIf { kind.clientCertificate },
+        )
+        if (httpOnly.isNotEmpty()) {
+            throw PluginDeclarationInvalidException(
+                "the connection type $name is a preset of ${basedOn.name}, which has no ${httpOnly.joinToString(", ")}; " +
+                    "those belong to a kind of HTTP host",
+            )
+        }
+        val allowed = PRESET_FIELDS.getValue(basedOn)
+        val values = mapper.createObjectNode()
+        kind.preset.orEmpty().forEach { (key, value) ->
+            if (key in PRESET_CREDENTIALS) {
+                throw PluginDeclarationInvalidException(
+                    "the connection type $name presets $key, and a preset may not hold a credential: " +
+                        "the password is typed by whoever adds the connection",
+                )
+            }
+            if (key !in allowed) {
+                throw PluginDeclarationInvalidException(
+                    "the connection type $name presets $key, which is not a field of ${basedOn.name} a preset may fill in; " +
+                        "it may fill in ${allowed.joinToString(", ")}",
+                )
+            }
+            when (key) {
+                "smtpPort" -> {
+                    val port = value as? Int
+                    if (port == null || port !in 1..65535) {
+                        throw PluginDeclarationInvalidException("the connection type $name presets smtpPort to $value, which is not a port")
+                    }
+                    values.put(key, port)
+                }
+                "smtpSecurity" -> {
+                    val security = (value as? String)?.trim()?.let { wanted ->
+                        io.mszymanski.orknux.connector.connection.MailSecurity.entries.firstOrNull { it.name.equals(wanted, ignoreCase = true) }
+                    } ?: throw PluginDeclarationInvalidException(
+                        "the connection type $name presets smtpSecurity to $value, and it is one of " +
+                            io.mszymanski.orknux.connector.connection.MailSecurity.entries.joinToString(", ") { it.name },
+                    )
+                    values.put(key, security.name)
+                }
+                else -> {
+                    val text = (value as? String)?.trim()?.ifEmpty { null }
+                        ?: throw PluginDeclarationInvalidException("the connection type $name presets $key to something that is not text")
+                    // A host name has no spaces in it; a folder may - `[Gmail]/All Mail`.
+                    if (text.length > PRESET_TEXT_LIMIT || (key == "url" && text.any(Char::isWhitespace))) {
+                        throw PluginDeclarationInvalidException("the connection type $name presets $key to something that is not usable: $text")
+                    }
+                    values.put(key, text)
+                }
+            }
+        }
+        return basedOn to values
+    }
+
     /** What a plugin declared, read back with its key joined on to make each kind's id. Issue #363. */
     fun readConnectionTypes(json: String, pluginKey: String, pluginName: String): List<PluginConnectionTypeView> =
         runCatching {
             val array = mapper.readTree(json)
-            (0 until array.size()).map { at ->
+            (0 until array.size()).filter { array.get(it).get("basedOn") == null }.map { at ->
                 val node = array.get(at)
                 val name = node.get("name").asString()
                 PluginConnectionTypeView(
@@ -400,6 +490,39 @@ class PluginDeclarations(private val mapper: ObjectMapper) {
                             placeholder = field.get("placeholder")?.asString(),
                         )
                     }.orEmpty(),
+                    pluginKey = pluginKey,
+                    pluginName = pluginName,
+                )
+            }
+        }.getOrDefault(emptyList())
+
+    /**
+     * The presets of built-in kinds a plugin declares, read back with its key
+     * joined on - `gmail/gmail_smtp` - which is what a connection made from one
+     * stores in `preset`. Kept in the same JSON as the HTTP kinds, because they
+     * are declared in the same `connectionTypes()`; read apart, because nothing
+     * that offers an HTTP kind should offer a preset.
+     */
+    fun readConnectionPresets(json: String, pluginKey: String, pluginName: String): List<PluginConnectionPresetView> =
+        runCatching {
+            val array = mapper.readTree(json)
+            (0 until array.size()).map { array.get(it) }.filter { it.get("basedOn") != null }.mapNotNull { node ->
+                val name = node.get("name").asString()
+                val basedOn = connectionType(node.get("basedOn").asString()) ?: return@mapNotNull null
+                val values = node.get("preset")
+                PluginConnectionPresetView(
+                    id = "$pluginKey/$name",
+                    name = name,
+                    label = node.get("label")?.asString() ?: name,
+                    description = node.get("description")?.asString(),
+                    guide = node.get("guide")?.asString(),
+                    basedOn = basedOn,
+                    url = values?.get("url")?.asString(),
+                    smtpPort = values?.get("smtpPort")?.asInt(),
+                    smtpSecurity = values?.get("smtpSecurity")?.asString()?.let { held ->
+                        io.mszymanski.orknux.connector.connection.MailSecurity.entries.firstOrNull { it.name == held }
+                    },
+                    mailFolder = values?.get("mailFolder")?.asString(),
                     pluginKey = pluginKey,
                     pluginName = pluginName,
                 )
@@ -1146,6 +1269,28 @@ class PluginDeclarations(private val mapper: ObjectMapper) {
 
         /** Fields one connection kind may declare: a handful of plain values, not a second form. */
         const val MAX_CONNECTION_FIELDS = 8
+
+        /**
+         * The built-in kinds a plugin may declare a preset of, and the fields a
+         * preset of each may fill in: where the provider's server is and how it is
+         * reached, and for a mailbox which folder is read. Mail, because a mail
+         * provider is a host, a port and a security setting everybody using it
+         * shares - which is exactly what a preset saves typing - and an account
+         * nobody shares. The extension package holds the same list.
+         */
+        val PRESET_FIELDS: Map<ConnectionType, List<String>> = linkedMapOf(
+            ConnectionType.SMTP to listOf("url", "smtpPort", "smtpSecurity"),
+            ConnectionType.IMAP to listOf("url", "smtpPort", "smtpSecurity", "mailFolder"),
+        )
+
+        /** What a preset may never fill in, named so the refusal says why rather than only that. */
+        val PRESET_CREDENTIALS = setOf(
+            "secret", "secretVariableId", "appToken", "appTokenVariableId", "userToken", "userTokenVariableId",
+            "clientKey", "clientKeyVariableId", "clientKeyPassword", "clientKeyPasswordVariableId", "password",
+        )
+
+        /** The longest text a preset may fill in: a host name or a folder, both far shorter. */
+        private const val PRESET_TEXT_LIMIT = 255
 
         /** The same rule a workspace's own function names are held to. */
         val IDENTIFIER = Regex("[A-Za-z_$][A-Za-z0-9_$]{0,63}")

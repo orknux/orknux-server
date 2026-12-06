@@ -247,6 +247,7 @@ internal val CONNECTION_FIELDS: List<FileField<WorkspaceConnection, *>> = listOf
     }, TEXT),
     FileField("description", { it.description }, { c, v -> c.description = v }, TEXT_OR_NULL),
     FileField("pluginType", { it.pluginType }, { c, v -> c.pluginType = v }, TEXT_OR_NULL),
+    FileField("preset", { it.preset }, { c, v -> c.preset = v }, TEXT_OR_NULL),
     FileField("authType", { it.authType }, { c, v -> c.authType = v }, choice<AuthType>()),
     FileField("smtpPort", { it.smtpPort }, { c, v -> c.smtpPort = v }, WHOLE_OR_NULL),
     FileField("smtpUsername", { it.smtpUsername }, { c, v -> c.smtpUsername = v }, TEXT_OR_NULL),

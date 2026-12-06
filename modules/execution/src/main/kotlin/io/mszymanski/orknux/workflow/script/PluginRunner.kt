@@ -559,8 +559,32 @@ class PluginRunner(
                         )
                     }
                 }.orEmpty()
+                /*
+                 * A preset of a built-in kind: which kind, and the values it fills in.
+                 * Only the shape is judged here - an object of plain values - and
+                 * whether the kind takes presets and the keys are its fields is the
+                 * server's question, as a parameter's type is.
+                 */
+                val preset = one.getMember("preset")?.takeIf { !it.isNull }?.let { declared ->
+                    if (!declared.hasMembers() || declared.hasArrayElements() || declared.canExecute()) {
+                        return PluginInspection.Unreadable("the connection type $named has a preset that is not an object")
+                    }
+                    declared.memberKeys.associateWith { key ->
+                        val value = declared.getMember(key)
+                        when {
+                            value.isString -> value.asString()
+                            value.isBoolean -> value.asBoolean()
+                            value.isNumber && value.fitsInInt() -> value.asInt()
+                            else -> return PluginInspection.Unreadable(
+                                "the connection type $named presets $key to something that is not text, a whole number or true or false",
+                            )
+                        }
+                    }
+                }
                 DeclaredConnectionType(
                     name = named,
+                    basedOn = text(one, "basedOn"),
+                    preset = preset,
                     label = text(one, "label")
                         ?: return PluginInspection.Unreadable("a connection type has no label"),
                     description = text(one, "description"),
@@ -2278,6 +2302,14 @@ data class DeclaredConnectionType(
     val fields: List<DeclaredConnectionField> = emptyList(),
     /** Whether a connection of this kind may show a client certificate (mutual TLS), so its form offers one. */
     val clientCertificate: Boolean = false,
+    /**
+     * The built-in kind this is a preset of - `SMTP`, `IMAP` - where it is one
+     * rather than a kind of HTTP host. A connection made from it is an ordinary
+     * connection of that kind with [preset]'s values filled in.
+     */
+    val basedOn: String? = null,
+    /** The values a preset fills in, by the built-in kind's field name; text, whole numbers and booleans. */
+    val preset: Map<String, Any>? = null,
 )
 
 /** One value a plugin's kind of connection asks for - GitHub's default organization. */

@@ -119,6 +119,7 @@ class WorkspaceConnectionService(
                 name = name,
                 type = input.type,
                 pluginType = pluginType,
+                preset = input.preset?.trim()?.ifEmpty { null },
                 url = url,
                 description = input.description.described(),
                 authType = if (slack) AuthType.BEARER_TOKEN else if (input.type == ConnectionType.REDDIT) AuthType.NONE else input.authType ?: AuthType.NONE,
@@ -198,6 +199,8 @@ class WorkspaceConnectionService(
             input.type?.let { connection.type = it }
             // Null leaves the plugin kind alone; an empty string takes it off. Issue #363.
             input.pluginType?.let { connection.pluginType = it.trim().ifEmpty { null } }
+            // The same for the preset it was made from: null leaves it, empty makes it a hand-typed one.
+            input.preset?.let { connection.preset = it.trim().ifEmpty { null } }
             if (connection.pluginType != null && connection.type != ConnectionType.HTTP) {
                 throw ConnectionPluginTypeInvalidException("A plugin's kind of connection is an HTTP connection")
             }
@@ -426,6 +429,7 @@ class WorkspaceConnectionService(
             name = input.name.trim(),
             type = input.type,
             pluginType = pluginType,
+            preset = input.preset?.trim()?.ifEmpty { null },
             url = url,
             authType = if (slack) AuthType.BEARER_TOKEN else if (input.type == ConnectionType.REDDIT) AuthType.NONE else input.authType ?: AuthType.NONE,
             secret = if (secretVariable == null) ownSecret else null,
@@ -617,6 +621,8 @@ data class CreateWorkspaceConnectionInput(
     val type: ConnectionType,
     /** Which plugin-declared kind of host this is, as `key/name`; only with [ConnectionType.HTTP]. Issue #363. */
     val pluginType: String? = null,
+    /** Which plugin's preset of a built-in kind it is made from, as `key/name`; its values are already in this input. */
+    val preset: String? = null,
     /** Required, except for the types that have one address: Slack is filled in. */
     val url: String? = null,
     /** What it is for, in a sentence. */
@@ -673,6 +679,8 @@ data class UpdateWorkspaceConnectionInput(
     val type: ConnectionType? = null,
     /** Null leaves the plugin kind as it is; an empty string clears it. Issue #363. */
     val pluginType: String? = null,
+    /** The preset it was made from. Null leaves it as it is; an empty string clears it. */
+    val preset: String? = null,
     val url: String? = null,
     /** Null leaves it as it is; empty takes it off. Ignored for inherited connections. */
     val description: String? = null,
@@ -768,6 +776,8 @@ data class WorkspaceConnectionView(
     val authType: AuthType,
     /** Which plugin-declared kind of host this is, as `key/name`, or null. Issue #363. */
     val pluginType: String?,
+    /** Which plugin's preset it was made from, as `key/name`, or null for one typed in by hand. */
+    val preset: String? = null,
     val headers: List<HttpHeaderView>,
     /** The values of the fields its plugin's kind declares. */
     val pluginFields: List<ConnectionFieldView>,
@@ -868,6 +878,7 @@ data class WorkspaceConnectionView(
         effectiveUrl = connection.effectiveUrl,
         authType = connection.authType,
         pluginType = connection.pluginType,
+        preset = connection.preset,
         headers = connection.headers.map { HttpHeaderView(it.name, it.value, it.variableId, it.variableId?.let(headerVariables::get)) },
         pluginFields = connection.pluginFields.map { ConnectionFieldView(it.name, it.value) },
         inherited = connection.inherited,

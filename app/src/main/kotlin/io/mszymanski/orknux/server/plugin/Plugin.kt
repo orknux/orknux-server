@@ -454,6 +454,8 @@ data class PluginView(
     val uploadedBy: String,
     /** The connection kinds it declares, for a workspace to hold hosts of. Issue #363. */
     val connectionTypes: List<PluginConnectionTypeView> = emptyList(),
+    /** The presets of built-in kinds it declares - Gmail's mail servers. */
+    val connectionPresets: List<PluginConnectionPresetView> = emptyList(),
     /** The workflow actions it declares, for an Action node to be pointed at. Issue #438. */
     val actions: List<PluginActionView> = emptyList(),
     /** Whether it is switched on; off keeps everything and offers nothing. */
@@ -605,6 +607,36 @@ data class PluginConnectionTypeView(
     val pluginName: String,
 )
 
+/**
+ * A preset of a built-in kind of connection a plugin declares - Gmail's SMTP
+ * server - as the Add Connection menu offers it.
+ *
+ * Choosing one opens [basedOn]'s own form with these values filled in; what is
+ * saved is an ordinary connection of that kind, which remembers [id] in its
+ * `preset` so a list can say "Gmail (send)" rather than "Email (SMTP)". The
+ * server is the preset's: [url] is written from it on every save while the
+ * preset is declared, and the port, the security and the folder are where a
+ * connection starts and may be changed.
+ */
+data class PluginConnectionPresetView(
+    /** The plugin key and the declared name joined - `gmail/gmail_smtp`. */
+    val id: String,
+    val name: String,
+    val label: String,
+    val description: String?,
+    /** How to set one up, as markdown - where the app password comes from. */
+    val guide: String?,
+    val basedOn: io.mszymanski.orknux.connector.connection.ConnectionType,
+    /** The mail server's host name, fixed by the preset. */
+    val url: String?,
+    val smtpPort: Int?,
+    val smtpSecurity: io.mszymanski.orknux.connector.connection.MailSecurity?,
+    /** For a mailbox, the folder it starts reading. */
+    val mailFolder: String?,
+    val pluginKey: String,
+    val pluginName: String,
+)
+
 /** One value a plugin's kind of connection asks for, as the connection form draws it. */
 data class PluginConnectionFieldView(
     val name: String,
@@ -743,6 +775,8 @@ fun Plugin.view(
     connectionTypes: List<PluginConnectionTypeView> = emptyList(),
     /** The workflow actions it declares; read beside the declarations. Issue #438. */
     actions: List<PluginActionView> = emptyList(),
+    /** The presets of built-in kinds it declares; read beside the declarations. */
+    connectionPresets: List<PluginConnectionPresetView> = emptyList(),
 ): PluginView = PluginView(
     id = requireNotNull(id).toString(),
     key = key,
@@ -764,6 +798,7 @@ fun Plugin.view(
     libraries = libraries,
     skills = skills,
     connectionTypes = connectionTypes,
+    connectionPresets = connectionPresets,
     actions = actions,
     objects = objects,
     types = types,

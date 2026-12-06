@@ -323,7 +323,8 @@ object PythonGuest {
 
         # The contract's own spellings, for keys a Python author writes in snake_case.
         _CAMEL = {'return_type': 'returnType', 'connection_type': 'connectionType',
-                  'url_placeholder': 'urlPlaceholder', 'default_url': 'defaultUrl'}
+                  'url_placeholder': 'urlPlaceholder', 'default_url': 'defaultUrl', 'based_on': 'basedOn',
+                  'smtp_port': 'smtpPort', 'smtp_security': 'smtpSecurity', 'mail_folder': 'mailFolder'}
 
         _METHODS = {'apiVersion': 'api_version', 'connectionTypes': 'connection_types'}
 

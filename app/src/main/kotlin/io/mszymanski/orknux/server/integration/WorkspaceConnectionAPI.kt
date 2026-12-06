@@ -2,6 +2,7 @@ package io.mszymanski.orknux.server.integration
 
 import io.mszymanski.orknux.connector.connection.CheckOutcome
 import io.mszymanski.orknux.connector.connection.ConnectionType
+import io.mszymanski.orknux.connector.connection.ConnectionPresetInvalidException
 import io.mszymanski.orknux.connector.connection.CreateWorkspaceConnectionInput
 import io.mszymanski.orknux.connector.connection.SlackDirectory
 import io.mszymanski.orknux.connector.connection.SlackSocketService
@@ -173,7 +174,7 @@ class WorkspaceConnectionAPI(
     fun createWorkspaceConnection(@Argument input: CreateWorkspaceConnectionInput): WorkspaceConnectionView {
         requireWorkspaceAccess(input.workspaceId)
         requireKnownKind(input.pluginType)
-        val created = connections.createWorkspaceConnection(withDefaultUrl(input))
+        val created = connections.createWorkspaceConnection(withPreset(withDefaultUrl(input)))
         auditRecorder.record(input.workspaceId, WorkspaceAuditCategory.INTEGRATION, "Connection ${created.name} added")
         return created
     }
@@ -186,7 +187,7 @@ class WorkspaceConnectionAPI(
     fun testNewWorkspaceConnection(@Argument input: CreateWorkspaceConnectionInput): ConnectionDraftCheck {
         requireWorkspaceAccess(input.workspaceId)
         requireKnownKind(input.pluginType)
-        val result = connections.testDraftConnection(withDefaultUrl(input))
+        val result = connections.testDraftConnection(withPreset(withDefaultUrl(input)))
         val name = input.name.trim().ifEmpty { input.url.orEmpty().trim() }
         auditRecorder.record(
             input.workspaceId,
@@ -206,7 +207,7 @@ class WorkspaceConnectionAPI(
             ?: throw ConnectionNotFoundException(id)
 
         requireKnownKind(input.pluginType)
-        val updated = connections.updateWorkspaceConnection(id, input)
+        val updated = connections.updateWorkspaceConnection(id, withPreset(connection, input))
         auditRecorder.record(
             connection.workspaceId,
             WorkspaceAuditCategory.INTEGRATION,
@@ -231,6 +232,56 @@ class WorkspaceConnectionAPI(
         val kind = input.pluginType?.trim()?.ifEmpty { null } ?: return input
         return pluginKinds.defaultUrl(kind)?.let { input.copy(url = it) } ?: input
     }
+
+    /**
+     * The input with its preset's values in, where it was made from one: the
+     * preset's host always - that is what choosing Gmail means, so a typo cannot
+     * send Gmail's password somewhere else - and the port, the security and the
+     * folder where the form left them out, since a firewall that allows only
+     * one port is the deployment's to answer. Here, where the plugins are
+     * known; the module only keeps the preset's name.
+     */
+    private fun withPreset(input: CreateWorkspaceConnectionInput): CreateWorkspaceConnectionInput {
+        val wanted = input.preset?.trim()?.ifEmpty { null } ?: return input
+        val preset = requirePreset(wanted, input.type)
+        return input.copy(
+            preset = wanted,
+            url = preset.url ?: input.url,
+            smtpPort = input.smtpPort ?: preset.smtpPort,
+            smtpSecurity = input.smtpSecurity ?: preset.smtpSecurity,
+            mailFolder = input.mailFolder?.trim()?.ifEmpty { null } ?: preset.mailFolder,
+        )
+    }
+
+    /**
+     * The same on an edit: the host stays the preset's for as long as the
+     * connection wears one. A preset whose plugin has since gone is left as it
+     * is - the connection is an ordinary one of its kind and goes on working -
+     * and an empty `preset` takes it off, after which the host is anybody's.
+     */
+    private fun withPreset(current: WorkspaceConnectionView, input: UpdateWorkspaceConnectionInput): UpdateWorkspaceConnectionInput {
+        val wanted = (input.preset ?: current.preset)?.trim()?.ifEmpty { null } ?: return input
+        val type = input.type ?: current.type
+        val preset = if (input.preset == null) {
+            pluginKinds.preset(wanted)?.also { held ->
+                if (held.basedOn != type) throw presetMismatch(wanted, held.basedOn, type)
+            } ?: return input
+        } else {
+            requirePreset(wanted, type)
+        }
+        return input.copy(url = preset.url ?: input.url)
+    }
+
+    /** A preset an enabled plugin declares, of the connection's own kind - or a refusal saying which it is not. */
+    private fun requirePreset(id: String, type: ConnectionType): io.mszymanski.orknux.server.plugin.PluginConnectionPresetView {
+        val preset = pluginKinds.preset(id)
+            ?: throw ConnectionPresetInvalidException("No loaded plugin declares a connection preset called $id")
+        if (preset.basedOn != type) throw presetMismatch(id, preset.basedOn, type)
+        return preset
+    }
+
+    private fun presetMismatch(id: String, basedOn: ConnectionType, type: ConnectionType) =
+        ConnectionPresetInvalidException("The preset $id makes ${basedOn.name} connections, and this one is ${type.name}")
 
     private fun requireKnownKind(pluginType: String?) {
         val wanted = pluginType?.trim()?.ifEmpty { null } ?: return
@@ -286,7 +337,7 @@ class WorkspaceConnectionAPI(
         val connection = connections.workspaceConnection(id)?.takeIf { access.canSee(it.workspaceId) }
             ?: throw ConnectionNotFoundException(id)
         requireKnownKind(input.pluginType)
-        val result = connections.testEditedConnection(id, input)
+        val result = connections.testEditedConnection(id, withPreset(connection, input))
         auditRecorder.record(
             connection.workspaceId,
             WorkspaceAuditCategory.INTEGRATION,

@@ -642,7 +642,7 @@ class WorkspaceDuplicateTest(
             "lastCheckStatus", "lastCheckMessage", "lastCheckedAt", "status", "reachable", "checkDetail", "toolCount")
         val copied = mapOf(
             io.mszymanski.orknux.connector.connection.WorkspaceConnection::class.java to setOf(
-                "connectionId", "name", "type", "url", "description", "urlOverride", "grantNewAgents", "agentHttpPaths", "agentHttpMethods", "pluginType", "authType", "smtpPort",
+                "connectionId", "name", "type", "url", "description", "urlOverride", "grantNewAgents", "agentHttpPaths", "agentHttpMethods", "pluginType", "preset", "authType", "smtpPort",
                 "smtpUsername", "smtpFrom", "smtpSecurity", "mailFolder", "clientId", "headers", "pluginFields",
                 "secret", "secretVariableId", "userToken", "userTokenVariableId", "appToken", "appTokenVariableId",
                 "clientCertificate", "clientCertificateVariableId", "clientKey", "clientKeyVariableId", "clientKeyPassword", "clientKeyPasswordVariableId",

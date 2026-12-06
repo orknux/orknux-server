@@ -310,6 +310,21 @@ class WorkspaceConnection(
     @Column(name = "plugin_type", length = 120)
     var pluginType: String? = null,
 
+    /**
+     * Which plugin's preset this connection was made from, where it was made
+     * from one - `gmail/gmail_smtp`, the plugin key and the declared name
+     * joined, as [pluginType] is.
+     *
+     * The other way round from [pluginType]: that is a label over the generic
+     * HTTP wire, and this sits on a built-in kind - an [ConnectionType.SMTP]
+     * connection to Gmail is an SMTP connection in every respect, sent through,
+     * tested and copied as one, and the preset only says which provider's
+     * settings it started from, so a list can say "Gmail (send)". Null for a
+     * connection somebody typed in by hand.
+     */
+    @Column(name = "preset", length = 120)
+    var preset: String? = null,
+
     @Enumerated(EnumType.STRING)
     @Column(name = "auth_type", nullable = false, length = 16)
     var authType: AuthType = AuthType.NONE,

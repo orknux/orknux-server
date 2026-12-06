@@ -743,7 +743,8 @@ class PluginUploadAPI(
         val declaredActions = declarations.validatedActions(inspected.actions)
         val parameters = declarations.validatedParameters(
             inspected.parameters,
-            inspected.connectionTypes.map { it.name.trim() }.toSet(),
+            // A preset is a built-in kind's connection, so a parameter names that kind - SMTP - not the preset.
+            inspected.connectionTypes.filter { it.basedOn.isNullOrBlank() }.map { it.name.trim() }.toSet(),
         )
 
         /*
@@ -967,6 +968,7 @@ class PluginUploadAPI(
                     declarations.readTypes(saved.declaredTypes),
                     declarations.readConnectionTypes(saved.declaredConnectionTypes, saved.key, saved.name),
                     declarations.readActions(saved.declaredActions, saved.key, saved.name),
+                    declarations.readConnectionPresets(saved.declaredConnectionTypes, saved.key, saved.name),
                 ),
                 "replaced" to (existing != null),
                 "provides" to provided,
@@ -2127,6 +2129,18 @@ class PluginUploadAPI(
                * it; a throw is a failed check with its message as the reason.
                */
               check?: (connection: any) => { ok: boolean; message?: string };
+              /**
+               * Makes this a preset of a built-in kind rather than a kind of HTTP host:
+               * Add Connection offers it under its label, opens that kind's own form with
+               * `preset` filled in, and saves an ordinary connection of that kind.
+               */
+              basedOn?: 'SMTP' | 'IMAP';
+              /**
+               * What a preset fills in - the server, never the account: `url` (the host,
+               * fixed by the preset), `smtpPort`, `smtpSecurity` ('NONE' | 'STARTTLS' |
+               * 'TLS') and, for IMAP, `mailFolder`. A credential is refused.
+               */
+              preset?: { url?: string; smtpPort?: number; smtpSecurity?: 'NONE' | 'STARTTLS' | 'TLS'; mailFolder?: string };
             }
 
             /**
@@ -2443,6 +2457,7 @@ class PluginAPI(
                 declarations.readTypes(it.declaredTypes),
                 declarations.readConnectionTypes(it.declaredConnectionTypes, it.key, it.name),
                 declarations.readActions(it.declaredActions, it.key, it.name),
+                declarations.readConnectionPresets(it.declaredConnectionTypes, it.key, it.name),
             )
         }
     }
