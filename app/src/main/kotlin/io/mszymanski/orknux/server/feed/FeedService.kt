@@ -345,12 +345,22 @@ class FeedService(
      * of the workspace. [query] narrows it to the items holding every one of its
      * words, in any case, in the title, the summary, the author or the article
      * as it was read - the same newest-first pages, so the list scrolls the same.
+     * [since] and [until] keep the items published in that time, [since]
+     * included and [until] not, either end open when null.
      */
-    fun page(workspaceId: Long, sourceId: Long?, page: Int, size: Int, query: String? = null): List<FeedItem> {
+    fun page(
+        workspaceId: Long,
+        sourceId: Long?,
+        page: Int,
+        size: Int,
+        query: String? = null,
+        since: OffsetDateTime? = null,
+        until: OffsetDateTime? = null,
+    ): List<FeedItem> {
         val words = wordsOf(query)
-        if (words.isNotEmpty()) {
+        if (words.isNotEmpty() || since != null || until != null) {
             val order = Sort.by(Sort.Order.desc("publishedAt"), Sort.Order.desc("id"))
-            return items.findAll(searched(workspaceId, sourceId, words), PageRequest.of(page, size, order)).content
+            return items.findAll(narrowed(workspaceId, sourceId, words, since, until), PageRequest.of(page, size, order)).content
         }
         val request = PageRequest.of(page, size)
         return if (sourceId == null) {
@@ -360,10 +370,18 @@ class FeedService(
         }
     }
 
-    private fun searched(workspaceId: Long, sourceId: Long?, words: List<String>): Specification<FeedItem> =
+    private fun narrowed(
+        workspaceId: Long,
+        sourceId: Long?,
+        words: List<String>,
+        since: OffsetDateTime?,
+        until: OffsetDateTime?,
+    ): Specification<FeedItem> =
         Specification { root, _, cb ->
             val where = mutableListOf(cb.equal(root.get<Long>("workspaceId"), workspaceId))
             sourceId?.let { where += cb.equal(root.get<Long>("sourceId"), it) }
+            since?.let { where += cb.greaterThanOrEqualTo(root.get("publishedAt"), it) }
+            until?.let { where += cb.lessThan(root.get("publishedAt"), it) }
             for (word in words) {
                 val like = "%" + word.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") + "%"
                 where += cb.or(

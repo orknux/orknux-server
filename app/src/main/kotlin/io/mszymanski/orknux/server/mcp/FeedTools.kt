@@ -9,6 +9,10 @@ import io.mszymanski.orknux.server.security.WebProperties
 import org.springframework.stereotype.Service
 import tools.jackson.databind.JsonNode
 import tools.jackson.databind.ObjectMapper
+import java.time.LocalDate
+import java.time.LocalDateTime
+import java.time.OffsetDateTime
+import java.time.ZoneOffset
 import java.time.format.DateTimeFormatter
 
 /**
@@ -36,10 +40,12 @@ class FeedTools(
         ),
         ToolSpec(
             name = ITEMS,
-            description = "The latest items of the workspace's feeds, newest first: source, title, link, date and the feed's own line about each. Read the article itself at its link with whatever web tool you hold.",
+            description = "The latest items of the workspace's feeds, newest first: source, title, link, date and the feed's own line about each - of one source, holding some words, published in a stretch of time, or any of those together. Read the article itself at its link with whatever web tool you hold.",
             parameters = listOf(
                 ToolParameterSpec("source", "A source's name or id, for that source only; every source when absent.", required = false),
                 ToolParameterSpec("query", "Words an item must all hold, in any case, in its title, summary, author or article text - the Feeds page's search; every item when absent.", required = false),
+                ToolParameterSpec("since", "Only items published at or after this: a date (`2026-12-01`, from its start, UTC), a date and time with its offset (`2026-12-01T08:00:00+01:00`), or how long ago (`24h`, `7d`, `90m`, `2w`); no lower bound when absent.", required = false),
+                ToolParameterSpec("until", "Only items published before this, in the same forms; a date runs to its end, so `since` and `until` both `2026-12-01` is that one day; no upper bound when absent.", required = false),
                 ToolParameterSpec("limit", "How many items; $SOME by default, $MOST at most.", required = false),
             ),
         ),
@@ -81,10 +87,23 @@ class FeedTools(
         }
         val limit = asked.path("limit").let { if (it.isNumber) it.asInt() else it.asString("").toIntOrNull() } ?: SOME
         val query = asked.path("query").takeIf { it.isString }?.stringValue()
-        val listed = feeds.page(scope.workspaceId, source?.id, 0, limit.coerceIn(1, MOST), query)
+        val now = OffsetDateTime.now(ZoneOffset.UTC)
+        val since = asked.path("since").asString("").trim().ifEmpty { null }?.let { said ->
+            momentOf(said, now, endOfDay = false) ?: return refuse(unreadable("since", said))
+        }
+        val until = asked.path("until").asString("").trim().ifEmpty { null }?.let { said ->
+            momentOf(said, now, endOfDay = true) ?: return refuse(unreadable("until", said))
+        }
+        if (since != null && until != null && !since.isBefore(until)) {
+            return refuse("since (${since.format(DateTimeFormatter.ISO_OFFSET_DATE_TIME)}) is not before until (${until.format(DateTimeFormatter.ISO_OFFSET_DATE_TIME)}), so no item can be between them")
+        }
+        val listed = feeds.page(scope.workspaceId, source?.id, 0, limit.coerceIn(1, MOST), query, since, until)
         val names = held.associate { it.id to it.name }
         return mapper.writeValueAsString(
             mapOf(
+                // What the bounds were read as, so a model can say which stretch it looked at.
+                "since" to since?.format(DateTimeFormatter.ISO_OFFSET_DATE_TIME),
+                "until" to until?.format(DateTimeFormatter.ISO_OFFSET_DATE_TIME),
                 "items" to listed.map { item ->
                     mapOf(
                         "source" to names[item.sourceId],
@@ -107,11 +126,41 @@ class FeedTools(
 
     private fun refuse(says: String): String = mapper.writeValueAsString(mapOf("error" to says))
 
+    private fun unreadable(field: String, said: String) =
+        "$field \"$said\" is not a time: give a date (2026-12-01), a date and time with its offset (2026-12-01T08:00:00Z), or how long ago (24h, 7d, 90m, 2w)"
+
     companion object {
         const val SOURCES = "orknux_feeds"
         const val ITEMS = "orknux_feed_items"
         val NAMES = setOf(SOURCES, ITEMS)
         private const val SOME = 20
         private const val MOST = 100
+
+        private val AGO = Regex("""^(\d{1,6})\s*([mhdw])$""", RegexOption.IGNORE_CASE)
+
+        /**
+         * A bound as an agent writes one: how long ago, a date, or a date and
+         * time. A date is a whole day in UTC - its start as a lower bound and
+         * the next day's start as an upper one, so a day given as both is that
+         * day. A date and time without an offset is read as UTC.
+         */
+        fun momentOf(said: String, now: OffsetDateTime, endOfDay: Boolean): OffsetDateTime? {
+            AGO.find(said)?.let { match ->
+                val count = match.groupValues[1].toLong()
+                return when (match.groupValues[2].lowercase()) {
+                    "m" -> now.minusMinutes(count)
+                    "h" -> now.minusHours(count)
+                    "d" -> now.minusDays(count)
+                    else -> now.minusWeeks(count)
+                }
+            }
+            runCatching { return OffsetDateTime.parse(said) }
+            runCatching { return LocalDateTime.parse(said).atOffset(ZoneOffset.UTC) }
+            runCatching {
+                val day = LocalDate.parse(said)
+                return (if (endOfDay) day.plusDays(1) else day).atStartOfDay().atOffset(ZoneOffset.UTC)
+            }
+            return null
+        }
     }
 }

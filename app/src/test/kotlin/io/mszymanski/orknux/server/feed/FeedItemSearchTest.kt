@@ -93,4 +93,23 @@ class FeedItemSearchTest(
         val said = tools.run(io.mszymanski.orknux.server.mcp.OrknuxScope(workspaceId = workspaceId, mayWrite = false), "orknux_feed_items", """{"query":"harbour ferry","source":"Ferries"}""")
         assertThat(said).contains("Timetable").contains("The Harbour Ferry leaves at nine").doesNotContain("Markets").doesNotContain("Weather")
     }
+
+    @Test
+    fun `the agents' item tool keeps the items published in a stretch of time`() {
+        val scope = io.mszymanski.orknux.server.mcp.OrknuxScope(workspaceId = workspaceId, mayWrite = false)
+        fun said(arguments: String) = tools.run(scope, "orknux_feed_items", arguments)
+        // Items are published at 10:00 to 16:00 on 1 December, one an hour: since is kept, until is not.
+        val window = said("""{"since":"2026-12-01T12:00:00Z","until":"2026-12-01T14:00:00Z"}""")
+        assertThat(window).contains("Weather").contains("Markets").doesNotContain("Timetable").doesNotContain("Ferry strike")
+        assertThat(window).contains("\"since\":\"2026-12-01T12:00:00Z\"")
+        // A date is a whole day, at either end.
+        assertThat(said("""{"since":"2026-12-01","until":"2026-12-01"}""")).contains("Discount 50 off").contains("The Harbour Ferry leaves at nine")
+        assertThat(said("""{"until":"2026-11-30"}""")).doesNotContain("Harbour")
+        // How long ago: these were all published before now.
+        assertThat(said("""{"since":"24h"}""")).doesNotContain("Harbour")
+        assertThat(said("""{"since":"520w","query":"ferry","source":"Other"}""")).contains("Ferry strike").contains("Markets").doesNotContain("Timetable")
+        // Words it cannot read, and a stretch with nothing in it, are refused in words.
+        assertThat(said("""{"since":"last tuesday"}""")).contains("error").contains("is not a time")
+        assertThat(said("""{"since":"2026-12-02","until":"2026-12-01"}""")).contains("error").contains("is not before")
+    }
 }
