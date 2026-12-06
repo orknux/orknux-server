@@ -15,7 +15,7 @@ released together, under one version, and a reader who has to hold two
 changelogs side by side to work out what a release contains is a reader we
 have failed.
 
-## Unreleased
+## 1.5.0
 
 ### ✨ Added
 
@@ -77,6 +77,8 @@ have failed.
 - A plugin's or function's HTTP call to an address with `[ ] { }` or a space in it - Jenkins's documented `?tree=jobs[name,url]{0,100}` - was refused as "not a url". Those characters are now escaped and sent, as curl and browsers send them; the Jenkins plugin could not list a folder's jobs.
 - Stopping a chat part way lost what the agent had already said and looked up during that turn: its remarks and tool calls disappeared from the chat the moment Stop was pressed, and on every reload after. They are now kept, under the question, as they were shown.
 - The desktop app had no Chrome pill at all, its window not being Chrome: it now always shows one, grey with a link to get the extension until a Chrome is connected. A connected Chrome is shown in any other browser too.
+- An agent's settings open in one tab did not see a connection changed in another - renamed, or switched from Email (SMTP) to an inbox - until they were opened again, so the mail tools stayed greyed out. A connection saved anywhere in the browser is now read again there at once.
+- A variable list opened from a field near the foot of a scrolling dialog, or inside an agent's recipe list, was cut off at the box around it. It now opens whole, over the page.
 - `orknux_diagram_search` answered an internal error ("Collection contains no element matching the predicate") for a query whose words were all in a diagram's name and none in its description, which is most searches for a diagram by name.
 
 ## 1.4.13
