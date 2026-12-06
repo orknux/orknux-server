@@ -3,7 +3,7 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
-const { Notices, appUserModelId, noticeOf, pageOf, tabShowing } = require('../src/notices');
+const { Notices, appUserModelId, noticeOf, pageOf, tabShowing, openOnScreen } = require('../src/notices');
 
 /** A Notices whose clock is run by hand, and what it said. */
 function harness({ seen = () => false, muted = () => false } = {}) {
@@ -104,4 +104,26 @@ test('the AppUserModelID is each package appId, or Windows shows nothing', () =>
   const appId = (file) => fs.readFileSync(path.join(__dirname, '..', file), 'utf8').match(/^appId:\s*(\S+)/m)[1];
   assert.equal(appUserModelId(false), appId('electron-builder.yml'));
   assert.equal(appUserModelId(true), appId('electron-builder-client.yml'));
+});
+
+/** A window as openOnScreen reads one: on screen or not, and the page each of its panes shows. */
+function window_({ minimized = false, visible = true, showing = [] } = {}) {
+  return {
+    win: { isMinimized: () => minimized, isVisible: () => visible },
+    workingPlaces: () => showing.map((url) => ({ contents: { getURL: () => url } })),
+  };
+}
+
+const CHAT = 'http://127.0.0.1:8080/chat/7';
+
+test('a chat open on screen is not announced, focused or not, in either half of a split', () => {
+  assert.equal(openOnScreen([window_({ showing: [CHAT] })], CHAT), true);
+  assert.equal(openOnScreen([window_({ showing: ['http://127.0.0.1:8080/chat/2'] }), window_({ showing: ['http://127.0.0.1:8080/workspace/1', CHAT] })], CHAT), true);
+});
+
+test('a chat in a tab nobody can see is still announced', () => {
+  assert.equal(openOnScreen([window_({ showing: ['http://127.0.0.1:8080/chat/2'] })], CHAT), false);
+  assert.equal(openOnScreen([window_({ minimized: true, showing: [CHAT] })], CHAT), false);
+  assert.equal(openOnScreen([window_({ visible: false, showing: [CHAT] })], CHAT), false);
+  assert.equal(openOnScreen([], CHAT), false);
 });

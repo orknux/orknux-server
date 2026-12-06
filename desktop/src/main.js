@@ -16,7 +16,7 @@ const { Log } = require('./logs');
 const { Server } = require('./server');
 const { PackageUpdate, installKind, refusalFor } = require('./package-update');
 const { Tabs } = require('./tabs');
-const { Notices, appUserModelId, tabShowing, pageOf } = require('./notices');
+const { Notices, appUserModelId, tabShowing, pageOf, openOnScreen } = require('./notices');
 const { Opened, filesOf } = require('./opened');
 const { registerOpenWith } = require('./open-with');
 const { classify, linkMenu, shortcut, stepped, tabKeys, windowKeys, DEFAULT_TAB_KEYS, DEFAULT_WINDOW_KEYS } = require('./links');
@@ -787,13 +787,10 @@ function openWindow(url) {
   created.focus();
 }
 
-/** Whether the page at `url` is in front of somebody: their window focused, on screen, with it in the tab they are looking at. */
+/** Whether the page at `url` is in front of somebody: the active tab of a window of ours on screen, focused or not. */
 function inFront(url) {
-  const focused = BrowserWindow.getFocusedWindow();
-  if (url === null || focused === null || !windows.has(focused)) return false;
-  if (focused.isMinimized() || !focused.isVisible()) return false;
-  const active = windows.get(focused).active;
-  return active !== null && !active.splash && pageOf(active.contents.getURL()) === pageOf(url);
+  if (url === null) return false;
+  return openOnScreen([...windows.values()], url);
 }
 
 /** One system notification, with the app's mark, that brings the window back to its page when clicked. */

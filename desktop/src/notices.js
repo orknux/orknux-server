@@ -54,6 +54,25 @@ function tabShowing(windows, url) {
   return null;
 }
 
+/**
+ * Whether the page at `url` is open in front of somebody: a tab a pane is
+ * showing, in a window of ours that is on screen - shown and not minimised.
+ * Focus is not asked for: a chat open in a window beside the one being typed
+ * in, or in the other half of a split, is a chat being watched, and a notice
+ * for it says what is already on screen.
+ * @param {Array<{win: {isMinimized(): boolean, isVisible(): boolean}, workingPlaces(): Array<{splash?: boolean, contents: {getURL(): string}}>}>} windows
+ */
+function openOnScreen(windows, url) {
+  const wanted = pageOf(url);
+  if (wanted === null) return false;
+  return windows.some(
+    (tabs) =>
+      !tabs.win.isMinimized() &&
+      tabs.win.isVisible() &&
+      tabs.workingPlaces().some((tab) => !tab.splash && pageOf(tab.contents.getURL()) === wanted),
+  );
+}
+
 /** One notice for a burst: the one itself when it is alone, a count when there are several. */
 function grouped(burst) {
   if (burst.length === 1) return burst[0];
@@ -123,4 +142,4 @@ class Notices {
   }
 }
 
-module.exports = { Notices, appUserModelId, noticeOf, pageOf, tabShowing, grouped, GROUP_MILLIS };
+module.exports = { Notices, appUserModelId, noticeOf, pageOf, tabShowing, openOnScreen, grouped, GROUP_MILLIS };
