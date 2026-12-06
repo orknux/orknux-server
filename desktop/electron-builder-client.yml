@@ -37,6 +37,12 @@ linux:
   syncDesktopName: true
   executableName: orknux-client
   icon: build/icon.png
+  # Open With in the file manager: a file of these kinds offered to the app, which
+  # starts a new chat with it attached (src/opened.js). The entry's Exec ends in
+  # %U, so the files arrive as file:// addresses on the command line.
+  desktop:
+    entry:
+      MimeType: "text/plain;text/markdown;text/csv;text/html;application/json;application/xml;application/yaml;application/pdf;image/png;image/jpeg;image/gif;image/webp;image/svg+xml;audio/mpeg;audio/wav;audio/ogg;video/mp4;application/zip;application/vnd.openxmlformats-officedocument.wordprocessingml.document;application/vnd.openxmlformats-officedocument.spreadsheetml.sheet;application/vnd.openxmlformats-officedocument.presentationml.presentation;"
   synopsis: Use an Orknux server from this machine.
   maintainer: Michał Szymański <michjak.szymanski@gmail.com>
   vendor: Orknux

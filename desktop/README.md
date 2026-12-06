@@ -34,6 +34,12 @@ The main process (`src/main.js`) is what `docker/one/entrypoint.sh` and
    phone links to anywhere else go to the system's browser or mail program;
    any other kind is refused and said so (`src/links.js`). The window remembers
    its size and position.
+   **Open in Orknux** from the file manager (`src/opened.js`, `src/open-with.js`):
+   files on a start's command line - Explorer's right-click entry, which the app
+   writes under HKCU on every start, or Open With on Linux, from the package's
+   desktop entry - are gathered for a moment into one batch, and the app opens
+   `/chat?open=<batch>`; the chat page asks for the files through
+   `orknuxDesktop.openedFiles`, once, and makes a new chat with them attached.
 5. **Stays in the tray** when the window is closed, because a scheduled
    workflow or a Slack mention does not wait for the window. Quit from the tray
    icon. Where the desktop has no tray, closing the window quits.

@@ -32,6 +32,11 @@ contextBridge.exposeInMainWorld('orknuxDesktop', {
     });
   },
   /*
+   * The files of an "Open in Orknux" batch, which the chat page names from its
+   * address: given once, read by the app only then. A promise of plain data.
+   */
+  openedFiles: (id) => ipcRenderer.invoke('desktop:opened-files', String(id)),
+  /*
    * A newer package of this app (package-update.js): where it stands, asking
    * orknux.ai, and download-then-install. The page names no address and no
    * file - the feed is fixed in the package - so all it can ask for is the

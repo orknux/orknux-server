@@ -17,6 +17,8 @@ const { Server } = require('./server');
 const { PackageUpdate, installKind, refusalFor } = require('./package-update');
 const { Tabs } = require('./tabs');
 const { Notices, appUserModelId, tabShowing, pageOf } = require('./notices');
+const { Opened, filesOf } = require('./opened');
+const { registerOpenWith } = require('./open-with');
 const { classify, linkMenu, shortcut, stepped, tabKeys, windowKeys, DEFAULT_TAB_KEYS, DEFAULT_WINDOW_KEYS } = require('./links');
 const windowState = require('./window-state');
 const look = require('./look');
@@ -102,11 +104,43 @@ const notices = new Notices({
 /** Notifications on screen, held until they go: one let go of is collected, and its click with it. */
 const showing = new Set();
 
+/*
+ * "Open in Orknux" from the file manager: the files on a start's command line,
+ * gathered into one batch, become one new chat with them attached (opened.js).
+ * `electron .` has the app's directory where a package has the first file.
+ */
+const argvSkip = app.isPackaged ? 1 : 2;
+/** Batches complete before there is an interface to open them in; opened with it. */
+const chatsWaiting = [];
+const opened = new Opened({
+  ready: (id) => {
+    if (home === null || first() === null) {
+      chatsWaiting.push(id);
+      return;
+    }
+    const window = current();
+    open(windows.get(window), chatAddress(home, id));
+    show(window);
+  },
+});
+opened.add(filesOf(process.argv, process.cwd(), argvSkip));
+
+/** The chat page told to make a new chat from a batch of opened files. */
+function chatAddress(base, id) {
+  return `${base.replace(/\/+$/, '')}/chat?open=${encodeURIComponent(id)}`;
+}
+
 // One app, one server, one database: a second start brings the first one forward instead.
 if (!app.requestSingleInstanceLock()) {
   app.quit();
 } else {
-  app.on('second-instance', () => show());
+  app.on('second-instance', (_event, argv, workingDirectory) => {
+    const files = filesOf(argv, workingDirectory, argvSkip);
+    if (files.length > 0) log?.note(`asked to open ${files.length} file(s): ${files.map((file) => path.basename(file)).join(', ')}`);
+    // A file brings the window forward when its chat opens; a plain start does now.
+    if (files.length > 0) opened.add(files);
+    else show();
+  });
   app.whenReady().then(start).catch((failure) => fatal('Orknux could not start', failure.message));
 }
 
@@ -135,8 +169,9 @@ function tabOf(contents) {
   return null;
 }
 
-function show() {
-  const window = first();
+/** Brings a window forward - the one given, or the first - with a tab in it. Also a tray handler, which passes an event. */
+function show(chosen) {
+  const window = chosen instanceof BrowserWindow ? chosen : first();
   if (window === null) return;
   // Closing the last tab hid the window; it comes back with one.
   if (windows.get(window).list.length === 0) open(windows.get(window), home);
@@ -158,7 +193,9 @@ async function start() {
     remote = await connection(settings);
     home = remote;
     title = `Orknux — ${new URL(remote).host}`;
-    createWindow(remote);
+    createWindow(chatsWaiting.length > 0 ? chatAddress(remote, chatsWaiting.shift()) : remote);
+    chatsWaiting.splice(0).forEach((id) => open(windows.get(first()), chatAddress(remote, id)));
+    registerOpenWith({ client: true, log, packaged: app.isPackaged });
     watchDownloads();
     createTray();
     log.note(`connected to ${remote}`);
@@ -218,14 +255,18 @@ async function start() {
     });
   }
   home = url;
+  registerOpenWith({ client: false, log, packaged: app.isPackaged });
+  // Files opened while the server started: the first batch's chat is what the splash becomes.
+  const landing = chatsWaiting.length > 0 ? chatAddress(url, chatsWaiting.shift()) : url;
   // The splash's tab becomes the interface's - or a new one, if that was closed while the server started.
   const splash = [...windows.values()].flatMap((tabs) => tabs.list).find((tab) => tab.splash);
   if (splash) {
     splash.splash = false;
-    await splash.contents.loadURL(url);
+    await splash.contents.loadURL(landing);
   } else if (first() !== null) {
-    open(windows.get(first()), url);
+    open(windows.get(first()), landing);
   }
+  if (first() !== null) chatsWaiting.splice(0).forEach((id) => open(windows.get(first()), chatAddress(url, id)));
   if (smoke !== null) photograph();
 }
 
@@ -484,6 +525,11 @@ function wire(tab, tabs) {
    * them. The address is the page's to name and this app's to check: a page of
    * ours or none, read against the page it came from.
    */
+  /*
+   * The files of an "Open in Orknux" batch, to a page of ours that names it:
+   * read now, handed over once (opened.js). Bytes cross as a Uint8Array.
+   */
+  contents.ipc.handle('desktop:opened-files', (_event, id) => (fromUs() && typeof id === 'string' ? opened.take(id) : null));
   contents.ipc.on('desktop:notify', (_event, sent) => {
     if (!fromUs() || sent === null || typeof sent !== 'object') return;
     let url = null;
