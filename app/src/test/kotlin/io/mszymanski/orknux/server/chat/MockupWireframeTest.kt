@@ -138,7 +138,8 @@ class MockupWireframeTest(
         val shed = searching.shed(held.searchable, mutableSetOf(), room = { 10 }, carried = held.core.map { it.name }.toSet())
         listOf("mockup", "wireframe", "screen mockup", "form layout", "registration form mockup", "UI mockup").forEach { words ->
             val answer = shed.run(ToolCall("1", ToolSearchTools.SEARCH, mapper.writeValueAsString(mapOf(ToolSearchTools.QUERIES to listOf(words)))))
-            val names = answer.lines().drop(1).filter { it.isNotBlank() && " - " in it }.map { it.substringBefore(" - ").trim() }
+            // One tool a line, as `name (NN%) - what it does`, under a sentence on how to read them.
+            val names = answer.lines().mapNotNull { Regex("""^(\S+) \(\d+%\) - """).find(it)?.groupValues?.get(1) }
             assertThat(names).describedAs(words).contains(WireframeTools.CREATE)
             assertThat(names.first()).describedAs("$words, best first").isIn(WireframeTools.NAMES)
         }

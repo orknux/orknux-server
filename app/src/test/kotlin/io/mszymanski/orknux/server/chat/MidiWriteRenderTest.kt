@@ -287,7 +287,8 @@ class MidiWriteRenderTest(
         val shed = searching.shed(specs, mutableSetOf(), room = { 10 })
         for (query in listOf("midi", "music", "melody", "mp3", "song", "compose a melody", "make a song as mp3")) {
             val said = shed.run(ToolCall("1", ToolSearchTools.SEARCH, mapper.writeValueAsString(mapOf("queries" to listOf(query)))))
-            val listed = said.lines().filter { it.contains(" - ") }.map { it.substringBefore(" - ").trim() }
+            // One tool a line, as `name (NN%) - what it does`, under a sentence on how to read them.
+            val listed = said.lines().mapNotNull { Regex("""^(\S+) \(\d+%\) - """).find(it)?.groupValues?.get(1) }
             assertThat(listed.take(3)).describedAs("$query: $said").containsAnyOf("midi_write", "midi_render")
             assertThat(listed.first()).describedAs("$query: $said").startsWith("midi_")
         }
