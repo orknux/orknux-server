@@ -1,7 +1,7 @@
 {
   "name": "orknux-desktop",
   "productName": "Orknux",
-  "version": "1.5.0",
+  "version": "1.5.1",
   "description": "Orknux on one machine: the server on SQLite, in a window of its own.",
   "homepage": "https://orknux.ai",
   "author": {

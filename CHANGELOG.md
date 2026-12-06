@@ -15,6 +15,13 @@ released together, under one version, and a reader who has to hold two
 changelogs side by side to work out what a release contains is a reader we
 have failed.
 
+## 1.5.1
+
+### 🐛 Fixed
+
+- **Choices in editors' side panels and the model picker under an editor's chat are compact again.** 1.5.0 drew every such choice at a dialog field's size; that size now applies only inside dialogs.
+- **Ctrl+F in a sheet always puts the cursor in the find box.** It sometimes opened the box without it.
+
 ## 1.5.0
 
 ### ✨ Added
