@@ -6,7 +6,6 @@ import io.mszymanski.orknux.server.feed.FeedItemRepository
 import io.mszymanski.orknux.server.feed.FeedSourceRepository
 import io.mszymanski.orknux.server.security.InstallationAddress
 import io.mszymanski.orknux.server.security.WebProperties
-import org.springframework.data.domain.PageRequest
 import org.springframework.stereotype.Service
 import tools.jackson.databind.JsonNode
 import tools.jackson.databind.ObjectMapper
@@ -23,6 +22,7 @@ import java.time.format.DateTimeFormatter
 class FeedTools(
     private val sources: FeedSourceRepository,
     private val items: FeedItemRepository,
+    private val feeds: io.mszymanski.orknux.server.feed.FeedService,
     private val web: WebProperties,
     private val address: InstallationAddress,
     private val mapper: ObjectMapper,
@@ -39,6 +39,7 @@ class FeedTools(
             description = "The latest items of the workspace's feeds, newest first: source, title, link, date and the feed's own line about each. Read the article itself at its link with whatever web tool you hold.",
             parameters = listOf(
                 ToolParameterSpec("source", "A source's name or id, for that source only; every source when absent.", required = false),
+                ToolParameterSpec("query", "Words an item must all hold, in any case, in its title, summary, author or article text - the Feeds page's search; every item when absent.", required = false),
                 ToolParameterSpec("limit", "How many items; $SOME by default, $MOST at most.", required = false),
             ),
         ),
@@ -79,12 +80,8 @@ class FeedTools(
                 ?: return refuse("There is no feed source called $wanted here; $SOURCES lists them")
         }
         val limit = asked.path("limit").let { if (it.isNumber) it.asInt() else it.asString("").toIntOrNull() } ?: SOME
-        val page = PageRequest.of(0, limit.coerceIn(1, MOST))
-        val listed = if (source == null) {
-            items.findByWorkspaceIdOrderByPublishedAtDescIdDesc(scope.workspaceId, page)
-        } else {
-            items.findBySourceIdOrderByPublishedAtDescIdDesc(requireNotNull(source.id), page)
-        }
+        val query = asked.path("query").takeIf { it.isString }?.stringValue()
+        val listed = feeds.page(scope.workspaceId, source?.id, 0, limit.coerceIn(1, MOST), query)
         val names = held.associate { it.id to it.name }
         return mapper.writeValueAsString(
             mapOf(

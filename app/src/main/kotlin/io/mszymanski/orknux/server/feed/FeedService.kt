@@ -7,6 +7,8 @@ import io.mszymanski.orknux.workflow.execution.RunEnded
 import io.mszymanski.orknux.workflow.execution.WorkflowExecutionRepository
 import org.slf4j.LoggerFactory
 import org.springframework.data.domain.PageRequest
+import org.springframework.data.domain.Sort
+import org.springframework.data.jpa.domain.Specification
 import org.springframework.data.repository.findByIdOrNull
 import org.springframework.stereotype.Service
 import org.springframework.transaction.PlatformTransactionManager
@@ -338,8 +340,18 @@ class FeedService(
     private fun htmlOf(text: String): String =
         text.split(Regex("\\n\\s*\\n")).joinToString("") { "<p>${org.jsoup.nodes.Entities.escape(it.trim())}</p>" }
 
-    /** The newest items first, a page at a time; [sourceId] null is every source of the workspace. */
-    fun page(workspaceId: Long, sourceId: Long?, page: Int, size: Int): List<FeedItem> {
+    /**
+     * The newest items first, a page at a time; [sourceId] null is every source
+     * of the workspace. [query] narrows it to the items holding every one of its
+     * words, in any case, in the title, the summary, the author or the article
+     * as it was read - the same newest-first pages, so the list scrolls the same.
+     */
+    fun page(workspaceId: Long, sourceId: Long?, page: Int, size: Int, query: String? = null): List<FeedItem> {
+        val words = wordsOf(query)
+        if (words.isNotEmpty()) {
+            val order = Sort.by(Sort.Order.desc("publishedAt"), Sort.Order.desc("id"))
+            return items.findAll(searched(workspaceId, sourceId, words), PageRequest.of(page, size, order)).content
+        }
         val request = PageRequest.of(page, size)
         return if (sourceId == null) {
             items.findByWorkspaceIdOrderByPublishedAtDescIdDesc(workspaceId, request)
@@ -348,7 +360,27 @@ class FeedService(
         }
     }
 
+    private fun searched(workspaceId: Long, sourceId: Long?, words: List<String>): Specification<FeedItem> =
+        Specification { root, _, cb ->
+            val where = mutableListOf(cb.equal(root.get<Long>("workspaceId"), workspaceId))
+            sourceId?.let { where += cb.equal(root.get<Long>("sourceId"), it) }
+            for (word in words) {
+                val like = "%" + word.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") + "%"
+                where += cb.or(
+                    *SEARCHED.map { field -> cb.like(cb.lower(root.get<String>(field)), like, '\\') }.toTypedArray(),
+                )
+            }
+            cb.and(*where.toTypedArray())
+        }
+
     private companion object {
+        /** What a search looks in: what the list shows of an item, and the article once it was read. */
+        val SEARCHED = listOf("title", "summary", "author", "articleText")
+
+        /** A search's words, lower case; at most a handful, so a pasted paragraph is not a query of a hundred LIKEs. */
+        fun wordsOf(query: String?): List<String> =
+            query.orEmpty().lowercase().split(Regex("\\s+")).filter { it.isNotEmpty() }.distinct().take(8)
+
         /** How many guids one IN clause carries; SQLite's limit on parameters is the reason there is one. */
         const val CHUNK = 500
     }

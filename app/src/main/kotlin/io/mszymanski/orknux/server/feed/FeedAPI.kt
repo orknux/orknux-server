@@ -474,12 +474,12 @@ class FeedAPI(
     // ---- Items ----
 
     @QueryMapping
-    fun feedItems(@Argument workspaceId: Long, @Argument sourceId: Long?, @Argument page: Int?, @Argument size: Int?): FeedItemPageView {
+    fun feedItems(@Argument workspaceId: Long, @Argument sourceId: Long?, @Argument page: Int?, @Argument size: Int?, @Argument query: String?): FeedItemPageView {
         access.requireVisible(workspaceId)
         sourceId?.let { id -> if (sources.findByIdOrNull(id)?.workspaceId != workspaceId) throw FeedSourceNotFoundException(id) }
         val at = (page ?: 0).coerceAtLeast(0)
         val wanted = (size ?: DEFAULT_PAGE).coerceIn(1, MOST_PAGE)
-        val shown = pageOf(workspaceId, sourceId, at, wanted)
+        val shown = pageOf(workspaceId, sourceId, at, wanted, query)
         return FeedItemPageView(itemViews(workspaceId, shown.take(wanted)), at, wanted, hasMore = shown.size > wanted)
     }
 
@@ -604,10 +604,10 @@ class FeedAPI(
 
     // ---- Reading ----
 
-    private fun pageOf(workspaceId: Long, sourceId: Long?, page: Int, size: Int): List<FeedItem> {
+    private fun pageOf(workspaceId: Long, sourceId: Long?, page: Int, size: Int, query: String? = null): List<FeedItem> {
         // Pages of the asked size, and the first row of the next page to know there is one.
-        val rows = service.page(workspaceId, sourceId, page, size)
-        val next = service.page(workspaceId, sourceId, page + 1, size).take(1)
+        val rows = service.page(workspaceId, sourceId, page, size, query)
+        val next = service.page(workspaceId, sourceId, page + 1, size, query).take(1)
         return rows + next
     }
 

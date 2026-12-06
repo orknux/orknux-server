@@ -6,8 +6,12 @@
 extend type Query {
     "A workspace's feed sources, by name, each with how many items it holds and how many of them the person has not read."
     feedSources(workspaceId: ID!): [FeedSource!]!
-    "A page of items, newest first: every source of the workspace, or one with sourceId."
-    feedItems(workspaceId: ID!, sourceId: ID, page: Int = 0, size: Int = 50): FeedItemPage!
+    """
+    A page of items, newest first: every source of the workspace, or one with
+    sourceId. query keeps the items holding every one of its words, in any
+    case, in the title, the summary, the author or the article as it was read.
+    """
+    feedItems(workspaceId: ID!, sourceId: ID, page: Int = 0, size: Int = 50, query: String): FeedItemPage!
     "What the reading pane shows for one item: the article as the feed carried it, or its page reduced to the article. Fetches the page the first time; read again from what was kept after that."
     feedArticle(itemId: ID!): FeedArticle!
     "What an address holds as a feed, without keeping anything: its title and its first few items, for the Add source dialog. A site's address is followed to the feed it names."
