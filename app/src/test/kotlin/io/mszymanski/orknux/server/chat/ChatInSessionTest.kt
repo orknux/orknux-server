@@ -703,6 +703,63 @@ class ChatInSessionTest(
     }
 
     /**
+     * And where a message with a file was read mid-turn. The thread holds what
+     * the person typed and the session holds it with the note on the file, so
+     * the two never matched: the alignment stopped there, and Stop took away
+     * everything the turn had said and looked up - before that message too.
+     */
+    @Test
+    fun `a stopped turn keeps its work where a message with a picture was read mid-turn`() {
+        val catalogId = catalog("Reviews")
+        skill("codeReview", catalogId, "Read the diff twice before commenting.")
+        val asked = java.util.concurrent.CountDownLatch(1)
+        val release = java.util.concurrent.CountDownLatch(1)
+        var chatId = 0L
+        val agentId = agent("Reviewer", model(serve { body ->
+            if (body.contains("tool_call_id")) {
+                asked.countDown()
+                release.await(10, java.util.concurrent.TimeUnit.SECONDS)
+                """{"choices":[{"message":{"role":"assistant","content":"Too late."}}]}"""
+            } else {
+                val picture = attachmentRows.save(
+                    io.mszymanski.orknux.server.attachment.ChatAttachment(
+                        workspaceId = workspaceId, filename = "image.png", contentType = "image/png", sizeBytes = 4,
+                        location = attachmentFiles.put(workspaceId, "image.png", byteArrayOf(-119, 80, 78, 71)),
+                        uploadedBy = "alice",
+                    ),
+                )
+                chatService.postDuringTurn(chatId, "alice", "btw what is this?", listOf(requireNotNull(picture.id)))
+                """
+                {"choices":[{"message":{"role":"assistant","content":"Let me read the review skill first.",
+                 "tool_calls":[{"id":"call_1","type":"function","function":{"name":"skill_load","arguments":"{\"name\":\"codeReview\"}"}}]
+                }}],"usage":{"prompt_tokens":7,"completion_tokens":2}}
+                """.trimIndent()
+            }
+        }), granted = "Reviews")
+        chatId = startChat(llmSessionId = null, agentId = agentId)
+
+        val response = org.springframework.mock.web.MockHttpServletResponse()
+        val body = streaming.stream(chatId, ChatStreamRequest("What does the review skill say?"), response)
+        val reader = java.util.concurrent.Executors.newSingleThreadExecutor()
+        reader.submit { runCatching { body.writeTo(response.outputStream) } }
+        try {
+            assertThat(asked.await(10, java.util.concurrent.TimeUnit.SECONDS)).isTrue()
+            Thread.ofVirtual().start { Thread.sleep(300); release.countDown() }
+            streaming.interrupt(chatId)
+
+            val shown = graphQlTester.document("""{ chatMessages(id: $chatId) { role content actor } }""").execute()
+            val drawn = shown.path("chatMessages").entityList(Map::class.java).get().map { "${it["role"]}:${it["actor"] ?: ""}:${it["content"]}" }
+            assertThat(drawn).describedAs(drawn.toString())
+                .anyMatch { it.startsWith("assistant:Reviewer:Let me read the review skill first.") }
+                .anyMatch { it.startsWith("tool:skill_load:") }
+                .anyMatch { it.startsWith("user:") && it.endsWith("btw what is this?") }
+        } finally {
+            release.countDown()
+            reader.shutdownNow()
+        }
+    }
+
+    /**
      * Stopped part way, a turn keeps what it said and did on the way.
      *
      * The chat drew the agent's remarks and lookups as they came; Stop took

@@ -723,8 +723,17 @@ class ChatService(
         return found to spans
     }
 
+    /*
+     * A message written mid-turn with a file is in the session with the note
+     * on the file under it - the agent's - and in the thread without: so it is
+     * compared on what the person wrote. Compared whole, it never matched, the
+     * alignment stopped at it, and a turn stopped after it lost everything it
+     * had said and looked up from the screen, the stretch before it included.
+     */
     private fun same(message: ChatMessage, line: RememberedTurn) =
-        message.role == line.role && message.content == line.content
+        message.role == line.role &&
+            (message.content == line.content ||
+                (line.role == USER_ROLE && message.content == io.mszymanski.orknux.server.attachment.ChatAttachmentShelf.personsPart(line.content)))
 
     /**
      * Opens a chat, optionally continuing an LLM session.
