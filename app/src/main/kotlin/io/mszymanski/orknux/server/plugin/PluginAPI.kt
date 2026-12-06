@@ -1939,6 +1939,43 @@ class PluginUploadAPI(
                 ): { topic: string; written: number; records: Array<{ partition: number; offset: number; timestamp: number }> } & { error?: string };
               };
 
+              mail: {
+                /**
+                 * Sends one mail through an SMTP connection of the run's
+                 * workspace, from that connection's address - the server
+                 * speaks SMTP and keeps the password; the plugin is handed
+                 * neither. Addresses are a list, or a string, each entry one
+                 * or more addresses as a mail program writes them (`"Jane Doe"
+                 * <jane@example.com>, bob@example.com`). `text`, `html` or
+                 * both; with both, `text` is what a program showing no HTML
+                 * shows. A file is `{ filename, contentType?, base64 }` or
+                 * `{ filename, contentType?, text }`, all of them together
+                 * within the plugin upload limit. `inReplyTo` and `references`
+                 * are Message-IDs, and put the mail in the thread it answers.
+                 *
+                 * Needs the `MAIL_SEND` capability. A refusal is `{ error }`,
+                 * in words, with `permanent` saying whether asking again could
+                 * go differently - a busy server, not a refused password.
+                 */
+                send(
+                  connection: OrknuxConnection<ConnectionType> | number | string,
+                  message: {
+                    to?: string | string[];
+                    cc?: string | string[];
+                    bcc?: string | string[];
+                    subject: string;
+                    text?: string;
+                    html?: string;
+                    replyTo?: string;
+                    fromName?: string;
+                    inReplyTo?: string;
+                    references?: string | string[];
+                    attachments?: Array<{ filename: string; contentType?: string; base64?: string; text?: string }>;
+                  },
+                ): { messageId: string | null; to: string[]; cc: string[]; bcc: string[]; subject: string; attachments: number; error?: undefined }
+                  | { error: string; permanent?: boolean; messageId?: undefined };
+              };
+
               /**
                * The AI session's own store, for a plugin that has to keep its
                * place between the calls of one conversation.

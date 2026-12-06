@@ -92,6 +92,8 @@ class SlackPluginHost(
     private val connectionList: ConnectionsPluginHost,
     /** And the sixth: a Kafka cluster's metadata, never a record. See [KafkaPluginHost]. */
     private val kafka: KafkaPluginHost,
+    /** And the seventh: a mail, through an SMTP connection whose password stays here. See [MailPluginHost]. */
+    private val mail: MailPluginHost,
 ) : PluginHost {
 
     private val log = LoggerFactory.getLogger(javaClass)
@@ -144,6 +146,9 @@ class SlackPluginHost(
         // Scoped like the Slack doors: a connection of another workspace reads as deleted.
         PluginCapability.KAFKA_READ_METADATA -> kafka.metadata(argument, on)
         PluginCapability.KAFKA_PRODUCE -> kafka.produce(argument, on)
+
+        // Scoped like the Slack doors: a connection of another workspace reads as deleted.
+        PluginCapability.MAIL_SEND -> mail.send(argument, on)
     }
 
     /**

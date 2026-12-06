@@ -302,6 +302,25 @@ enum class PluginCapability(
      */
     KAFKA_PRODUCE("Write messages to a Kafka topic through a connection it was given", forScripts = false),
 
+    /**
+     * `orknux.mail.send`: one mail - text or HTML, copies, blind copies, files,
+     * and the headers that thread an answer - sent through an SMTP connection
+     * of the run's workspace that it was given.
+     *
+     * The server speaks SMTP and holds the password, as it holds a Slack
+     * token: the sandbox has no socket, and the plugin is handed a handle to
+     * the connection, never its login. So what the plugin decides is what the
+     * mail says and who it goes to; the server it leaves from, the address it
+     * leaves as and where that server may be reached are the connection's and
+     * the proxy rules'.
+     *
+     * Not `forScripts`: who a mail goes to is anybody with an address, and a
+     * function would hold that with nobody asked - the reach is bounded by
+     * nothing but whoever wrote it. A plugin's administrator accepts it, or
+     * does not. A workflow that only wants to send a mail has the mail action.
+     */
+    MAIL_SEND("Send email through an SMTP connection it was given, as that connection's address", forScripts = false),
+
     ;
 
     companion object {

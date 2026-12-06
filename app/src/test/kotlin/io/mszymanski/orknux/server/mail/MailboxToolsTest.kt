@@ -212,6 +212,29 @@ class MailboxToolsTest(
         assertThat(call(reader, MailboxTools.READ, mapOf("uid" to 99999)).path("error").asString()).contains("no message 99999")
     }
 
+    /** What a reply needs to land in the same thread, and where it should go when that is not the sender. */
+    @Test
+    fun `a read message says what an answer would be threaded under`() {
+        val threaded = message("dave@example.com", "Re: Plans", text = "Sounds good.").apply {
+            replyTo = arrayOf(InternetAddress("team@example.com"))
+            setHeader("References", "<root@example.com>\r\n <second@example.com>")
+            setHeader("Message-ID", "<third@example.com>")
+        }
+        mail.userManager.getUserByEmail("alice@example.com").deliver(threaded)
+        val reader = agent(mailboxId)
+
+        val read = call(reader, MailboxTools.READ, mapOf("uid" to uidOf(reader, "Re: Plans")))
+        assertThat(read.path("messageId").asString()).isEqualTo("<third@example.com>")
+        assertThat(read.path("references").values().map { it.asString() }).containsExactly("<root@example.com>", "<second@example.com>")
+        assertThat(read.path("replyTo").asString()).isEqualTo("team@example.com")
+
+        // Answered to its sender, and the start of no thread: neither is said.
+        val plain = call(reader, MailboxTools.READ, mapOf("uid" to uidOf(reader, "Your statement is ready")))
+        assertThat(plain.path("messageId").asString()).isNotBlank()
+        assertThat(plain.has("replyTo")).isFalse()
+        assertThat(plain.has("references")).isFalse()
+    }
+
     @Test
     fun `an attachment is listed by index and kept in the conversation under a key`() {
         val reader = agent(mailboxId)

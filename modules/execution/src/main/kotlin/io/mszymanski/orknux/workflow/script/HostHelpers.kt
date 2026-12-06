@@ -312,6 +312,53 @@ internal object HostHelpers {
     """.trimIndent()
 
     /**
+     * `orknux.mail`, as both a plugin and a function see it.
+     *
+     * `send(connection, message)` sends one mail through an SMTP connection and
+     * answers `{ messageId, to, cc, bcc, subject }` or `{ error }`. Only the
+     * keys the door reads cross, each as the type it takes: addresses as lists
+     * of text - a string is one entry, which may itself name several, since
+     * splitting `"Doe, Jane" <jane@example.com>` on its comma is the server's
+     * parser's job and not a regex's - and a file as `{ filename, contentType,
+     * base64 }` or `{ filename, contentType, text }`.
+     *
+     * @param absent what to say when this door is not wired.
+     */
+    fun mail(absent: String): String = """
+        mail: {
+          send(connection, message) {
+            const host = globalThis.__orknuxHost;
+            if (host === undefined || host.mail_send === undefined) {
+              return { error: '$absent' };
+            }
+            const id = connection === null || typeof connection !== 'object' ? connection : connection.id;
+            const given = message === undefined || message === null || typeof message !== 'object' ? {} : message;
+            const list = function (value) {
+              if (value === undefined || value === null || value === '') return [];
+              return (Array.isArray(value) ? value : [value])
+                .filter(function (one) { return one !== undefined && one !== null; })
+                .map(function (one) { return String(one); });
+            };
+            const asked = { to: list(given.to), cc: list(given.cc), bcc: list(given.bcc), subject: String(given.subject ?? '') };
+            ['text', 'html', 'replyTo', 'inReplyTo', 'fromName'].forEach(function (name) {
+              if (given[name] !== undefined && given[name] !== null) asked[name] = String(given[name]);
+            });
+            asked.references = list(given.references);
+            asked.attachments = (Array.isArray(given.attachments) ? given.attachments : [])
+              .filter(function (one) { return one !== null && typeof one === 'object'; })
+              .map(function (one) {
+                const file = { filename: String(one.filename ?? '') };
+                if (one.contentType !== undefined && one.contentType !== null) file.contentType = String(one.contentType);
+                if (typeof one.base64 === 'string') file.base64 = one.base64;
+                else if (one.text !== undefined && one.text !== null) file.text = String(one.text);
+                return file;
+              });
+            return JSON.parse(host.mail_send(JSON.stringify([id, asked])));
+          },
+        },
+    """.trimIndent()
+
+    /**
      * `orknux.granted()`: the capabilities this guest was given, by name, sorted.
      *
      * Read off the door itself rather than told separately, so it cannot say a

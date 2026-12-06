@@ -443,6 +443,53 @@ class PluginCapabilityTest {
         assertThat(asked).describedAs("the refused one never reached the server").isEmpty()
     }
 
+    /**
+     * `orknux.mail.send` crosses as the door reads it - addresses as lists of
+     * text, a file with only its four keys - and only for a plugin granted it.
+     * A function has the helper too, refusing in words, because a function is
+     * never given the grant; a workflow that wants a mail has the action.
+     */
+    @Test
+    fun `a plugin granted MAIL_SEND sends what the door reads, and a function never can`() {
+        val seen = mutableListOf<Triple<PluginCapability, String, Long?>>()
+        val answering = PluginHost { capability, argument, on ->
+            seen += Triple(capability, argument, on)
+            """{"messageId":"<1@x>","to":["a@example.com"],"cc":[],"bcc":[],"subject":"Hi","attachments":1}"""
+        }
+        val call = "orknux.mail.send({ id: 7, url: 'x' }, { to: 'a@example.com', cc: null, bcc: ['b@example.com', 3], " +
+            "subject: 'Hi', text: 'Hello', html: undefined, references: '<r@x>', secret: 'no', " +
+            "attachments: [{ filename: 'a.txt', text: 'body', password: 'no' }, 'skipped'] })"
+        val mailer = """
+            export default class Mailer extends OrknuxPlugin {
+              id() { return 'mailer'; }
+              apiVersion() { return 1; }
+              capabilities() { return ['MAIL_SEND']; }
+              functions() {
+                return [new OrknuxFunction({ name: 'send', params: [], returnType: 'map', run: () => $call })];
+              }
+            }
+        """.trimIndent()
+
+        val plugin = PluginRunner(PluginProperties(timeoutMillis = 5_000, statementLimit = 2_000_000), answering)
+            .call(mailer, "send", emptyList(), capabilities = setOf(PluginCapability.MAIL_SEND), on = 12)
+        val refused = PluginRunner(PluginProperties(timeoutMillis = 5_000, statementLimit = 2_000_000), answering)
+            .call(mailer, "send", emptyList(), capabilities = emptySet(), on = 12)
+        val function = ScriptRunner(ScriptProperties(timeoutMillis = 10_000, statementLimit = 2_000_000), answering)
+            .call("export default function send() { return $call; }", "send", emptyList(), on = 12)
+
+        assertThat((plugin as ScriptResult.Returned).json).contains("\"messageId\":\"<1@x>\"")
+        assertThat(seen).hasSize(1).allSatisfy({ (capability, argument, on) ->
+            assertThat(capability).isEqualTo(PluginCapability.MAIL_SEND)
+            assertThat(argument).isEqualTo(
+                """[7,{"to":["a@example.com"],"cc":[],"bcc":["b@example.com","3"],"subject":"Hi","text":"Hello",""" +
+                    """"references":["<r@x>"],"attachments":[{"filename":"a.txt","text":"body"}]}]""",
+            )
+            assertThat(on).isEqualTo(12L)
+        })
+        assertThat((refused as ScriptResult.Returned).json).contains("was not granted MAIL_SEND")
+        assertThat((function as ScriptResult.Returned).json).contains("a function cannot send mail")
+    }
+
     /** What it declares is readable, so a person can be shown it before granting. */
     @Test
     fun `what a plugin asks the server for is read off it`() {

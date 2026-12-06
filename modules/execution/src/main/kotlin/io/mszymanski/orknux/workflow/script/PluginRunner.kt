@@ -92,6 +92,7 @@ class PluginRunner(
             )
             .replace("%HTTP%", HostHelpers.http("this plugin was not granted NETWORK_REQUEST").prependIndent("  "))
             .replace("%KAFKA%", HostHelpers.kafka("this plugin was not granted KAFKA_READ_METADATA", "this plugin was not granted KAFKA_PRODUCE").prependIndent("  "))
+            .replace("%MAIL%", HostHelpers.mail("this plugin was not granted MAIL_SEND").prependIndent("  "))
             .replace(
                 "%CONNECTIONS%",
                 HostHelpers.connections("this plugin was not granted CONNECTIONS_QUERY").prependIndent("  "),
@@ -1768,6 +1769,7 @@ class PluginRunner(
 %HTTP%
 %CONNECTIONS%
 %KAFKA%
+%MAIL%
 %GRANTED%
 %LOG%
 %STORE%

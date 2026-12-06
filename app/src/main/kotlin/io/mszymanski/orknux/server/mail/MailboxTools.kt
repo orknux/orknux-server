@@ -149,6 +149,10 @@ class MailboxTools(
         return mapper.writeValueAsString(
             linkedMapOf<String, Any?>("connection" to mailbox.name, "folder" to content.folder).apply {
                 putAll(header(content.header))
+                // What an answer names to be threaded under this one - In-Reply-To and References - where the message has them.
+                content.replyTo?.let { put("replyTo", it) }
+                content.messageId?.let { put("messageId", it) }
+                if (content.references.isNotEmpty()) put("references", content.references)
                 put("text", if (cut) readable.text.take(MOST_TEXT) else readable.text)
                 if (cut) put("truncated", "The text stops at $MOST_TEXT of ${readable.text.length} characters.")
                 put("links", readable.links.map { linkedMapOf("n" to it.n, "text" to it.text, "url" to it.url) })
@@ -327,7 +331,8 @@ class MailboxTools(
                 description = "Reads one message from a mailbox you were granted, as text - an HTML mail made readable - " +
                     "with its links numbered [n] in the text and listed with their addresses exactly as written in the " +
                     "mail, unresolved, and its attachments listed by index. This tool opens no link: open one with a " +
-                    "tool you hold that fetches a page. Reading leaves the message unread.",
+                    "tool you hold that fetches a page. Reading leaves the message unread. Its messageId and references " +
+                    "are what a reply names to be threaded under it, where you hold a tool that sends mail.",
                 parameters = listOf(UID_PARAM, CONNECTION_PARAM, FOLDER_PARAM),
             ),
             ToolSpec(

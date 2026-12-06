@@ -6,6 +6,7 @@ import jakarta.mail.AuthenticationFailedException
 import jakarta.mail.SendFailedException
 import jakarta.mail.internet.AddressException
 import jakarta.mail.internet.MimeMessage
+import org.springframework.core.io.ByteArrayResource
 import org.springframework.mail.MailAuthenticationException
 import org.springframework.mail.MailParseException
 import org.springframework.mail.MailSendException
@@ -53,15 +54,37 @@ class JavaMailTransport(
         val mime: MimeMessage = sender.createMimeMessage()
 
         return try {
-            // Not multipart: the body is text, and a multipart wrapper around a
-            // single text part is a structure with nothing in the other half.
-            val helper = MimeMessageHelper(mime, false, Charsets.UTF_8.name())
-            helper.setFrom(server.from)
-            helper.setTo(message.to.toTypedArray())
+            // Multipart only when there is a second part to carry: a wrapper
+            // around a single text part is a structure with nothing in the
+            // other half, and the action's mail has always been that one part.
+            val parts = message.html != null || message.attachments.isNotEmpty()
+            val helper = if (parts) {
+                MimeMessageHelper(mime, MimeMessageHelper.MULTIPART_MODE_MIXED, Charsets.UTF_8.name())
+            } else {
+                MimeMessageHelper(mime, false, Charsets.UTF_8.name())
+            }
+            val shown = message.fromName?.trim()?.takeIf { it.isNotEmpty() }
+            if (shown != null) helper.setFrom(server.from, shown) else helper.setFrom(server.from)
+            if (message.to.isNotEmpty()) helper.setTo(message.to.toTypedArray())
             if (message.cc.isNotEmpty()) helper.setCc(message.cc.toTypedArray())
+            if (message.bcc.isNotEmpty()) helper.setBcc(message.bcc.toTypedArray())
             message.replyTo?.let(helper::setReplyTo)
             helper.setSubject(message.subject)
-            helper.setText(message.body, false)
+            when {
+                message.html == null -> helper.setText(message.body, false)
+                // Both: the text is the alternative a program that reads no HTML shows.
+                message.body.isNotBlank() -> helper.setText(message.body, message.html)
+                else -> helper.setText(message.html, true)
+            }
+            message.attachments.forEach { file ->
+                helper.addAttachment(file.filename, ByteArrayResource(file.bytes), file.contentType)
+            }
+            // Set as written, so a line break in one would start a header of the
+            // caller's choosing - a Bcc nobody was shown. Folded to a space.
+            fun oneLine(value: String) = value.replace(Regex("[\\r\\n]+"), " ").trim()
+            message.inReplyTo?.let(::oneLine)?.takeIf { it.isNotEmpty() }?.let { mime.setHeader("In-Reply-To", it) }
+            message.references.map(::oneLine).filter { it.isNotEmpty() }.takeIf { it.isNotEmpty() }
+                ?.let { mime.setHeader("References", it.joinToString(" ")) }
 
             sender.send(mime)
             // Set by the session as the message is sent, and the only handle a

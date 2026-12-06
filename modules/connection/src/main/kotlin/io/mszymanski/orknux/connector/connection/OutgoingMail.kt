@@ -20,19 +20,39 @@ data class SmtpServer(
 /**
  * One mail, as the rest of orknux describes it.
  *
- * The body is text and only text. HTML is deliberately left out: an HTML mail is
- * two bodies, an alternative part and a set of rules about what a client may
- * strip, and a workflow that wants to say "the build failed" needs none of it.
- * Adding it later is a field here and a checkbox on the action, and nothing
- * stored now would have to change.
+ * A workflow's mail action sends [body] as text and nothing else - "the build
+ * failed" needs no alternative part. A plugin granted `MAIL_SEND` may say more:
+ * an [html] body beside or instead of the text, blind copies, files, and the
+ * headers that put an answer in the thread it answers. Every one of those is
+ * optional and empty by default, so the action's mail is the same single text
+ * part it always was.
  */
 data class MailMessage(
     val to: List<String>,
     val subject: String,
+    /** The text body; may be empty where [html] carries the message. */
     val body: String,
     val cc: List<String> = emptyList(),
     /** Where an answer should go, when that is not the address it was sent from. */
     val replyTo: String? = null,
+    /** Sent to, and named in no header anybody receives. */
+    val bcc: List<String> = emptyList(),
+    /** An HTML body. Beside a text one it is the alternative a mail program prefers; alone, it is the body. */
+    val html: String? = null,
+    /** The name shown beside the connection's from-address; the address itself is the connection's. */
+    val fromName: String? = null,
+    /** The Message-ID this answers, for a mail program to thread it under. */
+    val inReplyTo: String? = null,
+    /** The Message-IDs of the thread so far, oldest first. */
+    val references: List<String> = emptyList(),
+    val attachments: List<MailFile> = emptyList(),
+)
+
+/** A file carried by a mail. Bytes, because that is what a file is once it is in a message. */
+class MailFile(
+    val filename: String,
+    val contentType: String,
+    val bytes: ByteArray,
 )
 
 /** What became of a mail a workflow asked to send. */

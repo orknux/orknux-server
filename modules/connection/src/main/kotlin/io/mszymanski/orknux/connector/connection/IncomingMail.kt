@@ -12,6 +12,7 @@ import jakarta.mail.Session
 import jakarta.mail.Store
 import jakarta.mail.UIDFolder
 import jakarta.mail.internet.InternetAddress
+import jakarta.mail.internet.MimeMessage
 import jakarta.mail.internet.MimeUtility
 import jakarta.mail.search.AndTerm
 import jakarta.mail.search.BodyTerm
@@ -116,7 +117,18 @@ data class MailListing(
 /** A file a message carries, by its place among the message's attachments. */
 data class MailAttachmentInfo(val index: Int, val name: String?, val contentType: String, val size: Int?)
 
-data class MailContent(val folder: String, val header: MailHeader, val body: MailBody, val attachments: List<MailAttachmentInfo>)
+data class MailContent(
+    val folder: String,
+    val header: MailHeader,
+    val body: MailBody,
+    val attachments: List<MailAttachmentInfo>,
+    /** What an answer names in In-Reply-To, and adds to [references], to be threaded under this one. */
+    val messageId: String? = null,
+    /** The thread before this message, oldest first. */
+    val references: List<String> = emptyList(),
+    /** Where the sender asked answers to go, when that is not the address it came from. */
+    val replyTo: String? = null,
+)
 
 data class MailAttachment(val name: String?, val contentType: String, val bytes: ByteArray)
 
@@ -224,6 +236,11 @@ class IncomingMail(
                 attachments = walked.attachments.mapIndexed { index, part ->
                     MailAttachmentInfo(index + 1, nameOf(part), typeOf(part), part.size.takeIf { it >= 0 })
                 },
+                messageId = runCatching { (message as? MimeMessage)?.messageID }.getOrNull()?.trim()?.ifEmpty { null },
+                references = runCatching { message.getHeader("References") }.getOrNull().orEmpty()
+                    .flatMap { it.trim().split(Regex("\\s+")) }.filter { it.isNotEmpty() },
+                replyTo = runCatching { message.replyTo?.firstOrNull() }.getOrNull()
+                    ?.let(::said)?.takeIf { it != message.from?.firstOrNull()?.let(::said) },
             )
         }
     }
