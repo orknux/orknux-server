@@ -948,7 +948,15 @@ class ChatInSessionTest(
             if (body.contains("tool_call_id")) {
                 """{"choices":[{"message":{"role":"assistant","content":"Blue it is."}}],"usage":{"prompt_tokens":9,"completion_tokens":4}}"""
             } else {
-                chatService.postDuringTurn(chatId, "alice", "Use the blue one, please.")
+                // With a picture: the frame says what was typed, and not the note the agent is given about the file.
+                val picture = attachmentRows.save(
+                    io.mszymanski.orknux.server.attachment.ChatAttachment(
+                        workspaceId = workspaceId, filename = "image.png", contentType = "image/png", sizeBytes = 4,
+                        location = attachmentFiles.put(workspaceId, "image.png", byteArrayOf(-119, 80, 78, 71)),
+                        uploadedBy = "alice",
+                    ),
+                )
+                chatService.postDuringTurn(chatId, "alice", "Use the blue one, please.", listOf(requireNotNull(picture.id)))
                 """{"choices":[{"message":{"role":"assistant","content":"Let me read the review skill first.",
                  "tool_calls":[{"id":"call_1","type":"function","function":{"name":"skill_load","arguments":"{\"name\":\"codeReview\"}"}}]}}],
                  "usage":{"prompt_tokens":7,"completion_tokens":2}}"""
@@ -963,6 +971,7 @@ class ChatInSessionTest(
         val read = frames.indexOf("event:personRead")
         assertThat(read).isNotNegative()
         assertThat(frames.substring(read)).contains("Usetheblueone,please.")
+        assertThat(frames.substring(read, frames.indexOf("\n\n", read).takeIf { it > read } ?: frames.length)).doesNotContain("Filesattached")
         assertThat(frames.indexOf("Blueitis.")).isGreaterThan(read)
     }
 

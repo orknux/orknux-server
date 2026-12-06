@@ -163,6 +163,12 @@ class ChatAttachmentShelf(
         const val NOTE = "Files attached to this message are kept in this session's value store - not in a " +
             "scratchpad. A tool reads one when you pass its key; pass the key below, not the file's name:"
 
+        /** What the person wrote of a message [NOTE] was added to: the note is the agent's, and the page draws the files instead. */
+        fun personsPart(body: String): String {
+            val noted = body.indexOf(NOTE)
+            return if (noted < 0) body else body.substring(0, noted).trim()
+        }
+
         private const val PDF = "application/pdf"
 
         /** What a zip is sent as; the zip tool reads one by key. */

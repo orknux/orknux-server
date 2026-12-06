@@ -23,6 +23,10 @@ class PersonReadFrames(
     fun read(said: PersonSaidInTurn) {
         val chat = chats.findFirstByLlmSessionId(said.sessionId) ?: return
         val id = chat.id ?: return
-        generations.current(id)?.post("personRead", mapOf("text" to said.text))
+        // Only what the person typed: the note on the files that came with it is the agent's, and the page already draws them.
+        generations.current(id)?.post(
+            "personRead",
+            mapOf("text" to io.mszymanski.orknux.server.attachment.ChatAttachmentShelf.personsPart(said.text)),
+        )
     }
 }

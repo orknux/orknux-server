@@ -154,7 +154,7 @@ class ChatService(
         val thread = history.findByConversationId(session.conversationId)
         // The note on what came with it is the agent's; the person's thread shows the files under the message instead.
         val noted = said.text.indexOf(io.mszymanski.orknux.server.attachment.ChatAttachmentShelf.NOTE)
-        val shown = if (noted < 0) said.text else said.text.substring(0, noted).trim()
+        val shown = io.mszymanski.orknux.server.attachment.ChatAttachmentShelf.personsPart(said.text)
         if (noted >= 0) {
             val ids = ATTACHED_KEY.findAll(said.text.substring(noted)).map { it.groupValues[1].toLong() }.toList()
             files.findAllById(ids).filter { it.chatSessionId == session.id && it.messageIndex == null }.forEach {
