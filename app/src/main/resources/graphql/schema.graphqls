@@ -5355,6 +5355,12 @@ enum ConnectionType {
     """
     IMAP
     """
+    Reddit's API, read as an app made at reddit.com/prefs/apps: clientId is its
+    client id and the secret its secret, as its own copy or a workspace variable
+    secret. Its url is always Reddit's API. What a Reddit feed source reads with.
+    """
+    REDDIT
+    """
     An HTTP endpoint this installation sends requests to: the generic outbound
     target, and what every connection that is not Slack or a mail server already
     was. It was called WEBHOOK, which named the wrong end of the wire - a webhook
@@ -5609,6 +5615,8 @@ type WorkspaceConnection {
     smtpSecurity: MailSecurity!
     "The folder an IMAP connection reads, INBOX where none was chosen; null on any other kind."
     mailFolder: String
+    "A REDDIT connection's app's client id; not a secret. Null on any other kind."
+    clientId: String
     "What the last check found; CONNECTED only once the service has answered."
     status: ConnectionStatus!
     "What the last check reported."
@@ -5867,6 +5875,8 @@ input CreateWorkspaceConnectionInput {
     smtpSecurity: MailSecurity
     "The folder an IMAP connection reads; null or empty reads INBOX."
     mailFolder: String
+    "A REDDIT connection's app's client id; its secret is secret or secretVariableId."
+    clientId: String
     headers: [HttpHeaderInput!]
     "Whether a new agent starts with it granted. Null is no on create, and leaves it alone on update."
     grantNewAgents: Boolean
@@ -5926,6 +5936,8 @@ input UpdateWorkspaceConnectionInput {
     smtpSecurity: MailSecurity
     "The folder an IMAP connection reads. Null leaves it as it is; empty goes back to INBOX."
     mailFolder: String
+    "A REDDIT connection's app's client id. Null leaves it as it is; empty takes it off."
+    clientId: String
     headers: [HttpHeaderInput!]
     "Whether a new agent starts with it granted. Null is no on create, and leaves it alone on update."
     grantNewAgents: Boolean

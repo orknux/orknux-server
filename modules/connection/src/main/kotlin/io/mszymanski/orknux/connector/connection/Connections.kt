@@ -31,6 +31,15 @@ import java.time.OffsetDateTime
  */
 const val SLACK_API_URL = "https://slack.com/api"
 
+/**
+ * What a Reddit connection's address reads: Reddit's OAuth API. A constant for
+ * the reason [SLACK_API_URL] is one - there is one Reddit. Where the calls
+ * actually go is the installation's `orknux.reddit.*` ([RedditApi]), so an
+ * operator who puts a gateway in front of Reddit changes it once, not on every
+ * connection.
+ */
+const val REDDIT_API_URL = "https://oauth.reddit.com"
+
 /** The methods an agent's call through a connection may use, in the order they are listed and stored. */
 val AGENT_HTTP_METHODS: List<String> = listOf("GET", "HEAD", "POST", "PUT", "PATCH", "DELETE")
 
@@ -82,6 +91,17 @@ enum class ConnectionType {
      * their own inbox. What an agent does with it is [IncomingMail]'s.
      */
     IMAP,
+
+    /**
+     * Reddit's API, read as an app: a client id, in [WorkspaceConnection.clientId],
+     * and its secret, in [WorkspaceConnection.secret] like every credential -
+     * an app somebody made at reddit.com/prefs/apps. Reddit answers no anonymous
+     * client any more, so this is what a Reddit feed source reads with; it is a
+     * connection rather than a setting of the workspace's so that it is set up,
+     * tested, shared and copied where every other outside service is. What is
+     * asked of it is [RedditApi]'s.
+     */
+    REDDIT,
 
     /**
      * An HTTP endpoint this installation sends requests to.
@@ -429,6 +449,14 @@ class WorkspaceConnection(
     @Column(name = "mail_folder", length = 255)
     var mailFolder: String? = null,
 
+    /**
+     * The OAuth client id of a [ConnectionType.REDDIT] connection's app. Not a
+     * secret - Reddit shows it on the app's page under its name - so a plain
+     * column; the app's secret is [secret].
+     */
+    @Column(name = "client_id", length = 200)
+    var clientId: String? = null,
+
     @ElementCollection(fetch = FetchType.EAGER)
     @CollectionTable(
         name = "workspace_connection_header",
@@ -508,6 +536,9 @@ class WorkspaceConnection(
              * as: a user name and a password, or there is nothing to read.
              */
             ConnectionType.IMAP -> url.isNotBlank() && !smtpUsername.isNullOrBlank() && credentialSet
+
+            // An app is its id and its secret; either alone asks Reddit for nothing.
+            ConnectionType.REDDIT -> !clientId.isNullOrBlank() && credentialSet
 
             else -> authType == AuthType.NONE || credentialSet
         }

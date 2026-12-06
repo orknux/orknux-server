@@ -113,8 +113,9 @@ class FeedAPI(
             }
             FeedSourceKind.REDDIT -> {
                 val listing = redditListingOf(input.workspaceId, input.redditTarget, input.redditQuery, input.redditSort, input.redditTime, input.redditNsfw)
-                // Read before anything is kept, as an RSS address is: no app, or a subreddit Reddit refuses, is said here.
-                val found = reddits.entries(input.workspaceId, listing)
+                // Read before anything is kept, as an RSS address is: no connection, or a subreddit Reddit refuses, is said here.
+                val connectionId = reddits.connectionFor(input.workspaceId, input.connectionId)
+                val found = reddits.entries(input.workspaceId, connectionId, listing)
                 writing.execute {
                     val source = sources.save(
                         FeedSource(
@@ -126,6 +127,7 @@ class FeedAPI(
                             redditSort = listing.sort,
                             redditTime = listing.time,
                             redditNsfw = listing.nsfw,
+                            connectionId = connectionId,
                             lastFetchedAt = OffsetDateTime.now(),
                             createdBy = who(),
                         ),
@@ -188,6 +190,8 @@ class FeedAPI(
         val asked = source(id)
         if (reddit != null && asked.kind != FeedSourceKind.REDDIT) throw FeedSourceInvalidException("Only a Reddit source reads Reddit")
         val newListing = reddit?.let { redditListingOf(asked.workspaceId, it.target, it.query, it.sort, it.time, it.nsfw) }
+        // Another of the workspace's Reddit connections; null leaves it as it is.
+        val newConnection = reddit?.connectionId?.let { reddits.connectionFor(asked.workspaceId, it) }
         if ((query != null || news != null) && asked.kind != FeedSourceKind.SEARCH) {
             throw FeedSourceInvalidException("Only a web search source has a query")
         }
@@ -224,6 +228,10 @@ class FeedAPI(
                 held.redditSort = newListing.sort
                 held.redditTime = newListing.time
                 held.redditNsfw = newListing.nsfw
+                different = true
+            }
+            if (newConnection != null && newConnection != held.connectionId) {
+                held.connectionId = newConnection
                 different = true
             }
             if (updateEvery != null && updateEvery.minutes != held.fetchMinutes) {
@@ -351,7 +359,7 @@ class FeedAPI(
     fun feedRedditPreview(@Argument workspaceId: Long, @Argument reddit: RedditSourceInput): List<FeedSearchResultView> {
         access.requireVisible(workspaceId)
         val listing = redditListingOf(workspaceId, reddit.target, reddit.query, reddit.sort, reddit.time, reddit.nsfw)
-        return reddits.entries(workspaceId, listing).map {
+        return reddits.entries(workspaceId, reddits.connectionFor(workspaceId, reddit.connectionId), listing).map {
             FeedSearchResultView(it.title, it.discussionUrl ?: it.link.orEmpty(), it.summary, it.publishedAt?.format(DateTimeFormatter.ISO_OFFSET_DATE_TIME))
         }
     }
@@ -705,6 +713,8 @@ data class AddFeedSourceInput(
     val redditSort: FeedRedditSort? = null,
     val redditTime: FeedRedditTime? = null,
     val redditNsfw: Boolean? = null,
+    /** The Reddit connection a REDDIT source reads with; null takes the workspace's first. */
+    val connectionId: Long? = null,
 )
 
 /** What a Reddit source reads, as the Edit dialog and the preview send it. */
@@ -714,6 +724,8 @@ data class RedditSourceInput(
     val sort: FeedRedditSort? = null,
     val time: FeedRedditTime? = null,
     val nsfw: Boolean? = null,
+    /** The Reddit connection it reads with: null takes the workspace's first, and on an edit leaves it as it is. */
+    val connectionId: Long? = null,
 )
 
 data class FeedSourceView(
@@ -757,7 +769,7 @@ data class FeedSourceView(
         query = source.searchQuery,
         news = source.searchNews,
         reddit = if (source.kind == FeedSourceKind.REDDIT) {
-            RedditSourceInput(source.redditTarget, source.redditQuery, source.redditSort, source.redditTime, source.redditNsfw)
+            RedditSourceInput(source.redditTarget, source.redditQuery, source.redditSort, source.redditTime, source.redditNsfw, source.connectionId)
         } else {
             null
         },

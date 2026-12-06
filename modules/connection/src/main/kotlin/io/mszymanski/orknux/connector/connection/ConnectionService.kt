@@ -115,11 +115,12 @@ class ConnectionService(
 }
 
 /**
- * A Slack default points at Slack, whatever arrived. There is one Web API base
- * and no reason to let an administrator type a different one; see [SLACK_API_URL].
+ * A Slack default points at Slack, whatever arrived, and a Reddit one at Reddit.
+ * There is one API base each and no reason to let an administrator type a
+ * different one; see [SLACK_API_URL] and [REDDIT_API_URL].
  */
 private fun ConnectionInput.slackAwareUrl(): String =
-    if (type == ConnectionType.SLACK) SLACK_API_URL else typedUrl(type, url)
+    fixedUrl(type) ?: typedUrl(type, url)
 
 /**
  * A connection's address as it is stored: an HTTP one typed without a scheme is

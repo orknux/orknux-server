@@ -38,7 +38,7 @@ enum class FeedSourceKind {
     /** A web search the workspace's own engine runs on the clock and by Refresh; each result an item. */
     SEARCH,
 
-    /** Reddit, through its OAuth API with the workspace's Reddit app: a subreddit, a user's posts, or a search. */
+    /** Reddit, through its OAuth API with one of the workspace's Reddit connections: a subreddit, a user's posts, or a search. */
     REDDIT,
 }
 
@@ -115,6 +115,15 @@ class FeedSource(
     /** Whether posts Reddit marks NSFW are kept; skipped unless the source says so. */
     @Column(name = "reddit_nsfw", nullable = false)
     var redditNsfw: Boolean = false,
+
+    /**
+     * The Reddit connection a REDDIT source reads with - a workspace connection
+     * of type REDDIT, by id. Null on any other kind, and on a Reddit source
+     * whose connection was never chosen, which reads with the workspace's first.
+     * No foreign key: the connection is the connection module's.
+     */
+    @Column(name = "connection_id")
+    var connectionId: Long? = null,
 
     @Column(name = "created_by", nullable = false, length = 255)
     val createdBy: String,

@@ -24,10 +24,15 @@ extend type Query {
     FeedSearchUnavailable where the workspace has no search set up.
     """
     feedSearchPreview(workspaceId: ID!, query: String!, news: Boolean = false): [FeedSearchResult!]!
-    "What a Reddit listing finds now, as a Reddit source would start; nothing is kept. Refused with RedditUnavailable without the workspace's Reddit app, and RedditRefused where Reddit says no."
+    """
+    What a Reddit listing finds now, as a Reddit source would start, read with
+    reddit.connectionId - the workspace's first Reddit connection where that is
+    left out; nothing is kept. Refused with RedditUnavailable without a Reddit
+    connection that can be used, and RedditRefused where Reddit says no.
+    """
     feedRedditPreview(workspaceId: ID!, reddit: RedditSourceInput!): [FeedSearchResult!]!
-    "The workspace's Reddit app, which its Reddit sources read with: never the secret, only whether there is one."
-    workspaceReddit(workspaceId: ID!): WorkspaceReddit!
+    "The workspace's first Reddit connection, as the Reddit app it once was: never the secret, only whether there is one."
+    workspaceReddit(workspaceId: ID!): WorkspaceReddit! @deprecated(reason: "A Reddit app is a connection of type REDDIT under Integrations; read workspaceConnections.")
     "The workspace's workflows a source could read, the ones marking a node as their output first."
     feedWorkflows(workspaceId: ID!): [FeedWorkflow!]!
     "The summary kept for an item, written by answeredBy (`model:<id>` or `agent:<id>`) in language; null where none was asked for."
@@ -61,11 +66,12 @@ extend type Mutation {
     """
     updateFeedSource(id: ID!, name: String, url: String, updateEvery: FeedUpdateEvery, query: String, news: Boolean, reddit: RedditSourceInput): FeedSource!
     """
-    The workspace's Reddit app - a client id, and its secret as its own copy or
-    a workspace variable secret (never both); what is left out stays, and an
-    empty secret clears it. Administrators only; audited.
+    The workspace's first Reddit connection, as the Reddit app it once was - a
+    client id, and its secret as its own copy or a workspace variable secret
+    (never both); what is left out stays, and an empty secret clears it. Made,
+    named Reddit, where the workspace has none. Administrators only; audited.
     """
-    setWorkspaceReddit(workspaceId: ID!, clientId: String, clientSecret: String, clientSecretVariableId: ID): WorkspaceReddit!
+    setWorkspaceReddit(workspaceId: ID!, clientId: String, clientSecret: String, clientSecretVariableId: ID): WorkspaceReddit! @deprecated(reason: "A Reddit app is a connection of type REDDIT under Integrations; use createWorkspaceConnection and updateWorkspaceConnection.")
     "Removes a source, its items and what anybody kept of them."
     deleteFeedSource(id: ID!): Boolean!
     "Reads a source now: fetches an RSS one, runs a workflow one (its items arrive when the run finishes)."
@@ -109,7 +115,7 @@ enum FeedSourceKind {
     WORKFLOW
     "A web search the workspace's own engine runs on the clock and by Refresh; each result an item."
     SEARCH
-    "Reddit, through its OAuth API with the workspace's Reddit app: a subreddit, a user's posts, or a search."
+    "Reddit, through its OAuth API with one of the workspace's Reddit connections: a subreddit, a user's posts, or a search."
     REDDIT
 }
 
@@ -130,6 +136,8 @@ type FeedRedditListing {
     time: FeedRedditTime
     "Whether posts Reddit marks NSFW are kept."
     nsfw: Boolean
+    "The Reddit connection it reads with; null where none was chosen, which reads with the workspace's first."
+    connectionId: ID
 }
 
 "What a Reddit source is to read: a subreddit or user as typed or pasted (r/name, u/name or a reddit.com address), a search, the sort, its range, NSFW."
@@ -139,6 +147,8 @@ input RedditSourceInput {
     sort: FeedRedditSort
     time: FeedRedditTime
     nsfw: Boolean
+    "The Reddit connection to read with: left out, the workspace's first - and on an edit, the one it has."
+    connectionId: ID
 }
 
 type WorkspaceReddit {
@@ -273,6 +283,8 @@ input AddFeedSourceInput {
     redditSort: FeedRedditSort
     redditTime: FeedRedditTime
     redditNsfw: Boolean
+    "A REDDIT source's Reddit connection; left out, the workspace's first."
+    connectionId: ID
 }
 
 type FeedSearchResult {

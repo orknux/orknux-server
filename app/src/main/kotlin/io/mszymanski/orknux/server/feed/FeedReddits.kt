@@ -1,12 +1,15 @@
 package io.mszymanski.orknux.server.feed
 
+import io.mszymanski.orknux.connector.connection.ConnectionType
+import io.mszymanski.orknux.connector.connection.WorkspaceConnectionService
+import io.mszymanski.orknux.connector.connection.WorkspaceConnectionView
 import org.springframework.stereotype.Component
 
 /**
- * Reddit as a feed: the workspace's Reddit app asked for a listing through
- * [RedditClient], and each post made an entry known by its Reddit id - so a post
- * read again is the item already held, its score and comments brought up to
- * date, never a second row.
+ * Reddit as a feed: a Reddit connection of the workspace asked for a listing
+ * through [RedditClient], and each post made an entry known by its Reddit id -
+ * so a post read again is the item already held, its score and comments brought
+ * up to date, never a second row.
  *
  * A post's link is what it points at, which the reading pane reads: the article
  * of a link post, the thread of a self post - whose text is the entry's own
@@ -15,16 +18,38 @@ import org.springframework.stereotype.Component
  */
 @Component
 class FeedReddits(
-    private val settings: RedditSettings,
+    private val connections: WorkspaceConnectionService,
     private val client: RedditClient,
 ) {
 
-    fun configured(workspaceId: Long): Boolean = settings.appOf(workspaceId).isSuccess
+    /** The workspace's Reddit connections, by name: what a Reddit source may read with. */
+    fun connectionsOf(workspaceId: Long): List<WorkspaceConnectionView> =
+        connections.workspaceConnections(workspaceId).filter { it.type == ConnectionType.REDDIT }
 
-    /** The entries [listing] finds now; throws [RedditUnavailableException] without an app, [RedditRefusedException] where Reddit says no. */
-    fun entries(workspaceId: Long, listing: RedditListing): List<FeedEntry> {
-        val app = settings.appOf(workspaceId).getOrThrow()
-        return client.posts(app, listing, POSTS).map(::entryOf)
+    /**
+     * The connection a Reddit source of [workspaceId] reads with: [asked] where
+     * it is one of the workspace's Reddit connections, and the first of them
+     * where nothing was asked - what a client that predates the choice sends.
+     */
+    fun connectionFor(workspaceId: Long, asked: Long?): Long {
+        val held = connectionsOf(workspaceId)
+        if (asked != null) {
+            return held.firstOrNull { it.id == asked }?.id
+                ?: throw RedditUnavailableException("Connection $asked is not one of this workspace's Reddit connections")
+        }
+        return held.firstOrNull()?.id
+            ?: throw RedditUnavailableException("This workspace has no Reddit connection: add one under Integrations")
+    }
+
+    /**
+     * The entries [listing] finds now, read with [connectionId] - the
+     * workspace's first Reddit connection where that is null. Throws
+     * [RedditUnavailableException] where the connection cannot be used,
+     * [RedditRefusedException] where Reddit says no.
+     */
+    fun entries(workspaceId: Long, connectionId: Long?, listing: RedditListing): List<FeedEntry> {
+        val using = connectionId ?: connectionFor(workspaceId, null)
+        return client.posts(using, workspaceId, listing, POSTS).map(::entryOf)
     }
 
     private fun entryOf(post: RedditPost): FeedEntry {

@@ -115,7 +115,7 @@ class FeedService(
     /** Reads a REDDIT source, as [search] runs a search one: Reddit asked outside any transaction, a refusal written on the source. */
     private fun reddit(source: FeedSource): FeedSource? {
         val id = requireNotNull(source.id)
-        val found = runCatching { reddits.entries(source.workspaceId, FeedReddits.listingOf(source)) }
+        val found = runCatching { reddits.entries(source.workspaceId, source.connectionId, FeedReddits.listingOf(source)) }
         return alone.execute {
             val held = sources.findByIdOrNull(id) ?: return@execute null
             found.onSuccess { entries ->

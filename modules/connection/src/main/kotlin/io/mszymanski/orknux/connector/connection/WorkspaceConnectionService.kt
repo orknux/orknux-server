@@ -29,6 +29,8 @@ class WorkspaceConnectionService(
     private val mail: OutgoingMail,
     /** The mailbox an IMAP connection reads; asked only to log in and count, for Test. */
     private val inbox: IncomingMail,
+    /** Reddit, asked for a token with a Reddit connection's app, for Test. */
+    private val reddit: RedditApi,
     private val events: ApplicationEventPublisher,
     /** The one place a stored credential is read; see [ConnectionCredentials]. */
     private val credentials: ConnectionCredentials,
@@ -81,7 +83,7 @@ class WorkspaceConnectionService(
         // neither is asked for: the form that asks has only one answer to offer
         // and one more field to get wrong. Filled in here rather than in the
         // caller so that every caller gets it.
-        val url = if (slack) SLACK_API_URL else typedUrl(input.type, input.url)
+        val url = fixedUrl(input.type) ?: typedUrl(input.type, input.url)
         if (name.isEmpty()) throw ConnectionNameInvalidException()
         if (url.isEmpty()) throw ConnectionUrlInvalidException()
         // A plugin's kind of host is an HTTP endpoint with a label over it; on
@@ -119,7 +121,7 @@ class WorkspaceConnectionService(
                 pluginType = pluginType,
                 url = url,
                 description = input.description.described(),
-                authType = if (slack) AuthType.BEARER_TOKEN else input.authType ?: AuthType.NONE,
+                authType = if (slack) AuthType.BEARER_TOKEN else if (input.type == ConnectionType.REDDIT) AuthType.NONE else input.authType ?: AuthType.NONE,
                 secret = if (secretVariable == null) ownSecret else null,
                 secretVariableId = secretVariable,
                 appToken = if (appTokenVariable == null) ownAppToken else null,
@@ -137,6 +139,7 @@ class WorkspaceConnectionService(
                 smtpFrom = input.smtpFrom?.trim()?.ifEmpty { null },
                 smtpSecurity = input.smtpSecurity ?: defaultSecurity(input.type),
                 mailFolder = folderGiven(input.type, input.mailFolder),
+                clientId = clientIdGiven(input.type, input.clientId),
                 headers = referencedHeaders(input.workspaceId, input.headers.orEmpty()),
                 pluginFields = if (pluginType == null) mutableListOf() else input.pluginFields.orEmpty().toConnectionFields(),
             ),
@@ -321,6 +324,8 @@ class WorkspaceConnectionService(
         input.smtpSecurity?.let { connection.smtpSecurity = it }
         // Null leaves it as it is; an empty one goes back to the inbox.
         input.mailFolder?.let { connection.mailFolder = folderGiven(connection.type, it) }
+        // Null leaves it as it is; an empty one takes it off.
+        input.clientId?.let { connection.clientId = clientIdGiven(connection.type, it) }
         input.headers?.let { connection.headers = referencedHeaders(connection.workspaceId, it) }
         input.pluginFields?.let { connection.pluginFields = if (connection.pluginType == null) mutableListOf() else it.toConnectionFields() }
         // Last, so that neither a URL in the input nor a type changed by this
@@ -329,6 +334,11 @@ class WorkspaceConnectionService(
         if (connection.type == ConnectionType.SLACK) {
             connection.url = SLACK_API_URL
             connection.authType = AuthType.BEARER_TOKEN
+        }
+        // Reddit likewise: one API, asked with a token got from the app, never a header of the form's.
+        if (connection.type == ConnectionType.REDDIT) {
+            connection.url = REDDIT_API_URL
+            connection.authType = AuthType.NONE
         }
     }
 
@@ -359,6 +369,7 @@ class WorkspaceConnectionService(
             connection.smtpUsername = null
             connection.smtpFrom = null
             connection.smtpPort = null
+            connection.clientId = null
             connection.urlOverride = null
             connection.headers = mutableListOf()
             connection.forgetLastCheck()
@@ -396,7 +407,7 @@ class WorkspaceConnectionService(
      */
     fun testDraftConnection(input: CreateWorkspaceConnectionInput): CheckResult {
         val slack = input.type == ConnectionType.SLACK
-        val url = if (slack) SLACK_API_URL else typedUrl(input.type, input.url)
+        val url = fixedUrl(input.type) ?: typedUrl(input.type, input.url)
         if (url.isEmpty()) throw ConnectionUrlInvalidException()
         val pluginType = input.pluginType?.trim()?.ifEmpty { null }
         if (pluginType != null && input.type != ConnectionType.HTTP) {
@@ -416,7 +427,7 @@ class WorkspaceConnectionService(
             type = input.type,
             pluginType = pluginType,
             url = url,
-            authType = if (slack) AuthType.BEARER_TOKEN else input.authType ?: AuthType.NONE,
+            authType = if (slack) AuthType.BEARER_TOKEN else if (input.type == ConnectionType.REDDIT) AuthType.NONE else input.authType ?: AuthType.NONE,
             secret = if (secretVariable == null) ownSecret else null,
             secretVariableId = secretVariable,
             clientCertificate = if (certificateVariable == null) ownCertificate else null,
@@ -430,6 +441,7 @@ class WorkspaceConnectionService(
             smtpFrom = input.smtpFrom?.trim()?.ifEmpty { null },
             smtpSecurity = input.smtpSecurity ?: defaultSecurity(input.type),
             mailFolder = folderGiven(input.type, input.mailFolder),
+            clientId = clientIdGiven(input.type, input.clientId),
             headers = referencedHeaders(input.workspaceId, input.headers.orEmpty()),
             pluginFields = if (pluginType == null) mutableListOf() else input.pluginFields.orEmpty().toConnectionFields(),
         )
@@ -448,6 +460,9 @@ class WorkspaceConnectionService(
         } else if (connection.type == ConnectionType.IMAP) {
             // Logs in, opens the folder and counts what is in it - read only, so nothing is marked.
             inbox.check(connection)
+        } else if (connection.type == ConnectionType.REDDIT) {
+            // Asks Reddit for an app-only token: the one thing an id and a secret are for.
+            reddit.check(connection)
         } else {
             connection.pluginType?.let { pluginChecks.ifAvailable?.check(connection, asTyped) }
                 ?: probe.check(credentials.target(connection), connection.type)
@@ -560,6 +575,20 @@ fun SecretReferences.boundHeaders(workspaceId: Long, given: List<HttpHeaderInput
 private fun defaultSecurity(type: ConnectionType): MailSecurity =
     if (type == ConnectionType.IMAP) MailSecurity.TLS else MailSecurity.STARTTLS
 
+/**
+ * The address a type with only one has, filled in rather than asked for: Slack's
+ * API, and Reddit's. Null for every type whose address is the form's.
+ */
+internal fun fixedUrl(type: ConnectionType): String? = when (type) {
+    ConnectionType.SLACK -> SLACK_API_URL
+    ConnectionType.REDDIT -> REDDIT_API_URL
+    else -> null
+}
+
+/** A Reddit app's client id as it is kept: only on REDDIT, trimmed, and nothing rather than blank. */
+private fun clientIdGiven(type: ConnectionType, clientId: String?): String? =
+    clientId?.trim()?.takeIf { type == ConnectionType.REDDIT && it.isNotEmpty() }?.take(200)
+
 /** The folder as it is kept: only on IMAP, trimmed, and nothing rather than blank or the inbox spelled out. */
 private fun folderGiven(type: ConnectionType, folder: String?): String? =
     folder?.trim()?.takeIf { type == ConnectionType.IMAP && it.isNotEmpty() && !it.equals(INBOX, ignoreCase = true) }?.take(255)
@@ -625,6 +654,8 @@ data class CreateWorkspaceConnectionInput(
     val smtpSecurity: MailSecurity? = null,
     /** The folder an IMAP connection reads; null or empty reads the inbox. */
     val mailFolder: String? = null,
+    /** A Reddit connection's app's client id; its secret arrives as [secret]. */
+    val clientId: String? = null,
     val headers: List<HttpHeaderInput>? = null,
     /** Whether new agents start with it granted; null is no. */
     val grantNewAgents: Boolean? = null,
@@ -690,6 +721,8 @@ data class UpdateWorkspaceConnectionInput(
     val smtpSecurity: MailSecurity? = null,
     /** The folder an IMAP connection reads. Null leaves it as it is; empty goes back to the inbox. */
     val mailFolder: String? = null,
+    /** A Reddit connection's app's client id. Null leaves it as it is; empty takes it off. */
+    val clientId: String? = null,
     val headers: List<HttpHeaderInput>? = null,
     /** Null leaves them as they are; a list replaces them all. */
     val pluginFields: List<ConnectionFieldInput>? = null,
@@ -797,6 +830,8 @@ data class WorkspaceConnectionView(
     val smtpSecurity: MailSecurity,
     /** The folder an IMAP connection reads, as it will be read: `INBOX` where none was chosen. Null on any other type. */
     val mailFolder: String?,
+    /** A Reddit connection's app's client id; null on any other type. */
+    val clientId: String?,
     val status: ConnectionStatus,
     /** What the last probe reported, for the settings screen. */
     val lastCheckMessage: String?,
@@ -873,6 +908,7 @@ data class WorkspaceConnectionView(
         smtpFrom = connection.smtpFrom,
         smtpSecurity = connection.smtpSecurity,
         mailFolder = if (connection.type == ConnectionType.IMAP) connection.mailFolder ?: INBOX else null,
+        clientId = connection.clientId,
         status = connection.status,
         lastCheckMessage = connection.lastCheckMessage,
         lastCheckedAt = connection.lastCheckedAt?.format(DateTimeFormatter.ISO_OFFSET_DATE_TIME),

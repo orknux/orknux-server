@@ -134,4 +134,19 @@ class ConnectionCredentials(private val references: SecretReferences) {
             folder = connection.mailFolder?.trim()?.ifEmpty { null } ?: INBOX,
         )
     }
+
+    /**
+     * The app a Reddit connection asks Reddit as: its client id, and its secret
+     * read now like every other credential - a [HeldCredential] rather than a
+     * value, so a missing or unreadable secret is said in words. Null while it
+     * is not a Reddit connection or names no client id.
+     */
+    fun redditApp(connection: WorkspaceConnection): RedditAppCredentials? {
+        if (connection.type != ConnectionType.REDDIT) return null
+        val clientId = connection.clientId?.trim()?.ifEmpty { null } ?: return null
+        return RedditAppCredentials(clientId, secretOf(connection))
+    }
 }
+
+/** A Reddit app's client id, and its secret as it was read. */
+data class RedditAppCredentials(val clientId: String, val secret: HeldCredential)
