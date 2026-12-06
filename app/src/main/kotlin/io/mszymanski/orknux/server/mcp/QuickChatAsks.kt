@@ -67,7 +67,11 @@ class QuickChatAsk(
     @Column(name = "page_subject", columnDefinition = "text")
     val pageSubject: String? = null,
 
-    /** CLAUDE_CODE where the person's own Claude Code answers it; null for the workspace's model. */
+    /**
+     * Who answers it: CLAUDE_CODE for the person's own Claude Code, `model:<id>`
+     * or `agent:<id>` for a model or an agent the panel chose, and null for the
+     * workspace's quick chat model.
+     */
     @Column(name = "answered_by", length = 32)
     val answeredBy: String? = null,
 
@@ -150,8 +154,8 @@ data class QuickChatThread(
 @Service
 class QuickChatAsks(
     private val asks: QuickChatAskRepository,
-    private val quickChat: QuickChat,
-    private val quickChatModels: QuickChatModels,
+    /** Who answers each question: the workspace's model, another model, an agent, or My Claude Code. */
+    private val answerers: QuickChatAnswerers,
     private val workspaces: WorkspaceRepository,
     private val claudeCode: io.mszymanski.orknux.server.claude.ClaudeCodeChats,
     private val mapper: ObjectMapper,
@@ -332,15 +336,24 @@ class QuickChatAsks(
         val subject = ask.pageSubject?.let { held -> runCatching { mapper.readValue(held, PageSubject::class.java) }.getOrNull() }
         val page = if (ask.pageLabel != null || ask.pagePath != null || subject != null) PageContext(ask.pageLabel, ask.pagePath, subject) else null
 
-        if (ask.answeredBy == io.mszymanski.orknux.server.chat.ANSWERED_BY_CLAUDE_CODE) {
+        /*
+         * Who answers, read again now rather than trusted from when it was
+         * asked: an agent switched off or a model removed in between is said,
+         * not asked anyway.
+         */
+        val answerer = try {
+            answerers.resolve(workspace, ask.answeredBy)
+        } catch (refused: QuickChatAnswererInvalidException) {
+            return settle(id, QuickChatAskStatus.FAILED, error = refused.message)
+        }
+        if (answerer == QuickChatAnswerer.ClaudeCode) {
             val question = turns.lastOrNull { it.role == "user" }?.content.orEmpty()
             val answered = claudeCode.askAbout(ask.userId, ask.workspaceId, page?.label, page?.path, question, subject = subjects.line(subject))
             return settle(id, QuickChatAskStatus.ANSWERED, result = mapOf("answer" to answered))
         }
 
-        val modelId = quickChatModels.of(workspace)
-            ?: return settle(id, QuickChatAskStatus.FAILED, error = "This workspace has no quick chat model.")
-        val said = quickChat.answer(modelId, ask.workspaceId, workspace.quickChatMayWrite, page, turns, ask.userId)
+        if (!answerers.offered(workspace, answerer)) return settle(id, QuickChatAskStatus.FAILED, error = QuickChatAnswerers.NO_MODEL)
+        val said = answerers.answer(workspace, answerer, page, turns, ask.userId)
         // Cut off by the server stopping: left waiting, for the server that answers next.
         if (ledger.stopping && said.completion !is ChatCompletion.Answered) return
         when (val answer = said.completion) {

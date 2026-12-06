@@ -38,17 +38,22 @@ class QuickChatAsksTest(
     @Autowired val asks: QuickChatAskRepository,
     @Autowired val workspaces: WorkspaceRepository,
     @Autowired val sweeper: ChatTurnSweeper,
+    @Autowired val agents: io.mszymanski.orknux.server.agent.AgentRepository,
 ) {
 
     private var workspaceId: Long = 0
     private lateinit var server: HttpServer
     private val asked = AtomicInteger()
 
+    /** What each request to the stub model carried, in order. */
+    private val bodies = java.util.concurrent.CopyOnWriteArrayList<String>()
+
     @BeforeEach
     fun reset() {
         asks.deleteAll()
         workspaceId = requireNotNull(workspaces.save(Workspace(name = "quick-${System.nanoTime()}")).id)
         asked.set(0)
+        bodies.clear()
     }
 
     @AfterEach
@@ -148,24 +153,110 @@ class QuickChatAsksTest(
         assertThat(api.asked(workspaceId, requireNotNull(theirs.id), 0).statusCode).isEqualTo(HttpStatus.NOT_FOUND)
     }
 
-    private fun request(question: String) =
-        QuickChatRequest(messages = listOf(QuickChatMessage("user", question)), page = PageContext("Executions", "/workspace/$workspaceId/executions"))
+    /**
+     * Any chat model or agent of the workspace can answer, not only the
+     * workspace's quick chat model - the choice the panel's Answered by makes.
+     */
+    @Test
+    fun `another chat model of the workspace answers where the panel chose it`() {
+        val endpoint = serveSaying("From the second.")
+        model(endpoint, name = "first")
+        val second = model(endpoint, name = "second")
+
+        val id = idOf(api.begin(workspaceId, request("Who are you?", "model:$second")).body)
+        val answered = body(api.asked(workspaceId, id, 10).body)
+
+        assertThat(answered["status"]).isEqualTo("ANSWERED")
+        assertThat(answered["answer"]).isEqualTo("From the second.")
+        assertThat(bodies.single()).containsPattern(""""model"\s*:\s*"second"""")
+        assertThat(asks.findById(id).get().answeredBy).isEqualTo("model:$second")
+    }
+
+    @Test
+    fun `left out, the workspace's quick chat model answers as before`() {
+        val endpoint = serveSaying("From the first.")
+        model(endpoint, name = "first")
+        model(endpoint, name = "second")
+
+        val id = idOf(api.begin(workspaceId, request("Who are you?")).body)
+        assertThat(body(api.asked(workspaceId, id, 10).body)["answer"]).isEqualTo("From the first.")
+        assertThat(bodies.single()).containsPattern(""""model"\s*:\s*"first"""")
+        assertThat(asks.findById(id).get().answeredBy).isNull()
+    }
+
+    @Test
+    fun `an agent of the workspace answers as itself, with where the person is`() {
+        val endpoint = serveSaying("As the agent.")
+        model(endpoint, name = "first")
+        val its = model(endpoint, name = "agents-own")
+        val agent = agent("Zed", its, prompt = "You are Zed, who keeps the nightly sync.")
+
+        val id = idOf(api.begin(workspaceId, request("Did the sync run?", "agent:$agent")).body)
+        val answered = body(api.asked(workspaceId, id, 10).body)
+
+        assertThat(answered["status"]).isEqualTo("ANSWERED")
+        assertThat(answered["answer"]).isEqualTo("As the agent.")
+        val sent = bodies.last()
+        assertThat(sent).containsPattern(""""model"\s*:\s*"agents-own"""")
+        assertThat(sent).contains("You are Zed, who keeps the nightly sync.", "/workspace/$workspaceId/executions")
+    }
+
+    @Test
+    fun `a model or an agent of another workspace is refused in words, with a code, and nothing is kept`() {
+        val endpoint = serveSaying("Never.")
+        model(endpoint, name = "first")
+        val elsewhere = requireNotNull(workspaces.save(Workspace(name = "other-${System.nanoTime()}")).id)
+        val theirModel = model(endpoint, name = "theirs", workspace = elsewhere)
+        val theirAgent = agent("Theirs", theirModel, workspace = elsewhere)
+        val switchedOff = agent("Off", model(endpoint, name = "mine"), enabled = false)
+
+        for (named in listOf("model:$theirModel", "agent:$theirAgent", "agent:$switchedOff", "somebody")) {
+            val refused = api.begin(workspaceId, request("Anyone?", named))
+            assertThat(refused.statusCode).isEqualTo(HttpStatus.BAD_REQUEST)
+            val said = body(refused.body)
+            assertThat(said["code"]).isEqualTo("QuickChatAnswererInvalid")
+            assertThat(said["error"] as String).contains("Choose a chat model or an agent of this workspace", named)
+            assertThat(said["arguments"]).isEqualTo(mapOf("answeredBy" to named))
+        }
+        assertThat(api.ask(workspaceId, request("Anyone?", "model:$theirModel")).statusCode).isEqualTo(HttpStatus.BAD_REQUEST)
+        assertThat(asks.findAll()).isEmpty()
+        assertThat(asked.get()).isEqualTo(0)
+    }
+
+    private fun agent(name: String, modelId: Long, prompt: String? = null, workspace: Long = workspaceId, enabled: Boolean = true): Long {
+        val id = graphQlTester.document(
+            """mutation { createAgent(input: { workspaceId: $workspace, name: "$name", type: LLM }) { id } }""",
+        ).execute().errors().verify().path("createAgent.id").entity(Long::class.java).get()
+        val held = agents.findById(id).get()
+        held.modelId = modelId
+        held.systemPrompt = prompt
+        held.enabled = enabled
+        agents.save(held)
+        return id
+    }
+
+    private fun request(question: String, answeredBy: String? = null) =
+        QuickChatRequest(
+            messages = listOf(QuickChatMessage("user", question)),
+            page = PageContext("Executions", "/workspace/$workspaceId/executions"),
+            answeredBy = answeredBy,
+        )
 
     @Suppress("UNCHECKED_CAST")
     private fun body(said: Any?): Map<String, Any?> = said as Map<String, Any?>
 
     private fun idOf(said: Any?): Long = (body(said)["id"] as String).toLong()
 
-    private fun model(endpoint: String): Long {
+    private fun model(endpoint: String, name: String = "stub", workspace: Long = workspaceId): Long {
         val providerId = graphQlTester.document(
             """mutation { createModelProvider(input: {
-                 workspaceId: $workspaceId, name: "Stub", endpoint: "$endpoint", secret: "sk-test"
+                 workspaceId: $workspace, name: "Stub $name", endpoint: "$endpoint", secret: "sk-test"
                }) { id } }""",
         ).execute().errors().verify().path("createModelProvider.id").entity(Long::class.java).get()
 
         return graphQlTester.document(
             """mutation { createModel(input: {
-                 providerId: $providerId, name: "Stub", modelId: "stub", kind: CHAT
+                 providerId: $providerId, name: "Stub $name", modelId: "$name", kind: CHAT
                }) { id } }""",
         ).execute().errors().verify().path("createModel.id").entity(Long::class.java).get()
     }
@@ -174,7 +265,7 @@ class QuickChatAsksTest(
         server = HttpServer.create(InetSocketAddress(InetAddress.getLoopbackAddress(), 0), 0)
         server.executor = java.util.concurrent.Executors.newCachedThreadPool()
         server.createContext("/chat/completions") { exchange ->
-            exchange.requestBody.reader(StandardCharsets.UTF_8).use { it.readText() }
+            bodies += exchange.requestBody.reader(StandardCharsets.UTF_8).use { it.readText() }
             asked.incrementAndGet()
             if (delayMillis > 0) Thread.sleep(delayMillis)
             val bytes = """{"choices":[{"message":{"role":"assistant","content":"$said"}}]}""".toByteArray(StandardCharsets.UTF_8)

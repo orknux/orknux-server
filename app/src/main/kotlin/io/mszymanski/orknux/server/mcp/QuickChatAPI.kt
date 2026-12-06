@@ -477,19 +477,30 @@ class QuickChat(
                 "You cannot change anything: you may look, and nothing else."
             },
         )
-        if (page != null) {
-            append("\n\nThe person is looking at ")
-            append(page.label?.takeIf { it.isNotBlank() } ?: "a page")
-            page.path?.takeIf { it.isNotBlank() }?.let { append(" ($it)") }
-            append(
-                ". Take \"this\", \"here\" and \"it\" to mean whatever that page is showing, " +
-                    "and use the ids in the path when they help.",
-            )
-            subject?.let { append("\n\n").append(it) }
-        }
+        pageParagraph(page, subject)?.let { append("\n\n").append(it) }
     }
 
     internal companion object {
+        /**
+         * Where the person is, as the model is told it: the page, and what it
+         * has open. Null with no page. Said the same way to the workspace's
+         * model and to an agent chosen to answer, so "this" means the same
+         * thing whoever is answering.
+         */
+        fun pageParagraph(page: PageContext?, subject: String?): String? {
+            if (page == null) return null
+            return buildString {
+                append("The person is looking at ")
+                append(page.label?.takeIf { it.isNotBlank() } ?: "a page")
+                page.path?.takeIf { it.isNotBlank() }?.let { append(" ($it)") }
+                append(
+                    ". Take \"this\", \"here\" and \"it\" to mean whatever that page is showing, " +
+                        "and use the ids in the path when they help.",
+                )
+                subject?.let { append("\n\n").append(it) }
+            }
+        }
+
         /** A function's own page; group 1 is the function's id. */
         val FUNCTION_PAGE = Regex("""/workspace/\d+/functions/(\d+)(?:[/?#]|$)""")
 
@@ -715,14 +726,14 @@ class QuickChat(
 @RestController
 class QuickChatAPI(
     private val workspaces: WorkspaceRepository,
-    private val quickChat: QuickChat,
     private val access: WorkspaceAccess,
-    private val quickChatModels: QuickChatModels,
     /** "My Claude Code": the person's own Claude Code answering in place of the workspace's model. */
     private val claudeCode: io.mszymanski.orknux.server.claude.ClaudeCodeChats,
     /** Questions answered on the server rather than inside the request, so they outlive it. */
     private val asks: QuickChatAsks,
     private val subjects: PageSubjects,
+    /** Who the panel chose to answer: the workspace's model, another of its models, one of its agents, or My Claude Code. */
+    private val answerers: QuickChatAnswerers,
 ) {
 
     @PostMapping("/api/workspaces/{workspaceId}/quick-chat")
@@ -731,13 +742,18 @@ class QuickChatAPI(
         @RequestBody asked: QuickChatRequest,
     ): ResponseEntity<Any> {
         val workspace = access.requireVisible(workspaceId)
+        val answerer = try {
+            answerers.resolve(workspace, asked.answeredBy)
+        } catch (refused: QuickChatAnswererInvalidException) {
+            return refused(refused)
+        }
 
         /*
          * Answered by the person's own Claude Code, where they chose it and it
          * is offered to them. Only the newest question goes: the session keeps
          * its own conversation, and the page is said beside it.
          */
-        if (asked.answeredBy == io.mszymanski.orknux.server.chat.ANSWERED_BY_CLAUDE_CODE) {
+        if (answerer == QuickChatAnswerer.ClaudeCode) {
             if (!claudeCode.availability().available) return refuse(HttpStatus.CONFLICT, io.mszymanski.orknux.server.claude.ClaudeCodeChats.UNAVAILABLE)
             val question = asked.messages.lastOrNull { it.role != "assistant" && it.content.isNotBlank() }?.content
                 ?: return refuse(HttpStatus.BAD_REQUEST, "There is nothing to answer.")
@@ -745,18 +761,16 @@ class QuickChatAPI(
             return ResponseEntity.ok(mapOf("answer" to claudeCode.askAbout(person, workspaceId, asked.page?.label, asked.page?.path, question, subject = subjects.line(asked.page?.subject))))
         }
 
-        val modelId = quickChatModels.of(workspace)
-            ?: return refuse(HttpStatus.CONFLICT, "This workspace has no quick chat model.")
+        if (!answerers.offered(workspace, answerer)) return refuse(HttpStatus.CONFLICT, QuickChatAnswerers.NO_MODEL)
 
         val turns = asked.messages
             .filter { it.content.isNotBlank() }
             .map { ChatTurn(role = if (it.role == "assistant") "assistant" else "user", content = it.content) }
         if (turns.isEmpty()) return refuse(HttpStatus.BAD_REQUEST, "There is nothing to answer.")
 
-        val said = quickChat.answer(
-            modelId,
-            workspaceId,
-            workspace.quickChatMayWrite,
+        val said = answerers.answer(
+            workspace,
+            answerer,
             asked.page,
             turns,
             // Who is at the panel. Resolved here rather than deeper down: this
@@ -791,14 +805,18 @@ class QuickChatAPI(
     ): ResponseEntity<Any> {
         val workspace = access.requireVisible(workspaceId)
         val person = SecurityContextHolder.getContext().authentication?.name ?: return refuse(HttpStatus.UNAUTHORIZED, "Nobody is signed in.")
-        val byClaude = asked.answeredBy == io.mszymanski.orknux.server.chat.ANSWERED_BY_CLAUDE_CODE
-        if (byClaude && !claudeCode.availability().available) {
+        val answerer = try {
+            answerers.resolve(workspace, asked.answeredBy)
+        } catch (refused: QuickChatAnswererInvalidException) {
+            return refused(refused)
+        }
+        if (answerer == QuickChatAnswerer.ClaudeCode && !claudeCode.availability().available) {
             return refuse(HttpStatus.CONFLICT, io.mszymanski.orknux.server.claude.ClaudeCodeChats.UNAVAILABLE)
         }
-        if (!byClaude && quickChatModels.of(workspace) == null) return refuse(HttpStatus.CONFLICT, "This workspace has no quick chat model.")
+        if (!answerers.offered(workspace, answerer)) return refuse(HttpStatus.CONFLICT, QuickChatAnswerers.NO_MODEL)
         val messages = asked.messages.filter { it.content.isNotBlank() }
         if (messages.none { it.role != "assistant" }) return refuse(HttpStatus.BAD_REQUEST, "There is nothing to answer.")
-        val kept = asks.ask(workspaceId, person, messages, asked.page, asked.answeredBy.takeIf { byClaude })
+        val kept = asks.ask(workspaceId, person, messages, asked.page, answerer.key)
         return ResponseEntity.ok(mapOf("id" to kept.id.toString(), "status" to kept.status.name))
     }
 
@@ -864,6 +882,23 @@ class QuickChatAPI(
     private fun refuse(status: HttpStatus, says: String): ResponseEntity<Any> =
         ResponseEntity.status(status).body(mapOf("error" to says))
 
+    /**
+     * A refusal the panel can say in the reader's language: `error` as every
+     * older panel reads it, and the code and arguments a GraphQL refusal
+     * carries, which the interface's catalogue is keyed on.
+     */
+    private fun refused(failure: QuickChatAnswererInvalidException): ResponseEntity<Any> {
+        val said = failure.message ?: "That cannot answer here."
+        return ResponseEntity.status(HttpStatus.BAD_REQUEST).body(
+            mapOf(
+                "error" to said,
+                "message" to said,
+                "code" to io.mszymanski.orknux.server.graphql.codeOf(failure),
+                "arguments" to failure.arguments,
+            ),
+        )
+    }
+
     companion object {
         /** What the panel is handed for an answer: the words, and any change offered beside them. */
         fun answerOf(answer: ChatCompletion.Answered, said: QuickChat.Answer): Map<String, Any?> = buildMap {
@@ -913,6 +948,10 @@ data class QuickChatMessage @JsonCreator constructor(
 data class QuickChatRequest @JsonCreator constructor(
     @JsonProperty("messages") val messages: List<QuickChatMessage>,
     @JsonProperty("page") val page: PageContext?,
-    /** CLAUDE_CODE to have the person's own Claude Code answer; absent for the workspace's quick chat model. */
+    /**
+     * Who answers: absent for the workspace's quick chat model, `model:<id>`
+     * for another of its chat models, `agent:<id>` for one of its agents, and
+     * CLAUDE_CODE for the person's own Claude Code.
+     */
     @JsonProperty("answeredBy") val answeredBy: String? = null,
 )
