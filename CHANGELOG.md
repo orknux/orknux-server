@@ -15,6 +15,21 @@ released together, under one version, and a reader who has to hold two
 changelogs side by side to work out what a release contains is a reader we
 have failed.
 
+## 1.5.2
+
+### ✨ Added
+
+- **The feed sources and the article on the Feeds page are dragged to a width.** Their inner edges are handles; each browser keeps the widths, and a double-click puts one back.
+- **Agents read feed items from a stretch of time.** `orknux_feed_items` takes `since` and `until`: a date, a date and time, or how long ago (`24h`, `7d`).
+
+### 🔧 Changed
+
+- **Send now beside a queued message is a button.** It is drawn as voice mode's Send now, rather than as a link.
+
+### 🐛 Fixed
+
+- **The desktop app no longer notifies about a chat that is open on screen.** A chat in a visible window, focused or not, or in either half of a split, is left alone; a chat in a background tab or a minimised window still notifies.
+
 ## 1.5.1
 
 ### 🐛 Fixed
