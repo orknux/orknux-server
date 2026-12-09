@@ -175,7 +175,15 @@ class ConnectionHeaderVariablesTest(
             .path("createWorkspaceConnection.id").entity(Long::class.java).get()
         val file = String(requireNotNull(transfer.exportConnection(workspaceId, id).body))
         assertThat(file).contains("\"catalog\" : \"Vault\"", "\"name\" : \"TENANT\"").doesNotContain("acme")
-        assertThat(duplicator.export(workspaceId)).contains("\"catalog\" : \"Vault\"", "\"name\" : \"TENANT\"").doesNotContain("acme")
+        /*
+         * A workspace file carries its variables whole since the export chose
+         * its parts, so TENANT's own value is in it, as the variable's - but a
+         * secret never is, in clear, and the header still names the variable
+         * rather than holding a value of its own.
+         */
+        val workspaceFile = duplicator.export(workspaceId)
+        assertThat(workspaceFile).contains("\"catalog\" : \"Vault\"", "\"name\" : \"TENANT\"").doesNotContain("key-1")
+        assertThat(workspaceFile.substringAfter("\"connections\"").substringBefore("\"variableCatalogs\"")).doesNotContain("acme")
 
         fun import() = graphQlTester.document(
             """mutation(${'$'}content: String!) { importIntegrations(workspaceId: $otherWorkspace, content: ${'$'}content) {
