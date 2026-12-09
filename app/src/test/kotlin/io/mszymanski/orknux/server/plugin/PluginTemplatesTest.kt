@@ -44,9 +44,10 @@ class PluginTemplatesTest(
 
     /** An export of a workflow, as the plugin's author would have taken it from their own Orknux. */
     private fun exported(name: String): String {
+        // The workflow's own id, which an export names - not the id of its place in the workspace.
         val id = graphQlTester.document(
-            """mutation { createWorkflow(input: { workspaceId: $from, name: "$name", description: "Answers mentions." }) { id } }""",
-        ).execute().path("createWorkflow.id").entity(Long::class.java).get()
+            """mutation { createWorkflow(input: { workspaceId: $from, name: "$name", description: "Answers mentions." }) { workflowId } }""",
+        ).execute().path("createWorkflow.workflowId").entity(Long::class.java).get()
         return graphQlTester.document("""query { exportComponent(workspaceId: $from, kind: WORKFLOW, id: $id, depth: DEEP) { json } }""")
             .execute().path("exportComponent.json").entity(String::class.java).get()
     }

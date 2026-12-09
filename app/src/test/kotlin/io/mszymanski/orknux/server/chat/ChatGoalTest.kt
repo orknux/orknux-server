@@ -80,8 +80,8 @@ class ChatGoalTest(
         // The first turn was told the goal; the second, the reviewer's feedback.
         assertThat(workerHeard[0]).contains("Goal · iteration 1 of 5").contains("Summarise the incident")
         assertThat(workerHeard[1]).contains("Goal · iteration 2 of 5").contains("Add a title to the summary.")
-        // The reviewer is dismissed once the goal is met.
-        assertThat(agents.findTemporaryBySession(goal.llmSessionId)).isEmpty()
+        // The reviewer is dismissed once the goal is met - just after the status is written, so waited for.
+        await().atMost(Duration.ofSeconds(10)).until { agents.findTemporaryBySession(goal.llmSessionId).isEmpty() }
 
         graphQlTester.document("{ chatGoal(chatId: $chatId) { status iteration maxIterations lastFeedback } }").execute()
             .path("chatGoal.status").entity(String::class.java).isEqualTo("MET")
@@ -114,7 +114,7 @@ class ChatGoalTest(
 
         val goal = goals.findFirstByChatIdOrderByIdDesc(chatId)!!
         assertThat(goal.status).isEqualTo(ChatGoalStatus.STOPPED)
-        assertThat(agents.findTemporaryBySession(goal.llmSessionId)).isEmpty()
+        await().atMost(Duration.ofSeconds(10)).until { agents.findTemporaryBySession(goal.llmSessionId).isEmpty() }
         // Whatever turn was already under way, no review starts another.
         await().pollDelay(Duration.ofMillis(500)).atMost(Duration.ofSeconds(5)).until { true }
         assertThat(worked.get()).isLessThanOrEqualTo(1)
