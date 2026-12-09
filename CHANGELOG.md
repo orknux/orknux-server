@@ -15,6 +15,35 @@ released together, under one version, and a reader who has to hold two
 changelogs side by side to work out what a release contains is a reader we
 have failed.
 
+## 1.5.3
+
+### ✨ Added
+
+- **Links in sheets.** An address typed into a cell is a link, Ctrl+click opens it, Ctrl+K inserts one with words of its own, and `=HYPERLINK` works; links survive .xlsx export and import, and an agent reading the sheet is told where each leads.
+- **A tool can be Blocked for an agent.** The last state on a tool's row: the tool is out of the agent's grant, and neither a chat nor a task can ask for it.
+- **A workspace export says what it holds.** Chat history, memories and feeds can be ticked in, and *Include credentials* seals every key and token with a password the import asks for. A file holding any of these is format version 2, which older installations refuse.
+- **Slack shows that the bot is working.** A Slack trigger's *Show that the bot is working* puts "is typing…" under the message, or an ⏳ where the app has no Agents & AI Apps, until the run ends.
+- **Plugins can decorate a session's transcript.** With Slack plugin 1.40 a member's id reads as their name beside it; what is stored is unchanged.
+- **Plugins can bring workflow templates.** They are offered under *Use template*, marked with their plugin, and follow it. Slack plugin 1.41 brings *Slack agent*: a mention trigger, one conversation per thread, an agent with the Slack reading tools and *Respond in Slack*.
+- **The admin workspace's MCP endpoint offers the admin tools.**
+- **Feeds recommends sources** in *Add a source*, from the ones already followed, and a button takes a long list or article back to its top.
+- **A recipe lists what uses it** - the recipes extending it, the boxes offering it, the agents meeting it - folded under *Used by*.
+- **Add Connection links to the plugin catalog** for kinds of connection a plugin brings.
+
+### 🔧 Changed
+
+- **An agent's plugin call reaches only the Slack connections it was granted**, plus the Slack plugin's own, whether it names one by id or by name. An agent that posted through a Slack it was never granted is now refused: grant it that connection on the agent's page.
+- **A plugin's own connection parameter fills itself in** where the workspace has exactly one connection of that kind, and connections lent to a workspace can be chosen for one.
+- **A question a Slack message asked is signed by its author** in the session, rather than by the node.
+- **The open catalog of Skills, Memory and Recipes is in the address**, so a reload or a shared link opens it.
+- **The desktop app keeps its port between starts**, so lists keep their page size and panes their width when another program holds 8080.
+- The open feed entry is marked more strongly, and recipe cards are plainer.
+
+### 🐛 Fixed
+
+- **An agent edited in the panel beside a workflow is saved.** A model picked or a tool switched there was lost; the panel now saves a moment after each edit and when it closes.
+- **The skill and recipe editor shows what is there** after lines are deleted, so deleting what looks like space no longer deletes words beside it.
+
 ## 1.5.2
 
 ### ✨ Added
