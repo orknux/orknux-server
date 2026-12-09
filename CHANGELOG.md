@@ -15,7 +15,9 @@ released together, under one version, and a reader who has to hold two
 changelogs side by side to work out what a release contains is a reader we
 have failed.
 
-## 1.5.3
+## 1.5.4
+
+1.5.3 was tagged but never published: its build stopped on two tests, fixed here. Everything below is new since 1.5.2.
 
 ### ✨ Added
 
