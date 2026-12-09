@@ -304,4 +304,47 @@ class AgentRecipeMarkTest(
             Triple("local", start, RecipeVisibility.HIDE),
         )
     }
+
+    /** A recipe's Used by: rows as kind, name, visibility. */
+    private fun usedBy(recipeId: Long): List<List<String?>> {
+        val rows = graphQlTester.document("""query { boxRecipe(id: $recipeId) { usedBy { kind name workspaceName visibility } } }""")
+            .execute().path("boxRecipe.usedBy").entity(List::class.java).get()
+        return rows.map { row ->
+            row as Map<*, *>
+            listOf(row["kind"] as String?, row["name"] as String?, row["workspaceName"] as String?, row["visibility"] as String?)
+        }
+    }
+
+    @Test
+    fun `a recipe's page says what uses it - the recipes extending it, the boxes offering it and the agents meeting it`() {
+        val key = graphQlTester.document("""query { boxRecipe(id: $start) { key } }""").execute().path("boxRecipe.key").entity(String::class.java).get()
+        graphQlTester.document(
+            """mutation(${'$'}input: BoxRecipeInput!) { createBoxRecipe(input: ${'$'}input) { id } }""",
+        ).variable("input", mapOf("catalogId" to docker, "name" to "Start Docker on ARM", "content" to "Then set the platform.", "extendsKey" to key))
+            .execute().path("createBoxRecipe.id").entity(Long::class.java).get()
+        val elsewhere = requireNotNull(workspaces.save(Workspace(name = "other-desk")).id)
+        agents.save(Agent(workspaceId = elsewhere, name = "No boxes", type = AgentType.LLM))
+
+        assertThat(usedBy(start)).containsExactly(
+            listOf("RECIPE", "Start Docker on ARM", null, null),
+            listOf("BOX", LOCAL_BOX_NAME, null, "ALWAYS"),
+            listOf("AGENT", "Builder", "recipe-marks", "ALWAYS"),
+        )
+        assertThat(usedBy(mirror)).containsExactly(
+            listOf("BOX", LOCAL_BOX_NAME, null, "OFFER"),
+            listOf("AGENT", "Builder", "recipe-marks", "OFFER"),
+        )
+        // Hidden by the box: the box still holds it, and no agent meets it.
+        assertThat(usedBy(notes)).containsExactly(listOf("BOX", LOCAL_BOX_NAME, null, "HIDE"))
+        // The agent's own mark wins over the box's, either way.
+        mark(notes, "OFFER")
+        assertThat(usedBy(notes)).contains(listOf("AGENT", "Builder", "recipe-marks", "OFFER"))
+        mark(mirror, "HIDE")
+        assertThat(usedBy(mirror)).containsExactly(listOf("BOX", LOCAL_BOX_NAME, null, "OFFER"))
+        // Switched off, it reaches nobody.
+        val off = recipes.findById(start).get().apply { enabled = false }
+        recipes.save(off)
+        assertThat(usedBy(start).map { it[0] }).doesNotContain("AGENT")
+    }
 }
+

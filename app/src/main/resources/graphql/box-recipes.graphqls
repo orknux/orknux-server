@@ -217,6 +217,23 @@ extend type BoxRecipe {
     chainParameters: [RecipeChainParameter!]!
     "The recipes extending it, by name."
     children: [String!]!
+    "What it reaches: the recipes extending it, the boxes offering it with their mark, and the agents meeting it on one of their boxes."
+    usedBy: [RecipeUse!]!
+}
+
+enum RecipeUseKind { RECIPE BOX AGENT }
+
+"One thing a recipe reaches, and where to open it."
+type RecipeUse {
+    kind: RecipeUseKind!
+    "A recipe's or an agent's id, or a box's: local, or its row id."
+    id: ID!
+    name: String!
+    "An agent's workspace; null for a recipe or a box."
+    workspaceId: ID
+    workspaceName: String
+    "How a box or an agent shows it; null for a recipe."
+    visibility: RecipeVisibility
 }
 
 input RecipeParameterInput {

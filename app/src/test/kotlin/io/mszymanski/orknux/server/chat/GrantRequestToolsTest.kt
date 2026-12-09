@@ -114,6 +114,35 @@ class GrantRequestToolsTest(
     }
 
     @Test
+    fun `a Blocked tool is taken out of the grant, neither listed nor askable, until it is unblocked`() {
+        // Held first, so blocking it is seen to take it away.
+        graphQlTester.document("mutation { updateAgent(id: ${agent.id}, input: { name: \"Helper\", tools: [\"lookupOrder\"], requiredTools: [\"lookupOrder\"] }) { id } }").execute()
+        val blocking = graphQlTester.document(
+            "mutation { updateAgent(id: ${agent.id}, input: { name: \"Helper\", blockedTools: [\"lookupOrder\", \" orknux \", \"lookupOrder\"] }) { blockedTools tools requiredTools } }",
+        ).execute()
+        blocking.path("updateAgent.blockedTools").entityList(String::class.java).containsExactly("lookupOrder", "orknux")
+        assertThat(blocking.path("updateAgent.tools").entityList(String::class.java).get()).doesNotContain("lookupOrder")
+        assertThat(blocking.path("updateAgent.requiredTools").entityList(String::class.java).get()).doesNotContain("lookupOrder")
+        assertThat(audit.findAll().map { it.message }).contains("Agent Helper: lookupOrder blocked")
+
+        val listed = call(GrantRequestTools.LIST).path("tools").values().map { it.path("name").stringValue() }
+        assertThat(listed).isNotEmpty().doesNotContain("lookupOrder", GrantRequestTools.ORKNUX)
+
+        // Asked for by name all the same, it is answered as something that is not here, and nobody is asked.
+        val asked = call(GrantRequestTools.ASK, mapOf("tools" to listOf("lookupOrder"), "why" to "to look up an order"))
+        assertThat(asked.path("error").stringValue()).contains("lookupOrder is not something you could be granted")
+        assertThat(requests.findAll()).isEmpty()
+
+        // Unblocked, it is listed again, and may be granted like any other.
+        graphQlTester.document("mutation { updateAgent(id: ${agent.id}, input: { name: \"Helper\", blockedTools: [] }) { blockedTools } }").execute()
+            .path("updateAgent.blockedTools").entityList(String::class.java).hasSize(0)
+        assertThat(audit.findAll().map { it.message }).contains("Agent Helper: lookupOrder unblocked")
+        assertThat(call(GrantRequestTools.LIST).path("tools").values().map { it.path("name").stringValue() }).contains("lookupOrder")
+        graphQlTester.document("mutation { updateAgent(id: ${agent.id}, input: { name: \"Helper\", tools: [\"lookupOrder\"] }) { id } }").execute()
+        assertThat(tools.offeringFor(agents.findByIdOrNull(agent.id!!)!!).let { it.core + it.searchable }.map { it.name }).contains("lookupOrder")
+    }
+
+    @Test
     fun `asking puts the tools to the person, and accepting grants them for good`() {
         val asked = call(GrantRequestTools.ASK, mapOf("tools" to listOf("lookupOrder", DateTools.NOW), "why" to "to answer about order 42"))
         assertThat(asked.path("status").stringValue()).isEqualTo("pending")

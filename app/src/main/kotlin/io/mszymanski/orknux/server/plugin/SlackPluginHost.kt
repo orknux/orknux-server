@@ -1,5 +1,6 @@
 package io.mszymanski.orknux.server.plugin
 
+import io.mszymanski.orknux.connector.connection.ConnectionType
 import io.mszymanski.orknux.connector.connection.Delivery
 import io.mszymanski.orknux.connector.connection.LinkedMessage
 import io.mszymanski.orknux.connector.connection.Mention
@@ -65,6 +66,8 @@ class SlackPluginHost(
     /** Slack's read methods and file downloads, with the connection's own tokens. Issue #647. */
     private val webApi: SlackWebApi,
     private val connections: WorkspaceConnectionService,
+    /** Which connections other workspaces lend the caller's, for a Slack named rather than numbered. */
+    @param:org.springframework.context.annotation.Lazy private val sharing: io.mszymanski.orknux.server.sharing.WorkspaceSharing,
     private val mapper: ObjectMapper,
     /**
      * The other thing the server does on a caller's behalf; see
@@ -330,13 +333,8 @@ class SlackPluginHost(
          * the plugin template happens to declare would have made the documented
          * path the one that does not work.
          */
-        val connectionId = given.get(0)?.let { held ->
-            when {
-                held.isNumber -> held.asLong()
-                held.isTextual -> held.asString().trim().toLongOrNull()
-                else -> null
-            }
-        } ?: return refusal(noConnection(given.get(0)))
+        val connectionId = connectionOf(given.get(0), on)
+            ?: return refusal(noConnection(given.get(0)))
         val channel = given.get(1)?.takeIf { it.isTextual }?.asString()
             ?: return refusal("the second argument has to be a channel")
         val threadTs = given.get(2)?.takeIf { it.isTextual }?.asString()
@@ -394,7 +392,7 @@ class SlackPluginHost(
         if (!given.isArray || given.size() < 3) {
             return refusal("that call takes a connection, a channel and some text")
         }
-        val connectionId = connectionOf(given.get(0))
+        val connectionId = connectionOf(given.get(0), on)
             ?: return refusal(noConnection(given.get(0)))
         val channel = given.get(1)?.takeIf { it.isTextual }?.asString()
             ?: return refusal("the second argument has to be a channel")
@@ -421,7 +419,7 @@ class SlackPluginHost(
         if (!given.isArray || given.size() < 4) {
             return refusal("that call takes a connection, a channel, a message and an emoji")
         }
-        val connectionId = connectionOf(given.get(0))
+        val connectionId = connectionOf(given.get(0), on)
             ?: return refusal(noConnection(given.get(0)))
         val channel = given.get(1)?.takeIf { it.isTextual }?.asString()
             ?: return refusal("the second argument has to be a channel")
@@ -447,7 +445,7 @@ class SlackPluginHost(
         if (!given.isArray || given.size() < 2) {
             return refusal("that call takes a connection and a message link")
         }
-        val connectionId = connectionOf(given.get(0))
+        val connectionId = connectionOf(given.get(0), on)
             ?: return refusal(noConnection(given.get(0)))
         val link = given.get(1)?.takeIf { it.isTextual }?.asString()
             ?: return refusal("the second argument has to be a message link")
@@ -476,7 +474,7 @@ class SlackPluginHost(
         if (!given.isArray || given.size() < 2) {
             return refusal("that call takes a connection and a user id")
         }
-        val connectionId = connectionOf(given.get(0))
+        val connectionId = connectionOf(given.get(0), on)
             ?: return refusal(noConnection(given.get(0)))
         val userId = given.get(1)?.takeIf { it.isTextual }?.asString()
             ?: return refusal("the second argument has to be a user id")
@@ -507,7 +505,7 @@ class SlackPluginHost(
         if (!given.isArray || given.size() < 2) {
             return refusal("that call takes a connection and a name")
         }
-        val connectionId = connectionOf(given.get(0))
+        val connectionId = connectionOf(given.get(0), on)
             ?: return refusal(noConnection(given.get(0)))
         val name = given.get(1)?.takeIf { it.isTextual }?.asString()
             ?: return refusal("the second argument has to be a name")
@@ -532,7 +530,7 @@ class SlackPluginHost(
         if (!given.isArray || given.size() < 2) {
             return refusal("that call takes a connection and a query")
         }
-        val connectionId = connectionOf(given.get(0))
+        val connectionId = connectionOf(given.get(0), on)
             ?: return refusal(noConnection(given.get(0)))
         val query = given.get(1)?.takeIf { it.isTextual }?.asString()
             ?: return refusal("the second argument has to be a query")
@@ -581,7 +579,7 @@ class SlackPluginHost(
         if (!given.isArray || given.size() < 2) {
             return refusal("that call takes a connection and what was typed")
         }
-        val connectionId = connectionOf(given.get(0))
+        val connectionId = connectionOf(given.get(0), on)
             ?: return refusal(noConnection(given.get(0)))
         val typed = given.get(1)?.takeIf { it.isTextual }?.asString() ?: ""
         val kind = given.get(2)?.takeIf { it.isTextual }?.asString()?.let { asked ->
@@ -629,7 +627,7 @@ class SlackPluginHost(
         if (!given.isArray || given.size() < 2 || !given.get(1).isObject) {
             return refusal("that call takes a connection and a file")
         }
-        val connectionId = connectionOf(given.get(0))
+        val connectionId = connectionOf(given.get(0), on)
             ?: return refusal(noConnection(given.get(0)))
         val file = given.get(1)
         fun text(field: String): String? =
@@ -696,7 +694,7 @@ class SlackPluginHost(
         if (!given.isArray || given.size() < 2 || !given.get(1).isObject) {
             return refusal("that call takes a connection and what to read")
         }
-        val connectionId = connectionOf(given.get(0))
+        val connectionId = connectionOf(given.get(0), on)
             ?: return refusal(noConnection(given.get(0)))
         val asked = given.get(1)
         fun text(field: String): String? =
@@ -754,12 +752,39 @@ class SlackPluginHost(
         }
     }
 
-    private fun connectionOf(node: tools.jackson.databind.JsonNode?): Long? = node?.let { held ->
+    /*
+     * A connection's id, or its name in the calling workspace.
+     *
+     * The id is what the tools ask for, but an agent is shown its grants by
+     * name and writes the name - "Slack" - as often as the id; refusing it
+     * failed a scheduled post that had nothing else wrong with it, and the
+     * task was told not to try twice. A name is looked up only among the
+     * workspace's own Slack connections, so it reaches nothing an id from
+     * the same workspace would not, and goes through the same checks after.
+     * An exact name wins over one differing only in case; two that differ
+     * only in case answer nothing rather than a guess.
+     */
+    internal fun connectionOf(node: tools.jackson.databind.JsonNode?, on: Long?): Long? = node?.let { held ->
         when {
             held.isNumber -> held.asLong()
-            held.isTextual -> held.asString().trim().toLongOrNull()
+            held.isTextual -> held.asString().trim().let { said ->
+                said.toLongOrNull() ?: slackNamed(said, on)
+            }
+            // A handle, which is what a `connection` argument and the plugin's own setting arrive as.
+            held.isObject && held.has("id") -> held.path("id").asLong(0).takeIf { it > 0 }
             else -> null
         }
+    }
+        // An agent's call reaches what it was granted and the plugin's own Slack, by id or by name alike.
+        ?.takeIf { CallerConnections.mayReach(it) }
+
+    private fun slackNamed(name: String, on: Long?): Long? {
+        if (name.isEmpty() || on == null) return null
+        // Its own and the ones lent to it, which the doors below accept as well.
+        val slacks = (connections.workspaceConnections(on) + sharing.connectionsLentTo(on).mapNotNull { connections.workspaceConnection(it) })
+            .filter { it.type == ConnectionType.SLACK && CallerConnections.mayReach(it.id) }
+        slacks.singleOrNull { it.name == name }?.let { return it.id }
+        return slacks.filter { it.name.equals(name, ignoreCase = true) }.singleOrNull()?.id
     }
 
     /*
@@ -779,8 +804,8 @@ class SlackPluginHost(
                 "Slack connections you have been granted, or set the Slack plugin's own Slack on this " +
                 "workspace's Plugins page"
         } else {
-            "${said.take(40)} is not a Slack connection: pass the id of one of the Slack connections you have " +
-                "been granted, or leave it out to use the one set up on the Slack plugin"
+            "${said.take(40)} is not a Slack connection: pass the id or exact name of one of the Slack connections " +
+                "you have been granted, or leave it out to use the one set up on the Slack plugin"
         }
     }
 

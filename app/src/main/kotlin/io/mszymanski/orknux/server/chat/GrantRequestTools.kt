@@ -134,6 +134,16 @@ class GrantRequestTools(
      */
     fun grantables(given: Agent): List<Grantable> {
         val agent = given.id?.let { agents.findByIdOrNull(it) } ?: given
+        // What a person Blocked is not there at all: not listed, and not to be asked for by name.
+        val blocked = agent.blockedTools.toSet()
+        return everything(agent).filter { it.name !in blocked }
+    }
+
+    /**
+     * Every grant this workspace could give [agent] and has not, Blocked or
+     * not, in the names [grantables] uses.
+     */
+    fun everything(agent: Agent): List<Grantable> {
         return buildList {
             // Built-ins: the ones on by default that it has hidden, and the ones off until asked for.
             BuiltInTools.GRANTED.filter { it in agent.hiddenTools }.forEach {

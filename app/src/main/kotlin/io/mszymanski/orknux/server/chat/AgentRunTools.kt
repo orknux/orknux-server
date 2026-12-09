@@ -1555,6 +1555,8 @@ class AgentRunTools(
          */
         hiddenTools = agent.hiddenTools.toMutableList(),
         delegatedTools = agent.delegatedTools.toMutableList(),
+        // And what it has Blocked, or asked it could ask for what its page blocked.
+        blockedTools = agent.blockedTools.toMutableList(),
         connections = agent.connections.toMutableList(),
         skillCatalogs = agent.skillCatalogs.toMutableList(),
         memoryCatalogs = agent.memoryCatalogs.toMutableList(),

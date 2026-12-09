@@ -161,7 +161,7 @@ class WorkspaceAPI(
                 name,
                 by,
                 progress = { step -> key?.let { copyProgress.report(it, step) } },
-                parts = parts?.toSet() ?: io.mszymanski.orknux.server.transfer.WorkspaceCopyPart.entries.toSet(),
+                parts = parts?.toSet() ?: io.mszymanski.orknux.server.transfer.WorkspaceCopyPart.DEFAULTS,
             )
         } finally {
             key?.let { copyProgress.forget(it) }
@@ -194,7 +194,12 @@ class WorkspaceAPI(
      * refused rather than changed, since it was a choice.
      */
     @MutationMapping
-    fun importWorkspace(@Argument content: String, @Argument name: String?, @Argument progressKey: String?): WorkspaceCopyView {
+    fun importWorkspace(
+        @Argument content: String,
+        @Argument name: String?,
+        @Argument progressKey: String?,
+        @Argument password: String?,
+    ): WorkspaceCopyView {
         access.requireAdmin()
         val chosen = name?.trim()?.takeIf { it.isNotEmpty() }
         if (chosen != null && repository.findByName(chosen) != null) throw WorkspaceNameTakenException(chosen)
@@ -203,11 +208,21 @@ class WorkspaceAPI(
             .getContext().authentication?.name ?: "system"
         val key = progressKey?.trim()?.takeIf { it.isNotEmpty() }
         val made = try {
-            duplicator.importFile(content, wanted, by, progress = { step -> key?.let { copyProgress.report(it, step) } })
+            duplicator.importFile(
+                content,
+                wanted,
+                by,
+                progress = { step -> key?.let { copyProgress.report(it, step) } },
+                password = password?.takeIf { it.isNotEmpty() },
+            )
         } finally {
             key?.let { copyProgress.forget(it) }
         }
-        auditRecorder.record(made.workspaceId, WorkspaceAuditCategory.WORKSPACE, "Workspace ${made.name} imported")
+        auditRecorder.record(
+            made.workspaceId,
+            WorkspaceAuditCategory.WORKSPACE,
+            "Workspace ${made.name} imported" + if (made.credentialsOpened) ", with its credentials" else "",
+        )
         return WorkspaceCopyView(
             workspace = repository.findByIdOrNull(made.workspaceId) ?: throw WorkspaceNotFoundException(made.workspaceId),
             carried = made.counts.map { (kind, count) -> CopiedKind(kind, count) },

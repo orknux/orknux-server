@@ -53,7 +53,7 @@ const val WORKSPACE_FILE_FORMAT: String = "orknux-workspace"
  * meaning of something in the file changes; a field an older reader can ignore
  * is not a bump.
  */
-const val WORKSPACE_FILE_VERSION: Int = 1
+const val WORKSPACE_FILE_VERSION: Int = 2
 
 /** One model by what it is called, which is how a file names one. */
 data class ModelName(val provider: String, val name: String)
@@ -419,9 +419,44 @@ internal class WorkspaceFileContent(
     val providers: List<JsonNode>,
     val components: List<FileComponent>,
     val variables: List<String>,
+    /** Version 2: the memory catalogs and what is in them, where the export carried Memories. */
+    val memoryCatalogs: List<FileMemoryCatalog> = emptyList(),
+    /** Version 2: the chats, where the export carried Chat history. */
+    val chats: List<ChatHistoryTransfer.Chat> = emptyList(),
+    /** Version 2: the feeds and their entries, where the export carried Feeds. */
+    val feeds: List<FeedTransfer.Source> = emptyList(),
+    /** Version 2: the variable catalogs and every variable whole, a secret's value only in [credentials]. */
+    val variableCatalogs: List<FileVariableCatalog> = emptyList(),
+    /**
+     * The credentials, opened with the password the import was given: by
+     * external kind, then name, then field - and `variables`, by catalog and
+     * name, for the secrets' values. Null where the file has none, or none
+     * was opened.
+     */
+    val credentials: JsonNode? = null,
+    /** Whether the file holds sealed credentials that were not opened, because no password was given. */
+    val credentialsLeftSealed: Boolean = false,
 )
 
-internal fun readWorkspaceFile(mapper: tools.jackson.databind.ObjectMapper, content: String): WorkspaceFileContent {
+internal class FileVariableCatalog(val name: String, val variables: List<FileVariable>)
+
+internal class FileVariable(
+    val name: String,
+    val description: String?,
+    val type: io.mszymanski.orknux.server.variable.VariableType,
+    val kind: io.mszymanski.orknux.server.variable.VariableKind,
+    val elementType: io.mszymanski.orknux.server.variable.VariableType?,
+    val customType: String?,
+    val typeArguments: String?,
+    /** A value variable's value; a secret's is in the credentials. */
+    val value: String?,
+)
+
+internal class FileMemoryCatalog(val name: String, val isDefault: Boolean, val memories: List<FileMemory>)
+
+internal class FileMemory(val title: String, val content: String, val createdBy: String?)
+
+internal fun readWorkspaceFile(mapper: tools.jackson.databind.ObjectMapper, content: String, password: String? = null): WorkspaceFileContent {
     val root = try {
         mapper.readTree(content)
     } catch (cause: tools.jackson.core.JacksonException) {
@@ -484,8 +519,124 @@ internal fun readWorkspaceFile(mapper: tools.jackson.databind.ObjectMapper, cont
     }
     val variables = root.path("variables").values().mapNotNull { it.takeIf { v -> v.isString }?.asString() }
 
-    return WorkspaceFileContent(name, producedBy, settings, models, connections, mcpServers, providers, components, variables)
+    val memoryCatalogs = root.path("memoryCatalogs").values().mapIndexed { at, catalog ->
+        val called = catalog.required("name", "Memory catalog ${at + 1}")
+        FileMemoryCatalog(
+            called,
+            catalog.path("default").asBoolean(false),
+            catalog.path("memories").values().mapIndexed { index, memory ->
+                FileMemory(
+                    memory.required("title", "Memory ${index + 1} of the catalog $called"),
+                    memory.path("content").asString(""),
+                    memory.path("createdBy").takeIf { it.isString }?.asString(),
+                )
+            },
+        )
+    }
+    val chats = root.path("chats").values().mapIndexed { at, chat ->
+        val title = chat.required("title", "Chat ${at + 1}")
+        val model = chat.path("model").takeIf { it.isObject }?.let { ModelName(it.required("provider", "The chat $title's model"), it.required("name", "The chat $title's model")) }
+        ChatHistoryTransfer.Chat(
+            title = title,
+            owner = chat.required("owner", "The chat $title"),
+            pinned = chat.path("pinned").asBoolean(false),
+            agent = chat.path("agent").takeIf { it.isString }?.asString(),
+            model = model,
+            createdAt = fileTime(chat.path("createdAt")) ?: java.time.OffsetDateTime.now(),
+            lines = chat.path("messages").values().mapIndexed { index, line ->
+                val type = line.path("type").asString("")
+                if (type !in ChatHistoryTransfer.TYPES) {
+                    throw WorkspaceFileInvalidException("line ${index + 1} of the chat $title is of a kind this installation does not keep")
+                }
+                ChatHistoryTransfer.Line(type, line.path("content").asString(""), fileTime(line.path("at")))
+            },
+        )
+    }
+
+    val feeds = root.path("feeds").values().mapIndexed { at, feed -> feedFrom(feed, at) }
+
+    val variableCatalogs = root.path("variableCatalogs").values().mapIndexed { at, catalog ->
+        val called = catalog.required("name", "Variable catalog ${at + 1}")
+        FileVariableCatalog(
+            called,
+            catalog.path("variables").values().mapIndexed { index, variable ->
+                fun text(key: String) = variable.path(key).takeIf { it.isString }?.asString()
+                val what = "Variable ${index + 1} of the catalog $called"
+                val vName = variable.required("name", what)
+                FileVariable(
+                    name = vName,
+                    description = text("description"),
+                    type = io.mszymanski.orknux.server.variable.VariableType.entries.firstOrNull { it.name == text("type") }
+                        ?: throw WorkspaceFileInvalidException("the variable $vName is of a type this installation does not know"),
+                    kind = io.mszymanski.orknux.server.variable.VariableKind.entries.firstOrNull { it.name == text("kind") }
+                        ?: io.mszymanski.orknux.server.variable.VariableKind.SECRET,
+                    elementType = io.mszymanski.orknux.server.variable.VariableType.entries.firstOrNull { it.name == text("elementType") },
+                    customType = text("customType"),
+                    typeArguments = text("typeArguments"),
+                    value = text("value"),
+                )
+            },
+        )
+    }
+    // Sealed, the credentials are opened now - a wrong password refuses the file before anything is made.
+    val sealed = root.path("credentials").takeIf { it.isObject }
+    val credentials = if (sealed != null && password != null) SealedCredentials.open(mapper, sealed, password) else null
+
+    return WorkspaceFileContent(
+        name, producedBy, settings, models, connections, mcpServers, providers, components, variables, memoryCatalogs, chats, feeds,
+        variableCatalogs, credentials, credentialsLeftSealed = sealed != null && credentials == null,
+    )
 }
+
+/** One feed source off a file, with its entries; refused naming what is wrong with it. */
+private fun feedFrom(feed: JsonNode, at: Int): FeedTransfer.Source {
+    val name = feed.required("name", "Feed ${at + 1}")
+    fun text(node: JsonNode, key: String) = node.path(key).takeIf { it.isString }?.asString()
+    val kind = io.mszymanski.orknux.server.feed.FeedSourceKind.entries.firstOrNull { it.name == feed.path("kind").asString("") }
+        ?: throw WorkspaceFileInvalidException("the feed $name is of a kind this installation does not read")
+    return FeedTransfer.Source(
+        kind = kind,
+        name = name,
+        url = text(feed, "url"),
+        siteUrl = text(feed, "siteUrl"),
+        workflow = text(feed, "workflow"),
+        connection = text(feed, "connection"),
+        fetchMinutes = feed.path("fetchMinutes").takeIf { it.isIntegralNumber }?.asInt(),
+        searchQuery = text(feed, "searchQuery"),
+        searchNews = feed.path("searchNews").asBoolean(false),
+        redditTarget = text(feed, "redditTarget"),
+        redditQuery = text(feed, "redditQuery"),
+        redditSort = io.mszymanski.orknux.server.feed.FeedRedditSort.entries.firstOrNull { it.name == text(feed, "redditSort") },
+        redditTime = io.mszymanski.orknux.server.feed.FeedRedditTime.entries.firstOrNull { it.name == text(feed, "redditTime") },
+        redditNsfw = feed.path("redditNsfw").asBoolean(false),
+        createdBy = text(feed, "createdBy") ?: OPEN_ACCESS_OWNER,
+        items = feed.path("items").values().mapIndexed { index, item ->
+            FeedTransfer.Item(
+                guid = item.required("guid", "Entry ${index + 1} of the feed $name"),
+                title = text(item, "title") ?: "",
+                link = text(item, "link"),
+                summary = text(item, "summary"),
+                content = text(item, "content"),
+                author = text(item, "author"),
+                imageUrl = text(item, "imageUrl"),
+                publishedAt = fileTime(item.path("publishedAt")) ?: java.time.OffsetDateTime.now(),
+                discussionUrl = text(item, "discussionUrl"),
+                points = item.path("points").takeIf { it.isIntegralNumber }?.asInt(),
+                commentCount = item.path("commentCount").takeIf { it.isIntegralNumber }?.asInt(),
+                states = item.path("states").values().mapNotNull { state ->
+                    text(state, "user")?.let { FeedTransfer.State(it, fileTime(state.path("readAt")), state.path("bookmarked").asBoolean(false)) }
+                },
+            )
+        },
+    )
+}
+
+/** Who a feed source with no `createdBy` is said to be made by: the importer, as an open-access user's things are. */
+private const val OPEN_ACCESS_OWNER = io.mszymanski.orknux.server.security.OPEN_ACCESS_USERNAME
+
+/** An ISO-8601 time off a node, or null where there is none or it cannot be read. */
+private fun fileTime(node: JsonNode): java.time.OffsetDateTime? =
+    node.takeIf { it.isString }?.asString()?.let { runCatching { java.time.OffsetDateTime.parse(it) }.getOrNull() }
 
 /** A required piece of text off a node, or the file refused naming what lacked it. */
 internal fun JsonNode.required(key: String, what: String): String =

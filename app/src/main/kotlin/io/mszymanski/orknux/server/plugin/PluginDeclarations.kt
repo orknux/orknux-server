@@ -8,6 +8,7 @@ import io.mszymanski.orknux.server.obj.PropertyKind
 import io.mszymanski.orknux.workflow.script.DeclaredAction
 import io.mszymanski.orknux.workflow.script.DeclaredActionParam
 import io.mszymanski.orknux.workflow.script.DeclaredConnectionType
+import io.mszymanski.orknux.workflow.script.DeclaredDecorator
 import io.mszymanski.orknux.workflow.script.DeclaredFunction
 import io.mszymanski.orknux.workflow.script.DeclaredObject
 import io.mszymanski.orknux.workflow.script.DeclaredType
@@ -545,6 +546,31 @@ class PluginDeclarations(private val mapper: ObjectMapper) {
      * The stored types are [ValueType] names, so the editor can draw a node's
      * ports and the validator can check an edge without entering the sandbox.
      */
+    /** The decorators a plugin declares, as the row keeps them: a name each, unique, and what it decorates. */
+    fun validatedDecorators(declared: List<DeclaredDecorator>): String {
+        val names = mutableSetOf<String>()
+        val array = mapper.createArrayNode()
+        declared.forEach { decorator ->
+            val name = decorator.name.trim()
+            if (!IDENTIFIER.matches(name)) {
+                throw PluginDeclarationInvalidException("\"${decorator.name}\" is not a usable decorator name")
+            }
+            if (!names.add(name)) throw PluginDeclarationInvalidException("it declares the decorator $name more than once")
+            array.addObject().put("name", name).put("target", decorator.target).put("description", decorator.description?.trim()?.ifEmpty { null })
+        }
+        return mapper.writeValueAsString(array)
+    }
+
+    /** What [validatedDecorators] kept; a row that cannot be read declares none. */
+    fun readDecorators(json: String): List<PluginDecoratorView> = runCatching {
+        val array = mapper.readTree(json)
+        (0 until array.size()).mapNotNull { at ->
+            val one = array.get(at)
+            val name = one.path("name").asString("").ifEmpty { return@mapNotNull null }
+            PluginDecoratorView(name, one.path("target").asString(""), one.path("description").asString("").ifEmpty { null })
+        }
+    }.getOrDefault(emptyList())
+
     fun validatedActions(declared: List<DeclaredAction>): String {
         val names = mutableSetOf<String>()
         val array = mapper.createArrayNode()
@@ -1363,3 +1389,6 @@ data class PluginTypeView(
 
 class PluginDeclarationInvalidException(what: String) :
     RuntimeException("The plugin's functions could not be accepted: $what")
+
+/** One decorator a plugin declares: its name, and what it decorates (`sessionEvent`). */
+data class PluginDecoratorView(val name: String, val target: String, val description: String?)

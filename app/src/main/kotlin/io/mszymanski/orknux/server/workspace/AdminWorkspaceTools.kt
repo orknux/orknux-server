@@ -43,10 +43,12 @@ import tools.jackson.databind.node.ObjectNode
  * out every credential the installation holds by value and anything shaped like
  * one, and [scrubbed], which drops any member named like a credential.
  *
- * **Not on the MCP endpoint.** These are not orknux_* tools: an MCP token is
- * scoped to one workspace and its owner, and nothing here is reachable through
- * one. Only [io.mszymanski.orknux.server.chat.AgentTools] offers them, and only
- * to an agent whose workspace is an admin workspace.
+ * **On the admin workspace's MCP endpoint too.** An MCP token is scoped to one
+ * workspace, and the endpoint of an admin workspace offers these beside its
+ * orknux_* tools, as an agent there is offered them - decided the same way, at
+ * each call, from that workspace's row. [io.mszymanski.orknux.server.chat.AgentTools]
+ * offers them to its agents, and `McpAPI` to whoever holds a token for it;
+ * nobody else's endpoint has them.
  */
 @Service
 class AdminWorkspaceTools(
@@ -74,6 +76,9 @@ class AdminWorkspaceTools(
     private val mapper: ObjectMapper,
 ) {
 
+    /** Who is asking: the admin workspace they ask from, and the name their reads are made under. */
+    private data class Caller(val workspaceId: Long, val name: String)
+
     /** Whether this name is one of these tools, so a caller knows where to send it. */
     fun handles(name: String): Boolean = name in NAMES
 
@@ -82,8 +87,11 @@ class AdminWorkspaceTools(
      * workspace, and then the readers while any scope is on and each admin
      * page whose switch is on.
      */
-    fun specsFor(agent: Agent): List<ToolSpec> {
-        val held = heldFor(agent.workspaceId) ?: return emptyList()
+    fun specsFor(agent: Agent): List<ToolSpec> = specsFor(agent.workspaceId)
+
+    /** What is offered from [workspaceId] now, to an agent there or to its MCP endpoint. */
+    fun specsFor(workspaceId: Long): List<ToolSpec> {
+        val held = heldFor(workspaceId) ?: return emptyList()
         return specs(held)
     }
 
@@ -178,7 +186,15 @@ class AdminWorkspaceTools(
      * Runs one call and answers as JSON. Never throws: a refusal is said, in
      * words, as `{"error": ...}`.
      */
-    fun run(agent: Agent, name: String, arguments: String): String = try {
+    fun run(agent: Agent, name: String, arguments: String): String = run(agent.workspaceId, agent.name, name, arguments)
+
+    /**
+     * The same, for whoever calls from [workspaceId] under the name [actor] -
+     * an agent of it, or somebody using its MCP endpoint, which offers these
+     * as an agent there is offered them.
+     */
+    fun run(workspaceId: Long, actor: String, name: String, arguments: String): String = try {
+        val agent = Caller(workspaceId, actor)
         // Read again here, not trusted from whatever offered the tool: the frame is frozen, the switch is not.
         val held = heldFor(agent.workspaceId)
         when {
@@ -198,7 +214,7 @@ class AdminWorkspaceTools(
             }
         }.let(::sealed)
     } catch (failure: Exception) {
-        log.warn("Admin workspace tool {} failed for agent {}", name, agent.name, failure)
+        log.warn("Admin workspace tool {} failed for {}", name, actor, failure)
         refuse(secrets.masked(failure.message ?: "That could not be read"))
     }
 
@@ -212,7 +228,7 @@ class AdminWorkspaceTools(
         )
     }
 
-    private fun list(agent: Agent, held: AdminWorkspace, arguments: String): String {
+    private fun list(agent: Caller, held: AdminWorkspace, arguments: String): String {
         val (target, scope) = when (val said = asked(held, arguments)) {
             is Asked.Refused -> return said.answer
             is Asked.Reading -> said.target to said.scope
@@ -262,7 +278,7 @@ class AdminWorkspaceTools(
         }
     }
 
-    private fun read(agent: Agent, held: AdminWorkspace, arguments: String): String {
+    private fun read(agent: Caller, held: AdminWorkspace, arguments: String): String {
         val (target, scope) = when (val said = asked(held, arguments)) {
             is Asked.Refused -> return said.answer
             is Asked.Reading -> said.target to said.scope
@@ -335,7 +351,7 @@ class AdminWorkspaceTools(
      * nobody signed in and [WorkspaceAccess.actingIn] the target, every check
      * the readers make admits that one workspace and no other.
      */
-    private fun reading(target: Long, agent: Agent, read: () -> String): String {
+    private fun reading(target: Long, agent: Caller, read: () -> String): String {
         val before = SecurityContextHolder.getContext()
         SecurityContextHolder.setContext(SecurityContextHolder.createEmptyContext())
         try {
@@ -345,7 +361,7 @@ class AdminWorkspaceTools(
         }
     }
 
-    private fun scopeOf(target: Long, agent: Agent) = OrknuxScope(workspaceId = target, mayWrite = false, actor = agent.name)
+    private fun scopeOf(target: Long, agent: Caller) = OrknuxScope(workspaceId = target, mayWrite = false, actor = agent.name)
 
     /**
      * One admin page, read through its own query - the answer the page draws -

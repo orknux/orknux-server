@@ -194,7 +194,7 @@ class ComponentTemplateAPI(
 
     /** One template, several, or both, each once: used together as one import. */
     private fun envelopesOf(templateId: Long?, templateIds: List<Long>?): List<String> =
-        (listOfNotNull(templateId) + templateIds.orEmpty()).distinct().map(templates::envelopeOf)
+        (listOfNotNull(templateId) + templateIds.orEmpty()).distinct().map(templates::usableEnvelopeOf)
 
     private fun requireEnvelope(envelope: String?): String =
         envelope?.takeIf { it.isNotBlank() } ?: throw TemplateNameInvalidException("A template needs a file")
@@ -222,7 +222,7 @@ class ComponentTemplateExceptionResolver : DataFetcherExceptionResolverAdapter()
     override fun resolveToSingleError(exception: Throwable, environment: DataFetchingEnvironment): GraphQLError? {
         val errorType = when (exception) {
             is TemplateNotFoundException -> ErrorType.NOT_FOUND
-            is TemplateNameTakenException, is TemplateNameInvalidException -> ErrorType.BAD_REQUEST
+            is TemplateNameTakenException, is TemplateNameInvalidException, is TemplateFromPluginException -> ErrorType.BAD_REQUEST
             else -> return null
         }
         // Through refused(), so a taken name carries the code the interface asks on before replacing.

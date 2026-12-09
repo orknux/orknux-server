@@ -48,6 +48,8 @@ class TriggerRunner(
     private val evaluator: ConditionEvaluator,
     private val firings: TriggerFiringRepository,
     private val graphs: AppWorkflowGraphSource,
+    /** The "working on it" mark on the Slack message a run answers. */
+    private val working: TriggerWorking,
     /** The numbers this reads from Admin -> Settings. Issue #453. */
     private val tuning: Tuning = Tuning.DEFAULTS,
 ) {
@@ -357,7 +359,7 @@ class TriggerRunner(
         }
 
         return try {
-            val started = runs.startExecution(
+            val started = working.around(trigger, payload, start = { runs.startExecution(
                 StartExecutionInput(
                     workspaceId = trigger.workspaceId,
                     workflowId = workflowId,
@@ -377,7 +379,7 @@ class TriggerRunner(
                     // and only the half belonging to this one should run.
                     firedTriggerId = trigger.id,
                 ),
-            )
+            ) }, runOf = { it.id to (it.finishedAt != null) })
             auditRecorder.recordAutomated(
                 workspaceId = trigger.workspaceId,
                 category = WorkspaceAuditCategory.WORKFLOW,

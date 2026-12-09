@@ -48,6 +48,7 @@ class FeedAPI(
     private val summarizer: FeedSummaries,
     private val runs: ExecutionService,
     private val catalog: FeedCatalog,
+    private val recommendations: FeedRecommendations,
     private val searches: FeedSearches,
     private val reddits: FeedReddits,
     private val access: WorkspaceAccess,
@@ -394,6 +395,13 @@ class FeedAPI(
     fun feedCatalog(@Argument workspaceId: Long): FeedCatalogView {
         access.requireVisible(workspaceId)
         return catalog.catalog()
+    }
+
+    /** Feeds of the directory that share a topic or country with the workspace's own; see [FeedRecommendations]. */
+    @QueryMapping
+    fun feedRecommendations(@Argument workspaceId: Long, @Argument limit: Int?): List<FeedRecommendationView> {
+        access.requireVisible(workspaceId)
+        return recommendations.recommend(workspaceId, limit ?: FeedRecommendations.DEFAULT_LIMIT)
     }
 
     /** What an OPML file lists, each feed marked as the import would treat it, so somebody can choose before anything is kept. */

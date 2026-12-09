@@ -138,6 +138,15 @@ class Plugin(
     var declaredActions: String = "[]",
 
     /**
+     * The decorators it declares - what it changes about how the server
+     * presents something, each with the target it decorates. A row, so the
+     * session page need not load every plugin to learn which decorate its
+     * lines. See [SessionEventDecorators].
+     */
+    @Column(name = "declared_decorators", nullable = false, columnDefinition = "text")
+    var declaredDecorators: String = "[]",
+
+    /**
      * The shapes the plugin exports, as JSON.
      *
      * The declaration, not the registration — the same split the functions

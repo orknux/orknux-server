@@ -598,6 +598,7 @@ class ComponentExporter(
             put("conditionRef", held.conditionId?.let { conditions.findByIdOrNull(it)?.name })
             put("payload", held.payload)
             put("icon", held.icon)
+            put("showWorking", held.showWorking)
         }
 
     /**
@@ -637,6 +638,9 @@ class ComponentExporter(
             // And what it holds only to hand on, by name.
             val delegated: ArrayNode = putArray("delegatedTools")
             held.delegatedTools.forEach { delegated.add(it) }
+            // And what it is never shown to ask for, by the names tools_ungranted uses.
+            val blocked: ArrayNode = putArray("blockedTools")
+            held.blockedTools.forEach { blocked.add(it) }
             /*
              * The models it may create agents with, the way its own model
              * travels: by provider and name, since an id means a row of this

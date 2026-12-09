@@ -46,17 +46,52 @@ function free(port, host) {
   });
 }
 
-/** 8080, as every other installation, unless something already has it - then whatever the system hands out. */
-async function choosePort(host) {
-  if (await free(PREFERRED_PORT, host)) return PREFERRED_PORT;
-  return new Promise((resolve, reject) => {
-    const probe = net.createServer();
-    probe.once('error', reject);
-    probe.listen(0, host, () => {
-      const { port } = probe.address();
-      probe.close(() => resolve(port));
-    });
-  });
+/** Where the port of the last start is kept, in the data directory. */
+const PORT_FILE = 'port.json';
+
+/** The port the last start served on, or null where none is remembered. */
+function lastPort(data) {
+  try {
+    const held = JSON.parse(fs.readFileSync(path.join(data, PORT_FILE), 'utf8')).port;
+    return Number.isInteger(held) && held > 0 && held < 65536 ? held : null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * The port the server listens on: the one the last start used while it is
+ * still free, else 8080, as every other installation, else whatever the system
+ * hands out - and remembered for the next start.
+ *
+ * Remembered because the window is the interface at http://127.0.0.1:<port>,
+ * and a browser keeps what a page stores per address: a list's page size, a
+ * pane's width, the open catalog. Where 8080 was taken - another Orknux on the
+ * same machine - every start drew a new port, and every one of those choices
+ * was forgotten with it.
+ */
+async function choosePort(host, data = null) {
+  const last = data === null ? null : lastPort(data);
+  const chosen = last !== null && await free(last, host)
+    ? last
+    : await free(PREFERRED_PORT, host)
+      ? PREFERRED_PORT
+      : await new Promise((resolve, reject) => {
+        const probe = net.createServer();
+        probe.once('error', reject);
+        probe.listen(0, host, () => {
+          const { port } = probe.address();
+          probe.close(() => resolve(port));
+        });
+      });
+  if (data !== null && chosen !== last) {
+    try {
+      fs.writeFileSync(path.join(data, PORT_FILE), JSON.stringify({ port: chosen }));
+    } catch {
+      // Not worth failing a start over: the next one chooses again.
+    }
+  }
+  return chosen;
 }
 
 /** One GET, answered by its status or by null where nothing answered. */
@@ -285,7 +320,7 @@ class Server {
    */
   async start({ data, prepared, network }) {
     // Free on every address, whichever this start binds: a later switch to the network keeps the port.
-    this.port = await choosePort('0.0.0.0');
+    this.port = await choosePort('0.0.0.0', data);
     // The window always goes the loopback way, whichever address the server is open on.
     const url = `http://127.0.0.1:${this.port}`;
 
@@ -516,4 +551,4 @@ class Server {
   }
 }
 
-module.exports = { Server, extractLibraries, launchOf, launcherNeeded, restoreTimes, uploadLimitOf };
+module.exports = { Server, extractLibraries, launchOf, launcherNeeded, restoreTimes, uploadLimitOf, choosePort };

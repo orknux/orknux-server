@@ -848,6 +848,26 @@ class AgentNodeRunnerTest(
      * written on the first pass only; agentSleeps is the signal that a pass is
      * a resume.
      */
+    /**
+     * The question is said by whoever asked it: a run a Slack message started
+     * records the member who wrote it, by the id the trigger carries - which
+     * the Slack plugin's decorator draws as their name - and any other run
+     * the node, as it always did.
+     */
+    @Test
+    fun `a question from Slack is said by its author, any other by the node`() {
+        val agentId = agent("Reviewer", model(serveAnswer()), prompt = "You summarise incidents.")
+        withSession(agentId)
+
+        start(input = """{"text":"the database fell over","channel":"C0123","ts":"1700000000.000100","user":"U0123ABCD"}""")
+        val asked = { sessionEvents.findAll().filter { it.kind == io.mszymanski.orknux.server.llm.LlmSessionEventKind.USER }.map { it.actor } }
+        assertThat(asked()).containsExactly("U0123ABCD")
+
+        sessionEvents.deleteAll()
+        start()
+        assertThat(asked()).containsExactly("Reviewer")
+    }
+
     @Test
     fun `a woken step does not record the question a second time`() {
         val agentId = agent("Reviewer", model(serveAnswer()), prompt = "You summarise incidents.")

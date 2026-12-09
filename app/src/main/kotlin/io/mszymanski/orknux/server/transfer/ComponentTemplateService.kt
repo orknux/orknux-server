@@ -28,7 +28,29 @@ class ComponentTemplateService(
     private val templates: ComponentTemplateRepository,
     private val importer: ComponentImporter,
     private val mapper: tools.jackson.databind.ObjectMapper,
+    private val plugins: io.mszymanski.orknux.server.plugin.PluginRepository,
 ) {
+
+    /**
+     * The templates that are offered: an administrator's, and a plugin's while
+     * that plugin is enabled - switching a plugin off takes what it brings off
+     * the lists, as it does its tools.
+     */
+    private fun offered(): List<ComponentTemplate> {
+        val all = templates.findAllByOrderByNameAsc()
+        if (all.none { it.pluginId != null }) return all
+        val on = plugins.findAll().filter { it.enabled }.mapNotNull { it.id }.toSet()
+        return all.filter { it.pluginId == null || it.pluginId in on }
+    }
+
+    /** Which plugin brought it, by name; null for one an administrator published. */
+    private fun pluginNameOf(held: ComponentTemplate): String? =
+        held.pluginId?.let { id -> plugins.findById(id).map { it.name }.orElse(null) }
+
+    /** A plugin's template is the plugin's: replacing or removing the plugin is how it changes. */
+    private fun requireOwn(held: ComponentTemplate) {
+        pluginNameOf(held)?.let { throw TemplateFromPluginException(held.name, it) }
+    }
 
     /**
      * Whether a stored file is a models file rather than a component envelope.
@@ -49,11 +71,11 @@ class ComponentTemplateService(
 
     /** Every template of connections and MCP servers, by name: what the Integrations page offers. */
     fun integrationTemplates(): List<ComponentTemplateView> =
-        templates.findAllByOrderByNameAsc().filter { ofIntegrations(it.envelope) }.map(::view)
+        offered().filter { ofIntegrations(it.envelope) }.map(::view)
 
     /** Every template of models, by name: what the Models page offers. */
     fun modelTemplates(): List<ComponentTemplateView> =
-        templates.findAllByOrderByNameAsc().filter { ofModels(it.envelope) }.map(::view)
+        offered().filter { ofModels(it.envelope) }.map(::view)
 
     /**
      * Every template, by name.
@@ -65,7 +87,7 @@ class ComponentTemplateService(
      * objects a function is typed against are genuinely in it.
      */
     fun templates(holding: ComponentKind? = null): List<ComponentTemplateView> =
-        templates.findAllByOrderByNameAsc()
+        offered()
             .map(::view)
             /*
              * Offered where it was made from: an agent page lists templates of
@@ -82,6 +104,18 @@ class ComponentTemplateService(
 
     /** The stored file itself, for the download on the template's own page. */
     fun envelopeOf(id: Long): String = held(id).envelope
+
+    /**
+     * The stored file, for using it: refused for a plugin's template while its
+     * plugin is switched off, which is when the lists stop offering it.
+     */
+    fun usableEnvelopeOf(id: Long): String {
+        val held = held(id)
+        if (held.pluginId != null && plugins.findById(held.pluginId!!).map { !it.enabled }.orElse(true)) {
+            throw TemplateNotFoundException(id)
+        }
+        return held.envelope
+    }
 
     /**
      * Publishes one, refusing a file this installation cannot read.
@@ -108,6 +142,7 @@ class ComponentTemplateService(
         if (ofIntegrations(envelope)) readIntegrationsFile(mapper, envelope) else if (!ofModels(envelope)) importer.describe(envelope)
         templates.findByNameIgnoreCase(cleanName)?.let { taken ->
             if (!replace) throw TemplateNameTakenException(cleanName)
+            requireOwn(taken)
             taken.description = description?.trim()?.ifEmpty { null }
             taken.envelope = envelope
             taken.lastModifiedAt = OffsetDateTime.now()
@@ -144,6 +179,7 @@ class ComponentTemplateService(
     @Transactional
     fun update(id: Long, name: String, description: String?, envelope: String?): ComponentTemplateView {
         val held = held(id)
+        requireOwn(held)
         val cleanName = cleanName(name)
         envelope?.let {
             when {
@@ -166,6 +202,7 @@ class ComponentTemplateService(
     @Transactional
     fun delete(id: Long): String? {
         val held = templates.findByIdOrNull(id) ?: return null
+        requireOwn(held)
         templates.delete(held)
         // The name, so the caller can say what it was in the audit entry. What it
         // created in the workspaces that used it stays where it is: a template is
@@ -273,6 +310,7 @@ class ComponentTemplateService(
             createdBy = held.createdBy,
             lastModifiedAt = held.lastModifiedAt,
             lastModifiedBy = held.lastModifiedBy,
+            fromPlugin = pluginNameOf(held),
         )
     }
 
@@ -319,6 +357,8 @@ data class ComponentTemplateView(
     val usable: Boolean,
     /** Why not, in words, when [usable] is false. */
     val problem: String?,
+    /** The plugin that brought it, by name; null for one an administrator published. */
+    val fromPlugin: String? = null,
     val createdAt: OffsetDateTime,
     val createdBy: String,
     val lastModifiedAt: OffsetDateTime,
@@ -334,3 +374,9 @@ class TemplateNameTakenException(val name: String) :
 }
 
 class TemplateNameInvalidException(says: String) : RuntimeException(says)
+
+class TemplateFromPluginException(val name: String, val plugin: String) :
+    RuntimeException("The template $name comes with the plugin $plugin; it changes when the plugin is loaded again, and goes when the plugin is removed"),
+    io.mszymanski.orknux.server.graphql.Refusal {
+    override val arguments get() = mapOf("name" to name, "plugin" to plugin)
+}

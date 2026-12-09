@@ -314,6 +314,9 @@ interface FeedItemRepository : JpaRepository<FeedItem, Long>, JpaSpecificationEx
 interface FeedItemStateRepository : JpaRepository<FeedItemState, FeedItemStateId> {
     fun findByIdUserNameAndIdItemIdIn(userName: String, itemIds: Collection<Long>): List<FeedItemState>
 
+    /** Everybody's marks on [itemIds]: what a workspace export carries of them. */
+    fun findByIdItemIdIn(itemIds: Collection<Long>): List<FeedItemState>
+
     /** How many of a source's items this person has read, per source; what the menu subtracts from its counts. */
     @Query(
         """

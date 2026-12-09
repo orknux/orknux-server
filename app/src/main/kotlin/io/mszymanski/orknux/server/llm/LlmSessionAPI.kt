@@ -99,6 +99,8 @@ class LlmSessionAPI(
     private val recorder: LlmSessionRecorder,
     /** Whose chat a session is, and who else may read it. */
     private val visibility: SessionVisibility,
+    /** Plugins' session-event decorators. Lazy: plugins reach back into what runs sessions. */
+    @param:org.springframework.context.annotation.Lazy private val decorators: io.mszymanski.orknux.server.plugin.SessionEventDecorators,
 ) {
 
     @QueryMapping
@@ -395,7 +397,11 @@ class LlmSessionAPI(
         } else {
             events.searchByKinds(sessionId, kinds, wanted, hidden, hiddenRows, asked)
         }
-        return LlmSessionEventPageView(found.totalElements.toInt(), found.content.map(::describe))
+        val workspaceId = sessions.findById(sessionId).map { it.workspaceId }.orElse(null)
+        val described = found.content.map(::describe)
+        // Plugins' decorators change how the lines are drawn, never what is kept; see SessionEventDecorators.
+        val shown = if (workspaceId == null) described else runCatching { decorators.decorate(workspaceId, described) }.getOrDefault(described)
+        return LlmSessionEventPageView(found.totalElements.toInt(), shown)
     }
 
     /** How many events each of these holds, in one query rather than one each. */
@@ -837,6 +843,8 @@ data class LlmSessionEventView(
      * be read, which the page then draws as a plain line. Issue #441.
      */
     val agentDetails: SessionAgentDetailsView?,
+    /** The plugins whose decorators changed how this line is drawn; empty where none did. Never what is stored. */
+    val decoratedBy: List<String> = emptyList(),
 )
 
 data class LlmSessionEventPageView(val totalElements: Int, val content: List<LlmSessionEventView>)

@@ -130,6 +130,8 @@ class AgentCopyGrantsTest(
             "boxLabelsText", "mcpServers", "memoryCatalogs", "skillCatalogs", "secretCatalogs", "variableCatalogs",
             // recipeMarks by box name and recipe id, kept where the boxes and recipes are there; AgentRecipeMarkTest round-trips it.
             "recipeVariables", "recipeMarks", "hiddenSkills", "requiredSkills", "tools", "requiredTools", "hiddenTools", "delegatedTools",
+            // What it is never shown to ask for, by the names tools_ungranted uses.
+            "blockedTools",
             "creatableModelIds", "connections", "agents", "icon",
         )
         // Who and when, and what made a temporary agent: about the original, not the copy.

@@ -13,6 +13,8 @@ import org.apache.poi.ss.usermodel.Font
 import org.apache.poi.ss.usermodel.FormulaError
 import org.apache.poi.ss.usermodel.FormulaEvaluator
 import org.apache.poi.ss.usermodel.HorizontalAlignment
+import org.apache.poi.common.usermodel.HyperlinkType
+import org.apache.poi.ss.usermodel.Sheet as PoiSheet
 import org.apache.poi.xssf.usermodel.XSSFCellStyle
 import org.apache.poi.xssf.usermodel.XSSFColor
 import org.apache.poi.xssf.usermodel.XSSFWorkbook
@@ -41,20 +43,24 @@ import java.util.Locale
  */
 class SheetEngine {
 
-    /** One cell's value: [type] n, s, b or e; [value] as JSON carries it; [shown] as the grid draws it. */
-    data class Value(val type: String, val value: Any?, val shown: String, val message: String? = null) {
+    /**
+     * One cell's value: [type] n, s, b or e; [value] as JSON carries it; [shown] as the grid draws it;
+     * [link] where the cell leads, for an address typed into it or a `=HYPERLINK` - see [SheetLinks].
+     */
+    data class Value(val type: String, val value: Any?, val shown: String, val message: String? = null, val link: String? = null) {
         fun asMap(): Map<String, Any?> = buildMap {
             put("t", type)
             put("v", value)
             put("f", shown)
             message?.let { put("m", it) }
+            link?.let { put("l", it) }
         }
     }
 
     /** Every filled cell's value, tab by tab, in the order the tabs are in. */
     fun values(tabs: List<SheetTab>, formatted: Boolean = true): List<Pair<String, Map<String, Value>>> = built(tabs).use { (book, refused) ->
         val evaluator = book.creationHelper.createFormulaEvaluator()
-        tabs.mapIndexed { index, tab ->
+        val worked = tabs.mapIndexed { index, tab ->
             val sheet = book.getSheetAt(index)
             tab.name to tab.cells.keys.associateWith { address ->
                 val at = requireNotNull(SheetCellAt.of(address))
@@ -66,6 +72,49 @@ class SheetEngine {
                     else -> valueOf(cell, evaluator).let { if (formatted) written(it, tab.formats[address]) else it }
                 }
             }
+        }
+        // The links after every value: working one out puts a cell in the sheet, which a SUM(A:A) must not have seen.
+        worked.mapIndexed { index, (name, values) ->
+            val scratch = Scratch(book.getSheetAt(index), evaluator)
+            name to values.mapValues { (address, value) ->
+                if (value.type == "e") value else linkOf(tabs[index].cells.getValue(address), scratch)?.let { value.copy(link = it) } ?: value
+            }
+        }
+    }
+
+    /** Where a cell holding [typed] leads, or null. A `=HYPERLINK` whose address is worked out is worked out on [scratch]. */
+    private fun linkOf(typed: String, scratch: Scratch): String? = when {
+        typed.startsWith("=") -> SheetLinks.hyperlinkTarget(typed)?.let { argument ->
+            (SheetLinks.literal(argument) ?: scratch.text(argument))?.let(SheetLinks::plain)
+        }
+        typed.startsWith("'") -> null
+        else -> SheetLinks.plain(typed)
+    }
+
+    /**
+     * A cell at the far corner of a tab for working out one formula's text and
+     * taking it away again: a `=HYPERLINK(B2, ...)` or `=HYPERLINK("https://x/" & A1, ...)`
+     * leads wherever that comes to, and POI's HYPERLINK answers only the text it shows.
+     */
+    private class Scratch(private val sheet: PoiSheet, private val evaluator: FormulaEvaluator) {
+        fun text(formula: String): String? {
+            val row = sheet.getRow(LAST_ROW) ?: sheet.createRow(LAST_ROW)
+            val cell = row.createCell(LAST_COLUMN)
+            return try {
+                cell.setCellFormula(formula)
+                evaluator.notifySetFormula(cell)
+                evaluator.evaluate(cell)?.takeIf { it.cellType == CellType.STRING }?.stringValue
+            } catch (unworkable: RuntimeException) {
+                null
+            } finally {
+                evaluator.notifyDeleteCell(cell)
+                row.removeCell(cell)
+            }
+        }
+
+        private companion object {
+            const val LAST_ROW = 1_048_575
+            const val LAST_COLUMN = 16_383
         }
     }
 
@@ -86,18 +135,47 @@ class SheetEngine {
 
     /** The workbook as an .xlsx, formulas and all, with the values worked out stored beside them. */
     fun xlsx(tabs: List<SheetTab>): ByteArray {
-        // What each cell shows, for a table's header names and the rows its filter hides; worked out only where there is a table.
-        val shown = if (tabs.any { it.tables.isNotEmpty() }) values(tabs).map { it.second } else tabs.map { emptyMap() }
-        return built(tabs).use { (book, _) -> file(book, tabs, shown) }
+        /*
+         * What each cell shows, for a table's header names and the rows its
+         * filter hides, and where each leads; worked out only where there is a
+         * table or something that may be a link.
+         */
+        val linking = tabs.any { tab -> tab.cells.values.any { it.contains("HYPERLINK", ignoreCase = true) || SheetLinks.plain(it) != null } }
+        val shown = if (linking || tabs.any { it.tables.isNotEmpty() }) values(tabs).map { it.second } else tabs.map { emptyMap() }
+        return built(tabs).use { built -> file(built, tabs, shown) }
     }
 
-    private fun file(book: XSSFWorkbook, tabs: List<SheetTab>, shown: List<Map<String, Value>>): ByteArray {
+    private fun file(built: Built, tabs: List<SheetTab>, shown: List<Map<String, Value>>): ByteArray {
+        val book = built.book
         tabs.forEachIndexed { index, tab -> SheetXlsxTables.write(book.getSheetAt(index), tab, shown[index]) }
+        tabs.forEachIndexed { index, tab -> linked(built, book.getSheetAt(index), tab, shown[index]) }
         val evaluator = book.creationHelper.createFormulaEvaluator()
         book.sheetIterator().forEach { sheet ->
             sheet.forEach { row -> row.forEach { cell -> if (cell.cellType == CellType.FORMULA) runCatching { evaluator.evaluateFormulaCell(cell) } } }
         }
         return ByteArrayOutputStream().also(book::write).toByteArray()
+    }
+
+    /**
+     * A tab's links as Excel keeps them. An address typed into a cell is given
+     * a hyperlink, which is what Excel does with one typed into it; a
+     * `=HYPERLINK` is a link by its formula already. Both are drawn the way
+     * Excel draws a link - its blue, underlined - unless the cell was given a
+     * colour of its own, as they are drawn here.
+     */
+    private fun linked(built: Built, sheet: PoiSheet, tab: SheetTab, shown: Map<String, Value>) {
+        shown.forEach { (address, value) ->
+            val link = value.link ?: return@forEach
+            val at = requireNotNull(SheetCellAt.of(address))
+            val cell = sheet.getRow(at.row)?.getCell(at.column) ?: return@forEach
+            if (cell.cellType != CellType.FORMULA) {
+                cell.hyperlink = built.book.creationHelper.createHyperlink(
+                    if (link.startsWith("mailto:", ignoreCase = true)) HyperlinkType.EMAIL else HyperlinkType.URL,
+                ).apply { this.address = link }
+            }
+            val format = tab.formats[address] ?: SheetCellFormat()
+            if (format.color == null) cell.cellStyle = built.styles.of(format.copy(color = LINK_COLOUR, underline = true))
+        }
     }
 
     /**
@@ -154,6 +232,19 @@ class SheetEngine {
                 }
             }
             page.formulas.forEach { (address, formula) -> cells[address] = if (formula.startsWith("=")) formula else "=$formula" }
+            /*
+             * A link the file kept beside a cell rather than in it: the cell's
+             * words, leading to its address, which is a HYPERLINK here. Words
+             * that are the address already lead there by themselves, and a
+             * formula or an address that is not a web or mail one is left as it was.
+             */
+            page.links.forEach { (address, target) ->
+                val link = SheetLinks.plain(target) ?: return@forEach
+                val held = cells[address] ?: return@forEach
+                if (held.startsWith("=")) return@forEach
+                val text = if (held.startsWith("'")) held.substring(1) else held
+                if (SheetLinks.plain(text) != link) cells[address] = SheetLinks.formula(link, text)
+            }
             val formats = linkedMapOf<String, SheetCellFormat>()
             page.looks.forEach { (address, look) -> formatOf(look).takeUnless { it.isEmpty }?.let { formats[address] = it } }
             SheetTab(name = uniqueTab(name, taken, index), cells = cells, formats = formats).also { taken += it.name.lowercase() }
@@ -199,7 +290,7 @@ class SheetEngine {
      * instead, which is what an export writes, and the reason is what the
      * person and the model are told.
      */
-    private data class Built(val book: XSSFWorkbook, val refused: Map<Cell, String>) : AutoCloseable {
+    private data class Built(val book: XSSFWorkbook, val refused: Map<Cell, String>, val styles: Styles) : AutoCloseable {
         override fun close() = book.close()
     }
 
@@ -226,7 +317,7 @@ class SheetEngine {
                 (row.getCell(at.column) ?: row.createCell(at.column)).cellStyle = styles.of(format)
             }
         }
-        return Built(book, refused)
+        return Built(book, refused, styles)
     }
 
     /**
@@ -344,6 +435,9 @@ class SheetEngine {
 
         /** Excel's column width is in 1/256 of a character, about seven pixels wide in its default font. */
         const val WIDTH_UNITS_PER_PIXEL = 256.0 / 7.0
+
+        /** Excel's own colour for a link, in its Hyperlink cell style. */
+        const val LINK_COLOUR = "#0563c1"
 
         /** What a spreadsheet opening a CSV starts a formula with. */
         const val CSV_FORMULA_START = "=+-@\t\r"

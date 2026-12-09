@@ -59,9 +59,10 @@ test('it only ever goes forward, on the client channel too', () => {
   assert.equal(updater.autoInstallOnAppQuit, false);
 });
 
-test('the server app reads the default channel', () => {
+test('the server app reads latest.yml, whatever its own version says', () => {
+  // electron-builder writes a prerelease's tag as the channel: 1.5.1-dev.2 asked for dev.yml, which orknux.ai never serves.
   const { updater } = made();
-  assert.deepEqual(updater.calls, []);
+  assert.deepEqual(updater.calls, [['channel', 'latest']]);
 });
 
 test('a newer package is shown with its version and notes, and nothing is downloaded by asking', async () => {
@@ -75,7 +76,7 @@ test('a newer package is shown with its version and notes, and nothing is downlo
   assert.deepEqual(seen, ['checking', 'available']);
   assert.equal(update.state.version, '1.3.1');
   assert.equal(update.state.notes, 'Faster.');
-  assert.deepEqual(updater.calls, [['check']]);
+  assert.deepEqual(updater.calls, [['channel', 'latest'], ['check']]);
 });
 
 test('one press downloads it, stops the server, then runs the installer silently and starts again after', async () => {
@@ -99,7 +100,7 @@ test('one press downloads it, stops the server, then runs the installer silently
 test('nothing is downloaded before a newer package was found', () => {
   const { update, updater } = made();
   update.install();
-  assert.deepEqual(updater.calls, []);
+  assert.deepEqual(updater.calls, [['channel', 'latest']]);
 });
 
 test('the installer still runs when the server would not stop cleanly', async () => {

@@ -100,10 +100,10 @@ class PackageUpdate {
     updater.autoDownload = false;
     updater.autoInstallOnAppQuit = false;
     updater.logger = { info: () => {}, debug: () => {}, warn: (line) => note(`package update: ${line}`), error: (line) => note(`package update: ${line}`) };
-    if (client) {
-      // The client's update files are client.yml and client-linux.yml beside the server app's latest.yml.
-      updater.channel = 'client';
-    }
+    // Named every time: electron-builder writes a prerelease's own tag as the channel
+    // (1.5.1-dev.2 asked for dev.yml), and orknux.ai serves only these two. The
+    // client's update files are client.yml and client-linux.yml beside the server app's latest.yml.
+    updater.channel = client ? 'client' : 'latest';
     // Setting a channel allows going back a version as well; an update here only goes forward.
     updater.allowDowngrade = false;
     updater.allowPrerelease = false;

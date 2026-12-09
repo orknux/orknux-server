@@ -107,6 +107,8 @@ class SheetReader {
         val total: Int,
         /** How the page's cells are drawn, by cell, where they are drawn as anything; read only when asked, and never for a CSV or an .ods. */
         val looks: Map<String, Look> = emptyMap(),
+        /** Where the page's cells link to, by cell, "B5" to "https://..."; only a workbook's, and only links to an address outside it. */
+        val links: Map<String, String> = emptyMap(),
     )
 
     /**
@@ -257,6 +259,7 @@ class SheetReader {
                 val names = mutableListOf<String>()
                 var page: Window? = null
                 var read: String? = null
+                var links = emptyMap<String, String>()
                 val sheets = reader.sheetsData as XSSFReader.SheetIterator
                 while (sheets.hasNext()) {
                     sheets.next().use { stream ->
@@ -266,14 +269,20 @@ class SheetReader {
                             val window = Window(from, to, limits)
                             val rows = Rows(window, if (styled) XssfLooks(styles) else null)
                             val handler = XSSFSheetXMLHandler(styles, null, strings, rows, CellText(), false)
-                            XMLHelper.newXMLReader().apply { contentHandler = FormulaTap(handler, rows) }.parse(InputSource(stream))
+                            val tap = FormulaTap(handler, rows)
+                            XMLHelper.newXMLReader().apply { contentHandler = tap }.parse(InputSource(stream))
                             page = window
                             read = name
+                            // A link names its address through the sheet's relationships; one naming a place in the book has none and is left out.
+                            val part = sheets.sheetPart
+                            links = tap.hyperlinks.mapNotNull { (cell, id) ->
+                                runCatching { part.getRelationship(id)?.targetURI?.toString() }.getOrNull()?.let { cell to it }
+                            }.toMap()
                         }
                     }
                 }
                 val found = page ?: return Reading.Refused(noSheet(sheet, names))
-                return Reading.Read(found.finish(sheets = names, sheet = read, delimiter = null))
+                return Reading.Read(found.finish(sheets = names, sheet = read, delimiter = null).withLinks(links))
             }
         } finally {
             Files.deleteIfExists(file)
@@ -330,8 +339,16 @@ class SheetReader {
         private var cell: String? = null
         private var formula: StringBuilder? = null
 
+        /** The sheet's `<hyperlink>`s, by their first cell, each with the relationship that holds its address. */
+        val hyperlinks = linkedMapOf<String, String>()
+
         override fun startElement(uri: String?, localName: String?, qName: String?, atts: Attributes?) {
             when (nameOf(localName, qName)) {
+                "hyperlink" -> {
+                    val ref = atts?.getValue("ref")?.substringBefore(':')
+                    val id = atts?.getValue(RELATIONSHIPS, "id") ?: atts?.getValue("r:id")
+                    if (ref != null && id != null) hyperlinks.putIfAbsent(ref.uppercase(), id)
+                }
                 "c" -> {
                     cell = atts?.getValue("r")
                     val style = atts?.getValue("s")?.toIntOrNull()
@@ -360,6 +377,16 @@ class SheetReader {
 
         private fun nameOf(localName: String?, qName: String?): String =
             localName?.ifEmpty { null } ?: qName.orEmpty().substringAfter(':')
+
+        private companion object {
+            const val RELATIONSHIPS = "http://schemas.openxmlformats.org/officeDocument/2006/relationships"
+        }
+    }
+
+    /** The page with those of [links] that fall on it. */
+    private fun Page.withLinks(links: Map<String, String>): Page {
+        val held = links.filterKeys { address -> CellReference(address).row + 1 in from..to }
+        return if (held.isEmpty()) this else copy(links = held)
     }
 
     private fun xls(bytes: ByteArray, sheet: String?, from: Int, to: Int?, limits: Limits, styled: Boolean): Reading =
@@ -376,6 +403,10 @@ class SheetReader {
             val window = Window(from, to, limits)
             val formatter = CellText()
             val rows = book.getSheet(name)
+            val links = rows.hyperlinkList
+                .filter { it.type == org.apache.poi.common.usermodel.HyperlinkType.URL || it.type == org.apache.poi.common.usermodel.HyperlinkType.EMAIL }
+                .mapNotNull { link -> link.address?.let { CellReference(link.firstRow, link.firstColumn).formatAsString(false) to it } }
+                .toMap()
             for (number in 0..rows.lastRowNum) {
                 val row = rows.getRow(number)
                 if (row == null) {
@@ -402,7 +433,7 @@ class SheetReader {
                 }
                 window.offer(cells.dropLastWhile { it.isEmpty() }, formulas, styles)
             }
-            Reading.Read(window.finish(sheets = names, sheet = name, delimiter = null))
+            Reading.Read(window.finish(sheets = names, sheet = name, delimiter = null).withLinks(links))
         }
 
     /**

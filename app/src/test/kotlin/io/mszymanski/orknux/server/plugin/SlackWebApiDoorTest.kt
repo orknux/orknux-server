@@ -187,6 +187,25 @@ class SlackWebApiDoorTest(
         assertThat(called).isEmpty()
     }
 
+    /**
+     * A task told to post to "Slack" wrote the connection's name, was refused
+     * as "not a Slack connection", and had been told not to try twice.
+     */
+    @Test
+    fun `a connection named rather than numbered is the same connection, in its own workspace only`() {
+        answers["auth.test"] = """{"ok":true,"user_id":"U1","team":"Acme"}"""
+        val call = """{"op":"api","method":"auth.test","args":{},"as":"bot"}"""
+
+        assertThat(host.ask(PluginCapability.SLACK_WEB_API_READ, """["Reading Slack",$call]""", workspaceId)).contains("\"user_id\":\"U1\"")
+        assertThat(host.ask(PluginCapability.SLACK_WEB_API_READ, """["reading slack",$call]""", workspaceId)).contains("\"user_id\":\"U1\"")
+        assertThat(tokens).containsOnly("xoxb-the-connections-own")
+
+        val other = requireNotNull(workspaces.save(Workspace(name = "elsewhere-${System.nanoTime()}")).id)
+        assertThat(host.ask(PluginCapability.SLACK_WEB_API_READ, """["Reading Slack",$call]""", other))
+            .contains("Reading Slack is not a Slack connection")
+        assertThat(called).hasSize(2)
+    }
+
     /** The boundary: another workspace's connection is, to this caller, not there. */
     @Test
     fun `a connection of another workspace is not one this door reaches`() {

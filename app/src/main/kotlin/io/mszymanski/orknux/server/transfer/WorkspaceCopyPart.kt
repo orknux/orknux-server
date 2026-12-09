@@ -23,9 +23,22 @@ enum class WorkspaceCopyPart {
     AGENTS,
     TRIGGERS,
     WORKFLOWS,
+
+    /** The feeds: each source, the entries it has read, and who read and bookmarked them. */
+    FEEDS,
+
+    /**
+     * The workspace's chats, their words and who they were with. Off unless
+     * asked for: a chat is somebody's conversation, and what a copy or an
+     * export brings unasked should be what the workspace is made of.
+     */
+    CHATS,
     ;
 
     companion object {
+        /** What a copy, an import or an export carries where nobody said: everything but [CHATS]. */
+        val DEFAULTS: Set<WorkspaceCopyPart> = entries.toSet() - CHATS
+
         /** The part a component kind belongs to. */
         fun of(kind: ComponentKind): WorkspaceCopyPart = when (kind) {
             ComponentKind.OBJECT -> OBJECTS

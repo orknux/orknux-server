@@ -44,6 +44,12 @@ extend type Query {
     then, so asking again asks orknux.ai again.
     """
     feedCatalog(workspaceId: ID!): FeedCatalog!
+    """
+    Feeds of the Discover directory that share a topic or country with the
+    workspace's RSS sources, most-led-to first, never one already followed.
+    Empty where there are no sources or the directory cannot be had.
+    """
+    feedRecommendations(workspaceId: ID!, limit: Int): [FeedRecommendation!]!
     "The feeds an OPML file lists, each with why an import would skip it, for the dialog to show before anything is added. Nothing is kept."
     feedOpml(workspaceId: ID!, opml: String!): [FeedOpmlEntry!]!
     "The workspace's RSS sources as an OPML 2.0 file. Workflow sources are left out: they have no address another reader could follow."
@@ -294,6 +300,19 @@ type FeedSearchResult {
     snippet: String
     "ISO-8601, where the index gives a date."
     publishedAt: String
+}
+
+"A feed to follow next, and which of the workspace's sources led to it."
+type FeedRecommendation {
+    title: String!
+    "The feed's own address, ready for addFeedSource."
+    url: String!
+    description: String
+    language: String
+    "The topic or country it shares with what is already read."
+    category: String!
+    "The workspace's sources that led here, by name."
+    because: [String!]!
 }
 
 """

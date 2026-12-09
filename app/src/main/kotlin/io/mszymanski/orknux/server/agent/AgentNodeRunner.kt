@@ -734,7 +734,16 @@ class AgentNodeRunner(
          * killed the call, or a retry after it failed, would otherwise write
          * it twice. Issue #601.
          */
-        if (step.agentSleeps == 0 && step.attempts <= 1) session?.let { sessions.userSaid(it, step.name, question) }
+        /*
+         * Said by whoever said it, where the run knows: a Slack message's
+         * author, by the member id the trigger carries - which the Slack
+         * plugin's decorator draws as their name. The node's name stands in
+         * where nobody in particular asked.
+         */
+        val asker = started?.takeIf { it.path("channel").isTextual && it.path("ts").isTextual }
+            ?.path("user")?.asString("")?.trim()?.ifEmpty { null }
+            ?: step.name
+        if (step.agentSleeps == 0 && step.attempts <= 1) session?.let { sessions.userSaid(it, asker, question) }
 
         /*
          * Said before the model is asked, not after.

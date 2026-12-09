@@ -55,6 +55,8 @@ class WorkspaceExceptionResolver : DataFetcherExceptionResolverAdapter() {
             is io.mszymanski.orknux.server.transfer.WorkspaceFileUnreadableException,
             is io.mszymanski.orknux.server.transfer.WorkspaceFileVersionUnknownException,
             is io.mszymanski.orknux.server.transfer.WorkspaceFileInvalidException,
+            // Its sealed credentials, and a password that does not open them.
+            is io.mszymanski.orknux.server.transfer.WorkspaceFilePasswordException,
             -> ErrorType.BAD_REQUEST
             is WorkspaceNotFoundException,
             is ModelNotFoundForWorkspaceException,

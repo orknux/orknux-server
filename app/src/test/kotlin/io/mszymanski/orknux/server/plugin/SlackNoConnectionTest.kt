@@ -26,7 +26,7 @@ class SlackNoConnectionTest(@Autowired val host: SlackPluginHost, @Autowired val
         val said = error(PluginCapability.SLACK_READ_THREAD, """["id1", "C1", "1700000000.000100", 20]""")
 
         assertThat(said).startsWith("id1 is not a Slack connection")
-            .contains("the id of one of the Slack connections you have been granted")
+            .contains("the id or exact name of one of the Slack connections you have been granted")
             .contains("leave it out")
     }
 

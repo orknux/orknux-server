@@ -201,6 +201,13 @@ class WorkflowTrigger(
      */
     @Column(length = 40)
     var icon: String? = null,
+
+    /**
+     * Whether a Slack message this fires on is marked while its runs work:
+     * "is typing…" under it, or an hourglass on it. See [TriggerWorking].
+     */
+    @Column(name = "show_working", nullable = false)
+    var showWorking: Boolean = false,
 )
 
 interface WorkflowTriggerRepository : JpaRepository<WorkflowTrigger, Long>, JpaSpecificationExecutor<WorkflowTrigger> {

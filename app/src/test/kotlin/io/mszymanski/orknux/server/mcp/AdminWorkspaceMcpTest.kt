@@ -32,10 +32,9 @@ import tools.jackson.databind.ObjectMapper
  * client holding one sees: somebody who is not an administrator is told an
  * admin workspace is not there whatever they ask of it; their own workspace's
  * endpoint offers none of the admin workspace tools and refuses them by name,
- * and will not read a conversation of the admin workspace by its id; and even
- * an administrator's token is offered the orknux_* surface alone, since the
- * cross-workspace readers belong to an admin workspace's agents and nothing
- * else.
+ * and will not read a conversation of the admin workspace by its id. The
+ * admin workspace's own endpoint offers its admin tools, as its agents are
+ * offered them, and answers them.
  */
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)
 class AdminWorkspaceMcpTest(
@@ -105,10 +104,25 @@ class AdminWorkspaceMcpTest(
         assertThat(answer.toString()).contains("There is no conversation $opsSession here").doesNotContain("Only administrators read this")
     }
 
+    /**
+     * An admin workspace's own endpoint offers what its agents are offered,
+     * decided the same way: the readers while a scope is on, each admin page
+     * whose switch is on - and answers them.
+     */
     @Test
-    fun `even an administrator's token is offered the orknux surface alone`() {
+    fun `an admin workspace's endpoint offers its admin tools and answers them`() {
         val names = rpc(adminToken, opsId, "tools/list", "{}").path("result").path("tools").toList().map { it.path("name").stringValue() }
-        assertThat(names).isNotEmpty().noneMatch { it in AdminWorkspaceTools.NAMES }
+        assertThat(names).contains(AdminWorkspaceTools.WORKSPACES, AdminWorkspaceTools.LIST, AdminWorkspaceTools.READ)
+        assertThat(names).anyMatch { it.startsWith("orknux_") }
+
+        val reached = rpc(adminToken, opsId, "tools/call", """{"name":"${AdminWorkspaceTools.WORKSPACES}","arguments":{}}""")
+        assertThat(reached.path("result").path("isError").asBoolean(true)).isFalse()
+        assertThat(reached.toString()).contains("mcp-team-")
+
+        // Switched off for the workspace: off for its endpoint from the next call, as for its agents.
+        settings.save(settings.findById(opsId).get().apply { scopes.clear() })
+        val off = rpc(adminToken, opsId, "tools/call", """{"name":"${AdminWorkspaceTools.LIST}","arguments":{"workspace":"$teamId","kind":"sessions"}}""")
+        assertThat(off.toString()).contains("Reading other workspaces is switched off")
     }
 
     private fun rpc(token: String, workspaceId: Long, method: String, params: String): JsonNode {

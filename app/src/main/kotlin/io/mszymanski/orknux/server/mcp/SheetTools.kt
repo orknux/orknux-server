@@ -65,7 +65,7 @@ class SheetTools(
                 name = READ,
                 description = "One sheet's cells, tab by tab, row by row: each filled cell with what it shows and, for a " +
                     "formula or anything else not shown as typed, what was typed (`typed`), and its formatting " +
-                    "(`format`) where it has any, and each tab's tables and frozen rows and columns. Errors such as #DIV/0! are " +
+                    "(`format`) where it has any, where it links to (`link`), and each tab's tables and frozen rows and columns. Errors such as #DIV/0! are " +
                     "answered as they are shown, with the reason where there is one. Narrow it to a tab and a range " +
                     "such as A1:F40 for a large sheet. Answers links to download it as .xlsx and each tab as .csv.",
                 parameters = listOf(
@@ -221,6 +221,7 @@ class SheetTools(
                     put("shows", value.shown)
                     if (typed != value.shown) put("typed", typed)
                     if (value.type == "e") value.message?.let { put("why", it) }
+                    value.link?.let { put("link", it) }
                     tab.formats[address]?.let { put("format", it.asMap()) }
                 }
                 val size = address.length + cell.entries.sumOf { it.key.length + it.value.toString().length + 6 }
@@ -665,7 +666,8 @@ class SheetTools(
             "A cell is addressed by column and row (B4) and holds what a person would type: a number (12.5, never " +
                 "12,50 or 12%), text, TRUE or FALSE, or a formula starting with = such as =SUM(B2:B9) or " +
                 "='Other tab'!A1*2, in Excel's function names with commas between arguments. Start text with an " +
-                "apostrophe to keep it as typed: '0012."
+                "apostrophe to keep it as typed: '0012. A link is a web or mail address alone in a cell " +
+                "(https://example.com) or =HYPERLINK(\"https://example.com\",\"words shown\")."
 
         private const val ANSWERED =
             "Answers the sheet with its url - where it opens in the editor, to give the person - and what each cell " +

@@ -208,6 +208,7 @@ class TriggerAPI(
                 conditionId = input.conditionId?.also { requireConditionInWorkspace(input.workspaceId, it) },
                 icon = input.icon?.trim()?.ifEmpty { null },
                 enabled = input.enabled,
+                showWorking = input.showWorking && input.type == TriggerType.INCOMING_CONNECTION,
             ).also(::validate),
         )
 
@@ -343,6 +344,7 @@ class TriggerAPI(
             input.timezone?.let { trigger.timezone = it.trim().ifEmpty { null } }
         }
         input.payload?.let { trigger.payload = it.trim().ifEmpty { null }?.also(::requireJsonObject) }
+        input.showWorking?.let { trigger.showWorking = it && trigger.type == TriggerType.INCOMING_CONNECTION }
         // Null is "ask nothing", which the form has to be able to say, so this
         // one is assigned rather than only applied when it was sent.
         trigger.conditionId = input.conditionId?.also { requireConditionInWorkspace(trigger.workspaceId, it) }
@@ -444,6 +446,7 @@ class TriggerAPI(
         "payload" to trigger.payload,
         "enabled" to trigger.enabled,
         "icon" to trigger.icon,
+        "showWorking" to trigger.showWorking,
     )
 
     /**
@@ -500,6 +503,7 @@ class TriggerAPI(
                 payload = held.textAt("payload"),
                 enabled = held.flagAt("enabled") ?: true,
                 icon = held.textAt("icon"),
+                showWorking = held.flagAt("showWorking") ?: false,
             ).also(::validate),
         )
     }
@@ -527,6 +531,7 @@ class TriggerAPI(
             conditionName = trigger.conditionId?.let { conditions.findByIdOrNull(it) }?.name,
             enabled = trigger.enabled,
             icon = trigger.icon,
+            showWorking = trigger.showWorking,
             webhookPath = trigger.webhookPath,
             objectId = trigger.objectId,
             objectName = trigger.objectId?.let { objects.findByIdOrNull(it) }?.name,
@@ -871,6 +876,8 @@ data class CreateTriggerInput(
      * remember to turn off afterwards.
      */
     val enabled: Boolean = true,
+    /** Marks a Slack message while its runs work; incoming triggers only. */
+    val showWorking: Boolean = false,
 )
 
 data class UpdateTriggerInput(
@@ -909,6 +916,8 @@ data class UpdateTriggerInput(
      * trigger without mentioning the switch must not be turning it on.
      */
     val enabled: Boolean? = null,
+    /** Marks a Slack message while its runs work; null leaves it as it stands. */
+    val showWorking: Boolean? = null,
 )
 
 data class TriggerView(
@@ -934,6 +943,8 @@ data class TriggerView(
     val enabled: Boolean,
     /** Which icon a node drawn from this starts with; null draws the kind's own. */
     val icon: String?,
+    /** Whether a Slack message this fires on is marked while its runs work. */
+    val showWorking: Boolean,
     /** Where a webhook answers, relative to this installation; null on other kinds. */
     val webhookPath: String?,
     /** The shape a webhook's request has to have. */

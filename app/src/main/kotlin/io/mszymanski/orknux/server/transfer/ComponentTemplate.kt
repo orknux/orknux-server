@@ -70,6 +70,17 @@ class ComponentTemplate(
 
     @Column(name = "last_modified_by", nullable = false, length = 255)
     var lastModifiedBy: String = "",
+
+    /**
+     * The plugin that brought it, or null for one an administrator published.
+     *
+     * A plugin's template is the plugin's: it is written when the plugin is
+     * loaded, replaced when it is loaded again, and goes with it - so it is
+     * shown only while the plugin is enabled, and nobody edits or removes it
+     * by hand, because the next load would put it back as the plugin says.
+     */
+    @Column(name = "plugin_id")
+    var pluginId: Long? = null,
 )
 
 interface ComponentTemplateRepository : JpaRepository<ComponentTemplate, Long> {
@@ -77,4 +88,6 @@ interface ComponentTemplateRepository : JpaRepository<ComponentTemplate, Long> {
     fun findByNameIgnoreCase(name: String): ComponentTemplate?
 
     fun findAllByOrderByNameAsc(): List<ComponentTemplate>
+
+    fun findAllByPluginId(pluginId: Long): List<ComponentTemplate>
 }

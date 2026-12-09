@@ -671,6 +671,75 @@ class PluginRunner(
             emptyList()
         }
 
+        /*
+         * The decorators it declares: code that changes how something the
+         * server draws is presented, never what is stored. Each names what it
+         * decorates - `sessionEvent`, the lines of a session's transcript, is
+         * the only target there is - and a `run` that is handed a page of them.
+         * Optional: a plugin written before this existed declares none.
+         */
+        val decorators = if (plugin.hasMember("decorators")) {
+            val declaredDecorators = plugin.invokeMember("decorators")
+            if (!declaredDecorators.hasArrayElements()) {
+                return PluginInspection.Unreadable("decorators() did not answer with an array")
+            }
+            if (declaredDecorators.arraySize > MAX_DECORATORS) {
+                return PluginInspection.Unreadable("decorators() declared more than $MAX_DECORATORS decorators")
+            }
+            (0 until declaredDecorators.arraySize).map { at ->
+                val one = declaredDecorators.getArrayElement(at)
+                val name = text(one, "name") ?: return PluginInspection.Unreadable("a decorator has no name")
+                val target = text(one, "target") ?: return PluginInspection.Unreadable("the decorator $name does not say what it decorates")
+                if (target !in DECORATOR_TARGETS) {
+                    return PluginInspection.Unreadable(
+                        "the decorator $name decorates $target, which is nothing this server draws; it decorates ${DECORATOR_TARGETS.joinToString(", ")}",
+                    )
+                }
+                if (one.getMember("run")?.canExecute() != true) {
+                    return PluginInspection.Unreadable("the decorator $name has no run function; it is what the decorator does")
+                }
+                DeclaredDecorator(name = name, target = target, description = text(one, "description"))
+            }
+        } else {
+            emptyList()
+        }
+
+        /*
+         * The workflow templates it brings: each a name, a description and an
+         * export of the components it makes - the envelope Export writes,
+         * given as the object or as its text. Only the shape is judged here;
+         * whether the envelope can be read is the importer's question, asked
+         * by the server before the plugin is kept. Optional, as decorators are.
+         */
+        val templates = if (plugin.hasMember("templates")) {
+            val declaredTemplates = plugin.invokeMember("templates")
+            if (!declaredTemplates.hasArrayElements()) {
+                return PluginInspection.Unreadable("templates() did not answer with an array")
+            }
+            if (declaredTemplates.arraySize > MAX_TEMPLATES) {
+                return PluginInspection.Unreadable("templates() declared more than $MAX_TEMPLATES templates")
+            }
+            val written = polyglot.eval("js", "(given) => typeof given === 'string' ? given : JSON.stringify(given)")
+            (0 until declaredTemplates.arraySize).map { at ->
+                val one = declaredTemplates.getArrayElement(at)
+                val name = text(one, "name") ?: return PluginInspection.Unreadable("a template has no name")
+                val given = one.getMember("envelope")
+                if (given == null || given.isNull) {
+                    return PluginInspection.Unreadable("the template $name has no envelope; it is the export the template makes")
+                }
+                val envelope = written.execute(given).takeIf { it.isString }?.asString()
+                    ?: return PluginInspection.Unreadable("the template $name has an envelope that cannot be written as JSON")
+                if (envelope.length > MOST_TEMPLATE_CHARS) {
+                    return PluginInspection.Unreadable(
+                        "the template $name is ${envelope.length} characters, and a template is at most $MOST_TEMPLATE_CHARS",
+                    )
+                }
+                DeclaredTemplate(name = name, description = text(one, "description"), envelope = envelope)
+            }
+        } else {
+            emptyList()
+        }
+
         val asked = plugin.invokeMember("permissions")
         if (!asked.hasArrayElements()) {
             return PluginInspection.Unreadable("permissions() did not answer with an array")
@@ -873,6 +942,8 @@ class PluginRunner(
             types = kinds,
             connectionTypes = connectionTypes,
             actions = actions,
+            decorators = decorators,
+            templates = templates,
         )
     }
 
@@ -1471,6 +1542,18 @@ class PluginRunner(
          */
         const val MAX_ACTIONS = 50
 
+        /** The most decorators one plugin may declare. */
+        const val MAX_DECORATORS = 20
+
+        /** The most workflow templates one plugin may bring. `MAX_TEMPLATES` in @orknux/plugin mirrors it. */
+        const val MAX_TEMPLATES = 10
+
+        /** A template's envelope, as text, at most: a workflow with its agents and actions, not a workspace. */
+        const val MOST_TEMPLATE_CHARS = 200_000
+
+        /** What a decorator may decorate: the lines of a session's transcript, for now. */
+        val DECORATOR_TARGETS = setOf("sessionEvent")
+
         /** What one action may be handed, and what it may hand on. A node panel, not a form with fifty rows. */
         const val MAX_ACTION_PARAMETERS = 30
 
@@ -1516,6 +1599,7 @@ class PluginRunner(
                 else if (surface === 'types:suggest') { declared = plugin.types(); method = 'suggest'; }
                 else if (surface === 'types:validate') { declared = plugin.types(); method = 'validate'; }
                 else if (surface === 'connectionTypes:check') { declared = plugin.connectionTypes(); method = 'check'; }
+                else if (surface === 'decorators') { declared = plugin.decorators(); method = 'run'; }
                 else { declared = plugin.functions(); method = 'run'; }
                 var wanted = null;
                 for (var at = 0; at < declared.length; at++) {
@@ -1537,7 +1621,7 @@ class PluginRunner(
                  * arrow function, which has no `this` of its own, still reaches
                  * the connection the workspace pointed the plugin at. Issue #438.
                  */
-                if (surface === 'actions') {
+                if (surface === 'actions' || surface === 'decorators') {
                   args = [args[0], Object.assign({}, args[1] || {}, { settings: plugin.settings })];
                 }
                 var limit = Number(globalThis.$RESULT_LIMIT);
@@ -1701,6 +1785,34 @@ class PluginRunner(
                * declares, anything else under `result`. Defaults to none.
                */
               actions() {
+                return [];
+              }
+
+              /*
+               * What it changes about how the server presents something, never
+               * about what is stored. Each is { name, target, description?,
+               * run(items, context) }: `target` is what it decorates -
+               * `sessionEvent`, the lines of a session's transcript - and `run`
+               * is handed a page of them, each { id, kind, actor, content,
+               * result }, with a context carrying `settings` and the
+               * `workspaceId`. It answers a list as long as the one it was
+               * handed: null leaves a line as it was, an object changes the
+               * `actor`, `content` or `result` it names. Defaults to none.
+               */
+              decorators() {
+                return [];
+              }
+
+              /*
+               * The workflow templates this plugin brings, offered beside the
+               * installation's own under Use template. Each is { name,
+               * description?, envelope }: `envelope` is an export of what the
+               * template makes - a workflow with its trigger, agents and
+               * actions - as Export writes it, given as the object or its
+               * text. What it names but does not carry, a model or a
+               * connection, is chosen by whoever uses it. Defaults to none.
+               */
+              templates() {
                 return [];
               }
             };
@@ -2225,6 +2337,10 @@ sealed interface PluginInspection {
         val connectionTypes: List<DeclaredConnectionType> = emptyList(),
         /** The workflow actions it declares, shape-checked and no more; see [DeclaredAction]. Issue #438. */
         val actions: List<DeclaredAction> = emptyList(),
+        /** What it changes about how the server presents something; see [DeclaredDecorator]. */
+        val decorators: List<DeclaredDecorator> = emptyList(),
+        /** The workflow templates it brings; see [DeclaredTemplate]. */
+        val templates: List<DeclaredTemplate> = emptyList(),
         /**
          * The shapes it exports, each field shape-checked and no more.
          * Whether an `of` names one of these, and what reference that becomes,
@@ -2327,6 +2443,27 @@ data class DeclaredTool(
     val params: List<DeclaredParam>,
     val returnType: String,
     val proxyOf: String?,
+)
+
+/**
+ * Code a plugin offers to change how something the server draws is presented -
+ * never what is stored. [target] is what it decorates: `sessionEvent`, the
+ * lines of a session's transcript.
+ */
+data class DeclaredDecorator(
+    val name: String,
+    val target: String,
+    val description: String?,
+)
+
+/**
+ * A workflow template a plugin brings: [envelope] is an export of the
+ * components it makes, as Export writes one, and using the template imports it.
+ */
+data class DeclaredTemplate(
+    val name: String,
+    val description: String?,
+    val envelope: String,
 )
 
 /**

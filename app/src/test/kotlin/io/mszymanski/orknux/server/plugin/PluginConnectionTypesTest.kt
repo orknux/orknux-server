@@ -4,6 +4,7 @@ import io.mszymanski.orknux.connector.connection.WorkspaceConnectionRepository
 import io.mszymanski.orknux.server.workspace.Workspace
 import io.mszymanski.orknux.server.workspace.WorkspaceRepository
 import org.assertj.core.api.Assertions.assertThat
+import org.assertj.core.api.Assertions.assertThatThrownBy
 import tools.jackson.databind.ObjectMapper
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
@@ -38,6 +39,7 @@ class PluginConnectionTypesTest(
     @Autowired val workspaceConnections: WorkspaceConnectionRepository,
     @Autowired val workspaces: WorkspaceRepository,
     @Autowired val mapper: ObjectMapper,
+    @Autowired val sharing: io.mszymanski.orknux.server.sharing.WorkspaceSharing,
 ) {
 
     private var workspaceId: Long = 0
@@ -149,6 +151,62 @@ class PluginConnectionTypesTest(
         // Everything to send, so a plugin need not know how each auth kind is spelled.
         assertThat(handed.get("headers").get("Authorization").asString()).isEqualTo("Bearer tok")
         assertThat(handed.get("headers").get("X-Scope-OrgID").asString()).isEqualTo("tenant-1")
+    }
+
+    /**
+     * Confluence asked to be pointed at its connection when the workspace had
+     * exactly one: a parameter with nothing to choose. The only one is used,
+     * and the parameter is asked for again once there are two.
+     */
+    @Test
+    fun `the only host of the plugin's own kind is used without being chosen`() {
+        load()
+        val plugin = plugins.findByKey("monitors")!!
+        assertThat(parameters.viewOf(plugin, workspaceId).parameters.map { it.name }).containsExactly("server")
+
+        val only = connect("Prod Prometheus", "monitors/prometheus")
+        connect("Plain", null)
+
+        val handed = mapper.readTree(parameters.settingsFor(plugin, workspaceId)).get("server")
+        assertThat(handed.get("id").asLong()).isEqualTo(only)
+        assertThat(handed.get("url").asString()).isEqualTo("https://prom.example.com")
+        assertThat(parameters.missingFor(plugin, workspaceId)).isEmpty()
+        assertThat(parameters.viewOf(plugin, workspaceId).parameters).describedAs("nothing to choose, nothing shown").isEmpty()
+
+        // Set by hand before this, to the same one: still nothing to show.
+        parameters.set(plugin, workspaceId, "server", only.toString(), null, "alice")
+        assertThat(parameters.viewOf(plugin, workspaceId).parameters).isEmpty()
+
+        // A second makes it a choice: the one chosen is used, and the parameter is shown.
+        val second = connect("Staging Prometheus", "monitors/prometheus")
+        parameters.set(plugin, workspaceId, "server", second.toString(), null, "alice")
+        assertThat(mapper.readTree(parameters.settingsFor(plugin, workspaceId)).get("server").get("id").asLong()).isEqualTo(second)
+        assertThat(parameters.viewOf(plugin, workspaceId).parameters.map { it.name }).containsExactly("server")
+    }
+
+    /** A wiki another workspace lends this one could not be picked: the save took only the workspace's own. */
+    @Test
+    fun `a host another workspace lends is set, used alone, and handed over with its address`() {
+        load()
+        val plugin = plugins.findByKey("monitors")!!
+        val home = workspaceId
+        val owner = requireNotNull(workspaces.save(Workspace(name = "owner")).id)
+        workspaceId = owner
+        val lent = connect("Shared Prometheus", "monitors/prometheus")
+        workspaceId = home
+
+        assertThatThrownBy { parameters.set(plugin, home, "server", lent.toString(), null, "alice") }
+            .describedAs("not lent yet, so not this workspace's to name")
+        sharing.share(owner, home, io.mszymanski.orknux.server.sharing.ShareKind.CONNECTION, lent, "alice")
+
+        // The only one there is, lent or not: used without being chosen.
+        assertThat(mapper.readTree(parameters.settingsFor(plugin, home)).get("server").get("url").asString()).isEqualTo("https://prom.example.com")
+        assertThat(parameters.missingFor(plugin, home)).isEmpty()
+
+        parameters.set(plugin, home, "server", lent.toString(), null, "alice")
+        val handed = mapper.readTree(parameters.settingsFor(plugin, home)).get("server")
+        assertThat(handed.get("id").asLong()).isEqualTo(lent)
+        assertThat(handed.get("headers").get("Authorization").asString()).isEqualTo("Bearer tok")
     }
 
     @Test

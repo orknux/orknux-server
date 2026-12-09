@@ -1834,7 +1834,7 @@ type Mutation {
         name: String
         "A key the page makes up, to read how far the copy has got with workspaceCopyProgress. Issue #572."
         progressKey: String
-        "What to carry; left out, everything. The workspace's own settings always come."
+        "What to carry; left out, everything but CHATS. The workspace's own settings always come."
         parts: [WorkspaceCopyPart!]
     ): WorkspaceCopy!
     """
@@ -1850,6 +1850,8 @@ type Mutation {
         name: String
         "A key the page makes up, to read how far the import has got with workspaceCopyProgress."
         progressKey: String
+        "What opens the file's credentials, where it was exported with them. Left out, it is imported without them, and says so; a wrong one is refused before anything is made."
+        password: String
     ): WorkspaceCopy!
     """
     Saves the workspace settings form. Name and description for anybody who
@@ -2891,6 +2893,10 @@ enum WorkspaceCopyPart {
     AGENTS
     TRIGGERS
     WORKFLOWS
+    "The feeds: each source, the entries it has read, and who read and bookmarked them."
+    FEEDS
+    "The workspace's chats: their words, owners, and the agent and model each was with. Only when asked for."
+    CHATS
 }
 
 """
@@ -3927,6 +3933,8 @@ type Agent {
     this and `tools`.
     """
     delegatedTools: [String!]!
+    "The tools Blocked for it: never granted, left out of what tools_ungranted shows it, and refused as not there when it asks for one by name, in a chat or a task. Kept out of tools; a person unblocks one to grant it."
+    blockedTools: [String!]!
     "Which models it may create temporary agents with; empty is an agent that cannot create agents."
     creatableModelIds: [ID!]!
     "Which icon a node drawn from this starts with; null draws the kind's own."
@@ -4384,6 +4392,12 @@ type LlmSessionEvent {
     the log to draw, and null on every other kind. Issue #441.
     """
     agentDetails: SessionAgentDetails
+    """
+    The plugins whose decorators changed how this line is presented - its actor,
+    content or result as drawn here - and empty where none did. What is stored,
+    searched and handed to a model is the line as it was written.
+    """
+    decoratedBy: [String!]!
 }
 
 type LlmSessionEventPage {
@@ -5205,6 +5219,8 @@ input CreateAgentInput {
     mayAskForTools: Boolean
     "Which tools it holds only to hand on to agents it creates; null or empty is none."
     delegatedTools: [String!]
+    "Which tools are Blocked; null or empty is none. A name here is taken out of tools."
+    blockedTools: [String!]
     "True: no ceiling of its own, so it carries every granted tool up to its provider's cap. Left out, a new agent carries only its Always tools and finds the rest."
     carryAllTools: Boolean
 }
@@ -5258,6 +5274,8 @@ input UpdateAgentInput {
     requiredTools: [String!]
     "Which tools it holds only to hand on to agents it creates - Delegate; null leaves them alone."
     delegatedTools: [String!]
+    "Which tools are Blocked; null leaves them alone, empty is none. A name here is taken out of tools."
+    blockedTools: [String!]
     "Which models it may create temporary agents with, by id; null leaves them alone, empty is none."
     creatableModelIds: [ID!]
     "Which icon a node drawn from this starts with; null draws the kind's own."
@@ -8447,6 +8465,8 @@ type Trigger {
     event: String!
     "Which icon a node drawn from this starts with; null draws the kind's own."
     icon: String
+    "Whether the Slack message it fires on is marked while its runs work."
+    showWorking: Boolean!
 }
 
 """
@@ -8548,6 +8568,8 @@ input CreateTriggerInput {
     icon: String
     "Whether it fires at all. Omitted makes one that does."
     enabled: Boolean
+    "Marks the Slack message it fires on while its runs work: \"is typing…\" under it, or an hourglass on it. Incoming triggers only; off unless said."
+    showWorking: Boolean
 }
 
 input UpdateTriggerInput {
@@ -8581,6 +8603,8 @@ input UpdateTriggerInput {
     icon: String
     "Whether it fires at all; omitted leaves it as it stands."
     enabled: Boolean
+    "Marks the Slack message it fires on while its runs work; null leaves it as it stands."
+    showWorking: Boolean
 }
 
 "The shape of a value crossing between a workflow and a script."
@@ -10236,6 +10260,12 @@ type ComponentTemplate {
     createdBy: String!
     lastModifiedAt: String!
     lastModifiedBy: String!
+    """
+    The plugin that brought it, by name; null for one an administrator
+    published. A plugin's template changes when the plugin is loaded again and
+    goes with it, so it is neither edited nor removed here.
+    """
+    fromPlugin: String
 }
 
 "One thing inside a template, as the stored file names it."
@@ -11087,3 +11117,4 @@ extend type Query {
     "The {{var:name}} slots of the recipes on boxes carrying any of these labels: what an agent's settings offer to fill."
     recipeVariableSlots(workspaceId: ID!, boxLabels: [String!]!): [RecipeVariableSlot!]!
 }
+

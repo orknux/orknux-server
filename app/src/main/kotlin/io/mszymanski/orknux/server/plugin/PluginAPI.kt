@@ -83,6 +83,8 @@ class PluginUploadAPI(
      */
     private val installKey: MarketplaceInstallKey,
     private val defaultGrants: io.mszymanski.orknux.server.agent.DefaultGrants,
+    /** The workflow templates it brings; see [PluginTemplates]. */
+    private val pluginTemplates: PluginTemplates,
 ) {
 
     /** How large one source file may be right now; asked per load, so the screen's answer is this one. */
@@ -741,6 +743,9 @@ class PluginUploadAPI(
         // pointed at one knowing its inputs and outputs are types this server
         // has. Issue #438.
         val declaredActions = declarations.validatedActions(inspected.actions)
+        val declaredDecorators = declarations.validatedDecorators(inspected.decorators)
+        // Read by the importer now, so a template nobody could ever use refuses the load.
+        val declaredTemplates = pluginTemplates.validated(inspected.templates)
         val parameters = declarations.validatedParameters(
             inspected.parameters,
             // A preset is a built-in kind's connection, so a parameter names that kind - SMTP - not the preset.
@@ -849,6 +854,7 @@ class PluginUploadAPI(
             this.declaredSkills = declaredSkills
             this.declaredConnectionTypes = declaredConnectionTypes
             this.declaredActions = declaredActions
+            this.declaredDecorators = declaredDecorators
             this.declaredObjects = declaredObjects
             this.declaredTypes = declaredTypes
             this.declaredParameters = parameters
@@ -890,6 +896,7 @@ class PluginUploadAPI(
             declaredSkills = declaredSkills,
             declaredConnectionTypes = declaredConnectionTypes,
             declaredActions = declaredActions,
+            declaredDecorators = declaredDecorators,
             declaredObjects = declaredObjects,
             declaredTypes = declaredTypes,
             declaredParameters = parameters,
@@ -952,6 +959,7 @@ class PluginUploadAPI(
          */
         val shapes = shapeRegistry.reconcile(saved)
         val provided = registry.reconcile(saved)
+        pluginTemplates.sync(saved, declaredTemplates, currentUser())
 
         return ResponseEntity.ok(
             mapOf(

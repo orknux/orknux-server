@@ -270,6 +270,7 @@ class AgentAPI(
             ).also { made ->
                 input.boxLabels?.let { made.boxLabels = it }
                 input.delegatedTools?.let { delegate(made, it) }
+                input.blockedTools?.let { block(made, it) }
             },
         )
         auditRecorder.record(input.workspaceId, WorkspaceAuditCategory.AGENT, "Agent $name created")
@@ -427,6 +428,7 @@ class AgentAPI(
         val previousShare = agent.memoryShare
         val previousBoxLabels = agent.boxLabels
         val previousDelegated = agent.delegatedTools.toList()
+        val previousBlocked = agent.blockedTools.toList()
         val previousCreatable = agent.creatableModelIds.toList()
 
         agent.name = name
@@ -644,6 +646,7 @@ class AgentAPI(
         if (input.delegatedTools != null || input.tools != null) {
             delegate(agent, input.delegatedTools ?: agent.delegatedTools)
         }
+        input.blockedTools?.let { block(agent, it) }
         if (input.creatableModelIds != null) {
             // The models it may create agents with: this workspace's, or a lent provider's, and ones that answer.
             agent.creatableModelIds = input.creatableModelIds.distinct().onEach { id ->
@@ -766,6 +769,12 @@ class AgentAPI(
         }
         (previousDelegated - agent.delegatedTools.toSet()).forEach { tool ->
             auditRecorder.record(agent.workspaceId, WorkspaceAuditCategory.AGENT, "Agent ${agent.name} no longer hands on tool $tool")
+        }
+        (agent.blockedTools - previousBlocked.toSet()).forEach { tool ->
+            auditRecorder.record(agent.workspaceId, WorkspaceAuditCategory.AGENT, "Agent ${agent.name}: $tool blocked")
+        }
+        (previousBlocked - agent.blockedTools.toSet()).forEach { tool ->
+            auditRecorder.record(agent.workspaceId, WorkspaceAuditCategory.AGENT, "Agent ${agent.name}: $tool unblocked")
         }
         (agent.creatableModelIds - previousCreatable.toSet()).forEach { id ->
             auditRecorder.record(
@@ -1049,6 +1058,19 @@ class AgentAPI(
      * agent may hide it at all: the unsafe switch guards a built-in from being
      * taken away from the agent, and delegating it does exactly that.
      */
+    /** The names Blocked for an agent: trimmed, each once, in the order given. Not checked against what exists, so one blocked stays blocked through a plugin's reload. */
+    private fun blocked(names: List<String>): MutableList<String> =
+        names.map { it.trim() }.filter { it.isNotEmpty() }.distinct().toMutableList()
+
+    /** Blocks [names] for [agent], and takes them out of its grant and marks: a blocked tool is never one it holds. */
+    private fun block(agent: Agent, names: List<String>) {
+        agent.blockedTools = blocked(names)
+        val held = agent.blockedTools.toSet()
+        agent.tools.removeAll(held)
+        agent.requiredTools.removeAll(held)
+        agent.delegatedTools.removeAll(held)
+    }
+
     private fun delegate(agent: Agent, given: List<String>) {
         val orknuxNames = builtIns.orknuxNames()
         val allowed = workspaces.findByIdOrNull(agent.workspaceId)?.unsafeBuiltInTools == true
@@ -1334,6 +1356,8 @@ data class CreateAgentInput(
     val mayAskForTools: Boolean? = null,
     /** Which tools it holds only to hand on to agents it creates; null or empty is none. */
     val delegatedTools: List<String>? = null,
+    /** Which tools are Blocked - never granted, never shown to ask for - by `tools_ungranted`'s names; null or empty is none. */
+    val blockedTools: List<String>? = null,
     /** True: no ceiling of its own, every granted tool up to the provider's cap. Left out, a new agent carries none beyond its Always tools. */
     val carryAllTools: Boolean? = null,
 )
@@ -1391,6 +1415,8 @@ data class UpdateAgentInput(
     val requiredTools: List<String>? = null,
     /** Which tools it holds only to hand on to agents it creates - Delegate; null leaves them alone. */
     val delegatedTools: List<String>? = null,
+    /** What it is never shown as something to ask for; null leaves them alone, empty is none. */
+    val blockedTools: List<String>? = null,
     /** Which models it may create temporary agents with, by id; null leaves them alone, empty is none. */
     val creatableModelIds: List<Long>? = null,
     /** Which icon a node drawn from this starts with; null draws the kind's own. */
@@ -1471,6 +1497,8 @@ data class AgentView(
     val requiredTools: List<String>,
     /** Which tools it holds only to hand on to agents it creates - the Delegate visibility. */
     val delegatedTools: List<String>,
+    /** What it is never shown as something to ask for, by `tools_ungranted`'s names. */
+    val blockedTools: List<String>,
     /** Which models it may create temporary agents with; empty is none. */
     val creatableModelIds: List<Long>,
     /** Which icon a node drawn from this starts with; null draws the kind's own. */
@@ -1529,6 +1557,7 @@ data class AgentView(
         maxTools = agent.maxTools,
         requiredTools = agent.requiredTools.filterNot { it in withheld },
         delegatedTools = agent.delegatedTools.toList(),
+        blockedTools = agent.blockedTools.toList(),
         creatableModelIds = agent.creatableModelIds.toList(),
         icon = agent.icon,
         memoryShare = agent.memoryShare,
@@ -1608,12 +1637,14 @@ private class AgentLists(private val loaded: List<Pair<KMutableProperty1<Agent, 
             Agent::mcpServers, Agent::memoryCatalogs, Agent::secretCatalogs, Agent::variableCatalogs, Agent::recipeVariables,
             Agent::skillCatalogs, Agent::hiddenSkills,
             Agent::requiredSkills, Agent::tools, Agent::requiredTools, Agent::hiddenTools,
-            Agent::connections, Agent::agents, Agent::delegatedTools, Agent::creatableModelIds,
+            Agent::connections, Agent::agents, Agent::delegatedTools, Agent::blockedTools, Agent::creatableModelIds,
         ) as List<KMutableProperty1<Agent, MutableList<*>>>
 
         fun of(agent: Agent) = AgentLists(LISTS.map { it to it.get(agent) })
     }
 }
+
+/** One thing an agent could be shown as something to ask for: its name as `tools_ungranted` says it, its kind, and what it does. */
 
 data class AgentPage(
     val content: List<AgentView>,

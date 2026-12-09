@@ -129,6 +129,7 @@ class TaskWorker(
             requiredTools = agent?.requiredTools?.toMutableList() ?: mutableListOf(),
             // What the agent switched off stays off in a task - built-ins and orknux_* tools alike.
             hiddenTools = agent?.hiddenTools?.toMutableList() ?: mutableListOf(),
+            blockedTools = agent?.blockedTools?.toMutableList() ?: mutableListOf(),
             connections = agent?.connections?.toMutableList() ?: mutableListOf(),
             agents = agent?.agents?.toMutableList() ?: mutableListOf(),
             icon = agent?.icon,

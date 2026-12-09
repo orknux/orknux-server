@@ -56,6 +56,16 @@ class WorkspaceExportTest(
     @Autowired val audits: WorkspaceAuditRepository,
     @Autowired val exportApi: WorkspaceExportAPI,
     @Autowired val mapper: ObjectMapper,
+    @Autowired val chats: io.mszymanski.orknux.server.chat.ChatSessionRepository,
+    @Autowired val chatHistory: ChatHistoryTransfer,
+    @Autowired val memoryCatalogs: io.mszymanski.orknux.server.memory.MemoryCatalogRepository,
+    @Autowired val memories: io.mszymanski.orknux.server.memory.MemoryRepository,
+    @Autowired val jdbc: org.springframework.jdbc.core.JdbcTemplate,
+    @Autowired val feedSources: io.mszymanski.orknux.server.feed.FeedSourceRepository,
+    @Autowired val feedItems: io.mszymanski.orknux.server.feed.FeedItemRepository,
+    @Autowired val feedStates: io.mszymanski.orknux.server.feed.FeedItemStateRepository,
+    @Autowired val variableCatalogs: io.mszymanski.orknux.server.variable.VariableCatalogRepository,
+    @Autowired val workspaceVariables: io.mszymanski.orknux.server.variable.WorkspaceVariableRepository,
 ) {
 
     private val stamp = System.nanoTime()
@@ -110,16 +120,16 @@ class WorkspaceExportTest(
         return source
     }
 
-    private fun exported(id: Long): Pair<String, String> {
-        val answer = exportApi.export(id)
+    private fun exported(id: Long, parts: String? = null): Pair<String, String> {
+        val answer = exportApi.export(id, parts)
         val disposition = answer.headers.getFirst(HttpHeaders.CONTENT_DISPOSITION).orEmpty()
         return disposition to String(requireNotNull(answer.body), Charsets.UTF_8)
     }
 
-    private fun imported(content: String, name: String? = null) = graphQlTester.document(
-        """mutation(${'$'}content: String!, ${'$'}name: String) { importWorkspace(content: ${'$'}content, name: ${'$'}name) {
+    private fun imported(content: String, name: String? = null, password: String? = null) = graphQlTester.document(
+        """mutation(${'$'}content: String!, ${'$'}name: String, ${'$'}password: String) { importWorkspace(content: ${'$'}content, name: ${'$'}name, password: ${'$'}password) {
              workspace { id name } carried { kind count } credentialsToSet variablesToSet problems } }""",
-    ).variable("content", content).variable("name", name).execute()
+    ).variable("content", content).variable("name", name).variable("password", password).execute()
 
     @Test
     fun `a workspace exported and imported is the same workspace, without its credentials`() {
@@ -170,6 +180,213 @@ class WorkspaceExportTest(
     }
 
     @Test
+    fun `an export holds the parts chosen, and its chats and memories come back whole`() {
+        val source = seeded("export-parts-$stamp")
+        val agentId = agents.findByWorkspaceIdAndName(source, "Tester $stamp")!!.id
+        val catalog = memoryCatalogs.save(io.mszymanski.orknux.server.memory.MemoryCatalog(workspaceId = source, name = "Notes $stamp", createdBy = "alice", isDefault = true))
+        memories.save(io.mszymanski.orknux.server.memory.Memory(catalogId = catalog.id!!, title = "Deploys", content = "Fridays never.", createdBy = "bob", lastModifiedBy = "bob"))
+        val said = java.time.OffsetDateTime.parse("2026-11-02T10:15:00+01:00")
+        chatHistory.write(
+            source,
+            listOf(
+                ChatHistoryTransfer.Chat(
+                    title = "Release plan", owner = "bob", pinned = true, agent = "Tester $stamp", model = null, createdAt = said,
+                    lines = listOf(
+                        ChatHistoryTransfer.Line("USER", "When do we ship?", said),
+                        ChatHistoryTransfer.Line("ASSISTANT", "Thursday, after the freeze.", said.plusMinutes(1)),
+                    ),
+                ),
+            ),
+            emptyMap(),
+            mutableListOf(),
+            "alice",
+        )
+        assertThat(chats.findByWorkspaceIdOrderByIdDesc(source, org.springframework.data.domain.Pageable.unpaged()).content.single().agentId).isEqualTo(agentId)
+
+        // Left to itself an export holds no chats and no memories.
+        val (_, plain) = exported(source)
+        val plainRoot = mapper.readTree(plain)
+        assertThat(plainRoot.has("chats")).isFalse()
+        assertThat(plainRoot.has("memoryCatalogs")).isFalse()
+
+        // Chosen: the agent and its model, the memories and the chats - and not the function.
+        val (_, file) = exported(source, "MODELS,AGENTS,MEMORIES,CHATS")
+        val root = mapper.readTree(file)
+        assertThat(root.path("formatVersion").asInt()).isEqualTo(2)
+        assertThat(root.path("components").values().map { it.path("roots").path(0).path("kind").asString() }).containsExactly("AGENT")
+        assertThat(root.path("connections").size()).isZero()
+        assertThat(root.path("chats").path(0).path("messages").size()).isEqualTo(2)
+        assertThat(audits.findAll().map { it.message }).anySatisfy {
+            assertThat(it).startsWith("Workspace export-parts-$stamp exported, with memories, chats, without ").contains("functions")
+        }
+
+        val answer = imported(file, "export-parts-copy-$stamp")
+        answer.errors().verify()
+        val copyId = answer.path("importWorkspace.workspace.id").entity(Long::class.java).get()
+        assertThat(functions.findByWorkspaceIdAndName(copyId, "greet$stamp")).isNull()
+        val copiedAgent = agents.findByWorkspaceIdAndName(copyId, "Tester $stamp")!!
+
+        val chat = chatHistory.read(copyId) { null }.single()
+        assertThat(chat.title).isEqualTo("Release plan")
+        assertThat(chat.owner).isEqualTo("bob")
+        assertThat(chat.pinned).isTrue()
+        assertThat(chat.agent).isEqualTo("Tester $stamp")
+        assertThat(chats.findByWorkspaceIdOrderByIdDesc(copyId, org.springframework.data.domain.Pageable.unpaged()).content.single().agentId).isEqualTo(copiedAgent.id)
+        assertThat(chat.lines.map { it.type to it.content }).containsExactly("USER" to "When do we ship?", "ASSISTANT" to "Thursday, after the freeze.")
+        // Said when it was said, not when it was imported.
+        assertThat(chat.lines.map { it.at?.toInstant() }).containsExactly(said.toInstant(), said.plusMinutes(1).toInstant())
+
+        val copiedCatalog = memoryCatalogs.findByWorkspaceIdOrderByNameAsc(copyId).single { it.name == "Notes $stamp" }
+        assertThat(copiedCatalog.isDefault).isTrue()
+        val copiedMemory = memories.findByCatalogIdInOrderByLastModifiedAtDesc(listOf(copiedCatalog.id!!)).single()
+        assertThat(copiedMemory.title to copiedMemory.content).isEqualTo("Deploys" to "Fridays never.")
+        assertThat(copiedMemory.createdBy).isEqualTo("bob")
+    }
+
+    @Test
+    fun `an agent holding a tool this installation lacks arrives without it, with its chats`() {
+        val source = seeded("export-lacking-$stamp")
+        agents.findByWorkspaceIdAndName(source, "Tester $stamp")!!.let {
+            it.tools = mutableListOf("anki_decks$stamp")
+            agents.save(it)
+        }
+        val said = java.time.OffsetDateTime.parse("2026-11-03T09:00:00+01:00")
+        val chat = { title: String, agent: String ->
+            ChatHistoryTransfer.Chat(title, "alice", false, agent, null, said, listOf(ChatHistoryTransfer.Line("USER", "Hi", said)))
+        }
+        chatHistory.write(source, listOf(chat("One", "Tester $stamp"), chat("Two", "Tester $stamp")), emptyMap(), mutableListOf(), "alice")
+        // Two chats with an agent that is not in the file at all.
+        val (_, file) = exported(source, "FUNCTIONS,MODELS,AGENTS,CHATS")
+        val withStranger = (mapper.readTree(file) as ObjectNode).also { root ->
+            val chats = root.path("chats") as tools.jackson.databind.node.ArrayNode
+            repeat(2) { chats.add(mapper.valueToTree<tools.jackson.databind.JsonNode>(mapOf("title" to "Lost $it", "owner" to "alice", "agent" to "Gone $stamp", "messages" to emptyList<Any>()))) }
+        }
+
+        val answer = imported(mapper.writeValueAsString(withStranger), "export-lacking-copy-$stamp")
+        answer.errors().verify()
+        val copyId = answer.path("importWorkspace.workspace.id").entity(Long::class.java).get()
+        val problems = answer.path("importWorkspace.problems").entityList(String::class.java).get()
+        val copied = requireNotNull(agents.findByWorkspaceIdAndName(copyId, "Tester $stamp"))
+        assertThat(copied.tools).doesNotContain("anki_decks$stamp")
+        assertThat(problems).anySatisfy { assertThat(it).contains("agent \"Tester $stamp\" came without").contains("anki_decks$stamp") }
+        // The chats keep the agent that came; the two whose agent never existed are said once, not once each.
+        val held = chats.findByWorkspaceIdOrderByIdDesc(copyId, org.springframework.data.domain.Pageable.unpaged()).content
+        assertThat(held.filter { it.title == "One" || it.title == "Two" }.map { it.agentId }).containsOnly(copied.id)
+        assertThat(problems.filter { it.contains("Gone $stamp") }).containsExactly("2 chats with the agent Gone $stamp came without it, because the agent did not come")
+        assertThat(answer.path("importWorkspace.credentialsToSet").entityList(String::class.java).get()).noneSatisfy { assertThat(it).contains("chat") }
+    }
+
+    @Test
+    fun `feeds travel with their entries and marks, and a server nobody signs in to hands its things to the importer`() {
+        val source = seeded("export-feeds-$stamp")
+        val feed = feedSources.save(
+            io.mszymanski.orknux.server.feed.FeedSource(
+                workspaceId = source, kind = io.mszymanski.orknux.server.feed.FeedSourceKind.RSS, name = "Harbour $stamp",
+                url = "https://news.invalid/rss", fetchMinutes = 60, createdBy = "everyone",
+            ),
+        )
+        val item = feedItems.save(
+            io.mszymanski.orknux.server.feed.FeedItem(
+                sourceId = feed.id!!, workspaceId = source, guid = "g-1", title = "Harbour reopens", link = "https://news.invalid/1",
+                publishedAt = java.time.OffsetDateTime.parse("2026-11-01T08:00:00Z"),
+            ),
+        )
+        feedStates.save(
+            io.mszymanski.orknux.server.feed.FeedItemState(
+                io.mszymanski.orknux.server.feed.FeedItemStateId(item.id!!, "everyone"),
+                readAt = java.time.OffsetDateTime.parse("2026-11-01T09:00:00Z"), bookmarked = true,
+            ),
+        )
+        val said = java.time.OffsetDateTime.parse("2026-11-04T09:00:00+01:00")
+        chatHistory.write(
+            source,
+            listOf(ChatHistoryTransfer.Chat("Mine", "everyone", false, null, null, said, listOf(ChatHistoryTransfer.Line("USER", "Hi", said)))),
+            emptyMap(), mutableListOf(), "everyone",
+        )
+
+        val (_, file) = exported(source, "FEEDS,CHATS")
+        assertThat(mapper.readTree(file).path("formatVersion").asInt()).isEqualTo(2)
+        val answer = imported(file, "export-feeds-copy-$stamp")
+        answer.errors().verify()
+        val copyId = answer.path("importWorkspace.workspace.id").entity(Long::class.java).get()
+
+        val copied = feedSources.findByWorkspaceIdOrderByNameAsc(copyId).single()
+        assertThat(copied.name to copied.url).isEqualTo("Harbour $stamp" to "https://news.invalid/rss")
+        assertThat(copied.fetchMinutes).isEqualTo(60)
+        val entry = feedItems.findBySourceIdOrderByPublishedAtDescIdDesc(copied.id!!).single()
+        assertThat(entry.title).isEqualTo("Harbour reopens")
+        // Read and bookmarked by nobody-signed-in there: by the person importing it here.
+        val mark = feedStates.findByIdUserNameAndIdItemIdIn("alice", listOf(entry.id!!)).single()
+        assertThat(mark.bookmarked).isTrue()
+        assertThat(mark.readAt?.toInstant()).isEqualTo(java.time.Instant.parse("2026-11-01T09:00:00Z"))
+        assertThat(chats.findByWorkspaceIdOrderByIdDesc(copyId, org.springframework.data.domain.Pageable.unpaged()).content.single().userId).isEqualTo("alice")
+    }
+
+    @Test
+    fun `credentials travel sealed with a password, and variables come whole`() {
+        val source = seeded("export-sealed-$stamp")
+        val catalog = variableCatalogs.save(io.mszymanski.orknux.server.variable.VariableCatalog(workspaceId = source, name = "Keys $stamp", createdBy = "alice"))
+        workspaceVariables.save(
+            io.mszymanski.orknux.server.variable.WorkspaceVariable(
+                workspaceId = source, catalogId = catalog.id!!, name = "region", kind = io.mszymanski.orknux.server.variable.VariableKind.VALUE,
+                value = "eu-west", createdBy = "alice",
+            ),
+        )
+        val tokenValue = "ghp-sealed-$stamp"
+        workspaceVariables.save(
+            io.mszymanski.orknux.server.variable.WorkspaceVariable(
+                workspaceId = source, catalogId = catalog.id!!, name = "githubToken", kind = io.mszymanski.orknux.server.variable.VariableKind.SECRET,
+                value = tokenValue, createdBy = "alice",
+            ),
+        )
+        val password = "correct horse $stamp"
+        val answer = exportApi.exportWithCredentials(source, WorkspaceExportAPI.ExportAsked(null, password))
+        val file = String(requireNotNull(answer.body), Charsets.UTF_8)
+        // Sealed: not one credential in the clear, and the secret variable's value neither.
+        listOf(providerKey, connectionToken, appToken, serverKey, tokenValue).forEach { assertThat(file).doesNotContain(it) }
+        assertThat(mapper.readTree(file).path("credentials").path("algorithm").asString()).isEqualTo(SealedCredentials.ALGORITHM)
+        assertThat(audits.findAll().map { it.message }).contains("Workspace export-sealed-$stamp exported with its credentials, sealed")
+
+        // A wrong password makes nothing.
+        imported(file, "export-sealed-wrong-$stamp", "not it")
+            .errors().satisfy { errors -> assertThat(errors.single().extensions["code"]).isEqualTo("WorkspaceFilePassword") }
+        assertThat(workspaces.findByName("export-sealed-wrong-$stamp")).isNull()
+
+        // No password: imported without them, and said.
+        val without = imported(file, "export-sealed-none-$stamp")
+        without.errors().verify()
+        assertThat(without.path("importWorkspace.problems").entityList(String::class.java).get()).anySatisfy { assertThat(it).contains("credentials were not opened") }
+        assertThat(without.path("importWorkspace.credentialsToSet").entityList(String::class.java).get()).contains("model provider Local $stamp")
+        assertThat(without.path("importWorkspace.variablesToSet").entityList(String::class.java).get()).containsExactly("githubToken")
+
+        // The password: everything as it was.
+        val with = imported(file, "export-sealed-copy-$stamp", password)
+        with.errors().verify()
+        val copyId = with.path("importWorkspace.workspace.id").entity(Long::class.java).get()
+        assertThat(with.path("importWorkspace.credentialsToSet").entityList(String::class.java).get()).isEmpty()
+        assertThat(with.path("importWorkspace.variablesToSet").entityList(String::class.java).get()).isEmpty()
+        assertThat(providers.findByWorkspaceIdAndName(copyId, "Local $stamp")!!.secret).isEqualTo(providerKey)
+        val byName = Sort.by("name")
+        connections.findByWorkspaceId(copyId, byName).single().let {
+            assertThat(it.secret).isEqualTo(connectionToken)
+            assertThat(it.appToken).isEqualTo(appToken)
+        }
+        assertThat(mcpServers.findByWorkspaceId(copyId, byName).single().secret).isEqualTo(serverKey)
+        val copiedCatalog = variableCatalogs.findByWorkspaceIdAndName(copyId, "Keys $stamp")!!
+        assertThat(workspaceVariables.findByCatalogIdAndName(copiedCatalog.id!!, "region")!!.value).isEqualTo("eu-west")
+        assertThat(workspaceVariables.findByCatalogIdAndName(copiedCatalog.id!!, "githubToken")!!.value).isEqualTo(tokenValue)
+        assertThat(audits.findAll().map { it.message }).contains("Workspace export-sealed-copy-$stamp imported, with its credentials")
+    }
+
+    @Test
+    fun `an export refuses a part it does not know`() {
+        val source = seeded("export-unknown-$stamp")
+        assertThatThrownBy { exportApi.export(source, "AGENTS,GHOSTS") }
+            .isInstanceOf(org.springframework.web.server.ResponseStatusException::class.java)
+            .hasMessageContaining("GHOSTS")
+    }
+
+    @Test
     fun `an import given no name takes the file's, and then the next free one`() {
         val source = seeded("export-named-$stamp")
         val (_, file) = exported(source)
@@ -216,7 +433,7 @@ class WorkspaceExportTest(
     @WithMockUser(username = "bob", roles = ["USERS"])
     fun `only an administrator exports or imports a workspace`() {
         val source = requireNotNull(workspaces.save(Workspace(name = "export-refused-$stamp")).id)
-        assertThatThrownBy { exportApi.export(source) }.isInstanceOf(AdminRequiredException::class.java)
+        assertThatThrownBy { exportApi.export(source, null) }.isInstanceOf(AdminRequiredException::class.java)
         imported("""{"format":"orknux-workspace","formatVersion":1,"workspace":{"name":"x"}}""", "export-refused-copy-$stamp")
             .errors().satisfy { errors -> assertThat(errors.single().extensions["code"]).isEqualTo("AdminRequired") }
         assertThat(workspaces.findByName("export-refused-copy-$stamp")).isNull()

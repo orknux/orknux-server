@@ -62,8 +62,10 @@ class PluginParameters(
         declarations.readParameters(plugin.declaredParameters).forEach { parameter ->
             // A value the caller stands in for this one - a diagram's own Jira connection - as JSON already resolved.
             instead[parameter.name]?.let { json.set(parameter.name, mapper.readTree(it)); return@forEach }
-            val setting = stored[parameter.name] ?: return@forEach
-            val value = resolved(parameter, setting, Opened(workspaceId, ownKinds)) ?: return@forEach
+            val opened = Opened(workspaceId, ownKinds)
+            val value = resolved(parameter, stored[parameter.name], opened)
+                ?: onlyOwn(plugin, parameter, workspaceId)?.let { handleOf(it, opened) }
+                ?: return@forEach
             json.set(parameter.name, mapper.readTree(value))
         }
         return mapper.writeValueAsString(json)
@@ -81,7 +83,7 @@ class PluginParameters(
         val stored = byName(plugin, workspaceId)
         return declarations.readParameters(plugin.declaredParameters)
             .filter { it.required }
-            .filter { parameter -> resolved(parameter, stored[parameter.name]) == null }
+            .filter { parameter -> resolved(parameter, stored[parameter.name]) == null && onlyOwn(plugin, parameter, workspaceId) == null }
             .map { it.name }
     }
 
@@ -90,7 +92,12 @@ class PluginParameters(
         val stored = byName(plugin, workspaceId)
         val declared = declarations.readParameters(plugin.declaredParameters)
 
-        val parameters = declared.map { parameter ->
+        val parameters = declared.filterNot { parameter ->
+            // Nothing to choose: see [onlyOwn]. Shown again the day a second one is added.
+            val only = onlyOwn(plugin, parameter, workspaceId) ?: return@filterNot false
+            val chosen = stored[parameter.name]?.literalValue?.toLongOrNull()
+            chosen == null || chosen == only.id || connections.workspaceConnection(chosen) == null
+        }.map { parameter ->
             val setting = stored[parameter.name]
             val variable = setting?.variableId?.let { variables.findByIdOrNull(it) }
             PluginParameterSettingView(
@@ -167,7 +174,8 @@ class PluginParameters(
             val id = literal?.trim()?.toLongOrNull()
                 ?: throw PluginParameterNotValueException(name, "connection", literal.orEmpty())
             val connection = connections.workspaceConnection(id)
-                ?.takeIf { it.workspaceId == workspaceId }
+                // Its own, or one another workspace lends it: what every other door that takes a connection accepts.
+                ?.takeIf { sharing.connectionUsable(workspaceId, it.id, it.workspaceId) }
                 ?.takeIf { ofKind(plugin.key, parameter.connectionType, it.type.name, it.pluginType) }
                 ?: throw PluginParameterNotValueException(name, "connection", literal)
             log.debug("Plugin {} parameter {} points at connection {}", plugin.key, name, connection.id)
@@ -237,6 +245,29 @@ class PluginParameters(
     fun clear(plugin: Plugin, workspaceId: Long, name: String) {
         settings.findByPluginIdAndWorkspaceIdAndName(requireNotNull(plugin.id), workspaceId, name)
             ?.let(settings::delete)
+    }
+
+    /**
+     * The one connection a connection parameter of the plugin's own kind can
+     * name in this workspace, or null where there is none or a choice.
+     *
+     * A plugin that brings its own kind of connection - Confluence, Jira - is
+     * set up by adding one, and then had to be pointed at it as well: a
+     * required parameter with exactly one thing in its list, set by hand on
+     * every workspace and missing until somebody did. Where there is only one,
+     * it is the answer, and the Plugins page does not ask. A second one makes
+     * it a choice again, and the parameter comes back to be made.
+     */
+    private fun onlyOwn(plugin: Plugin, parameter: PluginParameterView, workspaceId: Long): WorkspaceConnectionView? {
+        if (!parameter.type.equals(PluginDeclarations.CONNECTION, ignoreCase = true)) return null
+        val wanted = parameter.connectionType ?: return null
+        val own = declarations.readConnectionTypes(plugin.declaredConnectionTypes, plugin.key, plugin.name).map { it.id }.toSet()
+        if (own.isEmpty()) return null
+        val held = connections.workspaceConnections(workspaceId) +
+            sharing.connectionsLentTo(workspaceId).mapNotNull { connections.workspaceConnection(it) }
+        return held.distinctBy { it.id }
+            .filter { it.pluginType in own && ofKind(plugin.key, wanted, it.type.name, it.pluginType) }
+            .singleOrNull()
     }
 
     private fun byName(plugin: Plugin, workspaceId: Long): Map<String, PluginParameterSetting> =

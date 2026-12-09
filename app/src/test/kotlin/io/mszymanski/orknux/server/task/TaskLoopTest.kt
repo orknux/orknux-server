@@ -263,6 +263,33 @@ class TaskLoopTest(
         assertThat(received.last()).contains("orknux_workflows")
     }
 
+    /**
+     * What a person Blocked for the agent cannot be
+     * asked for from a task either: refused as something that is not there,
+     * with nothing parked and nobody told.
+     */
+    @Test
+    fun `a task cannot ask for what is hidden from its agent`() {
+        val taskId = taskFor(
+            serve { body ->
+                when {
+                    body.contains("nothing called orknux") -> finishing("Did without it.")
+                    else -> calling("task_request_permission", """{\"capability\":\"orknux\",\"why\":\"I need to start the build\"}""")
+                }
+            },
+        )
+        val agent = agents.findAll().single()
+        agent.blockedTools = mutableListOf("orknux")
+        agents.save(agent)
+
+        assertThat(loop.advance(taskId)).isNotInstanceOf(TaskTurn.Parked::class.java)
+
+        assertThat(requests.findFirstByTaskIdAndDecisionIsNullOrderByAskedAtAscIdAsc(taskId)).isNull()
+        assertThat(news.findAll().map { it.kind }).doesNotContain(IssueNewsKind.TASK_WAITING)
+        assertThat(received.last()).contains("nothing called orknux that you could be given here")
+        assertThat(requireNotNull(tasks.findByIdOrNull(taskId)).status).isEqualTo(TaskStatus.DONE)
+    }
+
     /** A question parks the same way, and the answer comes back as a turn. */
     @Test
     fun `a task stops to ask a question and resumes with the answer`() {

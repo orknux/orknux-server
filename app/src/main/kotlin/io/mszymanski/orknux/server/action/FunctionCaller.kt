@@ -65,6 +65,7 @@ class FunctionCaller(
         >,
     private val externals: VariableArguments,
     private val timeouts: ScriptTimeouts,
+    private val mapper: tools.jackson.databind.ObjectMapper,
 ) {
 
     /**
@@ -231,7 +232,7 @@ class FunctionCaller(
             is ConnectionArguments.Handed -> resolved.arguments
         }
 
-        return pluginRunner.call(
+        return io.mszymanski.orknux.server.plugin.CallerConnections.within(reachableBy(plugin, workspaceId, granted)) { pluginRunner.call(
             pluginSources.sourceOf(plugin),
             toolName,
             handed,
@@ -253,7 +254,22 @@ class FunctionCaller(
              * to carry one. The workspace's is the setting somebody can reach.
              */
             timeoutMillis = timeouts.forTool(null, workspaceId),
-        )
+        ) }
+    }
+
+    /**
+     * What a plugin may reach through a door while an agent is calling it: the
+     * connections the agent was granted, and the ones the plugin is itself set
+     * up with on this workspace. Null for any other caller. See [io.mszymanski.orknux.server.plugin.CallerConnections].
+     */
+    private fun reachableBy(plugin: Plugin, workspaceId: Long, granted: io.mszymanski.orknux.server.plugin.ConnectionGrants?): Set<Long>? {
+        granted ?: return null
+        val own = runCatching {
+            mapper.readTree(pluginParameters.settingsFor(plugin, workspaceId)).values()
+                .filter { it.isObject && it.has("id") && it.has("type") }
+                .mapNotNull { it.path("id").asLong(0).takeIf { id -> id > 0 } }
+        }.getOrDefault(emptyList())
+        return granted.connections.map { it.id }.toSet() + own
     }
 
     /**
@@ -400,7 +416,7 @@ class FunctionCaller(
             is ConnectionArguments.Handed -> resolved.arguments
         }
 
-        return waitingOutRateLimits(function.name) { pluginRunner.call(
+        return waitingOutRateLimits(function.name) { io.mszymanski.orknux.server.plugin.CallerConnections.within(reachableBy(plugin, workspaceId, granted)) { pluginRunner.call(
             pluginSources.sourceOf(plugin),
             declared,
             handed,
@@ -419,7 +435,7 @@ class FunctionCaller(
             // The function bound, which is what a workflow's step waits on; see
             // the note on the tool call above.
             timeoutMillis = timeouts.forFunction(function.timeoutSeconds, workspaceId),
-        ) }
+        ) } }
     }
 
     private companion object {

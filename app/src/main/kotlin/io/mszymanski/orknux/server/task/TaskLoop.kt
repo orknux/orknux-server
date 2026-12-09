@@ -176,7 +176,7 @@ class TaskLoop(
          */
         val shed = io.mszymanski.orknux.server.chat.sheds(
             // Drawing and linking are two decisions; see the shed.
-            tools.shed(task, mayLink = agent.pictureLinkAccess),
+            tools.shed(task, mayLink = agent.pictureLinkAccess, blocked = agent.blockedTools.toSet()),
             /*
              * The tools every turn in a session is lent - a note, working
              * files, a to-do list, the clock, a reminder, a watcher - taken

@@ -38,6 +38,8 @@ class McpToolCatalogAPI(
     private val workspaces: io.mszymanski.orknux.server.workspace.WorkspaceRepository,
     private val access: io.mszymanski.orknux.server.security.WorkspaceAccess,
     private val plugins: io.mszymanski.orknux.server.agent.PluginToolCaller,
+    /** What an admin workspace's endpoint offers beside the surface. Lazy, as on the endpoint itself. */
+    @param:org.springframework.context.annotation.Lazy private val adminTools: io.mszymanski.orknux.server.workspace.AdminWorkspaceTools,
 ) {
 
     @QueryMapping
@@ -47,9 +49,13 @@ class McpToolCatalogAPI(
         // The lent tools reckon and draw and change nothing, so they read.
         val alsoReading = lent.specs().map { it.name }.toSet() + setOf("memory_search", "find_connections")
         // And each workspace's own reach that this person can see: its memories, connections, tools and servers.
-        val reach = workspaces.findAll().filter { access.canSee(it) }.flatMap { workspace -> runCatching { lent.catalog(requireNotNull(workspace.id)) }.getOrDefault(emptyList()) }
+        val seen = workspaces.findAll().filter { access.canSee(it) }
+        val reach = seen.flatMap { workspace -> runCatching { lent.catalog(requireNotNull(workspace.id)) }.getOrDefault(emptyList()) }
+        // An admin workspace's readers, on its endpoint: every one of them reads and nothing else.
+        val admin = seen.filter { it.adminWorkspace }.flatMap { adminTools.specsFor(requireNotNull(it.id)) }
+        val adminNames = admin.map { it.name }.toSet()
         val surface = tools.specs(OrknuxScope(workspaceId = 0, mayWrite = true))
-        val builtIn = (surface + lent.specs()).map { it.name }.toSet() + alsoReading
+        val builtIn = (surface + lent.specs()).map { it.name }.toSet() + alsoReading + adminNames
         val fromPlugins = runCatching { plugins.all().map { it.name }.toSet() }.getOrDefault(emptySet())
         fun sourceOf(name: String) = when {
             name in builtIn -> McpToolSource.BUILT_IN
@@ -57,13 +63,13 @@ class McpToolCatalogAPI(
             name in fromPlugins -> McpToolSource.PLUGIN
             else -> McpToolSource.WORKSPACE
         }
-        return (surface + lent.specs() + reach)
+        return (surface + lent.specs() + admin + reach)
             .distinctBy { it.name }
             .map { spec ->
                 McpToolView(
                     spec.name,
                     spec.summary ?: firstSentence(spec.description),
-                    spec.name in reading || spec.name in alsoReading || spec.readOnly,
+                    spec.name in reading || spec.name in alsoReading || spec.name in adminNames || spec.readOnly,
                     sourceOf(spec.name),
                 )
             }

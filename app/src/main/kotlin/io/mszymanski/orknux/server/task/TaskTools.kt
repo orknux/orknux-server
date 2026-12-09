@@ -71,9 +71,15 @@ class TaskTools(
          * [io.mszymanski.orknux.server.agent.Agent.pictureLinkAccess].
          */
         mayLink: Boolean = true,
-    ): ToolShed = Shed(task, mayLink)
+        /**
+         * The tools Blocked for this task's agent,
+         * [io.mszymanski.orknux.server.agent.Agent.blockedTools]. Asked for,
+         * it is refused as something that is not there, as a chat refuses it.
+         */
+        blocked: Set<String> = emptySet(),
+    ): ToolShed = Shed(task, mayLink, blocked)
 
-    private inner class Shed(private val task: Task, private val mayLink: Boolean) : ToolShed {
+    private inner class Shed(private val task: Task, private val mayLink: Boolean, private val blocked: Set<String>) : ToolShed {
 
         /**
          * What this task is offered, which is not always all of them.
@@ -149,6 +155,11 @@ class TaskTools(
                             TaskCapability.offered.joinToString { it.name.lowercase() } + ".",
                     )
 
+                    blockedFor(capability, name) -> refuse(
+                        "There is nothing called ${name ?: capability.name.lowercase()} that " +
+                            "you could be given here. Do not ask for it again.",
+                    )
+
                     capability.named && name.isNullOrBlank() -> refuse(
                         "Asking for ${capability.name.lowercase()} means naming one; pass its name.",
                     )
@@ -162,6 +173,13 @@ class TaskTools(
             }
 
             else -> refuse("There is no tool called ${call.name}")
+        }
+
+        /** Whether [capability], or the one of it called [name], is Blocked for this agent. */
+        private fun blockedFor(capability: TaskCapability, name: String?): Boolean = when (capability) {
+            TaskCapability.ORKNUX -> "orknux" in blocked
+            TaskCapability.TOOL, TaskCapability.MCP_SERVER -> name != null && blocked.any { it.equals(name, ignoreCase = true) }
+            else -> false
         }
 
         /**

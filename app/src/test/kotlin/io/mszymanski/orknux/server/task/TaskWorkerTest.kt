@@ -68,6 +68,7 @@ class TaskWorkerTest {
             tools = mutableListOf("find_connections", "save_artifact"),
             requiredTools = mutableListOf("save_artifact"),
             hiddenTools = mutableListOf("orknux_delete_issue"),
+            blockedTools = mutableListOf("orknux"),
             connections = mutableListOf(21L, 22L),
             agents = mutableListOf(5L),
             icon = "server",

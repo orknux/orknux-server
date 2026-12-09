@@ -1301,6 +1301,7 @@ class ComponentImporter(
                     // somebody else's events before anybody had looked at it.
                     enabled = false,
                     icon = node.text("icon"),
+                    showWorking = node.path("showWorking").asBoolean(false),
                 ),
             ).id!!
 
@@ -1387,6 +1388,8 @@ class ComponentImporter(
                         .toMutableList(),
                     // What it held only to hand on; a file from before Delegate holds none.
                     delegatedTools = node.names("delegatedTools").filter { it !in dropped }.toMutableList(),
+                    // What it was never shown to ask for; a name for something not here hides nothing and is kept, as on the page.
+                    blockedTools = node.names("blockedTools").toMutableList(),
                     /*
                      * Optional, unlike its own model: a list it may choose from
                      * loses an entry rather than asking for a binding. One the

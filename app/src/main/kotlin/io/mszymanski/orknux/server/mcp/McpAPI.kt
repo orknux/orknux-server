@@ -66,6 +66,8 @@ import java.util.concurrent.CompletableFuture
 class McpAPI(
     private val workspaces: WorkspaceRepository,
     private val tools: OrknuxTools,
+    /** An admin workspace's own readers, offered on its endpoint as to its agents. Lazy: they reach the controllers that run agents. */
+    @param:org.springframework.context.annotation.Lazy private val adminTools: io.mszymanski.orknux.server.workspace.AdminWorkspaceTools,
     private val access: WorkspaceAccess,
     private val mapper: ObjectMapper,
     private val skills: SkillTool,
@@ -168,7 +170,7 @@ class McpAPI(
         }
 
         return when (method) {
-            "tools/list" -> done(ok(id, mapOf("tools" to (tools.specs(scope) + lent.specs(workspaceId, signedIn(), scope.mayWrite)).distinctBy { it.name }.filter { custom == null || chosen(custom, it.name) }.map(::described))))
+            "tools/list" -> done(ok(id, mapOf("tools" to (tools.specs(scope) + adminTools.specsFor(workspaceId) + lent.specs(workspaceId, signedIn(), scope.mayWrite)).distinctBy { it.name }.filter { custom == null || chosen(custom, it.name) }.map(::described))))
             "tools/call" -> call(scope, body.path("params"), custom).thenApply { answered ->
                 val failed = answered["isError"] == true
                 val said = ((answered["content"] as? List<*>)?.firstOrNull() as? Map<*, *>)?.get("text")?.toString()
@@ -308,6 +310,17 @@ class McpAPI(
         val name = params.path("name").stringValue(null).orEmpty()
         if (custom != null && !chosen(custom, name)) {
             return CompletableFuture.completedFuture(content("There is no tool called $name", failed = true))
+        }
+        /*
+         * An admin workspace's own tools, where this is one: reading other
+         * workspaces and the admin pages, decided at the call from the
+         * workspace's row exactly as for its agents. Anywhere else the name is
+         * refused by the tool itself, as one there is not.
+         */
+        if (adminTools.handles(name)) {
+            val arguments = params.path("arguments").takeUnless { it.isMissingNode || it.isNull }
+            val answer = adminTools.run(scope.workspaceId, signedIn().ifEmpty { "mcp" }, name, arguments?.let(mapper::writeValueAsString) ?: "{}")
+            return CompletableFuture.completedFuture(content(answer, failed = runCatching { mapper.readTree(answer).has("error") }.getOrDefault(false)))
         }
         if (!tools.handles(name)) {
             val arguments = params.path("arguments").takeUnless { it.isMissingNode || it.isNull }

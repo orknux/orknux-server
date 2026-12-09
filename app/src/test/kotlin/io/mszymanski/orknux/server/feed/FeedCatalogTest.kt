@@ -37,6 +37,7 @@ class FeedCatalogTest(
     @Autowired val graphQlTester: ExecutionGraphQlServiceTester,
     @Autowired val workspaces: WorkspaceRepository,
     @Autowired val catalog: FeedCatalog,
+    @Autowired val sources: FeedSourceRepository,
 ) {
 
     private var workspaceId = 0L
@@ -52,6 +53,7 @@ class FeedCatalogTest(
     @AfterEach
     fun tearDown() {
         catalog.forget()
+        sources.deleteAll(sources.findByWorkspaceIdOrderByNameAsc(workspaceId))
         workspaces.deleteById(workspaceId)
     }
 
@@ -66,7 +68,7 @@ class FeedCatalogTest(
 
         answered.path("feedCatalog.version").entity(Int::class.java).isEqualTo(REMOTE_VERSION)
         answered.path("feedCatalog.groups[*].key").entityList(String::class.java).containsExactly("topics")
-        answered.path("feedCatalog.groups[0].categories[0].feeds[*].title").entityList(String::class.java).containsExactly("Harbour Gazette")
+        answered.path("feedCatalog.groups[0].categories[0].feeds[*].title").entityList(String::class.java).containsExactly("Harbour Gazette", "Quay Times")
         answered.path("feedCatalog.groups[0].categories[0].feeds[0].language").entity(String::class.java).isEqualTo("en")
         assertThat(asked.single()).contains("feedCatalog").contains("groups { key name categories { key name feeds { title url description language } } }")
 
@@ -108,6 +110,28 @@ class FeedCatalogTest(
         assertThat(asked).hasSize(3)
     }
 
+    /** The directory's other feeds of a topic the workspace reads, through the same kept catalog. */
+    @Test
+    fun `feeds sharing a topic with a followed one are recommended, saying which led there`() {
+        graphQlTester.document("{ feedRecommendations(workspaceId: $workspaceId) { title } }").execute()
+            .path("feedRecommendations").entityList(Any::class.java).hasSize(0)
+
+        sources.save(FeedSource(workspaceId = workspaceId, kind = FeedSourceKind.RSS, name = "Gazette", url = "https://gazette.example/feed.xml", createdBy = "alice"))
+
+        val answered = graphQlTester.document("{ feedRecommendations(workspaceId: $workspaceId) { title url category because } }").execute()
+        answered.path("feedRecommendations[*].title").entityList(String::class.java).containsExactly("Quay Times")
+        answered.path("feedRecommendations[0].category").entity(String::class.java).isEqualTo("News")
+        answered.path("feedRecommendations[0].because").entityList(String::class.java).containsExactly("Gazette")
+    }
+
+    @Test
+    fun `an unreachable directory recommends nothing rather than failing the page`() {
+        sources.save(FeedSource(workspaceId = workspaceId, kind = FeedSourceKind.RSS, name = "Gazette", url = "https://gazette.example/feed.xml", createdBy = "alice"))
+        answer = Answer.DOWN
+        graphQlTester.document("{ feedRecommendations(workspaceId: $workspaceId) { title } }").execute()
+            .path("feedRecommendations").entityList(Any::class.java).hasSize(0)
+    }
+
     @Test
     @WithMockUser(username = "mallory", roles = ["USERS"])
     fun `somebody who cannot see the workspace is not answered`() {
@@ -125,6 +149,7 @@ class FeedCatalogTest(
             {"data":{"feedCatalog":{"version":$version,"updatedAt":"2026-12-05","attribution":"A test.","license":"CC0-1.0",
               "groups":[{"key":"topics","name":"Topics","categories":[{"key":"news","name":"News","feeds":[
                 {"title":"Harbour Gazette","url":"https://gazette.example/feed.xml","description":"Local news","language":"en"},
+                {"title":"Quay Times","url":"https://quay.example/rss","description":"More local news","language":"en"},
                 {"title":"Not a web address","url":"javascript:alert(1)","description":null,"language":null}
               ]}]}]}}}
         """

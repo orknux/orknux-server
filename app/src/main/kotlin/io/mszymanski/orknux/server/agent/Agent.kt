@@ -480,6 +480,21 @@ class Agent(
     var delegatedTools: MutableList<String> = mutableListOf(),
 
     /**
+     * The tools Blocked for this agent, by the name `tools_ungranted` gives
+     * each: never granted - the API takes a blocked name out of [tools] and
+     * its marks - left out of what `tools_ungranted` shows it, and refused as
+     * something that does not exist here when it asks for one by name, in a
+     * chat or with a task's `task_request_permission`. A person unblocks one
+     * on the agent's page to grant it.
+     */
+    @ElementCollection(fetch = FetchType.EAGER)
+    @Fetch(FetchMode.SELECT)
+    @CollectionTable(name = "agent_blocked_tool", joinColumns = [JoinColumn(name = "agent_id")])
+    @OrderColumn(name = "position")
+    @Column(name = "name", nullable = false)
+    var blockedTools: MutableList<String> = mutableListOf(),
+
+    /**
      * Which of the workspace's models this agent may create temporary agents
      * with, by id. Empty - every agent before this, and every temporary agent -
      * is an agent that cannot create agents at all, and is not offered
