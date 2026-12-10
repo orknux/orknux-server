@@ -2512,9 +2512,11 @@ type Mutation {
     Reads a models file - written by GET /api/workspaces/{id}/models/export -
     into this workspace: each provider by name, reusing one already here, and
     each model under it unless that provider already has one of that name. No
-    key travels; a provider that held one arrives needing one.
+    key travels, unless the file was exported with its keys: those are sealed,
+    password opens them, and a wrong one refuses the file. A provider that held
+    a key and arrives without one needs one.
     """
-    importModels(workspaceId: ID!, content: String!): ModelImport!
+    importModels(workspaceId: ID!, content: String!, password: String): ModelImport!
     "Publishes the chosen models, under their providers and without any key, as a template every workspace's Models page offers. Administrators."
     publishModelTemplate(workspaceId: ID!, modelIds: [ID!]!, name: String!, description: String, replace: Boolean = false): ComponentTemplate!
     "A template of models read into this workspace, as importing its file would."
@@ -8568,7 +8570,7 @@ input CreateTriggerInput {
     icon: String
     "Whether it fires at all. Omitted makes one that does."
     enabled: Boolean
-    "Marks the Slack message it fires on while its runs work: \"is typing…\" under it, or an hourglass on it. Incoming triggers only; off unless said."
+    "Marks the Slack message it fires on while its runs work: \"is typing…\" under it, or an hourglass on it. Incoming triggers only; on unless said."
     showWorking: Boolean
 }
 
@@ -9430,6 +9432,10 @@ type ModelImport {
     models: [String!]!
     "Models left alone because their provider here already has one of that name."
     skipped: [String!]!
+    "Providers made with the key the file carried, sealed."
+    keyed: [String!]!
+    "Whether the file carried keys that were not opened, because no password was given."
+    keysLeftSealed: Boolean!
 }
 
 "What an upscale model's server offers, or why it could not be asked."

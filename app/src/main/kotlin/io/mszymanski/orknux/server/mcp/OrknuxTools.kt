@@ -1506,6 +1506,12 @@ class OrknuxTools(
         return read
     }
 
+    /** What [UPDATE_AGENT] takes, for a caller offering the same change under its own name - an admin workspace's. */
+    fun updateAgentParameters(): List<ToolParameterSpec> = listOf(
+        ToolParameterSpec("agent", "The agent's name, or its id.", required = true),
+        ToolParameterSpec("name", "A new name for it.", required = false),
+    ) + agentSettings()
+
     /** What create and update both take, beyond a name. */
     private fun agentSettings(): List<ToolParameterSpec> = listOf(
         ToolParameterSpec("description", "One line on what it is for.", required = false),

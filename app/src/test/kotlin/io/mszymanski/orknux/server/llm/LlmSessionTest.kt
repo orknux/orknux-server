@@ -350,6 +350,25 @@ class LlmSessionTest(
     }
 
     /**
+     * A box recipe is instructions, and a later turn - the next mention in a
+     * Slack thread - has to be able to follow all of it, as it would a skill.
+     * Any other long answer is still cut, in the record and in the read-back.
+     */
+    @Test
+    fun `a recipe the agent read is kept and recalled whole, where another long answer is cut`() {
+        val session = recorder.open(workspaceId, "slack_thread", "C1:1.2")
+        val steps = (1..300).joinToString("\n") { "step $it: do the thing" }
+        val recipe = """{"id":"build","content":${tools.jackson.databind.ObjectMapper().writeValueAsString(steps)}}"""
+        recorder.toolReturned(recorder.toolCalled(session, "orkbox_recipe", """{"name":"build"}"""), recipe)
+        recorder.toolReturned(recorder.toolCalled(session, "orkbox_read", """{"path":"log"}"""), "x".repeat(8_000))
+
+        assertThat(events.findAll().single { it.actor == "orkbox_recipe" }.result).isEqualTo(recipe)
+        assertThat(events.findAll().single { it.actor == "orkbox_read" }.result).contains("trimmed from 8000 characters")
+        val recalled = recorder.recalled(session).single().content
+        assertThat(recalled).contains("step 300: do the thing").doesNotContain("more characters of this answer were not kept")
+    }
+
+    /**
      * The same lookup twice is one answer, and the newer one is it.
      *
      * An agent that asked the same question in five rounds would otherwise

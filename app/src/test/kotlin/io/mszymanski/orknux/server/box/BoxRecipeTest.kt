@@ -171,6 +171,26 @@ class BoxRecipeTest(
     }
 
     @Test
+    fun `a long recipe is read in parts by its lines, and says how many it has`() {
+        val docker = catalog("Docker")
+        recipe(docker, "Build", (1..40).joinToString("\n") { "step $it" })
+        grant(listOf(docker))
+
+        val whole = call("orkbox_recipe", mapOf("name" to "build"))
+        assertThat(whole.path("lineCount").asInt()).isEqualTo(40)
+        assertThat(whole.path("content").stringValue()).contains("step 1\n", "step 40")
+
+        val part = call("orkbox_recipe", mapOf("name" to "build", "start_line" to 21, "end_line" to 23))
+        assertThat(part.path("content").stringValue()).isEqualTo("step 21\nstep 22\nstep 23")
+        assertThat(part.path("lines").stringValue()).isEqualTo("21-23 of 40")
+        assertThat(call("orkbox_recipe", mapOf("name" to "build", "start_line" to 39)).path("content").stringValue()).isEqualTo("step 39\nstep 40")
+
+        // What a cut answer tells the model to read the rest by: this tool's own lines, not a repeat of the same call.
+        val spec = BoxTools.SPECS.first { it.name == "orkbox_recipe" }
+        assertThat(io.mszymanski.orknux.server.chat.TurnWindow.paging(spec)).isEqualTo("start_line")
+    }
+
+    @Test
     fun `an Always recipe is named before the box is opened and handed over when it is`() {
         val docker = catalog("Docker")
         val always = recipe(docker, "Start Docker", "Run wait-for-docker before any test.", "How Docker starts here")

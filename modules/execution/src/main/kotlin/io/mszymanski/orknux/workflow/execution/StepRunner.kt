@@ -45,6 +45,14 @@ data class StepOutcome(
 data class StepParked(val executionId: Long, val nodeKey: String, val sessionId: Long?)
 
 /**
+ * A parked step is being asked again: an agent woken from its sleep, or a
+ * wait looking whether what it waits for has happened. Published so whatever
+ * showed the run as resting - a Slack thread's "is typing…" - can show it
+ * working again. [sessionId] tells an agent's turn from a wait's look.
+ */
+data class StepResumed(val executionId: Long, val nodeKey: String, val sessionId: Long?)
+
+/**
  * A step that wrote into a session has finished, however it finished.
  *
  * Something that arrived at the session while the step was mid-turn and after
@@ -378,6 +386,7 @@ class StepRunner(
         step.status = StepStatus.RUNNING
         step.finishedAt = null
         step.error = null
+        if (resuming) published.publishEvent(StepResumed(executionId, nodeKey, step.sessionId))
         step.input = input
         steps.save(step)
 

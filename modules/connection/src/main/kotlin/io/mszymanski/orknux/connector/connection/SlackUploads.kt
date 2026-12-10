@@ -45,6 +45,8 @@ class SlackUploads(
     private val connections: WorkspaceConnectionRepository,
     private val credentials: ConnectionCredentials,
     slackClients: SlackClients,
+    /** Where a file shared into a thread is said; see [SlackPosted]. */
+    private val events: org.springframework.context.ApplicationEventPublisher? = null,
 ) {
 
     private val log = LoggerFactory.getLogger(javaClass)
@@ -94,7 +96,12 @@ class SlackUploads(
 
             val file = answer.file ?: answer.files?.firstOrNull()
             when {
-                answer.isOk && file != null -> Upload.Hosted(file.id, file.permalink)
+                answer.isOk && file != null -> {
+                    if (!channel.isNullOrBlank() && !threadTs.isNullOrBlank()) {
+                        runCatching { events?.publishEvent(SlackPosted(connectionId, channel, threadTs)) }
+                    }
+                    Upload.Hosted(file.id, file.permalink)
+                }
                 else -> Upload.Refused(answer.error ?: "Slack refused the upload")
             }
         } catch (failure: SlackFilesUploadV2Exception) {

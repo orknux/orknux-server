@@ -141,7 +141,21 @@ class BoxRecipe(
     /** Values this recipe gives the parameters of the recipes it extends, as JSON: a list of [RecipeBinding]. */
     @Column(name = "bindings", columnDefinition = "TEXT")
     var bindings: String? = null,
-)
+
+    /**
+     * The secrets this recipe gives its own secret parameters, typed in place:
+     * a JSON object of parameter name to value, encrypted whole as every
+     * credential is. Kept apart from [parameters] because those are the
+     * recipe's shape - sent to every browser, written into every export and
+     * every version - and a secret is none of that. What reads it is
+     * [RecipeChain.secretsOf]; a browser is told only that one is set.
+     */
+    @jakarta.persistence.Convert(converter = io.mszymanski.orknux.connector.security.SecretConverter::class)
+    @Column(name = "parameter_secrets", columnDefinition = "TEXT")
+    var parameterSecrets: String? = null,
+) {
+    override fun toString(): String = "BoxRecipe(id=$id, key=$key, name=$name)"
+}
 
 interface BoxRecipeRepository : JpaRepository<BoxRecipe, Long> {
     fun findByCatalogIdOrderByNameAsc(catalogId: Long): List<BoxRecipe>
@@ -264,6 +278,9 @@ class BoxRecipes(
 
     /** Every recipe there is, for what is asked of all of them at once: which names some recipe declares secret. */
     fun allRecipes(): List<BoxRecipe> = recipes.findAll()
+
+    /** One recipe by its row id, or null. */
+    fun recipe(id: Long): BoxRecipe? = recipes.findById(id).orElse(null)
 
     /** What an agent may meet on a box: everything but Hide. */
     fun shownOn(boxRef: String, agent: Agent? = null): List<BoxShownRecipe> =

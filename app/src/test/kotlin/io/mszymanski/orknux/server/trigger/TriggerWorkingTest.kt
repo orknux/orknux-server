@@ -22,6 +22,14 @@ import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.CopyOnWriteArrayList
 
 /**
+ * Where this test's made-up run ids start: far past any run the suite really
+ * makes. The marks are kept by run id, and a real run of id 81 ending in the
+ * background - which the Postgres leg's ids reached - took this test's mark off
+ * under it.
+ */
+private const val RUN = 9_000_000_000L
+
+/**
  * The "working on it" mark a Slack trigger puts on the message it fired on:
  * the thread status first, an hourglass where Slack refuses one, and off when
  * the last run the message started has ended. Slack is a stand-in on the
@@ -84,16 +92,76 @@ class TriggerWorkingTest(
 
     @Test
     fun `the thread says the bot is typing while the run works, and stops when it ends`() {
-        working.around(trigger(), payload(thread = "1699999999.000001"), start = { 41L }, runOf = { it to false })
+        working.around(trigger(), payload(thread = "1699999999.000001"), start = { (RUN + 41L) }, runOf = { it to false })
 
         assertThat(called).singleElement().satisfies({ (method, form) ->
             assertThat(method).isEqualTo("assistant.threads.setStatus")
             assertThat(form).containsEntry("channel_id", "C1").containsEntry("thread_ts", "1699999999.000001").containsEntry("status", "is typing…")
         })
 
-        working.ended(RunEnded(41L))
+        working.ended(RunEnded((RUN + 41L)))
         assertThat(called.last().first).isEqualTo("assistant.threads.setStatus")
         assertThat(called.last().second).containsEntry("status", "")
+    }
+
+    @Test
+    fun `the bot posting in the thread mid-run puts the typing back, until the run ends`() {
+        working.around(trigger(), payload(thread = "1699999999.000002"), start = { (RUN + 45L) }, runOf = { it to false })
+        called.clear()
+
+        // Slack took it off with the post; it goes back on.
+        working.posted(io.mszymanski.orknux.connector.connection.SlackPosted(connectionId, "C1", "1699999999.000002"))
+        assertThat(called).singleElement().satisfies({ (method, form) ->
+            assertThat(method).isEqualTo("assistant.threads.setStatus")
+            assertThat(form).containsEntry("thread_ts", "1699999999.000002").containsEntry("status", "is typing…")
+        })
+        // A post in another thread is somebody else's.
+        working.posted(io.mszymanski.orknux.connector.connection.SlackPosted(connectionId, "C1", "1699999999.000099"))
+        assertThat(called).hasSize(1)
+
+        working.ended(RunEnded((RUN + 45L)))
+        called.clear()
+        // Ended, a post leaves it off.
+        working.posted(io.mszymanski.orknux.connector.connection.SlackPosted(connectionId, "C1", "1699999999.000002"))
+        assertThat(called).isEmpty()
+    }
+
+    @Test
+    fun `an agent gone to sleep or finished takes the typing off, and one woken puts it back`() {
+        working.around(trigger(), payload(thread = "1699999999.000003"), start = { (RUN + 81L) }, runOf = { it to false })
+        called.clear()
+
+        working.parked(io.mszymanski.orknux.workflow.execution.StepParked((RUN + 81L), "agent", 5L))
+        assertThat(called.map { it.second["status"] }).containsExactly("")
+        // Asleep, a post is not the agent working.
+        working.posted(io.mszymanski.orknux.connector.connection.SlackPosted(connectionId, "C1", "1699999999.000003"))
+        // A wait looking again is not an agent waking.
+        working.resumed(io.mszymanski.orknux.workflow.execution.StepResumed((RUN + 81L), "wait", null))
+        assertThat(called).hasSize(1)
+
+        working.resumed(io.mszymanski.orknux.workflow.execution.StepResumed((RUN + 81L), "agent", 5L))
+        assertThat(called.map { it.second["status"] }).containsExactly("", "is typing…")
+
+        working.finished(io.mszymanski.orknux.workflow.execution.StepFinished((RUN + 81L), "agent", 5L))
+        assertThat(called.map { it.second["status"] }).containsExactly("", "is typing…", "")
+        // The run ending after that has nothing left to take off.
+        working.ended(RunEnded((RUN + 81L)))
+        assertThat(called).hasSize(3)
+    }
+
+    @Test
+    fun `a run the inline engine walks inside its start is known by its message as it starts`() {
+        working.around(trigger(), payload(ts = "1.3"), start = {
+            working.started(io.mszymanski.orknux.workflow.execution.RunStarted((RUN + 91L)))
+            // A Workflow node's run, started from inside it, is not the message's.
+            working.started(io.mszymanski.orknux.workflow.execution.RunStarted((RUN + 92L)))
+            working.finished(io.mszymanski.orknux.workflow.execution.StepFinished((RUN + 92L), "agent", 6L))
+            assertThat(called.map { it.second["status"] }).containsExactly("is typing…")
+            working.finished(io.mszymanski.orknux.workflow.execution.StepFinished((RUN + 91L), "agent", 5L))
+            working.ended(RunEnded((RUN + 91L)))
+            (RUN + 91L)
+        }, runOf = { it to true })
+        assertThat(called.map { it.second["status"] }).containsExactly("is typing…", "")
     }
 
     @Test
@@ -102,32 +170,32 @@ class TriggerWorkingTest(
         val message = payload(ts = "1700000000.000200")
 
         // One message, two workflows: one mark, off only once both have ended.
-        working.around(trigger(), message, start = { 51L }, runOf = { it to false })
-        working.around(trigger(), message, start = { 52L }, runOf = { it to false })
+        working.around(trigger(), message, start = { (RUN + 51L) }, runOf = { it to false })
+        working.around(trigger(), message, start = { (RUN + 52L) }, runOf = { it to false })
         assertThat(called.map { it.first }).containsExactly("assistant.threads.setStatus", "reactions.add")
         assertThat(called.last().second).containsEntry("name", "hourglass_flowing_sand").containsEntry("timestamp", "1700000000.000200")
 
-        working.ended(RunEnded(51L))
+        working.ended(RunEnded((RUN + 51L)))
         assertThat(called.map { it.first }).doesNotContain("reactions.remove")
-        working.ended(RunEnded(52L))
+        working.ended(RunEnded((RUN + 52L)))
         assertThat(called.last().first).isEqualTo("reactions.remove")
     }
 
     @Test
     fun `a run that is over when it returns takes the mark off at once, and one that ended before it was counted too`() {
-        working.around(trigger(), payload(ts = "1.1"), start = { 61L }, runOf = { it to true })
+        working.around(trigger(), payload(ts = "1.1"), start = { (RUN + 61L) }, runOf = { it to true })
         assertThat(called.map { it.second["status"] }).containsExactly("is typing…", "")
 
         called.clear()
-        working.ended(RunEnded(62L))
-        working.around(trigger(), payload(ts = "1.2"), start = { 62L }, runOf = { it to false })
+        working.ended(RunEnded((RUN + 62L)))
+        working.around(trigger(), payload(ts = "1.2"), start = { (RUN + 62L) }, runOf = { it to false })
         assertThat(called.map { it.second["status"] }).containsExactly("is typing…", "")
     }
 
     @Test
     fun `a trigger that does not ask, or an event that is no message, marks nothing`() {
-        working.around(trigger(show = false), payload(), start = { 71L }, runOf = { it to false })
-        working.around(trigger(), """{"text":"no message"}""", start = { 72L }, runOf = { it to false })
+        working.around(trigger(show = false), payload(), start = { (RUN + 71L) }, runOf = { it to false })
+        working.around(trigger(), """{"text":"no message"}""", start = { (RUN + 72L) }, runOf = { it to false })
         assertThat(called).isEmpty()
     }
 }

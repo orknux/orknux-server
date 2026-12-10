@@ -208,7 +208,8 @@ class TriggerAPI(
                 conditionId = input.conditionId?.also { requireConditionInWorkspace(input.workspaceId, it) },
                 icon = input.icon?.trim()?.ifEmpty { null },
                 enabled = input.enabled,
-                showWorking = input.showWorking && input.type == TriggerType.INCOMING_CONNECTION,
+                // On unless said: somebody who wrote in a thread should see the bot heard them.
+                showWorking = (input.showWorking ?: true) && input.type == TriggerType.INCOMING_CONNECTION,
             ).also(::validate),
         )
 
@@ -503,7 +504,7 @@ class TriggerAPI(
                 payload = held.textAt("payload"),
                 enabled = held.flagAt("enabled") ?: true,
                 icon = held.textAt("icon"),
-                showWorking = held.flagAt("showWorking") ?: false,
+                showWorking = held.flagAt("showWorking") ?: true,
             ).also(::validate),
         )
     }
@@ -876,8 +877,8 @@ data class CreateTriggerInput(
      * remember to turn off afterwards.
      */
     val enabled: Boolean = true,
-    /** Marks a Slack message while its runs work; incoming triggers only. */
-    val showWorking: Boolean = false,
+    /** Marks a Slack message while its runs work; incoming triggers only. Null is on. */
+    val showWorking: Boolean? = null,
 )
 
 data class UpdateTriggerInput(

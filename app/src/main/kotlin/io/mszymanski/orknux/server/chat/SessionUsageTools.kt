@@ -41,7 +41,7 @@ class SessionUsageTools(
                 readOnly = true,
                 description = "Says how many tokens this conversation has used so far and what they cost - the " +
                     "numbers on its page: input tokens, how many of those the provider served from its cache, " +
-                    "output tokens, and the price where the models carry one. Counts every model call up to the " +
+                    "output tokens, and the price in US dollars where the models carry one. Counts every model call up to the " +
                     "last one, this turn's included. The agents you asked are counted separately, under subagents.",
                 parameters = emptyList(),
             ),
@@ -75,6 +75,9 @@ class SessionUsageTools(
             "cachedShare" to if (input > 0) "${Math.round(cached * 100.0 / input)}%" else null,
             "outputTokens" to rows.sumOf { it.spentOutputTokens },
             "cost" to cost.takeIf { it.signum() > 0 }?.stripTrailingZeros()?.toPlainString(),
+            // A model's prices are entered in US dollars, and the page prints them with a $; a bare number left
+            // an agent saying it could not tell dollars from złoty.
+            "currency" to "USD",
             "partlyUnpriced" to unpriced,
         ).apply {
             if (unpriced) put("note", "Some calls were to a model with no price set, so cost is only part of the whole.")

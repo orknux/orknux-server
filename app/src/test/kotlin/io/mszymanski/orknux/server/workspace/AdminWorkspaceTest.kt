@@ -334,6 +334,38 @@ class AdminWorkspaceTest(
     }
 
     @Test
+    fun `changing another workspace's agent is off until switched on, then reaches only what is in reach`() {
+        makeAdmin(opsId, reachAll = false, reach = mutableSetOf(backendId))
+        val worker = agents.save(Agent(workspaceId = backendId, name = "Builder", type = AgentType.LLM, description = "old"))
+        agents.save(Agent(workspaceId = frontendId, name = "Painter", type = AgentType.LLM))
+        val overseer = agent(opsId)
+        val tool = AdminWorkspaceTool.AGENT_SETTINGS.toolName
+
+        // Off by default: not offered, and refused by name.
+        assertThat(agentTools.specsFor(overseer).map { it.name }).doesNotContain(tool)
+        assertThat(call(overseer, tool, """{"workspace":"backend","agent":"Builder","description":"new"}"""))
+            .contains("switched off for this admin workspace")
+
+        val held = requireNotNull(settings.findByIdOrNull(opsId))
+        held.tools.add(AdminWorkspaceTool.AGENT_SETTINGS)
+        settings.save(held)
+        val offered = agentTools.specsFor(overseer).single { it.name == tool }
+        assertThat(offered.readOnly).isFalse()
+
+        val answer = call(overseer, tool, """{"workspace":"backend","agent":"Builder","description":"new"}""")
+        assertThat(answer).doesNotContain("\"error\"")
+        assertThat(agents.findByIdOrNull(requireNotNull(worker.id))?.description).isEqualTo("new")
+        assertThat(audit.findAll().filter { it.workspaceId == backendId }.map { it.message })
+            .anyMatch { it.startsWith("Agent Builder changed from admin workspace ops") }
+
+        // Out of reach, and the admin workspace's own, are not there.
+        assertThat(call(overseer, tool, """{"workspace":"frontend","agent":"Painter","description":"x"}"""))
+            .isEqualTo("""{"error":"There is no workspace frontend within this admin workspace's reach."}""")
+        assertThat(call(overseer, tool, """{"workspace":"ops","agent":"${overseer.name}","description":"x"}"""))
+            .contains("within this admin workspace's reach")
+    }
+
+    @Test
     fun `a scope switched off is refused in words`() {
         makeAdmin(opsId, scopes = (AdminWorkspaceScope.entries - AdminWorkspaceScope.SESSIONS).toMutableSet())
         val id = conversation(backendId, "in-reach")

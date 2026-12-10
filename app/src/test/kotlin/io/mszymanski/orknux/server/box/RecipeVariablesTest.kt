@@ -61,6 +61,7 @@ class RecipeVariablesTest(
     @Autowired val marks: BoxRecipeMarkRepository,
     @Autowired val catalogs: VariableCatalogRepository,
     @Autowired val variables: WorkspaceVariableRepository,
+    @Autowired val shares: io.mszymanski.orknux.server.sharing.WorkspaceShareRepository,
 ) {
 
     @TempDir
@@ -69,6 +70,7 @@ class RecipeVariablesTest(
     private var workspaceId = 0L
     private var conversation = 0L
     private var token = 0L
+    private var recipeId = 0L
     private lateinit var agent: Agent
 
     @BeforeEach
@@ -89,12 +91,12 @@ class RecipeVariablesTest(
 
         val catalog = graphQlTester.document("""mutation { createBoxRecipeCatalog(name: "Git") { id } }""")
             .execute().path("createBoxRecipeCatalog.id").entity(Long::class.java).get()
-        val recipe = graphQlTester.document(
+        recipeId = graphQlTester.document(
             """mutation(${'$'}input: BoxRecipeInput!) { createBoxRecipe(input: ${'$'}input) { id } }""",
         ).variable("input", mapOf("catalogId" to catalog, "name" to "Pushing", "content" to RECIPE))
             .execute().path("createBoxRecipe.id").entity(Long::class.java).get()
         graphQlTester.document(
-            """mutation { setBoxRecipeGrants(boxId: "local", catalogIds: [$catalog], always: [$recipe], hidden: []) { boxId } }""",
+            """mutation { setBoxRecipeGrants(boxId: "local", catalogIds: [$catalog], always: [$recipeId], hidden: []) { boxId } }""",
         ).execute()
     }
 
@@ -111,6 +113,7 @@ class RecipeVariablesTest(
         sessions.deleteAll()
         lines.deleteAll()
         agents.deleteAll()
+        shares.deleteAll()
         variables.deleteAll()
         catalogs.deleteAll()
         audit.deleteAll()
@@ -180,6 +183,120 @@ class RecipeVariablesTest(
         assertThat(call("orkbox_exec", mapOf("session" to session, "command" to printing("REPO"))).path("stdout").stringValue())
             .contains("token=acme/app")
         assertThat(lines.findAll().map { it.content.orEmpty() + it.result.orEmpty() }).noneMatch { it.contains(SECRET) }
+    }
+
+    /**
+     * A secret of a catalog another workspace lends this one fills a slot as
+     * one of its own does, bound as `share:<catalog id>` - and stops filling it
+     * the moment the share is taken back.
+     */
+    @Test
+    fun `a slot can read a secret of a catalog lent to the workspace, while the share stands`() {
+        val owner = requireNotNull(workspaces.save(Workspace(name = "recipe-vars-owner")).id)
+        val keys = requireNotNull(catalogs.save(VariableCatalog(workspaceId = owner, name = "Keys")).id)
+        variables.save(WorkspaceVariable(workspaceId = owner, catalogId = keys, name = "LENT_TOKEN", kind = VariableKind.SECRET, value = SECRET))
+
+        bind(Triple("git_token", "share:$keys", "LENT_TOKEN")).errors()
+            .expect { it.message.orEmpty().contains("no variable LENT_TOKEN") }
+
+        graphQlTester.document(
+            """mutation { shareWithWorkspace(input: { workspaceId: $owner, granteeWorkspaceId: $workspaceId, kind: VARIABLE_CATALOG, componentId: $keys }) { id } }""",
+        ).execute().errors().verify()
+        val saved = bind(Triple("git_token", "share:$keys", "LENT_TOKEN"), Triple("repo", "Config", "REPO"))
+        saved.path("updateAgent.recipeVariables[0].kind").entity(String::class.java).isEqualTo("SECRET")
+
+        val opened = call("orkbox_open")
+        assertThat(opened.path("recipes")[0].path("content").stringValue()).contains("\$GIT_TOKEN@github.com/acme/app.git").doesNotContain(SECRET)
+        val ran = call("orkbox_exec", mapOf("session" to opened.path("session").asLong(), "command" to printing("GIT_TOKEN")))
+        assertThat(ran.path("stdout").stringValue()).describedAs(ran.toString()).contains("token=***").doesNotContain(SECRET)
+
+        shares.deleteAll()
+        val after = call("orkbox_recipe", mapOf("name" to "Pushing"))
+        assertThat(after.path("variablesNote").stringValue()).describedAs(after.toString()).contains("git_token")
+    }
+
+    private fun bindAll(vararg slots: Map<String, Any?>) = graphQlTester.document(
+        """mutation(${'$'}v: [AgentRecipeVariableInput!]) {
+             updateAgent(id: ${agent.id}, input: { name: "Pusher", recipeVariables: ${'$'}v }) {
+               recipeVariables { parameter catalog variable kind boxRef literal } } }""",
+    ).variable("v", slots.toList()).execute()
+
+    /** One value for every box by default, and a box's own over it where one is given. */
+    @Test
+    fun `a box may read its own value over the shared one`() {
+        val saved = bindAll(
+            mapOf("parameter" to "git_token", "catalog" to "Vault", "variable" to "GH_TOKEN"),
+            mapOf("parameter" to "repo", "catalog" to "", "variable" to "", "literal" to "acme/shared"),
+            mapOf("parameter" to "repo", "catalog" to "", "variable" to "", "literal" to "acme/here", "boxRef" to "local"),
+            mapOf("parameter" to "repo", "catalog" to "", "variable" to "", "literal" to "acme/elsewhere", "boxRef" to "42"),
+        )
+        saved.path("updateAgent.recipeVariables[2].boxRef").entity(String::class.java).isEqualTo("local")
+        assertThat(audit.findAll().map { it.message }).contains("Agent Pusher: recipe parameter repo set to a typed value on box local")
+
+        // On the local box: its own repo, not the shared one nor the other box's.
+        val opened = call("orkbox_open")
+        assertThat(opened.path("recipes")[0].path("content").stringValue()).contains("github.com/acme/here.git")
+        val session = opened.path("session").asLong()
+        assertThat(call("orkbox_exec", mapOf("session" to session, "command" to "echo repo=\$REPO")).path("stdout").stringValue()).contains("repo=acme/here")
+
+        // Its own taken away, the local box reads the shared value again.
+        bindAll(
+            mapOf("parameter" to "git_token", "catalog" to "Vault", "variable" to "GH_TOKEN"),
+            mapOf("parameter" to "repo", "catalog" to "", "variable" to "", "literal" to "acme/shared"),
+        )
+        assertThat(call("orkbox_exec", mapOf("session" to session, "command" to "echo repo=\$REPO")).path("stdout").stringValue()).contains("repo=acme/shared")
+    }
+
+    /**
+     * A secret parameter given its value on the recipe itself: stored
+     * encrypted, never sent back, handed to box commands and masked in what they
+     * print, kept on a save that does not name it - and an agent's own binding
+     * still comes first.
+     */
+    @Test
+    fun `a recipe may hold its secret parameter's value, typed in place`() {
+        val typed = "typed-in-recipe-0123456789"
+        fun save(token: Map<String, Any?>) = graphQlTester.document(
+            """mutation(${'$'}input: BoxRecipeInput!) { updateBoxRecipe(id: $recipeId, input: ${'$'}input) {
+                 parameters { name kind secretSet } chainParameters { parameter { name secretSet } } } }""",
+        ).variable(
+            "input",
+            mapOf("name" to "Pushing", "content" to RECIPE, "parameters" to listOf(mapOf("name" to "git_token", "kind" to "SECRET") + token)),
+        ).execute()
+
+        val saved = save(mapOf("secret" to typed))
+        saved.path("updateBoxRecipe.parameters[0].secretSet").entity(Boolean::class.java).isEqualTo(true)
+        saved.path("updateBoxRecipe.chainParameters[0].parameter.secretSet").entity(Boolean::class.java).isEqualTo(true)
+        assertThat(saved.path("updateBoxRecipe").entity(Any::class.java).get().toString()).doesNotContain(typed)
+        assertThat(recipes.findById(recipeId).get().parameterSecrets).contains(typed)
+        assertThat(audit.findAll().map { it.message }).contains("Recipe Pushing: secret git_token set")
+        assertThat(audit.findAll().joinToString { it.message }).doesNotContain(typed)
+
+        // An agent that binds nothing reads the recipe's own, as $GIT_TOKEN, masked.
+        val opened = call("orkbox_open")
+        assertThat(opened.path("recipes")[0].path("content").stringValue()).contains("\$GIT_TOKEN@").doesNotContain(typed)
+        val session = opened.path("session").asLong()
+        val read = call("orkbox_exec", mapOf("session" to session, "command" to "test \"\$GIT_TOKEN\" = \"$typed\" && echo from-recipe; echo \$GIT_TOKEN"))
+        assertThat(read.path("stdout").stringValue()).describedAs(read.toString()).contains("from-recipe").contains("***").doesNotContain(typed)
+
+        // Shown on the recipe's page when asked, and the asking audited.
+        graphQlTester.document("""mutation { revealBoxRecipeSecret(id: $recipeId, parameter: "git_token") }""").execute()
+            .path("revealBoxRecipeSecret").entity(String::class.java).isEqualTo(typed)
+        assertThat(audit.findAll().map { it.message }).contains("Recipe Pushing: secret git_token revealed")
+
+        // Saved again without naming it: kept.
+        save(emptyMap()).path("updateBoxRecipe.parameters[0].secretSet").entity(Boolean::class.java).isEqualTo(true)
+
+        // The agent's own binding comes first.
+        bind(Triple("git_token", "Vault", "GH_TOKEN"))
+        val own = call("orkbox_exec", mapOf("session" to session, "command" to "test \"\$GIT_TOKEN\" = \"$SECRET\" && echo from-agent"))
+        assertThat(own.path("stdout").stringValue()).describedAs(own.toString()).contains("from-agent")
+        bind()
+
+        // Cleared: nothing fills it.
+        save(mapOf("clearSecret" to true)).path("updateBoxRecipe.parameters[0].secretSet").entity(Boolean::class.java).isEqualTo(false)
+        assertThat(recipes.findById(recipeId).get().parameterSecrets).isNull()
+        assertThat(audit.findAll().map { it.message }).contains("Recipe Pushing: secret git_token removed")
     }
 
     @Test

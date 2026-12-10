@@ -53,7 +53,24 @@ data class AgentRecipeVariable(
      */
     @Column(name = "literal_value", length = 2000)
     var literal: String? = null,
-)
+
+    /**
+     * The box this is given on - `local`, or a box's row id - or null for
+     * every box the agent uses. One with a box is that box's own over the one
+     * for every box, so the same recipe on two boxes can read two tokens; with
+     * none, every box reads the one given.
+     */
+    @Column(name = "box_ref", length = 40)
+    var boxRef: String? = null,
+) {
+    /** Where this binding is held: its box, or every box. */
+    val scope: String get() = boxRef ?: EVERY_BOX
+
+    companion object {
+        /** How a binding for every box is named where a box would be. */
+        const val EVERY_BOX = "*"
+    }
+}
 
 /**
  * This agent's own mark on one recipe of one box, over the box's; see [Agent.recipeMarks].
@@ -219,6 +236,7 @@ class Agent(
      */
     @Column(name = "may_ask_for_tools", nullable = false)
     var mayAskForTools: Boolean = true,
+
 
     /**
      * Which boxes this agent may open a sandbox session on, by label, one per
@@ -643,6 +661,7 @@ class Agent(
             boxLabelsText = value.map { it.trim() }.filter { it.isNotEmpty() }.distinct()
                 .joinToString("\n").ifEmpty { null }
         }
+
 
     companion object {
         /** One label per line, as the column holds them. */

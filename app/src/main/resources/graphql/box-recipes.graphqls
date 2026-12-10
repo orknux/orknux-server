@@ -25,6 +25,8 @@ extend type Mutation {
     deleteBoxRecipeCatalog(id: ID!): Boolean!
     createBoxRecipe(input: BoxRecipeInput!): BoxRecipe!
     updateBoxRecipe(id: ID!, input: BoxRecipeInput!): BoxRecipe!
+    "The secret a recipe holds for one of its secret parameters, for showing it on its page. Null where none is held. Audited. Administrators only."
+    revealBoxRecipeSecret(id: ID!, parameter: String!): String
     setBoxRecipeEnabled(id: ID!, enabled: Boolean!): BoxRecipe!
     deleteBoxRecipe(id: ID!): Boolean!
     """
@@ -180,6 +182,8 @@ type RecipeParameter {
     default: String
     "Said to the agent - ask for it - when nothing gives it a value."
     required: Boolean!
+    "Secret only: whether the recipe holds a value for it, typed in place - what fills it where no agent or recipe gives one. The value is never sent."
+    secretSet: Boolean!
 }
 
 "A value a recipe gives a parameter of a recipe it extends: typed, or a workspace variable by catalog and name, read in the agent's workspace."
@@ -243,6 +247,10 @@ input RecipeParameterInput {
     kind: RecipeParameterKind = TEXT
     default: String
     required: Boolean
+    "Secret only: a value typed in place, stored encrypted and never sent back. Left out, the one held is kept."
+    secret: String
+    "Secret only: drop the value held."
+    clearSecret: Boolean
 }
 
 input RecipeBindingInput {
@@ -271,11 +279,15 @@ extend type MarketRecipe {
 extend type AgentRecipeVariable {
     "A value typed on the agent's settings instead of a variable, for a text parameter; null where a variable is named."
     literal: String
+    "The box it holds on - local, or a box's id - over the one for every box; null for every box."
+    boxRef: ID
 }
 
 extend input AgentRecipeVariableInput {
     "A typed value instead of a variable; catalog and variable are then empty. Refused for a parameter a recipe declares secret."
     literal: String
+    "The box it holds on - local, or a box's id - over the one for every box; left out for every box."
+    boxRef: ID
 }
 
 extend type RecipeVariableSlot {
@@ -287,6 +299,8 @@ extend type RecipeVariableSlot {
     default: String
     "The recipe that already gives it a value, which the agent's own binding wins over."
     boundBy: String
+    "Whether a recipe holds a secret for it, typed in place: what fills it where the agent gives nothing."
+    secretInRecipe: Boolean!
 }
 
 extend type Query {

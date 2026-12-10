@@ -57,6 +57,8 @@ enum AdminWorkspaceScope {
 
 "One of the installation's admin pages, read by an admin workspace's agents as a tool of its own."
 enum AdminWorkspaceTool {
+    "Changing the settings of agents in the workspaces it reaches; the one switch that lets its agents write. Off by default."
+    AGENT_SETTINGS
     REPORTS
     DOCTOR
     ROLES

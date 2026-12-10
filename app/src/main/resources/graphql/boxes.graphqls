@@ -13,9 +13,11 @@ extend type Query {
     box(id: ID!): Box
     """
     What a box says it is: its version, runtimes, defaults and limits. Refused
-    with BoxUnreachable when it cannot be asked. Administrators only.
+    with BoxUnreachable when it cannot be asked. Administrators only. [token],
+    where given, is asked with in place of the saved one - the token typed on
+    the box's page and not saved yet, the one Test connection just passed.
     """
-    boxInfo(id: ID!): BoxInfo!
+    boxInfo(id: ID!, token: String): BoxInfo!
     """
     The sessions agents of this installation opened on a box, and those the
     box holds that nobody here opened (another client of a remote box), newest
@@ -23,9 +25,9 @@ extend type Query {
     and the one last recorded where it cannot - the local box holds its
     sessions in memory, so after a restart its recorded sessions read stopped.
     Refused with BoxUnreachable only when the box cannot be asked and nothing
-    was recorded. Administrators only.
+    was recorded. Administrators only. [token] as on boxInfo.
     """
-    boxSessions(id: ID!): [BoxRemoteSession!]!
+    boxSessions(id: ID!, token: String): [BoxRemoteSession!]!
     "The labels in use on boxes, once each, sorted: what an agent's box grant names."
     boxLabels: [String!]!
     """

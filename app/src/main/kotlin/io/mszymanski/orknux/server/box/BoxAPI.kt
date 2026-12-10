@@ -71,11 +71,11 @@ class BoxAPI(
     }
 
     @QueryMapping
-    fun boxInfo(@Argument id: String): BoxInfoView {
+    fun boxInfo(@Argument id: String, @Argument token: String?): BoxInfoView {
         access.requireAdmin()
         val box = boxes.byId(id) ?: throw BoxNotFoundException(id)
         val info = try {
-            boxes.client(box).info()
+            (typed(box, token) ?: boxes.client(box)).info()
         } catch (failed: BoxCallException) {
             throw BoxUnreachableException(box.name, failed.message)
         }
@@ -89,12 +89,12 @@ class BoxAPI(
      * its sessions in memory, so after a restart the record is all there is.
      */
     @QueryMapping
-    fun boxSessions(@Argument id: String): List<BoxRemoteSessionView> {
+    fun boxSessions(@Argument id: String, @Argument token: String?): List<BoxRemoteSessionView> {
         access.requireAdmin()
         val box = boxes.byId(id) ?: throw BoxNotFoundException(id)
         val recorded = sessionRows.findTop200ByBoxKindAndBoxIdOrderByCreatedAtDescIdDesc(box.kind, box.row?.id)
         // The local box is not started to be told it holds nothing.
-        val held = boxes.clientIfRunning(box)?.let { client ->
+        val held = (typed(box, token) ?: boxes.clientIfRunning(box))?.let { client ->
             try {
                 client.sessions(null)
             } catch (failed: BoxCallException) {
@@ -121,6 +121,18 @@ class BoxAPI(
         return (ours + others)
             .sortedByDescending { runCatching { OffsetDateTime.parse(it.createdAt).toInstant() }.getOrNull() }
             .take(BOX_SESSIONS_LISTED)
+    }
+
+    /**
+     * A client for a remote [box] asking with [token] - typed on its page and
+     * not saved - or null to ask as saved. Refresh asked with the saved token
+     * while Test connection beside it asked with the typed one, so a token
+     * that had just passed the test left Details refused until it was saved.
+     */
+    private fun typed(box: KnownBox, token: String?): BoxClient? {
+        val given = token?.trim()?.ifEmpty { null } ?: return null
+        val row = box.row ?: return null
+        return boxes.remote(row.address, given)
     }
 
     /** What an agent's form offers: every label a box carries, once each. */

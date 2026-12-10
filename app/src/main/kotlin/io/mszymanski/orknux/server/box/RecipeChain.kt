@@ -23,6 +23,8 @@ data class RecipeParameter(
     val default: String? = null,
     /** Said to the agent when nothing gives it a value - "ask for it" - rather than left as written without a word. */
     val required: Boolean = false,
+    /** Secret only: whether the recipe holds a value for it, typed in place - never the value. Not part of the stored shape. */
+    val secretSet: Boolean = false,
 )
 
 /**
@@ -142,7 +144,31 @@ class RecipeChain(private val recipes: BoxRecipeRepository) {
 
         private val json = ObjectMapper()
 
-        fun parametersOf(recipe: BoxRecipe): List<RecipeParameter> = readParameters(recipe.parameters)
+        fun parametersOf(recipe: BoxRecipe): List<RecipeParameter> {
+            val held = secretsOf(recipe).keys
+            return readParameters(recipe.parameters).map { if (it.kind == RecipeParameterKind.SECRET && it.name in held) it.copy(secretSet = true) else it }
+        }
+
+        /**
+         * The secrets [recipe] gives its own secret parameters, by name: only
+         * those it still declares as secrets, so one left behind by a renamed
+         * or retyped parameter is never handed out.
+         */
+        fun secretsOf(recipe: BoxRecipe): Map<String, String> {
+            val text = recipe.parameterSecrets
+            if (text.isNullOrBlank()) return emptyMap()
+            val secret = readParameters(recipe.parameters).filter { it.kind == RecipeParameterKind.SECRET }.map { it.name }.toSet()
+            return runCatching { json.readTree(text).properties().associate { (name, value) -> name to value.asString("") } }
+                .getOrDefault(emptyMap())
+                .filter { (name, value) -> name in secret && value.isNotEmpty() }
+        }
+
+        fun writeSecrets(secrets: Map<String, String>): String? {
+            if (secrets.isEmpty()) return null
+            val node = JsonNodeFactory.instance.objectNode()
+            secrets.forEach { (name, value) -> node.put(name, value) }
+            return json.writeValueAsString(node)
+        }
 
         fun bindingsOf(recipe: BoxRecipe): List<RecipeBinding> = readBindings(recipe.bindings)
 

@@ -59,6 +59,8 @@ class ModelTransferAPI(
     private val mapper: ObjectMapper,
     @Value("\${orknux.version:unknown}") private val version: String,
     private val templates: ComponentTemplateService,
+    /** A provider's key as it is used - its own copy or the workspace secret it reads - for a file that carries it sealed. */
+    private val secrets: io.mszymanski.orknux.connector.security.SecretReferences,
 ) {
 
     /**
@@ -79,13 +81,47 @@ class ModelTransferAPI(
         access.requireVisible(workspaceId)
         fun ids(list: String?) = list?.split(',')?.mapNotNull { it.trim().toLongOrNull() }?.toSet()?.takeIf { it.isNotEmpty() }
         val wantedProviders = ids(providers)
-        val (root, count) = modelsFile(workspaceId, ids(models), wantedProviders)
+        return written(workspaceId, ids(models), wantedProviders, password = null)
+    }
+
+    /**
+     * The same file with each provider's key in it, sealed with
+     * [ExportAsked.password] as a workspace file's credentials are - the key
+     * as the provider uses it, its own copy or the workspace secret it reads.
+     * Administrators only, as a workspace exported with its credentials is:
+     * the page shows nobody a key, and this would. A POST, because a password
+     * in an address is a password in every log the address passes through.
+     */
+    @org.springframework.web.bind.annotation.PostMapping("/api/workspaces/{workspaceId}/models/export")
+    @ResponseBody
+    @Transactional
+    fun exportWithKeys(
+        @PathVariable workspaceId: Long,
+        @org.springframework.web.bind.annotation.RequestBody asked: ExportAsked,
+    ): ResponseEntity<ByteArray> {
+        access.requireAdmin()
+        access.requireVisible(workspaceId)
+        if (asked.password.isNullOrEmpty()) throw ModelFileRefusedException("Give the keys a password: the file holds them sealed with it.")
+        fun ids(list: List<String>?) = list?.mapNotNull { it.trim().toLongOrNull() }?.toSet()?.takeIf { it.isNotEmpty() }
+        return written(workspaceId, ids(asked.models), ids(asked.providers), asked.password)
+    }
+
+    /** What the page asks for: the models or providers, by id, and the password the keys are sealed with. */
+    data class ExportAsked @com.fasterxml.jackson.annotation.JsonCreator constructor(
+        @param:com.fasterxml.jackson.annotation.JsonProperty("models") val models: List<String>?,
+        @param:com.fasterxml.jackson.annotation.JsonProperty("providers") val providers: List<String>?,
+        @param:com.fasterxml.jackson.annotation.JsonProperty("password") val password: String?,
+    )
+
+    private fun written(workspaceId: Long, models: Set<Long>?, wantedProviders: Set<Long>?, password: String?): ResponseEntity<ByteArray> {
+        val (root, count) = modelsFile(workspaceId, models, wantedProviders, password)
         val shipped = root.path("modelProviders").values().map { it.path("name").asString("") }
+        val sealed = if (root.has("credentials")) " with their keys, sealed" else ""
         audit.record(
             workspaceId,
             WorkspaceAuditCategory.MODEL,
-            if (wantedProviders != null) "Model provider${if (shipped.size == 1) "" else "s"} ${shipped.joinToString()} exported"
-            else "$count model${if (count == 1) "" else "s"} exported",
+            (if (wantedProviders != null) "Model provider${if (shipped.size == 1) "" else "s"} ${shipped.joinToString()} exported"
+            else "$count model${if (count == 1) "" else "s"} exported") + sealed,
         )
         return ResponseEntity.ok()
             .contentType(MediaType.APPLICATION_JSON)
@@ -104,6 +140,8 @@ class ModelTransferAPI(
         workspaceId: Long,
         wanted: Set<Long>?,
         wantedProviders: Set<Long>? = null,
+        /** Given, each provider's key goes in too, sealed with it; see [SealedCredentials]. */
+        password: String? = null,
     ): Pair<tools.jackson.databind.node.ObjectNode, Int> {
         val root = mapper.createObjectNode()
         root.put("format", MODELS_FILE_FORMAT)
@@ -112,6 +150,8 @@ class ModelTransferAPI(
         root.put("producedBy", "Orknux $version")
         root.put("exportedAt", OffsetDateTime.now().format(DateTimeFormatter.ISO_OFFSET_DATE_TIME))
         val rows = root.putArray("modelProviders")
+        // The keys, by provider name, in the shape a workspace file seals them: what an import of either reads.
+        val keys = mapper.createObjectNode()
         var count = 0
         var providerCount = 0
         providers.findByWorkspaceId(workspaceId, Sort.by("name")).forEach { held ->
@@ -123,6 +163,12 @@ class ModelTransferAPI(
             providerCount++
             val row = rows.addObject()
             providerNode(held, held.secretVariableId != null || !held.secret.isNullOrBlank(), row)
+            if (password != null) {
+                val key = secrets.read(workspaceId, held.secret, held.secretVariableId)
+                if (key is io.mszymanski.orknux.connector.security.HeldCredential.Held) {
+                    keys.withObjectProperty("providers").withObjectProperty(held.name).put("secret", key.value)
+                }
+            }
             val modelRows = row.putArray("models")
             chosen.forEach { modelNode(it, modelRows.addObject()) }
             count += chosen.size
@@ -131,6 +177,7 @@ class ModelTransferAPI(
             throw ModelFileRefusedException("There are no such model providers in this workspace to export.")
         }
         if (wantedProviders == null && count == 0) throw ModelFileRefusedException("There are no such models in this workspace to export.")
+        if (password != null && keys.size() > 0) root.set("credentials", SealedCredentials.seal(mapper, keys, password))
         return root to count
     }
 
@@ -183,7 +230,12 @@ class ModelTransferAPI(
      */
     @MutationMapping
     @Transactional
-    fun importModels(@Argument workspaceId: Long, @Argument content: String): ModelImportView {
+    fun importModels(
+        @Argument workspaceId: Long,
+        @Argument content: String,
+        /** What opens the file's sealed keys; without it they stay sealed, and the providers need theirs set again. */
+        @Argument password: String? = null,
+    ): ModelImportView {
         access.requireVisible(workspaceId)
         val root = runCatching { mapper.readTree(content) }.getOrNull()
             ?: throw ModelFileRefusedException("That file could not be read as a models file.")
@@ -197,6 +249,9 @@ class ModelTransferAPI(
             )
         }
         val rows: List<JsonNode> = root.path("modelProviders").values().toList()
+        // Opened before anything is made: a wrong password refuses the file whole.
+        val sealedKeys = root.path("credentials").takeIf { it.isObject }
+        val keys = if (sealedKeys != null && !password.isNullOrEmpty()) SealedCredentials.open(mapper, sealedKeys, password) else null
 
         // Every row read once into a throwaway entity, so a value this installation cannot hold refuses the file whole.
         rows.forEach { node ->
@@ -210,14 +265,22 @@ class ModelTransferAPI(
 
         val createdProviders = mutableListOf<String>()
         val needsKey = mutableListOf<String>()
+        val keyed = mutableListOf<String>()
         val createdModels = mutableListOf<String>()
         val skipped = mutableListOf<String>()
         rows.forEach { node ->
             val name = node.required("name", "A model provider")
+            // A provider already here keeps its own key: an import never overwrites one somebody set.
             val provider: ModelProvider = providers.findByWorkspaceIdAndName(workspaceId, name)
-                ?: providers.save(providerFrom(node, workspaceId)).also {
+                ?: providers.save(
+                    providerFrom(node, workspaceId).also { arriving ->
+                        keys?.path("providers")?.path(name)?.path("secret")?.takeIf { it.isString }?.asString()
+                            ?.takeIf { it.isNotEmpty() }?.let { arriving.secret = it }
+                    },
+                ).also {
                     createdProviders += it.name
-                    if (node.path("credentialNeeded").asBoolean(false)) needsKey += it.name
+                    if (it.secret.isNullOrEmpty() && node.path("credentialNeeded").asBoolean(false)) needsKey += it.name
+                    if (!it.secret.isNullOrEmpty()) keyed += it.name
                 }
             node.path("models").values().forEach { model ->
                 val modelName = model.required("name", "A model of ${provider.name}")
@@ -237,7 +300,7 @@ class ModelTransferAPI(
                     if (createdProviders.isEmpty()) "" else " with ${createdProviders.joinToString()}",
             )
         }
-        return ModelImportView(createdProviders, needsKey, createdModels, skipped)
+        return ModelImportView(createdProviders, needsKey, createdModels, skipped, keyed, keysLeftSealed = sealedKeys != null && keys == null)
     }
 
     private fun <T> read(what: String, block: () -> T): T = try {
@@ -259,6 +322,10 @@ data class ModelImportView(
     val models: List<String>,
     /** Models left alone because their provider here already has one of that name. */
     val skipped: List<String>,
+    /** Providers made with the key the file carried sealed. */
+    val keyed: List<String> = emptyList(),
+    /** Whether the file carried keys that were not opened, because no password was given. */
+    val keysLeftSealed: Boolean = false,
 )
 
 /** Why a models file was not exported or read, in the words the page shows. */

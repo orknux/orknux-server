@@ -718,7 +718,7 @@ class LlmSessionRecorder(
      */
     private fun lookup(event: LlmSessionEvent, got: String, longest: Int): String {
         val asked = event.content?.takeIf { it.isNotBlank() } ?: "{}"
-        val body = if (got.length <= longest) {
+        val body = if (got.length <= longest || event.actor in UNTRIMMED_ANSWERS) {
             got
         } else {
             got.take(longest) +
@@ -1074,8 +1074,17 @@ data class SessionWriting(
 /** How far a server has read a prompt: [processed] of [total] tokens, [cached] of them from its cache. */
 data class SessionReading(val total: Long, val cached: Long, val processed: Long)
 
-/** The tool-search answers kept whole when recorded: how to call what was loaded, which a later turn reads back. Session 900. */
+/**
+ * The answers kept whole when recorded and when read back: instructions, not
+ * payloads, which a later turn - the next mention in a Slack thread - rebuilds
+ * the conversation from. How to call what the tool search loaded (session 900),
+ * and a box recipe the agent is to follow: cut to its first thousand
+ * characters, an agent told in the next message that it had skipped a step
+ * could read only the start of the recipe, and the cut's own note said calling
+ * again would not help.
+ */
 private val UNTRIMMED_ANSWERS: Set<String> = setOf(
     io.mszymanski.orknux.server.chat.ToolSearchTools.FIND,
     io.mszymanski.orknux.server.chat.ToolSearchTools.DESCRIBE,
+    io.mszymanski.orknux.server.box.BoxTools.RECIPE,
 )

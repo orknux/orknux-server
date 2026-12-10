@@ -34,13 +34,15 @@ class BoxSecrets(
     private val sessions: BoxSessionRepository,
     private val variables: WorkspaceVariableRepository,
     private val family: io.mszymanski.orknux.server.llm.SessionFamily,
+    /** Reads a secret a recipe holds back by its key; lazily, as it reads boxes and recipes in turn. */
+    private val typed: org.springframework.beans.factory.ObjectProvider<RecipeVariables>,
 ) {
 
     /** Values handed to each box session in this process, by session row id. */
     private val used = ConcurrentHashMap<Long, MutableSet<String>>()
 
     /** Records that [row]'s commands were given these secrets: their ids on the row, their values here. */
-    fun given(row: BoxSession, secrets: Map<Long, String>) {
+    fun given(row: BoxSession, secrets: Map<String, String>) {
         if (secrets.isEmpty()) return
         val id = requireNotNull(row.id)
         used.computeIfAbsent(id) { ConcurrentHashMap.newKeySet() }.addAll(secrets.values.filter(::maskable))
@@ -69,15 +71,18 @@ class BoxSecrets(
     fun holds(row: BoxSession): Boolean = row.secretVariableIds != null || used.containsKey(row.id)
 
     private fun valuesOf(row: BoxSession): Set<String> {
-        val ids = idsOf(row)
+        val keys = idsOf(row)
         val remembered = row.id?.let { used[it] }.orEmpty()
-        if (ids.isEmpty()) return remembered
-        val current = variables.findAllById(ids).mapNotNull { it.value }.filter(::maskable)
-        return remembered + current
+        if (keys.isEmpty()) return remembered
+        val current = variables.findAllById(keys.mapNotNull { it.toLongOrNull() }).mapNotNull { it.value }.filter(::maskable)
+        // A secret typed on a recipe has no variable: its key says which recipe and parameter, and it is read back from there.
+        val typedNow = keys.filter { it.startsWith(RecipeVariables.TYPED_PREFIX) }.mapNotNull { typed.getObject().typedSecret(it) }.filter(::maskable)
+        return remembered + current + typedNow
     }
 
-    private fun idsOf(row: BoxSession): List<Long> =
-        row.secretVariableIds.orEmpty().lines().mapNotNull { it.trim().toLongOrNull() }
+    /** What the row holds: a workspace secret's id, or a recipe secret's key - see [RecipeVariables.recipeKey]. */
+    private fun idsOf(row: BoxSession): List<String> =
+        row.secretVariableIds.orEmpty().lines().map { it.trim() }.filter { it.isNotEmpty() }
 
     private fun maskWith(values: Set<String>, text: String): String {
         if (values.isEmpty() || text.isEmpty()) return text

@@ -1301,7 +1301,8 @@ class ComponentImporter(
                     // somebody else's events before anybody had looked at it.
                     enabled = false,
                     icon = node.text("icon"),
-                    showWorking = node.path("showWorking").asBoolean(false),
+                    // A file from before the switch carries none, and the mark is on, as on a new trigger.
+                    showWorking = node.path("showWorking").asBoolean(true),
                 ),
             ).id!!
 
@@ -1410,8 +1411,11 @@ class ComponentImporter(
                         val parameter = held.path("parameter").asString("")
                         val variable = held.path("variable").asString("")
                         val literal = held.path("literal").stringValue(null)
+                        // One box's own by name; where this installation has no box of that name, it holds nowhere and is dropped.
+                        val boxName = held.path("box").stringValue(null)
+                        val boxRef = boxName?.let { boxes.byName(it)?.id ?: return@mapNotNull null }
                         if (parameter.isBlank() || (variable.isBlank() && literal == null)) null
-                        else io.mszymanski.orknux.server.agent.AgentRecipeVariable(parameter, held.path("catalog").asString(""), variable, literal)
+                        else io.mszymanski.orknux.server.agent.AgentRecipeVariable(parameter, held.path("catalog").asString(""), variable, literal, boxRef)
                     }.toMutableList(),
                     /*
                      * Its own recipe marks, by box name and recipe id, as

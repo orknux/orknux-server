@@ -182,6 +182,24 @@ class TriggerAPITest(
     }
 
     @Test
+    fun `a Slack trigger shows that the bot is working unless told not to`() {
+        val id = createIncoming("Slack Mention Handler")
+        graphQlTester.document("""{ trigger(id: $id) { showWorking } }""")
+            .execute().path("trigger.showWorking").entity(Boolean::class.java).isEqualTo(true)
+
+        graphQlTester.document(
+            """
+            mutation {
+              createTrigger(input: {
+                workspaceId: $workspaceId, name: "Quiet", showWorking: false,
+                type: INCOMING_CONNECTION, connectionId: $connectionId, action: MESSAGE
+              }) { showWorking }
+            }
+            """,
+        ).execute().path("createTrigger.showWorking").entity(Boolean::class.java).isEqualTo(false)
+    }
+
+    @Test
     fun `the toggle disables and re-enables it`() {
         val id = createIncoming("Slack Mention Handler")
 

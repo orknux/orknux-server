@@ -475,6 +475,8 @@ data class UsageReportFilter(
     val source: PromptSource? = null,
     /** Over the person alone: their name or id. */
     val search: String? = null,
+    /** The Tools report alone: where the tools come from, as a [UseOriginView.key]. */
+    val origin: String? = null,
 )
 
 data class UsageTrackingView(val enabled: Boolean, val changedAt: String?, val changedBy: String?)

@@ -48,6 +48,7 @@ class SessionUsageToolsTest(
         assertThat(here.path("cachedShare").stringValue()).isEqualTo("81%")
         assertThat(here.path("outputTokens").longValue()).isEqualTo(7_284)
         assertThat(here.path("cost").stringValue()).isEqualTo("0.1327")
+        assertThat(here.path("currency").stringValue()).isEqualTo("USD")
 
         val subagents = said.path("subagents")
         assertThat(subagents.path("asks").intValue()).isEqualTo(1)

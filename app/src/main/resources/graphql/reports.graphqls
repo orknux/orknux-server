@@ -3,6 +3,13 @@
 # what was recorded stays readable after it is switched off.
 
 extend type Query {
+    """
+    A report's rows as an .xlsx workbook, base64: what a report's Export
+    button downloads. The page sends the rows it read, under its filters, as
+    text; a plain number goes into the sheet as a number. At most 100,000 rows.
+    Administrators only.
+    """
+    reportWorkbook(name: String!, columns: [String!]!, rows: [[String]!]!): String!
     "Whether usage is being tracked, and when that last changed. Administrators."
     usageTracking: UsageTracking!
     """
@@ -58,6 +65,8 @@ input UsageReportFilter {
     source: PromptSource
     "Over the person alone - their name or id - and the totals follow it."
     search: String
+    "The Tools report alone: where the tools come from, as one of its origins' keys."
+    origin: String
 }
 
 type UsageReport {

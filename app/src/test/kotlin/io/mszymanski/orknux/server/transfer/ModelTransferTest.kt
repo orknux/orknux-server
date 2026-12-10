@@ -109,6 +109,51 @@ class ModelTransferTest(
             .hasMessage("There are no such model providers in this workspace to export.")
     }
 
+    /** Asked for, the keys go in sealed with a password: unreadable in the file, opened by the right password and by nothing else. */
+    @Test
+    fun `a provider exported with its key carries it sealed, and the right password brings it in`() {
+        val stamp = System.nanoTime()
+        val from = requireNotNull(workspaces.save(Workspace(name = "keys from $stamp")).id)
+        val lab = graphQlTester.document(
+            """mutation { createModelProvider(input: {
+                 workspaceId: $from, name: "Keyed", type: OPENAI, endpoint: "http://keyed.invalid/v1", secret: "sk-very-secret"
+               }) { id } }""",
+        ).execute().path("createModelProvider.id").entity(Long::class.java).get()
+        graphQlTester.document("""mutation { createModel(input: { providerId: $lab, name: "Talker", modelId: "t", kind: CHAT }) { id } }""").execute()
+
+        val file = String(
+            requireNotNull(api.exportWithKeys(from, ModelTransferAPI.ExportAsked(null, listOf("$lab"), "open sesame")).body),
+            StandardCharsets.UTF_8,
+        )
+        assertThat(file).contains("\"credentials\"", SealedCredentials.ALGORITHM, "Talker").doesNotContain("sk-very-secret")
+        assertThat(runCatching { api.exportWithKeys(from, ModelTransferAPI.ExportAsked(null, listOf("$lab"), "")) }.exceptionOrNull())
+            .isInstanceOf(ModelFileRefusedException::class.java)
+
+        fun import(into: Long, password: String?) = graphQlTester
+            .document("mutation(\$w: ID!, \$c: String!, \$p: String) { importModels(workspaceId: \$w, content: \$c, password: \$p) { providers needsKey keyed keysLeftSealed } }")
+            .variable("w", into).variable("c", file).variable("p", password).execute()
+
+        // A wrong password refuses the file whole: nothing is made.
+        val wrong = requireNotNull(workspaces.save(Workspace(name = "keys wrong $stamp")).id)
+        import(wrong, "nope").errors().satisfy { assertThat(it.single().message).contains("That password does not open") }
+        assertThat(providers.findByWorkspaceIdAndName(wrong, "Keyed")).isNull()
+
+        // No password: it reads in as a file without keys did, and says the keys stayed sealed.
+        val bare = requireNotNull(workspaces.save(Workspace(name = "keys bare $stamp")).id)
+        import(bare, null)
+            .path("importModels.needsKey").entityList(String::class.java).containsExactly("Keyed")
+            .path("importModels.keysLeftSealed").entity(Boolean::class.java).isEqualTo(true)
+        assertThat(providers.findByWorkspaceIdAndName(bare, "Keyed")?.secret).isNull()
+
+        // The right one: the provider arrives with its key, and needs nothing.
+        val into = requireNotNull(workspaces.save(Workspace(name = "keys into $stamp")).id)
+        import(into, "open sesame")
+            .path("importModels.keyed").entityList(String::class.java).containsExactly("Keyed")
+            .path("importModels.needsKey").entityList(String::class.java).hasSize(0)
+            .path("importModels.keysLeftSealed").entity(Boolean::class.java).isEqualTo(false)
+        assertThat(providers.findByWorkspaceIdAndName(into, "Keyed")?.secret).isEqualTo("sk-very-secret")
+    }
+
     /** Published as a template and offered on the Models page only; used, it reads in as its file would. */
     @Test
     fun `models published as a template are offered to the Models page and read in when used`() {

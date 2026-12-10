@@ -670,9 +670,12 @@ class ComponentExporter(
             // What its recipes' slots read, by catalog and name as the agent holds them - never a value.
             val recipeVariables = putArray("recipeVariables")
             held.recipeVariables.forEach {
+                // One box's own by the box's name, as the marks below are; one whose box is gone is left out.
+                val boxName = it.boxRef?.let { ref -> boxes.byId(ref)?.name ?: return@forEach }
                 recipeVariables.addObject().put("parameter", it.parameter).put("catalog", it.catalog).put("variable", it.variable)
                     // A typed value travels as it is: only a text parameter takes one, never a secret.
                     .also { one -> it.literal?.let { literal -> one.put("literal", literal) } }
+                    .also { one -> boxName?.let { name -> one.put("box", name) } }
             }
             /*
              * Its own marks on its boxes' recipes, by box name and recipe id

@@ -64,6 +64,8 @@ class AgentAPI(
     /** What a recipe's `{{var:name}}` reads; see [io.mszymanski.orknux.server.box.RecipeVariables]. */
     @param:org.springframework.context.annotation.Lazy
     private val recipeVariables: io.mszymanski.orknux.server.box.RecipeVariables,
+    /** Box names for what the audit says about a binding held on one box. */
+    private val boxRegistry: io.mszymanski.orknux.server.box.Boxes,
     /** What the boxes show of the recipes, which an agent's own marks are set over. */
     @param:org.springframework.context.annotation.Lazy
     private val boxRecipes: io.mszymanski.orknux.server.box.BoxRecipes,
@@ -870,15 +872,18 @@ class AgentAPI(
             auditRecorder.record(agent.workspaceId, WorkspaceAuditCategory.AGENT, "Agent ${agent.name} given the variables of catalog $catalog")
         }
         // A recipe slot filled is a variable handed to every box command, so it is said as the secrets grant is.
+        val onBox = { ref: String? -> ref?.let { " on box " + (boxRegistry.byId(it)?.name ?: it) }.orEmpty() }
         (agent.recipeVariables - previousRecipeVariables.toSet()).forEach { bound ->
             auditRecorder.record(
                 agent.workspaceId, WorkspaceAuditCategory.AGENT,
-                if (bound.literal != null) "Agent ${agent.name}: recipe parameter ${bound.parameter} set to a typed value"
-                else "Agent ${agent.name}: recipe variable ${bound.parameter} reads ${bound.catalog} / ${bound.variable}",
+                when {
+                    bound.literal != null -> "Agent ${agent.name}: recipe parameter ${bound.parameter} set to a typed value${onBox(bound.boxRef)}"
+                    else -> "Agent ${agent.name}: recipe variable ${bound.parameter} reads ${bound.catalog} / ${bound.variable}${onBox(bound.boxRef)}"
+                },
             )
         }
-        (previousRecipeVariables.map { it.parameter } - agent.recipeVariables.map { it.parameter }.toSet()).forEach { parameter ->
-            auditRecorder.record(agent.workspaceId, WorkspaceAuditCategory.AGENT, "Agent ${agent.name}: recipe variable $parameter no longer set")
+        (previousRecipeVariables.map { it.parameter to it.boxRef } - agent.recipeVariables.map { it.parameter to it.boxRef }.toSet()).forEach { (parameter, box) ->
+            auditRecorder.record(agent.workspaceId, WorkspaceAuditCategory.AGENT, "Agent ${agent.name}: recipe variable $parameter no longer set${onBox(box)}")
         }
         (previousVariableCatalogs - agent.variableCatalogs.toSet()).forEach { catalog ->
             auditRecorder.record(agent.workspaceId, WorkspaceAuditCategory.AGENT, "Agent ${agent.name} no longer reads the variables of catalog $catalog")
@@ -1140,10 +1145,15 @@ class AgentAPI(
     ): MutableList<AgentRecipeVariable> {
         val kept = given
             .map { one ->
+                val boxRef = one.boxRef?.trim()?.ifEmpty { null }
+                if (boxRef != null && !BOX_REF.matches(boxRef)) throw AgentRecipeVariableNameException(one.parameter)
+                val parameter = one.parameter.trim()
                 // A typed value, or a variable by catalog and name: never both.
                 val literal = one.literal?.takeIf { it.isNotEmpty() }?.take(2000)
-                if (literal != null) AgentRecipeVariable(one.parameter.trim(), "", "", literal)
-                else AgentRecipeVariable(one.parameter.trim(), one.catalog.trim(), one.variable.trim())
+                when {
+                    literal != null -> AgentRecipeVariable(parameter, "", "", literal, boxRef)
+                    else -> AgentRecipeVariable(parameter, one.catalog.trim(), one.variable.trim(), null, boxRef)
+                }
             }
             .filter { it.variable.isNotEmpty() || it.literal != null }
         val secret by lazy { recipeVariables.secretNames() }
@@ -1160,8 +1170,9 @@ class AgentAPI(
                 throw AgentRecipeVariableUnknownException(bound.parameter, bound.catalog, bound.variable)
             }
         }
-        kept.groupBy { it.parameter }.entries.firstOrNull { it.value.size > 1 }
-            ?.let { throw AgentRecipeVariableTwiceException(it.key) }
+        // One for every box and one per box at most: the box's own is what it reads there.
+        kept.groupBy { it.parameter to it.scope }.entries.firstOrNull { it.value.size > 1 }
+            ?.let { throw AgentRecipeVariableTwiceException(it.key.first) }
         return kept.toMutableList()
     }
 
@@ -1541,7 +1552,9 @@ data class AgentView(
         memoryCatalogs = agent.memoryCatalogs.toList(),
         secretCatalogs = agent.secretCatalogs.toList(),
         variableCatalogs = agent.variableCatalogs.toList(),
-        recipeVariables = agent.recipeVariables.map { AgentRecipeVariableView(it.parameter, it.catalog, it.variable, agent.workspaceId, it.literal) },
+        recipeVariables = agent.recipeVariables.map {
+            AgentRecipeVariableView(it.parameter, it.catalog, it.variable, agent.workspaceId, it.literal, it.boxRef)
+        },
         skillCatalogs = agent.skillCatalogs.toList(),
         hiddenSkills = agent.hiddenSkills.toList(),
         requiredSkills = agent.requiredSkills.toList(),
@@ -1687,7 +1700,14 @@ class AgentModelUnusableException(message: String) : RuntimeException(message)
 
 /** A grant naming a catalog by share:<id> that no other workspace lends this one. */
 /** One recipe slot as the form sends it: the slot's name and the variable it reads, by catalog and name. */
-data class AgentRecipeVariableInput(val parameter: String, val catalog: String, val variable: String, val literal: String? = null)
+data class AgentRecipeVariableInput(
+    val parameter: String,
+    val catalog: String,
+    val variable: String,
+    val literal: String? = null,
+    /** The box it holds on - `local` or a box's id - or null for every box. */
+    val boxRef: String? = null,
+)
 
 /** One recipe slot as an agent holds it; its variable's kind and id are looked up when asked for, by [AgentAPI]. */
 data class AgentRecipeVariableView(
@@ -1696,6 +1716,7 @@ data class AgentRecipeVariableView(
     val variable: String,
     val workspaceId: Long,
     val literal: String? = null,
+    val boxRef: String? = null,
 )
 
 /** A recipe slot that is not a name an environment variable could have. */
@@ -1809,3 +1830,5 @@ class AgentCannotAskItselfException(name: String) : RuntimeException(
  */
 class AgentMemoryShareUnusableException(message: String) : RuntimeException(message)
 
+/** What a recipe binding's box may be: `local`, or a box's row id. */
+private val BOX_REF = Regex("[A-Za-z0-9_-]{1,40}")

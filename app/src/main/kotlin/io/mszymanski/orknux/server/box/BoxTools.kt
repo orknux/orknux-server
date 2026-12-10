@@ -262,7 +262,7 @@ class BoxTools(
             else -> throw Refused("Say which box: " + usable.joinToString(", ") { it.name })
         }
         val gitUrl = args.text("git_url")
-        val handed = handed(agent, args)
+        val handed = handed(agent, args, box.id)
         val request = CreateSessionRequest(
             runtime = args.text("runtime"),
             image = args.text("image"),
@@ -310,7 +310,7 @@ class BoxTools(
         return answer(
             described(row, opened) + buildMap {
                 if (always.isNotEmpty() && opened.status != "failed") {
-                    put("recipes", always.map { read(agent, it.recipe) + mapOf("id" to it.recipe.key, "name" to it.recipe.name) })
+                    put("recipes", always.map { read(agent, it.recipe, box.id) + mapOf("id" to it.recipe.key, "name" to it.recipe.name) })
                     put(
                         "recipesNote",
                         "These are the recipes for ${box.name}: how work is done on this box. Follow them in this session " +
@@ -377,7 +377,7 @@ class BoxTools(
                                 match.shown.recipe.description?.let { put("description", it) }
                                 put("catalog", match.shown.catalog)
                                 if (match.shown.visibility == RecipeVisibility.ALWAYS) put("always", true)
-                                if (match.lines.isNotEmpty()) put("lines", match.lines.map { recipeVariables.render(agent, match.shown.recipe, it) })
+                                if (match.lines.isNotEmpty()) put("lines", match.lines.map { recipeVariables.renderPiece(agent, match.shown.recipe, it, box.id) })
                             }
                         },
                     )
@@ -393,15 +393,15 @@ class BoxTools(
      * environment variable already set, and a slot left empty is somebody
      * else's to fill, not a token to go looking for.
      */
-    private fun read(agent: Agent, recipe: BoxRecipe): Map<String, Any> = buildMap {
+    private fun read(agent: Agent, recipe: BoxRecipe, boxRef: String): Map<String, Any> = buildMap {
         // The whole chain's text - every recipe it extends, then its own - with its parameters filled for this agent.
-        val content = recipeVariables.render(agent, recipe)
+        val content = recipeVariables.render(agent, recipe, boxRef)
         put("content", content)
-        val filled = recipeVariables.filled(agent, recipe)
+        val filled = recipeVariables.filled(agent, recipe, boxRef)
         if (filled.isEmpty()) return@buildMap
         val secrets = filled.filter { (one, held) -> held != null && (held.secret != null || one.parameter.kind == RecipeParameterKind.SECRET) }
             .map { it.first.name }
-        val unfilled = recipeVariables.unfilled(agent, recipe)
+        val unfilled = recipeVariables.unfilled(agent, recipe, boxRef)
         if (secrets.isEmpty() && unfilled.isEmpty()) return@buildMap
         put(
             "variablesNote",
@@ -428,6 +428,28 @@ class BoxTools(
         )
     }
 
+    /**
+     * The recipe's text, or the lines asked for, with how many it has. A long
+     * recipe was cut to fit the model's window with nothing to read the rest
+     * by - the note could only say to ask again, and asking again gave the same
+     * cut - so an agent told to follow it confirmed steps it had never read.
+     */
+    private fun lines(read: Map<String, Any>, args: JsonNode): Map<String, Any> {
+        val content = read["content"] as? String ?: return read
+        val all = content.lines()
+        val from = args.long("start_line")?.toInt()?.coerceAtLeast(1)
+        val to = args.long("end_line")?.toInt()?.coerceAtMost(all.size)
+        return LinkedHashMap(read).apply {
+            put("lineCount", all.size)
+            if (from != null || to != null) {
+                val first = from ?: 1
+                val last = to ?: all.size
+                put("content", if (first > last) "" else all.subList(first - 1, last).joinToString("\n"))
+                put("lines", "$first-$last of ${all.size}")
+            }
+        }
+    }
+
     private fun recipeRead(agent: Agent, args: JsonNode): String {
         val wanted = args.text("name") ?: throw Refused("Say which recipe: name, its id from $RECIPES")
         val asked = args.text("box")
@@ -446,7 +468,7 @@ class BoxTools(
                     put("name", found.recipe.name)
                     put("box", box.name)
                     put("catalog", found.catalog)
-                    putAll(read(agent, found.recipe))
+                    putAll(lines(read(agent, found.recipe, box.id), args))
                 },
             )
         }
@@ -591,7 +613,7 @@ class BoxTools(
         val argv = args.strings("argv")?.takeIf { it.isNotEmpty() }
         if ((command == null) == (argv == null)) throw Refused("Give either command or argv, not both and not neither")
         val wait = args.bool("wait") ?: true
-        val handed = handed(agent, args)
+        val handed = handed(agent, args, held.row.boxRef)
         // Before the command starts, so output it prints straight away is masked too.
         secrets.given(held.row, handed.secrets)
         val request = ExecuteRequest(
@@ -1240,7 +1262,7 @@ class BoxTools(
      * environment, the secrets among it by id, and the names the call itself
      * asked for - what the answer lists, rather than every recipe slot again.
      */
-    private class Handed(val env: Map<String, String>, val secrets: Map<Long, String>, val named: Set<String> = env.keys)
+    private class Handed(val env: Map<String, String>, val secrets: Map<String, String>, val named: Set<String> = env.keys)
 
     /**
      * The `secrets` and `values` a call names, resolved here from the
@@ -1248,11 +1270,11 @@ class BoxTools(
      * never starts with half its credentials. Each becomes an environment
      * variable of its own name.
      */
-    private fun handed(agent: Agent, args: JsonNode): Handed {
+    private fun handed(agent: Agent, args: JsonNode, boxRef: String): Handed {
         val asked = asked(agent, args)
         // And every recipe slot the agent's settings fill, on every command: the recipe says $GIT_TOKEN and means it.
         // What the call named wins where both set one name.
-        val (slotEnv, slotSecrets) = recipeVariables.handed(agent)
+        val (slotEnv, slotSecrets) = recipeVariables.handed(agent, boxRef)
         if (slotEnv.isEmpty()) return asked
         return Handed(env = slotEnv + asked.env, secrets = slotSecrets + asked.secrets, named = asked.env.keys)
     }
@@ -1270,7 +1292,7 @@ class BoxTools(
         val unset = (heldSecrets + heldValues).filter { it.value == null }
         if (unset.isNotEmpty()) throw Refused("No value is set for " + unset.joinToString(", ") { it.name })
         val named = heldValues.associate { it.name to it.value.orEmpty() } + heldSecrets.associate { it.name to it.value.orEmpty() }
-        return Handed(env = withUpperCase(named), secrets = heldSecrets.associate { it.id to it.value.orEmpty() })
+        return Handed(env = withUpperCase(named), secrets = heldSecrets.associate { it.id.toString() to it.value.orEmpty() })
     }
 
     /**
@@ -1594,10 +1616,13 @@ class BoxTools(
             ),
             ToolSpec(
                 RECIPE,
-                "Reads one box recipe in full, by the id $RECIPES gave it.",
+                "Reads one box recipe in full, by the id $RECIPES gave it. The answer says its lineCount; a long one " +
+                    "can be read in parts by start_line and end_line.",
                 listOf(
                     text("name", "The recipe's id, or its name.", required = true),
                     text("box", "The box it belongs to, where two of your boxes show recipes of that name."),
+                    number("start_line", "The first line to read, counting from 1; from the start otherwise."),
+                    number("end_line", "The last line to read, included; to the end otherwise."),
                 ),
             ),
             ToolSpec(

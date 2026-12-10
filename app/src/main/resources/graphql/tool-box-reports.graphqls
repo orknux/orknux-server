@@ -1,0 +1,88 @@
+extend type Query {
+    """
+    Admin > Reports > Tools: which agents called which tool over the usage
+    report's period and workspace, one row per tool and agent. The search
+    narrows by the tool's name or the agent's. Administrators only.
+    """
+    toolReport(filter: UsageReportFilter, page: Int, size: Int, order: UseOrder, ascending: Boolean): UseReport!
+    "The sessions one tool was called in by one agent, most recently used first. `agent` null is calls no agent was named for."
+    toolReportSessions(filter: UsageReportFilter, subject: String!, agent: String, workspaceId: ID, page: Int, size: Int): UseSessionPage!
+    """
+    Admin > Reports > Boxes: which agents opened which box over the usage
+    report's period and workspace, one row per box and agent. Administrators only.
+    """
+    boxReport(filter: UsageReportFilter, page: Int, size: Int, order: UseOrder, ascending: Boolean): UseReport!
+    "The conversations one box was opened in by one agent, most recently used first."
+    boxReportSessions(filter: UsageReportFilter, subject: String!, agent: String, workspaceId: ID, page: Int, size: Int): UseSessionPage!
+}
+
+"What a heading of the Tools or Boxes report orders by."
+enum UseOrder {
+    USES
+    SESSIONS
+    SUBJECT
+    AGENT
+    WORKSPACE
+    LAST_AT
+}
+
+type UseReport {
+    "Rows - tool or box and agent pairs - across pages."
+    total: Int!
+    "Calls made, or box sessions opened, in all."
+    uses: Int!
+    "How many tools, or boxes."
+    subjects: Int!
+    "How many agents."
+    agents: Int!
+    rows: [UseRow!]!
+    "The Tools report alone: where the period's tools come from, each with its calls, for the type filter. Empty for Boxes."
+    origins: [UseOrigin!]!
+}
+
+"One place tools come from: built in, a workspace's own, a plugin, or MCP servers."
+type UseOrigin {
+    "What the filter sends back: BUILT_IN, WORKSPACE, MCP_SERVER, or PLUGIN:<key>."
+    key: String!
+    label: String!
+    uses: Int!
+}
+
+type UseRow {
+    "The tool's or the box's name."
+    subject: String!
+    "The agent's name; null where the transcript does not say which agent called it."
+    agent: String
+    uses: Int!
+    sessions: Int!
+    lastAt: String!
+    "The workspace the uses were in; null for a session since removed."
+    workspaceId: ID
+    workspaceName: String
+    "The agent's id and workspace where the row is one agent that still exists, for a link."
+    agentId: ID
+    agentWorkspaceId: ID
+    "Boxes only: the box, for a link."
+    boxRef: ID
+    "Tools only: where the tool comes from, as a UseOrigin key, and in words."
+    origin: String
+    originLabel: String
+    "Tools only: a workspace's own tool, for a link."
+    toolId: ID
+    toolWorkspaceId: ID
+}
+
+type UseSessionPage {
+    total: Int!
+    items: [UseSession!]!
+}
+
+type UseSession {
+    sessionId: ID!
+    "Null for a session since removed."
+    workspaceId: ID
+    workspaceName: String
+    title: String
+    uses: Int!
+    lastAt: String!
+}

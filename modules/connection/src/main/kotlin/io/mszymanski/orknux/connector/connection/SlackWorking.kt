@@ -71,6 +71,15 @@ class SlackWorking(
         }
     }
 
+    /** Puts a status back on, where Slack took it off when the app posted in the thread. Quiet about failure. */
+    fun again(shown: Working.Status, status: String = DEFAULT_STATUS) {
+        runCatching {
+            tokenOf(shown.connectionId, null)?.let { token ->
+                slack.methods(token).assistantThreadsSetStatus { it.channelId(shown.channel).threadTs(shown.threadTs).status(status) }
+            }
+        }.onFailure { log.debug("Could not put the working mark back on Slack", it) }
+    }
+
     /**
      * Takes it off again. A status is cleared by setting it empty - Slack has
      * usually done so already, when the answer was posted - and a reaction is

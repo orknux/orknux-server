@@ -127,6 +127,13 @@ enum class AdminWorkspaceTool(val toolName: String) {
     PLUGINS("admin_plugins"),
     AUDIT("admin_audit"),
     USERS("admin_users"),
+
+    /**
+     * Changing the settings of agents in the workspaces it reaches - the one
+     * thing here that writes. Off until an administrator switches it on: an
+     * agent that can rewrite another workspace's agents can give them tools.
+     */
+    AGENT_SETTINGS("admin_agent_update"),
     ;
 
     companion object {

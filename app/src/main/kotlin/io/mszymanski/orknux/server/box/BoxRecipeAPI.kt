@@ -313,7 +313,14 @@ class BoxRecipeAPI(
             made.forEach(::checkParameter)
             made.groupBy { it.name }.entries.firstOrNull { it.value.size > 1 }
                 ?.let { throw BoxRecipeParameterInvalidException(it.key, "it is declared twice") }
+            val before = RecipeChain.secretsOf(recipe)
             recipe.parameters = RecipeChain.writeParameters(made)
+            recipe.parameterSecrets = RecipeChain.writeSecrets(secretsGiven(made, given, before))
+            val after = RecipeChain.secretsOf(recipe)
+            (after.keys - before.keys).forEach { auditRecorder.record(null, WorkspaceAuditCategory.INTEGRATION, "Recipe ${recipe.name}: secret $it set") }
+            (before.keys - after.keys).forEach { auditRecorder.record(null, WorkspaceAuditCategory.INTEGRATION, "Recipe ${recipe.name}: secret $it removed") }
+            (after.keys intersect before.keys).filter { after[it] != before[it] }
+                .forEach { auditRecorder.record(null, WorkspaceAuditCategory.INTEGRATION, "Recipe ${recipe.name}: secret $it replaced") }
         }
         input.bindings?.let { given ->
             val inherited = recipe.extendsId?.let { recipes.findByIdOrNull(it) }?.let { chains.parameters(it) }.orEmpty().associateBy { it.name }
@@ -329,6 +336,41 @@ class BoxRecipeAPI(
                 ?.let { throw BoxRecipeParameterInvalidException(it.key, "it is given a value twice") }
             recipe.bindings = RecipeChain.writeBindings(made)
         }
+    }
+
+    /**
+     * The secrets the recipe holds after a save: each secret parameter's typed
+     * one where the input gives one, none where it says to clear it, and the
+     * one held before otherwise - a browser is never sent a secret, so it
+     * cannot send it back. A parameter no longer a secret keeps none.
+     */
+    private fun secretsGiven(made: List<RecipeParameter>, given: List<RecipeParameterInput>, before: Map<String, String>): Map<String, String> {
+        val asked = given.associateBy { it.name.trim() }
+        asked.values.firstOrNull { (it.secret?.length ?: 0) > 8000 }
+            ?.let { throw BoxRecipeParameterInvalidException(it.name.trim(), "its secret is longer than 8000 characters") }
+        return made.filter { it.kind == RecipeParameterKind.SECRET }.mapNotNull { one ->
+            val input = asked[one.name]
+            val value = when {
+                !input?.secret.isNullOrEmpty() -> input?.secret
+                input?.clearSecret == true -> null
+                else -> before[one.name]
+            }
+            value?.let { one.name to it }
+        }.toMap()
+    }
+
+    /**
+     * The secret [id] holds for its parameter [parameter], for showing it on
+     * the recipe's page - as a box's stored token is shown on its own. Audited;
+     * null where none is held. Administrators only, as every recipe page is.
+     */
+    @org.springframework.graphql.data.method.annotation.MutationMapping
+    fun revealBoxRecipeSecret(@Argument id: Long, @Argument parameter: String): String? {
+        access.requireAdmin()
+        val recipe = recipes.findByIdOrNull(id) ?: throw BoxRecipeNotFoundException(id)
+        val held = RecipeChain.secretsOf(recipe)[parameter] ?: return null
+        auditRecorder.record(null, WorkspaceAuditCategory.INTEGRATION, "Recipe ${recipe.name}: secret $parameter revealed")
+        return held
     }
 
     private fun checkParameter(parameter: RecipeParameter) {
@@ -490,6 +532,10 @@ class RecipeParameterInput(
     val kind: RecipeParameterKind = RecipeParameterKind.TEXT,
     val default: String? = null,
     val required: Boolean? = null,
+    /** Secret only: a value typed in place, stored encrypted and never sent back. Left out to keep the one held. */
+    val secret: String? = null,
+    /** Secret only: drop the value held, so the parameter is filled only by what an agent or a recipe gives it. */
+    val clearSecret: Boolean? = null,
 ) {
     fun toParameter() = RecipeParameter(
         name = name.trim(),

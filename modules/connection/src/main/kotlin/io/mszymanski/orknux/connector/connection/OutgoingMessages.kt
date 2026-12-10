@@ -40,6 +40,8 @@ class OutgoingMessages(
     /** Where the bot token comes from: the connection's own copy, or a workspace secret. */
     private val credentials: ConnectionCredentials,
     slackClients: SlackClients,
+    /** Where a post into a thread is said, for a working mark there to be put back; see [SlackPosted]. */
+    private val events: org.springframework.context.ApplicationEventPublisher? = null,
 ) {
 
     private val log = LoggerFactory.getLogger(javaClass)
@@ -114,6 +116,7 @@ class OutgoingMessages(
             }
 
             if (answer.isOk) {
+                if (!threadTs.isNullOrBlank()) runCatching { events?.publishEvent(SlackPosted(connectionId, answer.channel ?: channel, threadTs)) }
                 Delivery.Sent(answer.channel ?: channel, answer.ts)
             } else {
                 // Slack's own words: `channel_not_found`, `not_in_channel`,
@@ -131,3 +134,11 @@ class OutgoingMessages(
         const val APP_TOKEN_PREFIX = "xapp-"
     }
 }
+
+/**
+ * The bot posted into [threadTs]. Slack takes an app's "is typing…" off a
+ * thread the moment the app posts there, so an agent that says "checking the
+ * build" and carries on would look finished; whoever showed the mark hears
+ * this and puts it back while the work goes on.
+ */
+data class SlackPosted(val connectionId: Long, val channel: String, val threadTs: String)

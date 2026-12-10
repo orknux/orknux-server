@@ -33,7 +33,12 @@ import tools.jackson.databind.node.ObjectNode
  * declares. A workspace a model names is checked against the reach list, and a
  * workspace that is not there and one that is out of reach are answered alike.
  *
- * **Read only.** Every scope is a list and a read, delegated to the reader an
+ * **Read only, but for one switch.** [AdminWorkspaceTool.AGENT_SETTINGS], off
+ * until an administrator turns it on, offers `admin_agent_update`: the change
+ * `orknux_update_agent` makes, in a workspace it reaches, made as that
+ * workspace and audited there naming the admin workspace it came from.
+ *
+ * Otherwise every scope is a list and a read, delegated to the reader an
  * agent in that workspace would use ([OrknuxTools]), handed that workspace and
  * never anything that writes. The admin pages are read through their own
  * controllers' queries - the same answer the page draws - and nothing here
@@ -74,6 +79,7 @@ class AdminWorkspaceTools(
     private val security: SecurityProperties,
     private val secrets: KnownSecrets,
     private val mapper: ObjectMapper,
+    private val audit: WorkspaceAuditRecorder,
 ) {
 
     /** Who is asking: the admin workspace they ask from, and the name their reads are made under. */
@@ -170,7 +176,21 @@ class AdminWorkspaceTools(
                 "${tuning[Tunable.ADMIN_WORKSPACE_ROWS_MOST]} at most.",
             required = false,
         )
-        AdminWorkspaceTool.entries.filter { it in held.tools }.forEach { tool ->
+        if (AdminWorkspaceTool.AGENT_SETTINGS in held.tools) {
+            add(
+                ToolSpec(
+                    name = AdminWorkspaceTool.AGENT_SETTINGS.toolName,
+                    description = "Changes the settings of an agent in another workspace this admin workspace reaches, " +
+                        "as orknux_update_agent does in an agent's own: only what you send changes, and a list you send " +
+                        "replaces that list. Read the agent first with $READ (kind agents). The change is recorded in " +
+                        "that workspace's audit log, naming this admin workspace.",
+                    parameters = listOf(ToolParameterSpec(WORKSPACE, "The workspace's name or id, from $WORKSPACES.", required = true)) +
+                        orknux.updateAgentParameters(),
+                    summary = "Changes an agent's settings in another workspace.",
+                ),
+            )
+        }
+        AdminWorkspaceTool.entries.filter { it in held.tools && it in ADMIN_SPECS }.forEach { tool ->
             val spec = ADMIN_SPECS.getValue(tool)
             add(spec.copy(parameters = spec.parameters.map { if (it === LIMIT) limit else it }))
         }
@@ -204,6 +224,12 @@ class AdminWorkspaceTools(
             name == WORKSPACES -> reach(held)
             name == LIST -> list(agent, held, arguments)
             name == READ -> read(agent, held, arguments)
+            name == AdminWorkspaceTool.AGENT_SETTINGS.toolName ->
+                if (AdminWorkspaceTool.AGENT_SETTINGS !in held.tools) {
+                    refuse("$name is switched off for this admin workspace, in Admin > Workspaces.")
+                } else {
+                    updateAgent(agent, held, arguments)
+                }
             else -> {
                 val tool = AdminWorkspaceTool.named(name) ?: return refuse("There is no tool called $name")
                 if (tool !in held.tools) {
@@ -216,6 +242,38 @@ class AdminWorkspaceTools(
     } catch (failure: Exception) {
         log.warn("Admin workspace tool {} failed for {}", name, actor, failure)
         refuse(secrets.masked(failure.message ?: "That could not be read"))
+    }
+
+    /**
+     * One agent's settings changed in a workspace within reach: the call
+     * `orknux_update_agent` would make there, as that workspace and under the
+     * caller's name, with whoever is signed in set aside as for a read. Said
+     * in that workspace's audit log as coming from here, beside the lines the
+     * change writes itself.
+     */
+    private fun updateAgent(agent: Caller, held: AdminWorkspace, arguments: String): String {
+        val given = runCatching { mapper.readTree(arguments.ifBlank { "{}" }) }.getOrNull() as? ObjectNode
+            ?: return refuse("The arguments were not a JSON object")
+        val named = given.path(WORKSPACE).asString("").trim().ifEmpty { null }
+            ?: return refuse("Which workspace? Give its name or id, from $WORKSPACES.")
+        val target = (named.toLongOrNull()?.let { workspaces.findByIdOrNull(it) } ?: workspaces.findAll().firstOrNull { it.name.equals(named, ignoreCase = true) })
+            ?.takeIf { held.reaches(requireNotNull(it.id)) && it.id != agent.workspaceId }
+            ?: return refuse("There is no workspace $named within this admin workspace's reach.")
+        val targetId = requireNotNull(target.id)
+        val rest = given.deepCopy().also { it.remove(WORKSPACE) }
+        // The audit line inside the same acting-as, so it is put down to the caller, as the change's own lines are.
+        return reading(targetId, agent) {
+            val answer = orknux.run(OrknuxScope(workspaceId = targetId, mayWrite = true, actor = agent.name), UPDATE_AGENT, mapper.writeValueAsString(rest))
+            if (runCatching { mapper.readTree(answer) }.getOrNull()?.has("error") == false) {
+                val from = workspaces.findByIdOrNull(agent.workspaceId)?.name ?: "an admin workspace"
+                audit.record(
+                    targetId,
+                    WorkspaceAuditCategory.AGENT,
+                    "Agent ${rest.path("agent").asString("?")} changed from admin workspace $from by ${agent.name}",
+                )
+            }
+            answer
+        }
     }
 
     private fun reach(held: AdminWorkspace): String {
@@ -382,6 +440,8 @@ class AdminWorkspaceTools(
                 AdminWorkspaceTool.TEMPLATES -> mapOf("templates" to templateApi.componentTemplates(null))
                 AdminWorkspaceTool.PLUGINS -> mapOf("plugins" to pluginApi.plugins())
                 AdminWorkspaceTool.USERS -> mapOf("users" to userApi.users(text(arguments, "search")).take(limit))
+                // Never read here: it writes, and run() sends it to updateAgent before it could arrive.
+                AdminWorkspaceTool.AGENT_SETTINGS -> error("admin_agent_update is not an admin page")
                 AdminWorkspaceTool.AUDIT -> auditApi.workspaceAudit(
                     workspaceId = number(arguments, "workspaceId"),
                     page = 0,
@@ -484,6 +544,9 @@ class AdminWorkspaceTools(
 
 
         private val READERS = setOf(WORKSPACES, LIST, READ)
+
+        /** The workspace's own tool this one makes the same call to. */
+        private const val UPDATE_AGENT = "orknux_update_agent"
 
         /**
          * Members never handed on, by name, wherever they sit in an answer: a

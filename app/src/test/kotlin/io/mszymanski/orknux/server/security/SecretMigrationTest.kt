@@ -242,6 +242,8 @@ class SecretMigrationTest(
     @Test
     fun `the sweep covers every field the converter encrypts`() {
         assertThat(columns.all.map { it.toString() }).containsExactlyInAnyOrder(
+            // The secrets a recipe holds for its own secret parameters, typed on its page. V725.
+            "box_recipe.parameter_secrets",
             // The installation's own mail server, set in Admin Settings -> Mail, V635.
             "installation_mail.password",
             // What a session's model was sent, kept to send again exactly; a
