@@ -15,6 +15,34 @@ released together, under one version, and a reader who has to hold two
 changelogs side by side to work out what a release contains is a reader we
 have failed.
 
+## 1.5.5
+
+### ✨ Added
+
+- **Tools and Boxes reports.** Admin → Reports lists which agents called which tool, and which agents opened which box, one row per tool (or box), agent and workspace; a row opens to its sessions, each a link to its transcript. Tools can be narrowed by where they come from - built in, a workspace's own, each plugin, MCP servers.
+- **Every report exports as CSV or .xlsx** - Usage, Ratings, Errors, Flags, Tools and Boxes - every row under the filters shown, not only the page on screen.
+- **A recipe parameter can differ from box to box.** Where an agent meets a recipe on more than one box, each box's parameter has *Overwrite*: off, the boxes share one value; on, that box has its own.
+- **A recipe can hold its secret parameter's value**, typed on the recipe's page: stored encrypted, never sent back, shown only through its eye (audited), and given to every agent that sets none of its own.
+- **The recipe editor completes and checks parameters.** Typing `{{` offers the recipe's parameters, mistakes are listed under the text by line, and parameters are coloured in the text.
+- **Recipe parameters can read a secret another workspace lends.**
+- **A model provider can be exported with its API key**, sealed with a password the import asks for.
+- **Templates can be filtered by type and by source** - custom, plugin or built in.
+- **An admin workspace's agents can change other workspaces' agents**, where *Change other workspaces' agents* is switched on in its admin tools - off by default.
+
+### 🔧 Changed
+
+- **Slack triggers show that the bot is working by default**, and the upgrade switches it on for every existing Slack trigger; untick *Show that the bot is working* on a trigger to keep it quiet. The mark now stays through a whole run, goes while the agent sleeps or has finished, and comes back when it wakes.
+- **Test Connection is in the bottom bar** on a model provider, a connection and an MCP server, beside Discard, with what the last test found right before it. An MCP server's *Check* is now *Test Connection*.
+- **The recipes on an agent's boxes are listed five at a time**, scrolling to the rest, with a handle to drag the list taller; each recipe's parameters are folded under it.
+- **An agent asking what its session cost is told the currency** - US dollars.
+
+### 🐛 Fixed
+
+- **An agent reads a long recipe whole.** `orkbox_recipe` answers were cut in what a later turn of the conversation remembered, so an agent following a long recipe from Slack lost its end; they are kept whole, and a recipe too long for one answer can be read by its lines.
+- **A box's Details work with a token typed but not yet saved**, as Test connection did; before, only Save made them work.
+- **A recipe's parameters opened on an agent's settings are no longer cut off** by the edge of the list.
+- **A hint near the bottom of a page opens upward**, above the save bar, instead of under it; the recipe editor's says `{{param:name}}`.
+
 ## 1.5.4
 
 1.5.3 was tagged but never published: its build stopped on two tests, fixed here. Everything below is new since 1.5.2.
