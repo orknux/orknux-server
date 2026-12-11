@@ -15,6 +15,14 @@ released together, under one version, and a reader who has to hold two
 changelogs side by side to work out what a release contains is a reader we
 have failed.
 
+## 1.5.6
+
+The same product as 1.5.5, which was published in full; this release brings the browser suite back in line with it.
+
+### 🐛 Fixed
+
+- The browser checks follow what 1.5.4 and 1.5.5 changed: Test Connection on an MCP server and its status beside the button, the Block state in a tool's cycle, a new Slack trigger showing that the bot is working, the key question when an administrator exports a provider, the ninth admin workspace tool, and the skills list's catalog in its address.
+
 ## 1.5.5
 
 ### ✨ Added
