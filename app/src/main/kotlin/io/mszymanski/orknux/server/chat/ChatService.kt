@@ -1163,6 +1163,8 @@ class ChatService(
      */
     private fun prompterOf(start: ChatSendStart): Prompter =
         sessions.findByConversationId(start.conversationId)?.let { Prompter(PromptSource.ORKNUX, it.userId) }
+            // A turn with no chat of its own - a group chat's agent - is booked to whoever its caller says.
+            ?: Prompting.current()
             ?: Prompter.NOBODY
 
     private fun asked(

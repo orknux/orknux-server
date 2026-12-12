@@ -1,0 +1,297 @@
+package io.mszymanski.orknux.server.groupchat
+
+import io.mszymanski.orknux.server.agent.AgentRepository
+import io.mszymanski.orknux.server.attachment.InstallationSettings
+import io.mszymanski.orknux.server.chat.ChatDisabledException
+import io.mszymanski.orknux.server.security.WorkspaceAccess
+import io.mszymanski.orknux.server.workspace.WorkspaceAuditCategory
+import io.mszymanski.orknux.server.workspace.WorkspaceAuditRecorder
+import org.springframework.data.domain.Sort
+import org.springframework.data.repository.findByIdOrNull
+import org.springframework.graphql.data.method.annotation.Argument
+import org.springframework.graphql.data.method.annotation.MutationMapping
+import org.springframework.graphql.data.method.annotation.QueryMapping
+import org.springframework.stereotype.Controller
+import org.springframework.transaction.annotation.Transactional
+import java.time.format.DateTimeFormatter
+
+/**
+ * Group chats, from the Chat page.
+ *
+ * Every read and every change asks [GroupChats.requireMember] first - the
+ * workspace must be visible and the caller must be in the group chat - and
+ * every change to who is in one, or to what it is called, is an audit line in
+ * the CHAT category, worded as the screen would say it. What people say in it
+ * is not: a message is the conversation, and the thread is its record.
+ */
+@Controller
+class GroupChatAPI(
+    private val chats: GroupChats,
+    private val answering: GroupChatAgents,
+    private val hub: GroupChatHub,
+    private val access: WorkspaceAccess,
+    private val agents: AgentRepository,
+    private val audit: WorkspaceAuditRecorder,
+    private val settings: InstallationSettings,
+) {
+
+    @QueryMapping
+    fun groupChats(@Argument workspaceId: Long): List<GroupChatView> {
+        access.requireVisible(workspaceId)
+        val me = chats.currentUser()
+        val held = chats.groupsOf(workspaceId, me)
+        val unread = chats.unread(held, me)
+        return held.map { describe(it, unread[it.id] ?: 0) }
+    }
+
+    @QueryMapping
+    fun groupChat(@Argument id: Long): GroupChatView? {
+        val group = chats.group(id)?.takeIf { chats.isMember(it) } ?: return null
+        return describe(group)
+    }
+
+    @QueryMapping
+    fun groupChatMessages(@Argument id: Long): List<GroupChatMessageView> {
+        val group = chats.requireMember(id)
+        return chats.thread(group).map(GroupChatMessageView::of)
+    }
+
+    @QueryMapping
+    @Transactional(readOnly = true)
+    fun groupChatCandidates(@Argument workspaceId: Long): GroupChatCandidatesView {
+        val workspace = access.requireVisible(workspaceId)
+        val people = chats.peopleOf(workspace).map { GroupChatPersonView(it.username, it.displayName.ifBlank { it.username }) }
+        val theAgents = agents.findByWorkspaceId(workspaceId, Sort.by("name")).map {
+            GroupChatAgentCandidateView(requireNotNull(it.id), it.name, it.enabled && it.modelId != null)
+        }
+        return GroupChatCandidatesView(people, theAgents)
+    }
+
+    @MutationMapping
+    @Transactional
+    fun createGroupChat(@Argument input: CreateGroupChatInput): GroupChatView {
+        if (!settings.chatEnabled()) throw ChatDisabledException()
+        val workspace = access.requireVisible(input.workspaceId)
+        // Everything refused before anything is written, so a bad name leaves no half-made group chat behind.
+        val people = input.people.orEmpty().filter { !it.equals(chats.currentUser(), ignoreCase = true) }
+            .map { chats.requirePerson(workspace, it) }
+        val theAgents = input.agents.orEmpty().map { chats.usableAgent(input.workspaceId, it.agentId) to it.replies }
+        val group = chats.create(input.workspaceId, input.title)
+        audit.record(input.workspaceId, WorkspaceAuditCategory.CHAT, "Group chat ${group.title} started")
+        people.forEach { person ->
+            chats.addPerson(group, person.username)
+            audit.record(input.workspaceId, WorkspaceAuditCategory.CHAT, "${person.username} added to group chat ${group.title}")
+        }
+        theAgents.forEach { (agent, replies) ->
+            chats.addAgent(group, requireNotNull(agent.id), replies)
+            audit.record(input.workspaceId, WorkspaceAuditCategory.CHAT, agentAdded(agent.name, group.title, replies))
+        }
+        return describe(group)
+    }
+
+    @MutationMapping
+    @Transactional
+    fun renameGroupChat(@Argument id: Long, @Argument title: String): GroupChatView {
+        val group = chats.requireMember(id)
+        val before = group.title
+        val renamed = chats.rename(group, title)
+        if (before != renamed.title) {
+            audit.record(group.workspaceId, WorkspaceAuditCategory.CHAT, "Group chat $before renamed to ${renamed.title}")
+        }
+        hub.post(id, "members", mapOf<String, Any>())
+        return describe(renamed)
+    }
+
+    @MutationMapping
+    @Transactional
+    fun deleteGroupChat(@Argument id: Long): Boolean {
+        val group = chats.requireMember(id)
+        if (!mayDelete(group)) throw GroupChatNotDeletableException()
+        chats.delete(group)
+        audit.record(group.workspaceId, WorkspaceAuditCategory.CHAT, "Group chat ${group.title} deleted")
+        hub.post(id, "deleted", mapOf<String, Any>())
+        return true
+    }
+
+    @MutationMapping
+    @Transactional
+    fun addGroupChatPerson(@Argument id: Long, @Argument username: String): GroupChatView {
+        val group = chats.requireMember(id)
+        val person = chats.requirePerson(chats.workspaceOf(group), username)
+        chats.addPerson(group, person.username)
+        audit.record(group.workspaceId, WorkspaceAuditCategory.CHAT, "${person.username} added to group chat ${group.title}")
+        hub.post(id, "members", mapOf<String, Any>())
+        return describe(group)
+    }
+
+    @MutationMapping
+    @Transactional
+    fun addGroupChatAgent(@Argument id: Long, @Argument agentId: Long, @Argument replies: GroupChatReplies): GroupChatView {
+        val group = chats.requireMember(id)
+        val agent = chats.usableAgent(group.workspaceId, agentId)
+        val held = chats.membersOf(id).firstOrNull { it.agentId == agentId }
+        chats.addAgent(group, agentId, replies)
+        audit.record(
+            group.workspaceId,
+            WorkspaceAuditCategory.CHAT,
+            if (held == null) agentAdded(agent.name, group.title, replies) else "Agent ${agent.name} in group chat ${group.title} now ${said(replies)}",
+        )
+        hub.post(id, "members", mapOf<String, Any>())
+        return describe(group)
+    }
+
+    @MutationMapping
+    @Transactional
+    fun removeGroupChatMember(@Argument id: Long, @Argument memberId: Long): GroupChatView {
+        val group = chats.requireMember(id)
+        val member = chats.member(group, memberId)
+        chats.remove(group, member)
+        member.agentId?.let { answering.stop(id, it) }
+        audit.record(group.workspaceId, WorkspaceAuditCategory.CHAT, "${nameOf(member)} removed from group chat ${group.title}")
+        hub.post(id, "members", mapOf<String, Any>())
+        return describe(group)
+    }
+
+    @MutationMapping
+    @Transactional
+    fun leaveGroupChat(@Argument id: Long): Boolean {
+        val group = chats.requireMember(id)
+        val me = chats.membersOf(id).first { it.userId == chats.currentUser() }
+        chats.remove(group, me)
+        audit.record(group.workspaceId, WorkspaceAuditCategory.CHAT, "${chats.currentUser()} left group chat ${group.title}")
+        hub.post(id, "members", mapOf<String, Any>())
+        return true
+    }
+
+    /**
+     * Says something, and hands it to the agents. Not inside a transaction of
+     * its own: the line is written in one, and the agents start once it has
+     * committed, on a thread of theirs - so this answers as soon as the words
+     * are in, and everybody following hears them at once.
+     */
+    @MutationMapping
+    fun sendGroupChatMessage(@Argument id: Long, @Argument text: String): GroupChatMessageView {
+        if (!settings.chatEnabled()) throw ChatDisabledException()
+        chats.requireMember(id)
+        val said = chats.sayAsPerson(id, chats.currentUser(), text)
+        val view = GroupChatMessageView.of(said)
+        hub.post(id, "message", view)
+        answering.heard(id, said)
+        return view
+    }
+
+    @MutationMapping
+    @Transactional
+    fun markGroupChatRead(@Argument id: Long): GroupChatView {
+        val group = chats.requireMember(id)
+        chats.markRead(group, chats.currentUser())
+        return describe(group, unread = 0)
+    }
+
+    @MutationMapping
+    fun stopGroupChatAgent(@Argument id: Long, @Argument agentId: Long): Boolean {
+        chats.requireMember(id)
+        return answering.stop(id, agentId)
+    }
+
+    private fun mayDelete(group: GroupChat): Boolean =
+        group.createdBy == chats.currentUser() || access.canAdminister(chats.workspaceOf(group))
+
+    private fun nameOf(member: GroupChatMember): String =
+        member.userId ?: member.agentId?.let { agents.findByIdOrNull(it)?.name?.let { name -> "Agent $name" } } ?: "An agent"
+
+    private fun describe(group: GroupChat, unread: Int? = null): GroupChatView {
+        val id = requireNotNull(group.id)
+        val held = chats.membersOf(id)
+        return GroupChatView(
+            id = id,
+            workspaceId = group.workspaceId,
+            title = group.title,
+            createdBy = group.createdBy,
+            createdAt = group.createdAt.format(DateTimeFormatter.ISO_OFFSET_DATE_TIME),
+            lastMessageAt = group.lastMessageAt?.format(DateTimeFormatter.ISO_OFFSET_DATE_TIME),
+            unreadCount = unread ?: chats.unread(listOf(group), chats.currentUser())[id] ?: 0,
+            members = held.mapNotNull { member ->
+                val person = member.userId
+                when {
+                    person != null -> GroupChatMemberView(
+                        requireNotNull(member.id), GroupChatMemberKind.PERSON, person, null, chats.nameOf(person), null, person,
+                    )
+                    else -> agents.findByIdOrNull(requireNotNull(member.agentId))?.let { agent ->
+                        GroupChatMemberView(requireNotNull(member.id), GroupChatMemberKind.AGENT, null, agent.id, agent.name, member.replies, agent.name)
+                    }
+                }
+            },
+            mayDelete = mayDelete(group),
+        )
+    }
+
+    private companion object {
+        fun said(replies: GroupChatReplies) = when (replies) {
+            GroupChatReplies.MENTIONED -> "replying when mentioned"
+            GroupChatReplies.JUDGES -> "replying when it judges it should"
+        }
+
+        fun agentAdded(name: String, title: String, replies: GroupChatReplies) = "Agent $name added to group chat $title, ${said(replies)}"
+    }
+}
+
+enum class GroupChatMemberKind { PERSON, AGENT }
+
+data class GroupChatView(
+    val id: Long,
+    val workspaceId: Long,
+    val title: String,
+    val createdBy: String,
+    val createdAt: String,
+    val lastMessageAt: String?,
+    val unreadCount: Int,
+    val members: List<GroupChatMemberView>,
+    val mayDelete: Boolean,
+)
+
+data class GroupChatMemberView(
+    val id: Long,
+    val kind: GroupChatMemberKind,
+    val username: String?,
+    val agentId: Long?,
+    val name: String,
+    val replies: GroupChatReplies?,
+    val mention: String,
+)
+
+/** One message as the page draws it; also what the `message` frame carries. */
+data class GroupChatMessageView(
+    val index: Int,
+    val content: String,
+    val username: String?,
+    val agentId: String?,
+    val authorName: String,
+    val at: String?,
+) {
+    companion object {
+        fun of(said: GroupSaid) = GroupChatMessageView(
+            index = said.index,
+            content = said.content,
+            username = said.userId,
+            agentId = said.agentId?.toString(),
+            authorName = said.authorName,
+            at = said.at?.format(DateTimeFormatter.ISO_OFFSET_DATE_TIME),
+        )
+    }
+}
+
+data class GroupChatCandidatesView(val people: List<GroupChatPersonView>, val agents: List<GroupChatAgentCandidateView>)
+
+data class GroupChatPersonView(val username: String, val displayName: String)
+
+data class GroupChatAgentCandidateView(val id: Long, val name: String, val usable: Boolean)
+
+data class CreateGroupChatInput(
+    val workspaceId: Long,
+    val title: String,
+    val people: List<String>? = null,
+    val agents: List<GroupChatAgentInput>? = null,
+)
+
+data class GroupChatAgentInput(val agentId: Long, val replies: GroupChatReplies)

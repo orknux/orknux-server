@@ -180,6 +180,18 @@ class AppUser(
     var chatSpeedShown: Boolean = true,
 
     /**
+     * How many group chats the Chat page's sidebar lists before "Show all".
+     *
+     * A person's and not a tunable: it decides only how long one list on
+     * their own screen is, nothing the server does, and somebody in three
+     * group chats and somebody in thirty want different answers on the same
+     * installation. On the row rather than in the browser so it follows them
+     * to the next machine, the line the other chat preferences here draw. V733.
+     */
+    @Column(name = "group_chats_shown", nullable = false)
+    var groupChatsShown: Int = 5,
+
+    /**
      * Which language they read the product in, or null while they have not said.
      *
      * A property of the person rather than of the workspace they are looking at

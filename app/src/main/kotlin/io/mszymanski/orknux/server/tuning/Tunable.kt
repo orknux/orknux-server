@@ -199,6 +199,21 @@ enum class Tunable(
         "How much of a goal's work its reviewer reads",
         "The reviewer of a goal is handed the agent's answer and the conversation's scratchpads, each cut to this many characters.",
     ),
+    /*
+     * A group chat's agents may @-mention each other, and two that each answer
+     * the other would talk for ever on somebody's bill. Only a person's message
+     * refills this; an agent answering an agent spends it.
+     */
+    GROUP_CHAT_AGENT_REPLIES(
+        "group.chat.agent.replies", 3, 0, null, TuningSection.AGENTS, TuningUnit.TIMES,
+        "How many times agents in a group chat may answer each other",
+        "In a group chat an agent named with @ by another agent answers it. After a person's message, this is how many such answers may follow before the agents are left to wait for a person again. Zero lets an agent answer only people.",
+    ),
+    GROUP_CHAT_CONTEXT_MESSAGES(
+        "group.chat.context.messages", 60, 2, null, TuningSection.AGENTS, TuningUnit.ITEMS,
+        "How much of a group chat an agent reads",
+        "An agent answering in a group chat is handed this many of the latest messages, and an agent deciding whether to answer a fifth of them.",
+    ),
     SESSION_FLAGS_MOST(
         "session.flags.most", 10, 1, null, TuningSection.AGENTS, TuningUnit.ITEMS,
         "The most flags one conversation may hold open",
