@@ -1,13 +1,12 @@
 package io.mszymanski.orknux.server.transfer
 
-import io.mszymanski.orknux.connector.connection.WorkspaceConnectionRepository
 import io.mszymanski.orknux.server.feed.FeedItem
 import io.mszymanski.orknux.server.feed.FeedItemRepository
 import io.mszymanski.orknux.server.feed.FeedItemState
 import io.mszymanski.orknux.server.feed.FeedItemStateId
 import io.mszymanski.orknux.server.feed.FeedItemStateRepository
-import io.mszymanski.orknux.server.feed.FeedRedditSort
-import io.mszymanski.orknux.server.feed.FeedRedditTime
+import io.mszymanski.orknux.server.feed.FeedLemmySort
+import io.mszymanski.orknux.server.feed.FeedMastodonTimeline
 import io.mszymanski.orknux.server.feed.FeedSource
 import io.mszymanski.orknux.server.feed.FeedSourceKind
 import io.mszymanski.orknux.server.feed.FeedSourceRepository
@@ -22,7 +21,7 @@ import java.time.OffsetDateTime
  * export file and back. The Feeds part of either.
  *
  * Each source travels with what it reads - its address, its search, its
- * Reddit listing, or the workflow and connection it uses, by name - and with
+ * Mastodon or Lemmy listing, or the workflow it uses, by name - and with
  * the entries it has already read, so the list arrives as it was rather than
  * as whatever the publisher still carries today; each entry with who had read
  * it and who bookmarked it. What does not travel is what is fetched or written
@@ -34,7 +33,6 @@ class FeedTransfer(
     private val sources: FeedSourceRepository,
     private val items: FeedItemRepository,
     private val states: FeedItemStateRepository,
-    private val connections: WorkspaceConnectionRepository,
     private val assignments: WorkspaceWorkflowRepository,
 ) {
 
@@ -64,15 +62,14 @@ class FeedTransfer(
         val url: String?,
         val siteUrl: String?,
         val workflow: String?,
-        val connection: String?,
         val fetchMinutes: Int?,
         val searchQuery: String?,
         val searchNews: Boolean,
-        val redditTarget: String?,
-        val redditQuery: String?,
-        val redditSort: FeedRedditSort?,
-        val redditTime: FeedRedditTime?,
-        val redditNsfw: Boolean,
+        /** A MASTODON or LEMMY source's server, and the hashtag, account or community on it. */
+        val fediverseInstance: String?,
+        val fediverseTarget: String?,
+        val mastodonTimeline: FeedMastodonTimeline?,
+        val lemmySort: FeedLemmySort?,
         val createdBy: String,
         val items: List<Item>,
     )
@@ -90,15 +87,13 @@ class FeedTransfer(
                 url = source.url,
                 siteUrl = source.siteUrl,
                 workflow = source.workflowId?.let { workflowNames[it] },
-                connection = source.connectionId?.let { connections.findById(it).orElse(null)?.name },
                 fetchMinutes = source.fetchMinutes,
                 searchQuery = source.searchQuery,
                 searchNews = source.searchNews,
-                redditTarget = source.redditTarget,
-                redditQuery = source.redditQuery,
-                redditSort = source.redditSort,
-                redditTime = source.redditTime,
-                redditNsfw = source.redditNsfw,
+                fediverseInstance = source.fediverseInstance,
+                fediverseTarget = source.fediverseTarget,
+                mastodonTimeline = source.mastodonTimeline,
+                lemmySort = source.lemmySort,
                 createdBy = source.createdBy,
                 items = held.map { item ->
                     Item(
@@ -122,8 +117,8 @@ class FeedTransfer(
 
     /**
      * [given] written into [into]. A workflow source whose workflow did not
-     * come cannot read anything and is left out; a source whose connection did
-     * not come arrives without it. Each is said once in [notes]. Read marks and
+     * come cannot read anything and is left out, and so is a Reddit source,
+     * which nothing reads any more. Each is said once in [notes]. Read marks and
      * bookmarks of the open-access user - a server nobody signs in to - become
      * [by]'s, so the person importing them sees them as theirs.
      *
@@ -139,9 +134,9 @@ class FeedTransfer(
                 notes += "the feed ${source.name} was left out: its workflow ${source.workflow ?: "?"} did not come"
                 return@forEach
             }
-            val connectionId = source.connection?.let { connections.findByWorkspaceIdAndName(into, it)?.id }
-            if (source.connection != null && connectionId == null) {
-                notes += "the feed ${source.name} came without its connection ${source.connection}, which did not come"
+            if (source.kind == FeedSourceKind.REDDIT) {
+                notes += "the feed ${source.name} was left out: Reddit is no longer read"
+                return@forEach
             }
             val made = sources.save(
                 FeedSource(
@@ -154,12 +149,10 @@ class FeedTransfer(
                     fetchMinutes = source.fetchMinutes,
                     searchQuery = source.searchQuery,
                     searchNews = source.searchNews,
-                    redditTarget = source.redditTarget,
-                    redditQuery = source.redditQuery,
-                    redditSort = source.redditSort,
-                    redditTime = source.redditTime,
-                    redditNsfw = source.redditNsfw,
-                    connectionId = connectionId,
+                    fediverseInstance = source.fediverseInstance,
+                    fediverseTarget = source.fediverseTarget,
+                    mastodonTimeline = source.mastodonTimeline,
+                    lemmySort = source.lemmySort,
                     createdBy = ownerOf(source.createdBy, by),
                 ),
             )

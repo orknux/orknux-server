@@ -25,14 +25,14 @@ extend type Query {
     """
     feedSearchPreview(workspaceId: ID!, query: String!, news: Boolean = false): [FeedSearchResult!]!
     """
-    What a Reddit listing finds now, as a Reddit source would start, read with
-    reddit.connectionId - the workspace's first Reddit connection where that is
-    left out; nothing is kept. Refused with RedditUnavailable without a Reddit
-    connection that can be used, and RedditRefused where Reddit says no.
+    What a Mastodon listing finds now, as a Mastodon source would start; nothing
+    is kept. Refused with FeedSourceInvalid where the server, hashtag or account
+    cannot be read as one, and FediverseRefused where the server says no or
+    asks to wait.
     """
-    feedRedditPreview(workspaceId: ID!, reddit: RedditSourceInput!): [FeedSearchResult!]!
-    "The workspace's first Reddit connection, as the Reddit app it once was: never the secret, only whether there is one."
-    workspaceReddit(workspaceId: ID!): WorkspaceReddit! @deprecated(reason: "A Reddit app is a connection of type REDDIT under Integrations; read workspaceConnections.")
+    feedMastodonPreview(workspaceId: ID!, mastodon: MastodonSourceInput!): [FeedSearchResult!]!
+    "What a Lemmy community lists now, as a Lemmy source would start; nothing is kept. Refused as feedMastodonPreview is."
+    feedLemmyPreview(workspaceId: ID!, lemmy: LemmySourceInput!): [FeedSearchResult!]!
     "The workspace's workflows a source could read, the ones marking a node as their output first."
     feedWorkflows(workspaceId: ID!): [FeedWorkflow!]!
     "The summary kept for an item, written by answeredBy (`model:<id>` or `agent:<id>`) in language; null where none was asked for."
@@ -69,15 +69,10 @@ extend type Mutation {
     change a web search source; a changed query keeps what the old one found.
     Refused with a url or an updateEvery on a workflow source, which its
     workflow's schedule reads, and with a query on anything but a search.
+    mastodon and lemmy change what a Mastodon or a Lemmy source reads, whole;
+    what it read before stays. A Reddit source can only be renamed or removed.
     """
-    updateFeedSource(id: ID!, name: String, url: String, updateEvery: FeedUpdateEvery, query: String, news: Boolean, reddit: RedditSourceInput): FeedSource!
-    """
-    The workspace's first Reddit connection, as the Reddit app it once was - a
-    client id, and its secret as its own copy or a workspace variable secret
-    (never both); what is left out stays, and an empty secret clears it. Made,
-    named Reddit, where the workspace has none. Administrators only; audited.
-    """
-    setWorkspaceReddit(workspaceId: ID!, clientId: String, clientSecret: String, clientSecretVariableId: ID): WorkspaceReddit! @deprecated(reason: "A Reddit app is a connection of type REDDIT under Integrations; use createWorkspaceConnection and updateWorkspaceConnection.")
+    updateFeedSource(id: ID!, name: String, url: String, updateEvery: FeedUpdateEvery, query: String, news: Boolean, mastodon: MastodonSourceInput, lemmy: LemmySourceInput): FeedSource!
     "Removes a source, its items and what anybody kept of them."
     deleteFeedSource(id: ID!): Boolean!
     "Reads a source now: fetches an RSS one, runs a workflow one (its items arrive when the run finishes)."
@@ -121,52 +116,59 @@ enum FeedSourceKind {
     WORKFLOW
     "A web search the workspace's own engine runs on the clock and by Refresh; each result an item."
     SEARCH
-    "Reddit, through its OAuth API with one of the workspace's Reddit connections: a subreddit, a user's posts, or a search."
-    REDDIT
+    "Reddit, which is no longer read: a source of it is kept with the items it read, says why as its lastError, and is refused as a new source."
+    REDDIT @deprecated(reason: "Reddit closed its pages and feeds to readers who do not sign in; a Reddit source is no longer read.")
+    "A Mastodon server's posts - a hashtag, an account, or its local or federated timeline - read through its public API without an account."
+    MASTODON
+    "A Lemmy community's posts, read through a server's public API without an account."
+    LEMMY
 }
 
-"Which posts a Reddit source lists."
-enum FeedRedditSort { HOT NEW TOP }
+"What a Mastodon source lists."
+enum FeedMastodonTimeline {
+    "The posts carrying a hashtag, as the server knows them."
+    TAG
+    "One account's own posts, without its replies."
+    ACCOUNT
+    "Everything posted by the server's own accounts."
+    LOCAL
+    "Everything the server knows of, from every server it federates with."
+    PUBLIC
+}
 
-"The range a TOP listing covers."
-enum FeedRedditTime { DAY WEEK MONTH YEAR ALL }
+"How a Lemmy source orders a community's posts."
+enum FeedLemmySort { HOT NEW TOP_DAY }
 
-"What a Reddit source reads."
-type FeedRedditListing {
-    "r/name or u/name; null for a search of all of Reddit."
+"What a Mastodon source reads."
+type FeedMastodonListing {
+    "The server's base address: https://mastodon.social."
+    instance: String!
+    timeline: FeedMastodonTimeline!
+    "The hashtag without its # on TAG, the account as name or name@server on ACCOUNT; null on the timelines."
     target: String
-    "A search, within target where that is a subreddit."
-    query: String
-    sort: FeedRedditSort
-    "The range of a TOP listing."
-    time: FeedRedditTime
-    "Whether posts Reddit marks NSFW are kept."
-    nsfw: Boolean
-    "The Reddit connection it reads with; null where none was chosen, which reads with the workspace's first."
-    connectionId: ID
 }
 
-"What a Reddit source is to read: a subreddit or user as typed or pasted (r/name, u/name or a reddit.com address), a search, the sort, its range, NSFW."
-input RedditSourceInput {
+"What a Lemmy source reads."
+type FeedLemmyListing {
+    "The server's base address: https://lemmy.world."
+    instance: String!
+    "The community as name, or name@server for one another server holds."
+    community: String!
+    sort: FeedLemmySort!
+}
+
+"What a Mastodon source is to read: a server as typed or pasted (mastodon.social), a timeline, and the hashtag (#rust) or account (@name@server) it needs."
+input MastodonSourceInput {
+    instance: String!
+    timeline: FeedMastodonTimeline!
     target: String
-    query: String
-    sort: FeedRedditSort
-    time: FeedRedditTime
-    nsfw: Boolean
-    "The Reddit connection to read with: left out, the workspace's first - and on an edit, the one it has."
-    connectionId: ID
 }
 
-type WorkspaceReddit {
-    clientId: String
-    "Whether the row holds a secret of its own; false for one reading a variable. Never the secret."
-    secretSet: Boolean!
-    clientSecretVariableId: ID
-    clientSecretVariableName: String
-    clientSecretVariableCatalog: String
-    clientSecretVariableMissing: Boolean!
-    "Whether a Reddit source can be read with it now."
-    ready: Boolean!
+"What a Lemmy source is to read: a server as typed or pasted (lemmy.world), a community (technology, technology@lemmy.ml or its address), the order - HOT where left out."
+input LemmySourceInput {
+    instance: String!
+    community: String!
+    sort: FeedLemmySort
 }
 
 type FeedSource {
@@ -194,8 +196,10 @@ type FeedSource {
     query: String
     "Whether a SEARCH source asks for recent news only."
     news: Boolean!
-    "What a REDDIT source reads; null on any other kind."
-    reddit: FeedRedditListing
+    "What a MASTODON source reads; null on any other kind."
+    mastodon: FeedMastodonListing
+    "What a LEMMY source reads; null on any other kind."
+    lemmy: FeedLemmyListing
     "The installation's feed.fetch.minutes: what DEFAULT means."
     defaultUpdateMinutes: Int!
 }
@@ -228,9 +232,9 @@ type FeedItem {
     "For the person asking."
     read: Boolean!
     bookmarked: Boolean!
-    "Where it is discussed, where that is not link: a Reddit post's thread, which Open original goes to."
+    "Where it is discussed, where that is not link: a Lemmy post's page, which Open original goes to; a Mastodon post's own address."
     discussionUrl: String
-    "A Reddit post's score and comment count, as last read."
+    "A post's score - a Lemmy post's votes, a Mastodon post's boosts and favourites - and how many replies it has, as last read."
     points: Int
     commentCount: Int
 }
@@ -282,15 +286,10 @@ input AddFeedSourceInput {
     query: String
     "A SEARCH source asking for recent news only, over the past week."
     news: Boolean
-    "A REDDIT source's subreddit or user, as typed or pasted: r/name, u/name or a reddit.com address."
-    redditTarget: String
-    "A REDDIT source's search, within redditTarget where that is a subreddit."
-    redditQuery: String
-    redditSort: FeedRedditSort
-    redditTime: FeedRedditTime
-    redditNsfw: Boolean
-    "A REDDIT source's Reddit connection; left out, the workspace's first."
-    connectionId: ID
+    "What a MASTODON source reads."
+    mastodon: MastodonSourceInput
+    "What a LEMMY source reads."
+    lemmy: LemmySourceInput
 }
 
 type FeedSearchResult {

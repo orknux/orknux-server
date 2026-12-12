@@ -1355,6 +1355,22 @@ enum class Tunable(
         "The largest OPML file read",
         "An OPML file larger than this is refused before it is parsed.",
     ),
+    /*
+     * Mastodon and Lemmy servers are somebody else's, read without an account.
+     * One read asks for this many posts - Mastodon gives at most 40 a page and
+     * Lemmy 50, so more is asked as their most rather than refused here - and a server that answers 429 without saying for how long is
+     * left alone this long before any source on it is read again.
+     */
+    FEED_FEDIVERSE_POSTS(
+        "feed.fediverse.posts", 40, 1, null, TuningSection.FEEDS, TuningUnit.ITEMS,
+        "How many posts a Mastodon or Lemmy source reads at a time",
+        "Each read of a Mastodon or Lemmy source asks its server for this many of the newest posts. Mastodon gives at most 40 at a time and Lemmy 50; more is asked as their most.",
+    ),
+    FEED_FEDIVERSE_WAIT_SECONDS(
+        "feed.fediverse.wait.seconds", 60, 1, null, TuningSection.FEEDS, TuningUnit.SECONDS,
+        "How long a Mastodon or Lemmy server that said too many requests is left alone",
+        "A server that answers 429 is not asked again until the time it names; where it names none, for this long. The sources on it say so meanwhile.",
+    ),
     ;
 
     constructor(

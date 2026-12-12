@@ -27,8 +27,8 @@ class FeedExceptionResolver : DataFetcherExceptionResolverAdapter() {
             is FeedOpmlTooManyException,
             is FeedCatalogUnavailableException,
             is FeedSearchUnavailableException,
-            is RedditUnavailableException,
-            is RedditRefusedException,
+            is FediverseRefusedException,
+            is FeedRedditRetiredException,
             -> ErrorType.BAD_REQUEST
             else -> return null
         }

@@ -22,11 +22,11 @@ import java.time.OffsetDateTime
 /**
  * Where a feed's items come from.
  *
- * Two kinds, because there are two ways news arrives: somebody else publishes
- * it as RSS or Atom, or the workspace makes it - a workflow that reads, filters
- * or writes, and returns a list. Both end as the same rows in [FeedItem], so the
- * page, the read marks and the agents' tools never ask which kind an item came
- * from.
+ * Somebody else publishes news - as RSS or Atom, as posts on a Mastodon or a
+ * Lemmy server - or the workspace makes it: a workflow that reads, filters or
+ * writes and returns a list, or a web search run on the clock. Every kind ends
+ * as the same rows in [FeedItem], so the page, the read marks and the agents'
+ * tools never ask which kind an item came from.
  */
 enum class FeedSourceKind {
     /** An RSS or Atom address, fetched on the clock and by Refresh. */
@@ -38,8 +38,21 @@ enum class FeedSourceKind {
     /** A web search the workspace's own engine runs on the clock and by Refresh; each result an item. */
     SEARCH,
 
-    /** Reddit, through its OAuth API with one of the workspace's Reddit connections: a subreddit, a user's posts, or a search. */
+    /**
+     * Reddit, which is no longer read. Reddit closed its pages and feeds to
+     * readers that do not sign in and approves no new API apps, so the kind was
+     * taken out of the product; a source of it that a database still holds is
+     * kept with the items it read, never read again, and says why
+     * ([REDDIT_RETIRED]) until somebody removes it. Kept in the
+     * enum so such a row can still be loaded.
+     */
     REDDIT,
+
+    /** A Mastodon server's posts - a hashtag, an account, or its local or federated timeline - read through its public API. */
+    MASTODON,
+
+    /** A Lemmy community's posts, read through its server's public API. */
+    LEMMY,
 }
 
 @Entity
@@ -95,35 +108,28 @@ class FeedSource(
     @Column(name = "search_news", nullable = false)
     var searchNews: Boolean = false,
 
-    /** What a REDDIT source lists: `r/name` or `u/name`; null for a search of all of Reddit. */
-    @Column(name = "reddit_target", length = REDDIT_TARGET_LENGTH)
-    var redditTarget: String? = null,
-
-    /** A REDDIT source's search, within [redditTarget] where that is a subreddit. */
-    @Column(name = "reddit_query", length = QUERY_LENGTH)
-    var redditQuery: String? = null,
-
-    @Enumerated(EnumType.STRING)
-    @Column(name = "reddit_sort", length = 8)
-    var redditSort: FeedRedditSort? = null,
-
-    /** The range a TOP listing covers. */
-    @Enumerated(EnumType.STRING)
-    @Column(name = "reddit_time", length = 8)
-    var redditTime: FeedRedditTime? = null,
-
-    /** Whether posts Reddit marks NSFW are kept; skipped unless the source says so. */
-    @Column(name = "reddit_nsfw", nullable = false)
-    var redditNsfw: Boolean = false,
+    /**
+     * The Mastodon or Lemmy server a MASTODON or LEMMY source reads, as its
+     * base address: `https://mastodon.social`.
+     */
+    @Column(name = "fediverse_instance", length = TARGET_LENGTH)
+    var fediverseInstance: String? = null,
 
     /**
-     * The Reddit connection a REDDIT source reads with - a workspace connection
-     * of type REDDIT, by id. Null on any other kind, and on a Reddit source
-     * whose connection was never chosen, which reads with the workspace's first.
-     * No foreign key: the connection is the connection module's.
+     * What on [fediverseInstance]: a hashtag without its `#` or an account as
+     * `name` or `name@server` on a MASTODON source (null for a timeline), and a
+     * community as `name` or `name@server` on a LEMMY one.
      */
-    @Column(name = "connection_id")
-    var connectionId: Long? = null,
+    @Column(name = "fediverse_target", length = TARGET_LENGTH)
+    var fediverseTarget: String? = null,
+
+    @Enumerated(EnumType.STRING)
+    @Column(name = "mastodon_timeline", length = 16)
+    var mastodonTimeline: FeedMastodonTimeline? = null,
+
+    @Enumerated(EnumType.STRING)
+    @Column(name = "lemmy_sort", length = 16)
+    var lemmySort: FeedLemmySort? = null,
 
     @Column(name = "created_by", nullable = false, length = 255)
     val createdBy: String,
@@ -135,7 +141,7 @@ class FeedSource(
         const val NAME_LENGTH = 200
         const val URL_LENGTH = 2000
         const val QUERY_LENGTH = 500
-        const val REDDIT_TARGET_LENGTH = 300
+        const val TARGET_LENGTH = 300
         const val ERROR_LENGTH = 1000
     }
 }
@@ -192,14 +198,15 @@ class FeedItem(
     var publishedAt: OffsetDateTime,
 
     /**
-     * Where the item is discussed, where that is not [link]: a Reddit post's
-     * thread, while [link] is the article a link post points at - read in the
-     * pane - and Open original goes to the thread.
+     * Where the item is discussed, where that is not [link]: a Lemmy post's
+     * page, while [link] is the article a link post points at - read in the
+     * pane - and Open original goes to the post. Equal to [link] where the post
+     * is its own text, as every Mastodon post is.
      */
     @Column(name = "discussion_url", length = FeedSource.URL_LENGTH)
     var discussionUrl: String? = null,
 
-    /** A Reddit post's score and how many comments it has, as last read. */
+    /** A post's score - a Lemmy post's votes, a Mastodon post's boosts and favourites - and how many replies it has, as last read. */
     @Column(name = "points")
     var points: Int? = null,
 
@@ -383,4 +390,17 @@ enum class FeedSummaryDepth(
         "in a few short paragraphs or bullet points covering what it says and why it matters",
         "as a short digest, grouping related items and leading with what matters most",
     ),
+}
+
+/**
+ * What a Reddit source says instead of reading: why it is not read, and what
+ * is left to do with it. Shown as its last error, so the menu marks it.
+ */
+const val REDDIT_RETIRED =
+    "Reddit is no longer read: it closed its pages and feeds to readers who do not sign in and approves no new apps. " +
+        "The items this source read stay; remove it when they are no longer wanted."
+
+/** A Reddit source asked for, or asked to read: refused, since Reddit is no longer read; see [REDDIT_RETIRED]. */
+class FeedRedditRetiredException : RuntimeException(REDDIT_RETIRED), io.mszymanski.orknux.server.graphql.Refusal {
+    override val arguments get() = emptyMap<String, Any?>()
 }

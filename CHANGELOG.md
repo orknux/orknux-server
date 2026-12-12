@@ -15,6 +15,18 @@ released together, under one version, and a reader who has to hold two
 changelogs side by side to work out what a release contains is a reader we
 have failed.
 
+## Unreleased
+
+### ✨ Added
+
+- **Mastodon feed sources.** Explore → Feeds → *Add a source* → *Mastodon* reads a hashtag, an account's posts, or a server's local or federated timeline, through the server's public API with no account. Each post is an entry with its pictures, its boosts and favourites as its score and its replies as its comments; a content warning is the entry's title, and a boost is the post it boosted, never a second entry.
+- **Lemmy feed sources.** *Add a source* → *Lemmy* reads a community (`technology`, or `technology@lemmy.ml` for one another server holds) sorted Hot, New or Top today, with no account. A link post opens on its article, a text post on its text, and *Open original* goes to the post; NSFW posts are left out.
+- Both respect the servers' rate limits: a server that answers 429, or has spent its window, is not asked again until it says - a minute where it names no time - and the source shows why. Two settings under Admin Settings → Limits: `feed.fediverse.posts` (40) and `feed.fediverse.wait.seconds` (60).
+
+### 🔧 Changed
+
+- **Reddit is no longer a feed source.** Reddit closed its pages and feeds to readers who do not sign in and approves no new API apps, so *Add a source* no longer offers it and the server no longer reads it. **Existing Reddit sources are kept** with every entry they read and anybody's read marks and bookmarks: they are marked as not read, say why, and are never fetched again - remove them when their entries are no longer wanted. Nothing in the database is deleted or rewritten, so rolling back to 1.5.7 finds them as they were. A workspace copy or export leaves them out. The GraphQL `feedRedditPreview`, `workspaceReddit` and `setWorkspaceReddit` and the Reddit fields of a feed source are gone; `REDDIT` stays in `FeedSourceKind`, deprecated, for the sources that remain. The **Reddit connection** under Integrations stays, with its Test.
+
 ## 1.5.7
 
 ### ✨ Added
