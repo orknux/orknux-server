@@ -19,6 +19,7 @@ have failed.
 
 ### ✨ Added
 
+- **Feeds can summarize each article as it opens** - a switch above Latest, off by default and remembered per browser; a summary kept already is shown rather than written again.
 - **Feeds read aloud**, with the workspace's speech model: **Listen** reads an article as written, **Bulletin** has whoever summarizes retell it as a radio news item first, and a speaker on a summary or the list's digest reads just that. Shown only where a speech model is set (Workspace settings → Voice).
 
 ### 🐛 Fixed
