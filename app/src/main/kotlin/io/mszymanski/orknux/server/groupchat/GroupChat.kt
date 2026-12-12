@@ -1,0 +1,207 @@
+package io.mszymanski.orknux.server.groupchat
+
+import io.mszymanski.orknux.server.graphql.Refusal
+import jakarta.persistence.Column
+import jakarta.persistence.Entity
+import jakarta.persistence.EnumType
+import jakarta.persistence.Enumerated
+import jakarta.persistence.GeneratedValue
+import jakarta.persistence.GenerationType
+import jakarta.persistence.Id
+import jakarta.persistence.Table
+import org.springframework.data.jpa.repository.JpaRepository
+import org.springframework.data.jpa.repository.Query
+import java.time.OffsetDateTime
+
+/**
+ * One conversation held by several people and several agents. V733.
+ *
+ * A chat (`ChatSession`) is one person's and is answered by one agent; this is
+ * the other shape, and is kept apart from it rather than folded in with a flag,
+ * because almost nothing about the two agrees - who may read it, who answers,
+ * when, and what a turn is. What they do share is where the words live: the
+ * messages are Spring AI's, in `SPRING_AI_CHAT_MEMORY` under [conversationId],
+ * a person's as a USER line and an agent's as an ASSISTANT line. Who said each
+ * one is [GroupChatLine], beside the thread rather than in it.
+ */
+@Entity
+@Table(name = "group_chat")
+class GroupChat(
+    @Id
+    @GeneratedValue(strategy = GenerationType.IDENTITY)
+    val id: Long? = null,
+
+    @Column(name = "workspace_id", nullable = false)
+    val workspaceId: Long,
+
+    /** A UUID: Spring AI's column is VARCHAR(36), which is exactly one. */
+    @Column(name = "conversation_id", nullable = false, length = 36)
+    val conversationId: String,
+
+    @Column(nullable = false, length = 200)
+    var title: String,
+
+    /** The username of whoever started it; it may delete it, as may a workspace administrator. */
+    @Column(name = "created_by", nullable = false, length = 120)
+    val createdBy: String,
+
+    @Column(name = "created_at", nullable = false)
+    val createdAt: OffsetDateTime = OffsetDateTime.now(),
+
+    /** Orders the sidebar's section; null on a group chat nobody has said anything in. */
+    @Column(name = "last_message_at")
+    var lastMessageAt: OffsetDateTime? = null,
+)
+
+/** When an agent in a group chat answers. */
+enum class GroupChatReplies {
+    /** Only when a message names it with @. */
+    MENTIONED,
+
+    /**
+     * Also when it judges that a person's message is for it: one short call
+     * to its model, asked yes or no, decides whether it takes a turn at all.
+     */
+    JUDGES,
+}
+
+/**
+ * Somebody in a group chat: a person, by username, or an agent with how it
+ * replies. The database's `CHECK` holds the two shapes apart.
+ */
+@Entity
+@Table(name = "group_chat_member")
+class GroupChatMember(
+    @Id
+    @GeneratedValue(strategy = GenerationType.IDENTITY)
+    val id: Long? = null,
+
+    @Column(name = "group_chat_id", nullable = false)
+    val groupChatId: Long,
+
+    @Column(name = "user_id", length = 120)
+    val userId: String? = null,
+
+    @Column(name = "agent_id")
+    val agentId: Long? = null,
+
+    @Enumerated(EnumType.STRING)
+    @Column(length = 16)
+    var replies: GroupChatReplies? = null,
+
+    /**
+     * For a person, how many of the thread's messages they have read - the
+     * count beside the group chat's name is the thread's length less this.
+     * For an agent, how many it has been handed in its own LLM session, so a
+     * turn writes there only what was said since its last.
+     */
+    @Column(nullable = false)
+    var seen: Int = 0,
+
+    @Column(name = "added_by", nullable = false, length = 120)
+    val addedBy: String,
+
+    @Column(name = "added_at", nullable = false)
+    val addedAt: OffsetDateTime = OffsetDateTime.now(),
+)
+
+/**
+ * Who said one message of a group chat's thread.
+ *
+ * Not the messages table the rules forbid: it holds no words. Spring AI's store
+ * keeps a role, some text and an order and nothing else, and a group chat has
+ * to say which of five people and two agents a line came from - so that is
+ * kept here, keyed by the message's place in the thread, the shape
+ * `chat_message_thinking` and `chat_answer_take` already have. The thread is
+ * only ever appended to, so a place holds for the life of the group chat.
+ *
+ * [authorName] is kept, not looked up: an agent removed, or a person renamed,
+ * still has their lines read under the name they were said under.
+ */
+@Entity
+@Table(name = "group_chat_line")
+class GroupChatLine(
+    @Id
+    @GeneratedValue(strategy = GenerationType.IDENTITY)
+    val id: Long? = null,
+
+    @Column(name = "group_chat_id", nullable = false)
+    val groupChatId: Long,
+
+    @Column(name = "message_index", nullable = false)
+    val messageIndex: Int,
+
+    @Column(name = "user_id", length = 120)
+    val userId: String? = null,
+
+    @Column(name = "agent_id")
+    val agentId: Long? = null,
+
+    @Column(name = "author_name", nullable = false, length = 200)
+    val authorName: String,
+
+    @Column(name = "said_at", nullable = false)
+    val saidAt: OffsetDateTime = OffsetDateTime.now(),
+)
+
+interface GroupChatRepository : JpaRepository<GroupChat, Long> {
+
+    /** The group chats [userId] is in, in one workspace, most recently spoken in first. */
+    @Query(
+        "select g from GroupChat g where g.workspaceId = :workspaceId and exists " +
+            "(select m.id from GroupChatMember m where m.groupChatId = g.id and m.userId = :userId) " +
+            "order by coalesce(g.lastMessageAt, g.createdAt) desc, g.id desc",
+    )
+    fun of(workspaceId: Long, userId: String): List<GroupChat>
+}
+
+interface GroupChatMemberRepository : JpaRepository<GroupChatMember, Long> {
+    fun findByGroupChatIdOrderByIdAsc(groupChatId: Long): List<GroupChatMember>
+    fun findByGroupChatIdAndUserId(groupChatId: Long, userId: String): GroupChatMember?
+    fun findByGroupChatIdAndAgentId(groupChatId: Long, agentId: Long): GroupChatMember?
+    fun findByGroupChatIdInAndUserId(groupChatIds: Collection<Long>, userId: String): List<GroupChatMember>
+}
+
+interface GroupChatLineRepository : JpaRepository<GroupChatLine, Long> {
+    fun findByGroupChatIdOrderByMessageIndexAsc(groupChatId: Long): List<GroupChatLine>
+}
+
+/** The most a person may ask the sidebar to list, and the least. */
+val GROUP_CHATS_SHOWN_RANGE = 1..50
+
+/** Somebody else's group chat reads as one that is not there, as somebody else's chat does. */
+class GroupChatNotFoundException(val id: Long) : RuntimeException("No group chat with id $id"), Refusal {
+    override val arguments get() = mapOf("id" to id)
+}
+
+class GroupChatTitleInvalidException : RuntimeException("A group chat needs a title")
+
+class GroupChatMessageEmptyException : RuntimeException("There is nothing to send")
+
+/** A person who is not a user of this installation, or cannot open the group chat's workspace. */
+class GroupChatPersonUnknownException(val username: String) :
+    RuntimeException("$username cannot be added: there is no such person who can open this workspace"), Refusal {
+    override val arguments get() = mapOf("username" to username)
+}
+
+/** An agent of another workspace, one switched off, or one with no model to answer with. */
+class GroupChatAgentUnusableException(val says: String) : RuntimeException(says), Refusal {
+    override val arguments get() = mapOf("says" to says)
+}
+
+class GroupChatMemberNotFoundException(val id: Long) : RuntimeException("No member with id $id in this group chat"), Refusal {
+    override val arguments get() = mapOf("id" to id)
+}
+
+/** The last person cannot leave: a group chat with only agents in it is one nobody can read. */
+class GroupChatLastPersonException :
+    RuntimeException("The last person in a group chat cannot leave it; delete it instead")
+
+/** Deleting is for whoever started it, or somebody who administers the workspace. */
+class GroupChatNotDeletableException :
+    RuntimeException("Only the person who started a group chat, or a workspace administrator, may delete it")
+
+class GroupChatsShownInvalidException(val least: Int, val most: Int) :
+    RuntimeException("The number of group chats shown must be between $least and $most"), Refusal {
+    override val arguments get() = mapOf("least" to least, "most" to most)
+}

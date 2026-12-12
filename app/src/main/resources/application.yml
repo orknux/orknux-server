@@ -960,6 +960,9 @@ orknux:
     goal.iterations.default: ${ORKNUX_TUNING_GOAL_ITERATIONS_DEFAULT:5}
     goal.iterations.most: ${ORKNUX_TUNING_GOAL_ITERATIONS_MOST:20}
     goal.review.chars: ${ORKNUX_TUNING_GOAL_REVIEW_CHARS:20000}
+    # Group chats: how often agents may answer each other after a person speaks, and how much of the chat an agent reads.
+    group.chat.agent.replies: ${ORKNUX_TUNING_GROUP_CHAT_AGENT_REPLIES:3}
+    group.chat.context.messages: ${ORKNUX_TUNING_GROUP_CHAT_CONTEXT_MESSAGES:60}
     # What an admin workspace's agent is handed per read of another workspace or an admin page.
     admin.workspace.rows.default: ${ORKNUX_TUNING_ADMIN_WORKSPACE_ROWS_DEFAULT:20}
     admin.workspace.page.rows.default: ${ORKNUX_TUNING_ADMIN_WORKSPACE_PAGE_ROWS_DEFAULT:50}

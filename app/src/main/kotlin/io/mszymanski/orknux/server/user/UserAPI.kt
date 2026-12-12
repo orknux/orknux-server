@@ -285,6 +285,18 @@ class UserAPI(
         return describe(users.save(held))
     }
 
+    /** How many group chats their Chat sidebar lists before "Show all"; theirs alone, as the cost line is. */
+    @MutationMapping
+    @Transactional
+    fun setGroupChatsShown(@Argument count: Int): UserView {
+        if (count !in io.mszymanski.orknux.server.groupchat.GROUP_CHATS_SHOWN_RANGE) throw io.mszymanski.orknux.server.groupchat.GroupChatsShownInvalidException(io.mszymanski.orknux.server.groupchat.GROUP_CHATS_SHOWN_RANGE.first, io.mszymanski.orknux.server.groupchat.GROUP_CHATS_SHOWN_RANGE.last)
+        val held = users.findByUsername(editor()) ?: throw UserNotFoundException(-1)
+        held.groupChatsShown = count
+        held.lastModifiedAt = OffsetDateTime.now()
+        held.lastModifiedBy = editor()
+        return describe(users.save(held))
+    }
+
     /**
      * Which language somebody reads the product in.
      *
@@ -483,6 +495,7 @@ class UserAPI(
         chatCostShown = user.chatCostShown,
         chatAvatarShown = user.chatAvatarShown,
         chatSpeedShown = user.chatSpeedShown,
+        groupChatsShown = user.groupChatsShown,
         language = user.language,
         timeZone = user.timeZone,
         type = user.type,
@@ -512,6 +525,8 @@ data class UserView(
     /** Whether their chats draw their avatar beside what they said. */
     val chatAvatarShown: Boolean,
     val chatSpeedShown: Boolean,
+    /** How many group chats their Chat sidebar lists before "Show all". */
+    val groupChatsShown: Int,
     /** The language they read the product in, or null where they have not said. */
     val language: String?,
     /** The time zone they read times in, or null where their browser's is used. */

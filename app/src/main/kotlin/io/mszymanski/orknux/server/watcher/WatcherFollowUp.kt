@@ -155,11 +155,13 @@ class WatcherFollowUp(
      * opened on that conversation with "Continue in chat" does not take it over.
      * Nor an ask's session: no step is in it, so the answer went nowhere, and
      * the agent that asked is where it belongs - see
-     * [io.mszymanski.orknux.server.chat.SubagentWake].
+     * [io.mszymanski.orknux.server.chat.SubagentWake]. Nor a group chat
+     * agent's, which [io.mszymanski.orknux.server.groupchat.GroupChatAgents]
+     * wakes into its group chat.
      */
     fun owned(session: Long): Boolean =
         (inbox.pending(session, SessionEventKind.WATCHER) || reminded(session)) &&
-            held.findByIdOrNull(session)?.parentSessionId == null &&
+            (held.findByIdOrNull(session)?.let { it.parentSessionId == null && it.keyPrefix != io.mszymanski.orknux.server.groupchat.GroupChatAgents.SESSION_PREFIX } ?: true) &&
             (chats.findFirstByLlmSessionId(session) == null || steps.existsBySessionId(session)) &&
             tasks.findFirstBySessionId(session) == null &&
             !steps.existsBySessionIdAndStatusIn(session, BUSY)

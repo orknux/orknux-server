@@ -329,6 +329,8 @@ class SessionAPI(
             chatAvatarShown = held?.chatAvatarShown ?: true,
             // And how fast the model is writing, by the same route.
             chatSpeedShown = held?.chatSpeedShown ?: true,
+            // And how many group chats the sidebar lists, by the same route.
+            groupChatsShown = held?.groupChatsShown ?: 5,
             // With the session for the language's reason: every time on the first screen is drawn in it.
             timeZone = held?.timeZone,
             /*
@@ -400,6 +402,8 @@ data class SessionUser @JsonCreator constructor(
     /** Whether the chat window draws their avatar beside what they said. */
     @JsonProperty("chatAvatarShown") val chatAvatarShown: Boolean = true,
     @JsonProperty("chatSpeedShown") val chatSpeedShown: Boolean = true,
+    /** How many group chats the Chat page's sidebar lists before "Show all". */
+    @JsonProperty("groupChatsShown") val groupChatsShown: Int = 5,
     /** The time zone to draw times in, or null where the browser's own should be used. */
     @JsonProperty("timeZone") val timeZone: String? = null,
     /** Whether they may make access tokens for themselves: internal users only. Issue #2. */

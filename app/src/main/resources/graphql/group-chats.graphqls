@@ -1,0 +1,138 @@
+# Group chats: one conversation held by several people and several agents.
+# Only the people in one may read or write it; agents in it answer when named
+# with @, or when they judge a person's message is for them.
+
+extend type Query {
+    "The group chats the caller is in, in one workspace, most recently spoken in first."
+    groupChats(workspaceId: ID!): [GroupChat!]!
+
+    "One group chat, or null where there is none the caller is in."
+    groupChat(id: ID!): GroupChat
+
+    "Everything said in a group chat, in order, with who said each."
+    groupChatMessages(id: ID!): [GroupChatMessage!]!
+
+    "The people and agents that may be put in a group chat of this workspace."
+    groupChatCandidates(workspaceId: ID!): GroupChatCandidates!
+}
+
+extend type Mutation {
+    "Starts a group chat with the caller in it, and whoever else is named."
+    createGroupChat(input: CreateGroupChatInput!): GroupChat!
+
+    renameGroupChat(id: ID!, title: String!): GroupChat!
+
+    "Deletes a group chat and everything said in it: for whoever started it, or a workspace administrator."
+    deleteGroupChat(id: ID!): Boolean!
+
+    addGroupChatPerson(id: ID!, username: String!): GroupChat!
+
+    "Puts an agent in, or changes when one already in replies."
+    addGroupChatAgent(id: ID!, agentId: ID!, replies: GroupChatReplies!): GroupChat!
+
+    "Takes a person or an agent out. The last person cannot be taken out."
+    removeGroupChatMember(id: ID!, memberId: ID!): GroupChat!
+
+    "The caller leaves. The last person cannot."
+    leaveGroupChat(id: ID!): Boolean!
+
+    "Says something. The agents it wakes answer afterwards, and every page following the group chat hears both."
+    sendGroupChatMessage(id: ID!, text: String!): GroupChatMessage!
+
+    "The group chat read up to now by the caller, which clears the count beside its name."
+    markGroupChatRead(id: ID!): GroupChat!
+
+    "Stops an agent's turn, and takes it out of the queue of those about to answer."
+    stopGroupChatAgent(id: ID!, agentId: ID!): Boolean!
+
+    "How many group chats the caller's Chat sidebar lists before Show all."
+    setGroupChatsShown(count: Int!): AppUser!
+}
+
+"When an agent in a group chat answers."
+enum GroupChatReplies {
+    "Only when a message names it with @."
+    MENTIONED
+    "Also when it judges a person's message is for it, asked in one short call to its model."
+    JUDGES
+}
+
+enum GroupChatMemberKind {
+    PERSON
+    AGENT
+}
+
+type GroupChat {
+    id: ID!
+    workspaceId: ID!
+    title: String!
+    createdBy: String!
+    createdAt: String!
+    lastMessageAt: String
+    "How many messages the caller has not read."
+    unreadCount: Int!
+    members: [GroupChatMember!]!
+    "Whether the caller may delete it: whoever started it, or a workspace administrator."
+    mayDelete: Boolean!
+}
+
+type GroupChatMember {
+    id: ID!
+    kind: GroupChatMemberKind!
+    "A person's username; null for an agent."
+    username: String
+    "An agent's id; null for a person."
+    agentId: ID
+    "What the group chat calls them."
+    name: String!
+    "When an agent replies; null for a person."
+    replies: GroupChatReplies
+    "What follows @ to name them: a person's username, an agent's name."
+    mention: String!
+}
+
+type GroupChatMessage {
+    "Its place in the thread, from nought."
+    index: Int!
+    content: String!
+    "Who said it, where a person did."
+    username: String
+    "Which agent said it, where one did."
+    agentId: ID
+    authorName: String!
+    at: String
+}
+
+type GroupChatCandidates {
+    people: [GroupChatPerson!]!
+    agents: [GroupChatAgentCandidate!]!
+}
+
+type GroupChatPerson {
+    username: String!
+    displayName: String!
+}
+
+type GroupChatAgentCandidate {
+    id: ID!
+    name: String!
+    "Whether it can answer; an agent switched off or with no model cannot be put in."
+    usable: Boolean!
+}
+
+input CreateGroupChatInput {
+    workspaceId: ID!
+    title: String!
+    people: [String!]
+    agents: [GroupChatAgentInput!]
+}
+
+input GroupChatAgentInput {
+    agentId: ID!
+    replies: GroupChatReplies!
+}
+
+extend type AppUser {
+    "How many group chats their Chat sidebar lists before Show all."
+    groupChatsShown: Int!
+}
