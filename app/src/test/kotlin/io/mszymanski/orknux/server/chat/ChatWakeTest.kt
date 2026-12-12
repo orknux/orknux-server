@@ -51,6 +51,7 @@ class ChatWakeTest(
     @Autowired val lines: LlmSessionEventRepository,
     @Autowired val inbox: SessionEventRepository,
     @Autowired val sweeper: SessionDueSweeper,
+    @Autowired val generations: ChatGenerations,
 ) {
 
     private var workspaceId: Long = 0
@@ -90,6 +91,39 @@ class ChatWakeTest(
             assertThat(assistantSaid(chat.conversationId))
                 .containsExactly("Okay, I will look again in a moment.", "Build checked: green.")
         }
+    }
+
+    /**
+     * One turn at a time. A wake that came due while a turn was being answered
+     * - a person's own, here held open by hand - waits for it rather than
+     * answering beside it; two turns on one chat wrote into one conversation
+     * together, and a page open on it drew every line twice. Once the turn is
+     * let go of, the wake answers, once.
+     */
+    @Test
+    fun `a wake that comes due while a turn runs waits for it, then answers once`() {
+        val chatId = chatWithAgent(serve())
+        graphQlTester.document("""mutation { sendChatMessage(id: $chatId, text: "Check the build in a second") { millis } }""")
+            .execute().path("sendChatMessage.millis").hasValue()
+        val chat = chats.findById(chatId).orElseThrow()
+
+        val running = ChatGeneration()
+        assertThat(generations.registerIfIdle(chatId, running)).isTrue()
+        assertThat(generations.registerIfIdle(chatId, ChatGeneration(woken = true))).isFalse()
+
+        Thread.sleep(1200)
+        sweeper.sweep()
+        Thread.sleep(1500)
+        assertThat(assistantSaid(chat.conversationId)).containsExactly("Okay, I will look again in a moment.")
+        assertThat(generations.current(chatId)).isSameAs(running)
+
+        generations.release(chatId, running)
+        await().atMost(Duration.ofSeconds(15)).untilAsserted {
+            assertThat(assistantSaid(chat.conversationId))
+                .containsExactly("Okay, I will look again in a moment.", "Build checked: green.")
+        }
+        Thread.sleep(500)
+        assertThat(assistantSaid(chat.conversationId)).hasSize(2)
     }
 
     private fun assistantSaid(conversation: String): List<String> =

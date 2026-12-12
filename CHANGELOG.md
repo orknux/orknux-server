@@ -31,6 +31,7 @@ have failed.
 
 ### 🐛 Fixed
 
+- **A chat answers one turn at a time.** A message sent just as the agent woke for something else - a reminder, an answer it asked for, a message that arrived after its last round - started a second turn beside the first, and a page open on the chat drew every line of both. It now goes into the running turn, as a message written mid-turn does.
 - **A model's thinking that arrives in one fast frame** is shown as thinking; it measured 0 ms and was drawn as none.
 - **A chat's "The server could not be reached" line clears itself** once the server answers again; only a bare network error did before, and this sentence stayed under a chat that was working.
 - **A watcher can wait for your computer or browser** - an agent asked to notice when Orknux for Windows or the Chrome extension connects could not set a watcher on `desktop_windows` or a `browser_*` tool, because they are lent per conversation rather than on its list.

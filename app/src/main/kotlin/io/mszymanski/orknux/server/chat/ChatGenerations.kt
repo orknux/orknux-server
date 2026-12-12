@@ -178,6 +178,29 @@ class ChatGenerations {
     }
 
     /** Notes that a turn on this chat is being answered, until [release]. */
+    /**
+     * [register], but only where nothing is answering on this chat: false, and
+     * nothing registered, where something is. Checked and registered in one
+     * step, because the two apart let a woken turn and a person's send both
+     * find the chat idle and answer it side by side - two turns writing into
+     * one conversation, which a page open on it drew as every line twice.
+     */
+    fun registerIfIdle(chatId: Long, generation: ChatGeneration): Boolean {
+        var claimed = false
+        inFlight.compute(chatId) { _, held ->
+            val list = held ?: java.util.concurrent.CopyOnWriteArrayList()
+            if (list.isEmpty()) {
+                list.add(generation)
+                claimed = true
+            }
+            list
+        }
+        if (!claimed) return false
+        busy.forEach { listener -> runCatching { listener(chatId, generation) } }
+        synchronized(arrivals) { arrivals.notifyAll() }
+        return true
+    }
+
     fun register(chatId: Long, generation: ChatGeneration) {
         inFlight.compute(chatId) { _, held ->
             (held ?: java.util.concurrent.CopyOnWriteArrayList()).apply { add(generation) }
@@ -213,6 +236,19 @@ class ChatGenerations {
      * each door, because a follower waits for that and a door that forgot it
      * would hold a page open on an answer that is long over.
      */
+    /**
+     * Takes back a claim nothing was answered under - a woken turn that found
+     * nothing to answer - without telling the idle listeners, which would only
+     * wake it again to find nothing again.
+     */
+    fun withdraw(chatId: Long, generation: ChatGeneration) {
+        generation.finish()
+        inFlight.computeIfPresent(chatId) { _, held ->
+            held.remove(generation)
+            held.ifEmpty { null }
+        }
+    }
+
     fun release(chatId: Long, generation: ChatGeneration) {
         generation.finish()
         inFlight.computeIfPresent(chatId) { _, held ->

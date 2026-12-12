@@ -144,6 +144,7 @@ class ChatStreamAPI(
         audios.refuseUnheard(session, claimable)
         // Tied to the chat here, and read for anything the model can look at.
         val sent = attachments.attach(session, request.attachmentIds)
+        val asked = SecurityContextHolder.getContext().authentication?.name ?: "system"
         /*
          * Built inside the stream rather than before it, because compacting a
          * long conversation takes as long as a model takes to read forty turns -
@@ -167,6 +168,7 @@ class ChatStreamAPI(
             response,
             session,
             voice = request.voice,
+            joining = { chats.postDuringTurn(id, asked, request.text, sent.mapNotNull { it.id }) },
         )
     }
 
@@ -301,6 +303,13 @@ class ChatStreamAPI(
          * [ChatGenerations] registry, not this.
          */
         voice: Boolean,
+        /**
+         * What to do with what was sent where a turn is already running on
+         * this chat - a woken one this page had not picked up yet: write it
+         * into that turn, as a message said mid-turn is. Null where the caller
+         * refuses a busy chat itself, as Regenerate does.
+         */
+        joining: (() -> Unit)? = null,
         giveUp: () -> Unit = {},
     ): StreamingResponseBody {
         // Nothing between here and the browser may hold a piece of the answer
@@ -369,7 +378,25 @@ class ChatStreamAPI(
             val generation = ChatGeneration(voice = voice)
             val hangup = generation.hangup
             fun send(event: String, payload: Any) = generation.post(event, payload)
-            generations.register(id, generation)
+            /*
+             * One turn at a time on a chat. A send that found one running used
+             * to start a second beside it - both answering one conversation,
+             * and the page following both drew every line twice. The message
+             * goes into the running turn instead, read at its next round, and
+             * this stream follows that turn to its end.
+             */
+            if (!generations.registerIfIdle(id, generation)) {
+                val running = generations.current(id)
+                val joined = joining != null && running != null && runCatching {
+                    SecurityContextHolder.setContext(asker)
+                    try { joining() } finally { SecurityContextHolder.clearContext() }
+                }.isSuccess
+                if (joined) {
+                    relay(stream, requireNotNull(running)) {}
+                    return@StreamingResponseBody
+                }
+                generations.register(id, generation)
+            }
 
             val worker = Thread.ofPlatform().name("chat-$id-answer").daemon().start {
                 // The person who asked, carried onto this thread so the turn's

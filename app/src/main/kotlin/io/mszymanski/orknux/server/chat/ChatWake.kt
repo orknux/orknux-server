@@ -121,17 +121,27 @@ class ChatWake(
     }
 
     private fun answer(id: Long, resumed: Boolean = false) {
-        val start = (if (resumed) service.beginResume(id) else service.beginWake(id)) ?: run {
-            // Nothing left to answer: the turn is over, and nothing should look for it again.
-            if (resumed) ledger.ended(id)
-            return
-        }
-        val chat = chats.findById(id).orElse(null) ?: return
         // Followable like a turn somebody asked for, so a page open on this chat
         // - or opened on it while this is being written - sees it arrive (#201).
+        // Claimed before the turn is built, and only where the chat is idle: a
+        // person's send arriving while this was being built used to start a
+        // second turn beside it.
         val generation = ChatGeneration(woken = true)
+        if (!generations.registerIfIdle(id, generation)) return
+        val start = try {
+            if (resumed) service.beginResume(id) else service.beginWake(id)
+        } catch (failure: Exception) {
+            generations.withdraw(id, generation)
+            throw failure
+        }
+        val chat = start?.let { chats.findById(id).orElse(null) }
+        if (start == null || chat == null) {
+            generations.withdraw(id, generation)
+            // Nothing left to answer: the turn is over, and nothing should look for it again.
+            if (start == null && resumed) ledger.ended(id)
+            return
+        }
         val watch = generation.watch(links)
-        generations.register(id, generation)
         try {
             when (val said = service.ask(start, watch, chatTools.shed(chat, watch), generation.hangup)) {
                 is ChatCompletion.Answered -> {
