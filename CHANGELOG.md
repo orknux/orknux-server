@@ -19,6 +19,7 @@ have failed.
 
 ### 🐛 Fixed
 
+- **A chat's "The server could not be reached" line clears itself** once the server answers again; only a bare network error did before, and this sentence stayed under a chat that was working.
 - **A watcher can wait for your computer or browser** - an agent asked to notice when Orknux for Windows or the Chrome extension connects could not set a watcher on `desktop_windows` or a `browser_*` tool, because they are lent per conversation rather than on its list.
 
 ## 1.5.7
