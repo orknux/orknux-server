@@ -89,7 +89,7 @@ class FeedSummaries(
         return ask(
             workspaceId, answerer,
             "Summarize the article that follows in ${languageName(language)}, ${depth.article}. " +
-                "Write the summary only, in Markdown, with no preamble.",
+                if (depth.spoken) "Write what is to be said only, with no preamble." else "Write the summary only, in Markdown, with no preamble.",
             "Title: $title\n\n$body",
         )
     }
@@ -107,7 +107,8 @@ class FeedSummaries(
         return ask(
             workspaceId, answerer,
             "Below is a list of news items, one per line: source, title and a line of each. Write in " +
-                "${languageName(language)} what they are about, ${depth.digest}. Markdown, no preamble.",
+                "${languageName(language)} what they are about, ${depth.digest}. " +
+                if (depth.spoken) "What is to be said only, no preamble." else "Markdown, no preamble.",
             body,
         )
     }

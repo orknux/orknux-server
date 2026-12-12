@@ -383,4 +383,23 @@ enum class FeedSummaryDepth(
         "in a few short paragraphs or bullet points covering what it says and why it matters",
         "as a short digest, grouping related items and leading with what matters most",
     ),
+    /**
+     * Written to be heard: the article retold as a radio news item, which the
+     * reading pane's Listen as a bulletin reads aloud with the workspace's
+     * speech model. Plain spoken sentences - a list or a heading read aloud is
+     * noise - and kept like any other summary, so it is written once.
+     */
+    BULLETIN(
+        "as a radio news item to be read aloud by a presenter: about a minute and a half of spoken prose, " +
+            "opening with the news in one sentence, then what happened, who is involved and why it matters, " +
+            "naming the source once. Plain sentences only - no Markdown, no lists, no headings, no links, " +
+            "no stage directions - and numbers written the way they are said",
+        "as a short radio news roundup to be read aloud by a presenter: a sentence of welcome, then the " +
+            "stories that matter most, each in two or three spoken sentences, joined as a presenter would. " +
+            "Plain sentences only - no Markdown, no lists, no headings, no links, no stage directions",
+    ),
+    ;
+
+    /** Whether it is written to be heard rather than read: no Markdown asked for. */
+    val spoken: Boolean get() = this == BULLETIN
 }

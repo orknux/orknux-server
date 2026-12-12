@@ -620,7 +620,8 @@ class ModelChatClient(
             if (hangup?.hungUp == true) return ChatCompletion.Failed(HUNG_UP, permanent = false)
 
             hand(tags.finish())
-            val thoughtFor = if (!sawThought) 0L else (thoughtTo - started) / 1_000_000
+            // At least a millisecond once seen: a thought arriving in one fast frame measured 0, read as no thought at all.
+            val thoughtFor = if (!sawThought) 0L else maxOf(1L, (thoughtTo - started) / 1_000_000)
 
             /*
              * A round that asked for tools has not answered, whichever way it

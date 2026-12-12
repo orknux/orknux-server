@@ -393,4 +393,6 @@ enum FeedSummaryDepth {
     BRIEF
     "A few short paragraphs or bullet points."
     DETAILED
+    "A radio news item, written to be read aloud: plain spoken sentences, no Markdown. What Listen as a bulletin reads."
+    BULLETIN
 }
