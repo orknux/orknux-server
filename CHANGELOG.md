@@ -15,6 +15,44 @@ released together, under one version, and a reader who has to hold two
 changelogs side by side to work out what a release contains is a reader we
 have failed.
 
+## 1.5.7
+
+### ✨ Added
+
+- **Kanban boards from a query.** Workspace → Issues has a menu beside the list - Issues, then every board, then *+ New board*. A board is a query written the way Jira's JQL is (`status != Closed AND assignee = currentUser() ORDER BY updated DESC`), drawn as a column per status; dragging a card moves its issue. The query sits under *Board settings*, coloured as it is typed and completed from the workspace's statuses, types, labels and people. Columns can be renamed, reordered, added and removed in place - they are the workspace's statuses, so the tracker changes with them.
+- **An agent's initiative**: *Default*, *Passive* (does what was asked, and asks before going further) or *Active* (keeps checking and trying until the goal is reached, still asking before anything dangerous), on the agent and, overriding it, on a workflow's agent node.
+- **Agents can notify a person** - "remind me in an hour" - with `notify_person`: a note in the bell, an e-mail where mail is set up, and a push notification on any device turned on under *Preferences → Notifications on this device*. Push needs the server reached over HTTPS.
+- **SMPP connections**, and `sms_send` for an agent given one.
+- **Copy a connection** from its row on the Integrations page, every field and credential included.
+- **`/schedules`** in a chat lists what will run later in the workspace: agents' schedules, the reminders agents set, and scheduled triggers with their next run. Every slash command's answer is now a table or a linked line rather than raw JSON.
+- **In Slack, `/goal`** (or `!goal`) sets a goal on a thread as in a chat, and **an agent's multiple-choice question arrives as buttons**. The buttons need *Interactivity* switched on in the Slack app; no new scope.
+- **`orknux_create_connection`** lets an agent add a connection the way the Integrations page does. It starts hidden on every agent, existing and new; switch it on per agent.
+- **The admin workspace's agent can make workspaces**, where *Make new workspaces* is switched on in its admin tools - off by default.
+- **Agents can read an attached SQLite database** - `sqlite_tables` and `sqlite_query`, one read-only `SELECT` at a time - starting at Offer.
+- **A chat shows what it has cost** beside its token count, the agents it asked included.
+- **A file going up from the chat shows its progress**, and a file over the upload limit says so with a link to the setting.
+- **Admin Settings' menu is three levels deep** - section, group, setting - can be widened by dragging its edge, keeps its search box at the top, and its search narrows to single settings. A setting can be linked to by its address, which opens and marks it.
+- **Recommended feeds link to their site**, and a feed's preview links to the feed and the site.
+- **A report link opened signed out goes to the sign-in page and back** to the report, instead of an HTTP 401 page.
+
+### 🔧 Changed
+
+- **Large stored files are held to a share of the server's memory.** A file read into `code_run`, a plugin or a box counts against *Large files' share of the heap* (30%); one that would not fit waits, then is refused in words pointing at `orkbox_import`, instead of the server running out of memory. `orkbox_import` takes any single file now, not only archives.
+- **`code_run` has its own statement count, none by default**, so its time limit (300 seconds) is what stops a program; set *How many statements a program an agent runs with code_run may execute* to bring a count back.
+- **The sandboxes' limits are on Admin Settings**: how long a function or tool may run, and how many statements a function, tool or plugin may execute. Each starts from `ORKNUX_SCRIPT_TIMEOUT_MILLIS`, `ORKNUX_SCRIPT_STATEMENT_LIMIT` and `ORKNUX_PLUGIN_STATEMENT_LIMIT`, so an installation that set them keeps its numbers; a change takes the next run, with no restart. The ZIP limits are settings too.
+- **A rate-limited model turn is waited out** - 15 seconds doubling to 2 minutes, 5 times - in a chat, a task and an asked agent alike, and an asked agent whose model is briefly unreachable is tried again before it "could not answer". Both are settings under Limits → Agents.
+- **Slack's "is typing…" stays on** while asked agents work and through every turn of a goal, and the session records the channel beside who wrote.
+- **Folded thinking and tool rows in a chat are slimmer** - as wide as what they say, tinted rather than boxed, dimmer until pointed at - and evenly spaced, and an opened one is as wide as the answers; your own messages are darker, and no longer repeat "Attached: …" under the file they sent.
+- **A page opened signed out redirects to sign-in** (`302` to `/login?from=…`); the API still answers `401`.
+
+### 🐛 Fixed
+
+- **A `code_run` program stopped by its statement limit said "the sandbox failed inside itself - running it again may work"**, an `IllegalMonitorStateException` from GraalPy's top-level handler hiding the real stop; it now says how many statements it ran.
+- **`code_run` reaching something the sandbox does not have** is told so, with what it can use instead, rather than a bare `SecurityException`.
+- **Enter on a slash command typed in full runs it**, instead of completing it into itself.
+- **Each group under Admin Settings → Limits appears once**; a section whose settings the server lists apart was drawn two and three times.
+- **Admin Reports' Tools and Boxes search** finds what its box says it does.
+
 ## 1.5.6
 
 The same product as 1.5.5, which was published in full; this release brings the browser suite back in line with it.
