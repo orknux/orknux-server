@@ -600,15 +600,14 @@ private fun feedFrom(feed: JsonNode, at: Int): FeedTransfer.Source {
         url = text(feed, "url"),
         siteUrl = text(feed, "siteUrl"),
         workflow = text(feed, "workflow"),
-        connection = text(feed, "connection"),
         fetchMinutes = feed.path("fetchMinutes").takeIf { it.isIntegralNumber }?.asInt(),
         searchQuery = text(feed, "searchQuery"),
         searchNews = feed.path("searchNews").asBoolean(false),
-        redditTarget = text(feed, "redditTarget"),
-        redditQuery = text(feed, "redditQuery"),
-        redditSort = io.mszymanski.orknux.server.feed.FeedRedditSort.entries.firstOrNull { it.name == text(feed, "redditSort") },
-        redditTime = io.mszymanski.orknux.server.feed.FeedRedditTime.entries.firstOrNull { it.name == text(feed, "redditTime") },
-        redditNsfw = feed.path("redditNsfw").asBoolean(false),
+        // A file from an older server may carry a Reddit source: its listing is not read, and FeedTransfer leaves the source out.
+        fediverseInstance = text(feed, "fediverseInstance"),
+        fediverseTarget = text(feed, "fediverseTarget"),
+        mastodonTimeline = io.mszymanski.orknux.server.feed.FeedMastodonTimeline.entries.firstOrNull { it.name == text(feed, "mastodonTimeline") },
+        lemmySort = io.mszymanski.orknux.server.feed.FeedLemmySort.entries.firstOrNull { it.name == text(feed, "lemmySort") },
         createdBy = text(feed, "createdBy") ?: OPEN_ACCESS_OWNER,
         items = feed.path("items").values().mapIndexed { index, item ->
             FeedTransfer.Item(

@@ -5419,7 +5419,7 @@ enum ConnectionType {
     """
     Reddit's API, read as an app made at reddit.com/prefs/apps: clientId is its
     client id and the secret its secret, as its own copy or a workspace variable
-    secret. Its url is always Reddit's API. What a Reddit feed source reads with.
+    secret. Its url is always Reddit's API. Its Test asks Reddit for a token; feeds no longer read Reddit.
     """
     REDDIT
     """

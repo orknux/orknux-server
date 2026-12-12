@@ -50,7 +50,8 @@ class FeedAPI(
     private val catalog: FeedCatalog,
     private val recommendations: FeedRecommendations,
     private val searches: FeedSearches,
-    private val reddits: FeedReddits,
+    private val mastodonReader: FeedMastodon,
+    private val lemmyReader: FeedLemmy,
     private val access: WorkspaceAccess,
     private val audit: WorkspaceAuditRecorder,
     private val tuning: Tuning,
@@ -112,31 +113,28 @@ class FeedAPI(
                     source
                 }!!
             }
-            FeedSourceKind.REDDIT -> {
-                val listing = redditListingOf(input.workspaceId, input.redditTarget, input.redditQuery, input.redditSort, input.redditTime, input.redditNsfw)
-                // Read before anything is kept, as an RSS address is: no connection, or a subreddit Reddit refuses, is said here.
-                val connectionId = reddits.connectionFor(input.workspaceId, input.connectionId)
-                val found = reddits.entries(input.workspaceId, connectionId, listing)
-                writing.execute {
-                    val source = sources.save(
-                        FeedSource(
-                            workspaceId = input.workspaceId,
-                            kind = FeedSourceKind.REDDIT,
-                            name = nameOf(input.name ?: redditNameOf(listing)),
-                            redditTarget = listing.target,
-                            redditQuery = listing.query,
-                            redditSort = listing.sort,
-                            redditTime = listing.time,
-                            redditNsfw = listing.nsfw,
-                            connectionId = connectionId,
-                            lastFetchedAt = OffsetDateTime.now(),
-                            createdBy = who(),
-                        ),
-                    )
-                    service.merge(source, found)
-                    source
-                }!!
+            FeedSourceKind.MASTODON -> {
+                val asked = input.mastodon ?: throw FeedSourceInvalidException("A Mastodon source needs a server and a timeline")
+                val listing = FeedMastodon.listingOf(asked.instance, asked.timeline, asked.target)
+                // Read before anything is kept, as an RSS address is: a server that says no, or a hashtag it refuses, is said here.
+                val found = mastodonReader.entries(listing)
+                posted(input, FeedSourceKind.MASTODON, input.name ?: FeedMastodon.nameOf(listing), found) {
+                    it.fediverseInstance = listing.instance
+                    it.mastodonTimeline = listing.timeline
+                    it.fediverseTarget = listing.target
+                }
             }
+            FeedSourceKind.LEMMY -> {
+                val asked = input.lemmy ?: throw FeedSourceInvalidException("A Lemmy source needs a server and a community")
+                val listing = FeedLemmy.listingOf(asked.instance, asked.community, asked.sort)
+                val found = lemmyReader.entries(listing)
+                posted(input, FeedSourceKind.LEMMY, input.name ?: FeedLemmy.nameOf(listing), found) {
+                    it.fediverseInstance = listing.instance
+                    it.fediverseTarget = listing.community
+                    it.lemmySort = listing.sort
+                }
+            }
+            FeedSourceKind.REDDIT -> throw FeedRedditRetiredException()
             FeedSourceKind.WORKFLOW -> writing.execute {
                 val workflowId = input.workflowId ?: throw FeedSourceInvalidException("A workflow source needs a workflow")
                 val assigned = workflows.assigned(input.workspaceId, workflowId) ?: throw FeedWorkflowNotFoundException(workflowId)
@@ -155,6 +153,27 @@ class FeedAPI(
         audit.record(input.workspaceId, WorkspaceAuditCategory.WORKSPACE, "Feed source ${made.name} added")
         return view(made)
     }
+
+    /** A MASTODON or LEMMY source kept with what [found] it reads now, in one transaction: what [addFeedSource] does for both. */
+    private fun posted(
+        input: AddFeedSourceInput,
+        kind: FeedSourceKind,
+        name: String,
+        found: List<FeedEntry>,
+        reads: (FeedSource) -> Unit,
+    ): FeedSource = writing.execute {
+        val source = FeedSource(
+            workspaceId = input.workspaceId,
+            kind = kind,
+            name = nameOf(name),
+            lastFetchedAt = OffsetDateTime.now(),
+            createdBy = who(),
+        )
+        reads(source)
+        val saved = sources.save(source)
+        service.merge(saved, found)
+        saved
+    }!!
 
     @MutationMapping
     fun renameFeedSource(@Argument id: Long, @Argument name: String): FeedSourceView {
@@ -186,13 +205,14 @@ class FeedAPI(
         @Argument updateEvery: FeedUpdateEvery?,
         @Argument query: String?,
         @Argument news: Boolean?,
-        @Argument reddit: RedditSourceInput?,
+        @Argument mastodon: MastodonSourceInput?,
+        @Argument lemmy: LemmySourceInput?,
     ): FeedSourceView {
         val asked = source(id)
-        if (reddit != null && asked.kind != FeedSourceKind.REDDIT) throw FeedSourceInvalidException("Only a Reddit source reads Reddit")
-        val newListing = reddit?.let { redditListingOf(asked.workspaceId, it.target, it.query, it.sort, it.time, it.nsfw) }
-        // Another of the workspace's Reddit connections; null leaves it as it is.
-        val newConnection = reddit?.connectionId?.let { reddits.connectionFor(asked.workspaceId, it) }
+        if (mastodon != null && asked.kind != FeedSourceKind.MASTODON) throw FeedSourceInvalidException("Only a Mastodon source reads Mastodon")
+        if (lemmy != null && asked.kind != FeedSourceKind.LEMMY) throw FeedSourceInvalidException("Only a Lemmy source reads Lemmy")
+        val newMastodon = mastodon?.let { FeedMastodon.listingOf(it.instance, it.timeline, it.target) }
+        val newLemmy = lemmy?.let { FeedLemmy.listingOf(it.instance, it.community, it.sort) }
         if ((query != null || news != null) && asked.kind != FeedSourceKind.SEARCH) {
             throw FeedSourceInvalidException("Only a web search source has a query")
         }
@@ -204,6 +224,7 @@ class FeedAPI(
         if (updateEvery != null && asked.kind == FeedSourceKind.WORKFLOW) {
             throw FeedSourceInvalidException("A workflow source is read when its workflow runs, on the workflow's own schedule")
         }
+        if (updateEvery != null && asked.kind == FeedSourceKind.REDDIT) throw FeedRedditRetiredException()
         // Read outside the transaction: a slow feed must not hold the database's one writer.
         val feed = if (wanted != null && wanted != asked.url) reader.read(wanted) else null
         val changed = writing.execute {
@@ -222,17 +243,17 @@ class FeedAPI(
                 held.searchNews = news
                 different = true
             }
-            // A Reddit source's listing, changed whole; what it read before stays, as a search's does.
-            if (newListing != null && newListing != FeedReddits.listingOf(held)) {
-                held.redditTarget = newListing.target
-                held.redditQuery = newListing.query
-                held.redditSort = newListing.sort
-                held.redditTime = newListing.time
-                held.redditNsfw = newListing.nsfw
+            // A Mastodon or Lemmy source's listing, changed whole; what it read before stays, as a search's does.
+            if (newMastodon != null && newMastodon != FeedMastodon.listingOf(held)) {
+                held.fediverseInstance = newMastodon.instance
+                held.mastodonTimeline = newMastodon.timeline
+                held.fediverseTarget = newMastodon.target
                 different = true
             }
-            if (newConnection != null && newConnection != held.connectionId) {
-                held.connectionId = newConnection
+            if (newLemmy != null && newLemmy != FeedLemmy.listingOf(held)) {
+                held.fediverseInstance = newLemmy.instance
+                held.fediverseTarget = newLemmy.community
+                held.lemmySort = newLemmy.sort
                 different = true
             }
             if (updateEvery != null && updateEvery.minutes != held.fetchMinutes) {
@@ -278,7 +299,9 @@ class FeedAPI(
     fun refreshFeedSource(@Argument id: Long): FeedSourceView {
         val held = source(id)
         when (held.kind) {
-            FeedSourceKind.RSS, FeedSourceKind.SEARCH, FeedSourceKind.REDDIT -> service.fetch(id)
+            FeedSourceKind.RSS, FeedSourceKind.SEARCH, FeedSourceKind.MASTODON, FeedSourceKind.LEMMY -> service.fetch(id)
+            // Not read any more; it says why on its row, and Refresh changes nothing.
+            FeedSourceKind.REDDIT -> Unit
             FeedSourceKind.WORKFLOW -> {
                 val workflowId = held.workflowId ?: throw FeedWorkflowNotFoundException(0)
                 workflows.assigned(held.workspaceId, workflowId) ?: throw FeedWorkflowNotFoundException(workflowId)
@@ -353,40 +376,24 @@ class FeedAPI(
         }
     }
 
-    // ---- Reddit ----
+    // ---- Mastodon and Lemmy ----
 
-    /** What a Reddit listing finds now, as a Reddit source would start; nothing is kept. */
+    /** What a Mastodon listing finds now, as a Mastodon source would start; nothing is kept. */
     @QueryMapping
-    fun feedRedditPreview(@Argument workspaceId: Long, @Argument reddit: RedditSourceInput): List<FeedSearchResultView> {
+    fun feedMastodonPreview(@Argument workspaceId: Long, @Argument mastodon: MastodonSourceInput): List<FeedSearchResultView> {
         access.requireVisible(workspaceId)
-        val listing = redditListingOf(workspaceId, reddit.target, reddit.query, reddit.sort, reddit.time, reddit.nsfw)
-        return reddits.entries(workspaceId, reddits.connectionFor(workspaceId, reddit.connectionId), listing).map {
-            FeedSearchResultView(it.title, it.discussionUrl ?: it.link.orEmpty(), it.summary, it.publishedAt?.format(DateTimeFormatter.ISO_OFFSET_DATE_TIME))
-        }
+        return mastodonReader.entries(FeedMastodon.listingOf(mastodon.instance, mastodon.timeline, mastodon.target)).map(::resultOf)
     }
 
-    private fun redditListingOf(
-        workspaceId: Long,
-        target: String?,
-        query: String?,
-        sort: FeedRedditSort?,
-        time: FeedRedditTime?,
-        nsfw: Boolean?,
-    ): RedditListing {
-        val read = FeedReddits.targetOf(target)
-        val asked = query?.trim()?.replace(Regex("\\s+"), " ")?.take(FeedSource.QUERY_LENGTH)?.ifEmpty { null }
-        if (read == null && asked == null) throw FeedSourceInvalidException("A Reddit source needs a subreddit, a user or something to search for")
-        if (read != null && read.startsWith("u/") && asked != null) throw FeedSourceInvalidException("A search can be within a subreddit, not within a user's posts")
-        val chosen = sort ?: FeedRedditSort.HOT
-        return RedditListing(read, asked, chosen, if (chosen == FeedRedditSort.TOP) time ?: FeedRedditTime.WEEK else null, nsfw == true)
+    /** What a Lemmy community lists now, as a Lemmy source would start; nothing is kept. */
+    @QueryMapping
+    fun feedLemmyPreview(@Argument workspaceId: Long, @Argument lemmy: LemmySourceInput): List<FeedSearchResultView> {
+        access.requireVisible(workspaceId)
+        return lemmyReader.entries(FeedLemmy.listingOf(lemmy.instance, lemmy.community, lemmy.sort)).map(::resultOf)
     }
 
-    /** What a Reddit source is called when nobody names it: what it reads, as Reddit writes it. */
-    private fun redditNameOf(listing: RedditListing): String = when {
-        listing.query != null && listing.target != null -> "${listing.target}: ${listing.query}"
-        listing.query != null -> "Reddit: ${listing.query}"
-        else -> listing.target.orEmpty()
-    }
+    private fun resultOf(entry: FeedEntry) =
+        FeedSearchResultView(entry.title, entry.discussionUrl ?: entry.link.orEmpty(), entry.summary, entry.publishedAt?.format(DateTimeFormatter.ISO_OFFSET_DATE_TIME))
 
     // ---- Discover and OPML ----
 
@@ -715,25 +722,28 @@ data class AddFeedSourceInput(
     /** A SEARCH source's query, and whether it asks for recent news only. */
     val query: String? = null,
     val news: Boolean? = null,
-    /** A REDDIT source's subreddit or user as typed or pasted, its search, sort and range, and whether NSFW posts are kept. */
-    val redditTarget: String? = null,
-    val redditQuery: String? = null,
-    val redditSort: FeedRedditSort? = null,
-    val redditTime: FeedRedditTime? = null,
-    val redditNsfw: Boolean? = null,
-    /** The Reddit connection a REDDIT source reads with; null takes the workspace's first. */
-    val connectionId: Long? = null,
+    /** What a MASTODON source reads. */
+    val mastodon: MastodonSourceInput? = null,
+    /** What a LEMMY source reads. */
+    val lemmy: LemmySourceInput? = null,
 )
 
-/** What a Reddit source reads, as the Edit dialog and the preview send it. */
-data class RedditSourceInput(
+/** What a Mastodon source reads, as the dialogs and the preview send it and a source answers it. */
+data class MastodonSourceInput(
+    /** The server, as typed or pasted: `mastodon.social`, or its address. */
+    val instance: String? = null,
+    val timeline: FeedMastodonTimeline? = null,
+    /** A hashtag on TAG (`#rust`), an account on ACCOUNT (`@name@server`); left out on the timelines. */
     val target: String? = null,
-    val query: String? = null,
-    val sort: FeedRedditSort? = null,
-    val time: FeedRedditTime? = null,
-    val nsfw: Boolean? = null,
-    /** The Reddit connection it reads with: null takes the workspace's first, and on an edit leaves it as it is. */
-    val connectionId: Long? = null,
+)
+
+/** What a Lemmy source reads, as the dialogs and the preview send it and a source answers it. */
+data class LemmySourceInput(
+    /** The server, as typed or pasted: `lemmy.world`, or its address. */
+    val instance: String? = null,
+    /** `technology`, `technology@lemmy.ml`, or the community's address. */
+    val community: String? = null,
+    val sort: FeedLemmySort? = null,
 )
 
 data class FeedSourceView(
@@ -756,8 +766,9 @@ data class FeedSourceView(
     /** A SEARCH source's query, and whether it asks for news only. */
     val query: String? = null,
     val news: Boolean = false,
-    /** What a REDDIT source reads. */
-    val reddit: RedditSourceInput? = null,
+    /** What a MASTODON or a LEMMY source reads. */
+    val mastodon: MastodonSourceInput? = null,
+    val lemmy: LemmySourceInput? = null,
 ) {
     constructor(source: FeedSource, itemCount: Int, unreadCount: Int, workflowName: String?, defaultUpdateMinutes: Int) : this(
         id = requireNotNull(source.id),
@@ -769,18 +780,20 @@ data class FeedSourceView(
         workflowId = source.workflowId,
         workflowName = workflowName,
         lastFetchedAt = source.lastFetchedAt?.format(DateTimeFormatter.ISO_OFFSET_DATE_TIME),
-        lastError = source.lastError,
+        // A Reddit source is not read any more and says so, whatever its last read said.
+        lastError = if (source.kind == FeedSourceKind.REDDIT) REDDIT_RETIRED else source.lastError,
         itemCount = itemCount,
         unreadCount = unreadCount,
         updateEvery = FeedUpdateEvery.of(source.fetchMinutes),
         defaultUpdateMinutes = defaultUpdateMinutes,
         query = source.searchQuery,
         news = source.searchNews,
-        reddit = if (source.kind == FeedSourceKind.REDDIT) {
-            RedditSourceInput(source.redditTarget, source.redditQuery, source.redditSort, source.redditTime, source.redditNsfw, source.connectionId)
+        mastodon = if (source.kind == FeedSourceKind.MASTODON) {
+            MastodonSourceInput(source.fediverseInstance, source.mastodonTimeline, source.fediverseTarget)
         } else {
             null
         },
+        lemmy = if (source.kind == FeedSourceKind.LEMMY) LemmySourceInput(source.fediverseInstance, source.fediverseTarget, source.lemmySort) else null,
     )
 }
 
@@ -796,7 +809,7 @@ data class FeedItemView(
     val publishedAt: String,
     val read: Boolean,
     val bookmarked: Boolean,
-    /** Where it is discussed, where that is not [link]: a Reddit post's thread. */
+    /** Where it is discussed, where that is not [link]: a Lemmy post's page. */
     val discussionUrl: String? = null,
     val points: Int? = null,
     val commentCount: Int? = null,

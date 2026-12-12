@@ -21,11 +21,17 @@ have failed.
 
 - **Feeds can summarize each article as it opens** - a switch above Latest, off by default and remembered per browser; a summary kept already is shown rather than written again.
 - **Feeds read aloud**, with the workspace's speech model: **Listen** reads an article as written, **Bulletin** has whoever summarizes retell it as a radio news item first, and a speaker on a summary or the list's digest reads just that. Shown only where a speech model is set (Workspace settings → Voice).
+- **Mastodon feed sources.** Explore → Feeds → *Add a source* → *Mastodon* reads a hashtag, an account's posts, or a server's local or federated timeline, through the server's public API with no account. Each post is an entry with its pictures, its boosts and favourites as its score and its replies as its comments; a content warning is the entry's title, and a boost is the post it boosted, never a second entry.
+- **Lemmy feed sources.** *Add a source* → *Lemmy* reads a community (`technology`, or `technology@lemmy.ml` for one another server holds) sorted Hot, New or Top today, with no account. A link post opens on its article, a text post on its text, and *Open original* goes to the post; NSFW posts are left out.
+- Both respect the servers' rate limits: a server that answers 429, or has spent its window, is not asked again until it says - a minute where it names no time - and the source shows why. Two settings under Admin Settings → Limits: `feed.fediverse.posts` (40) and `feed.fediverse.wait.seconds` (60).
+
+### 🔧 Changed
+
+- **Reddit is no longer a feed source.** Reddit closed its pages and feeds to readers who do not sign in and approves no new API apps, so *Add a source* no longer offers it and the server no longer reads it. **Existing Reddit sources are kept** with every entry they read and anybody's read marks and bookmarks: they are marked as not read, say why, and are never fetched again - remove them when their entries are no longer wanted. Nothing in the database is deleted or rewritten, so rolling back to 1.5.7 finds them as they were. A workspace copy or export leaves them out. The GraphQL `feedRedditPreview`, `workspaceReddit` and `setWorkspaceReddit` and the Reddit fields of a feed source are gone; `REDDIT` stays in `FeedSourceKind`, deprecated, for the sources that remain. The **Reddit connection** under Integrations stays, with its Test.
 
 ### 🐛 Fixed
 
 - **A model's thinking that arrives in one fast frame** is shown as thinking; it measured 0 ms and was drawn as none.
-
 - **A chat's "The server could not be reached" line clears itself** once the server answers again; only a bare network error did before, and this sentence stayed under a chat that was working.
 - **A watcher can wait for your computer or browser** - an agent asked to notice when Orknux for Windows or the Chrome extension connects could not set a watcher on `desktop_windows` or a `browser_*` tool, because they are lent per conversation rather than on its list.
 

@@ -41,9 +41,9 @@ class FeedArticles(
     fun of(item: FeedItem): FeedArticle {
         item.article?.let { held -> return FeedArticle(held, item.articleText.orEmpty(), fromFeed = false) }
         /*
-         * A Reddit self post's text is the whole of it, however short: its link
-         * is its own thread, which Reddit refuses an anonymous reader, so there
-         * is no page to read instead.
+         * A post that is its own page - a Mastodon post, a Lemmy text post - is
+         * the whole of itself, however short: its link is the post, whose page
+         * is the server's application rather than an article to read instead.
          */
         val whole = item.discussionUrl != null && item.link == item.discussionUrl
         val carried = item.content?.takeIf { whole || FeedText.plain(it).length >= CARRIED_ENOUGH }

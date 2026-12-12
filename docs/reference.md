@@ -369,8 +369,8 @@ installation starts from.
 | `ORKNUX_ATTACHMENTS_MAX_FILE_SIZE_MB` | The largest file any upload may be, in MB (1 or more) - a chat's, an issue's, the Artifacts page's, a research's, a picture or document imported. A larger one is refused with its size, the limit and where it is raised. Where a fresh installation starts; Admin -> Settings -> Attachments holds what it is now. The desktop app sets it `500`. | `25` |
 | `ORKNUX_UPLOAD_MAX_FILE_SIZE` | Spring's multipart cap on one file, fixed at start-up. Kept above the largest upload, because what it refuses Tomcat refuses before any code runs, and a browser reports that as "Failed to fetch". `-1` is no cap. | `-1` |
 | `ORKNUX_UPLOAD_MAX_REQUEST_SIZE` | Spring's cap on one whole upload request; the interface sends one file per request. | `-1` |
-| `ORKNUX_REDDIT_TOKEN_URL` | Where a Reddit connection asks Reddit for a token, with its app's client id and secret - its Test, and every Reddit feed source reading with it. | `https://www.reddit.com/api/v1/access_token` |
-| `ORKNUX_REDDIT_API_URL` | Where a Reddit feed source reads its listings with that token. | `https://oauth.reddit.com` |
+| `ORKNUX_REDDIT_TOKEN_URL` | Where a Reddit connection asks Reddit for a token, with its app's client id and secret - its Test. | `https://www.reddit.com/api/v1/access_token` |
+| `ORKNUX_REDDIT_API_URL` | Where a Reddit connection's API calls go with that token. | `https://oauth.reddit.com` |
 | `ORKNUX_SEARCH_TAVILY_URL` | Where a Tavily search is sent - its public API unless a gateway stands in front of it. The workspace's key goes with it. | `https://api.tavily.com/search` |
 | `ORKNUX_SEARCH_BRAVE_URL` | Where Brave's search API is asked, `/web/search`, `/news/search` and `/images/search` beneath it. | `https://api.search.brave.com/res/v1` |
 | `ORKNUX_GRAMMAR_SERVER_URL` | A LanguageTool server the document editor's grammar check sends its text to, such as `http://languagetool:8010`; empty checks with the LanguageTool library inside the server, loading a language the first time it is checked. Admin Settings can set it too. | empty |
@@ -546,6 +546,8 @@ allows, the variable is ignored and the default applies.
 | `ORKNUX_TUNING_FEED_CATALOG_HOURS` | How long the Discover list of known feeds, asked of orknux.ai, is kept before it is asked again, in hours; where orknux.ai cannot be reached nothing is kept. | `24` |
 | `ORKNUX_TUNING_FEED_OPML_FEEDS` | The most feeds one OPML file may import; a file listing more is refused whole. | `500` |
 | `ORKNUX_TUNING_FEED_OPML_MB` | The largest OPML file read, in MB. | `2` |
+| `ORKNUX_TUNING_FEED_FEDIVERSE_POSTS` | How many posts a Mastodon or Lemmy source asks its server for at a time, in items; Mastodon gives at most 40. | `40` |
+| `ORKNUX_TUNING_FEED_FEDIVERSE_WAIT_SECONDS` | How long a Mastodon or Lemmy server that answered 429 without naming a time is left alone before any source on it is read again, in seconds. | `60` |
 | `ORKNUX_TUNING_ACTION_RETRY_SECONDS` | How often a waiting action asks again, in seconds. | `30` |
 | `ORKNUX_TUNING_ACTION_WAIT_SECONDS` | How long a waiting action waits when it does not say, in seconds. | `3600` |
 | `ORKNUX_TUNING_TRIGGER_REMEMBER_MINUTES` | How long a trigger remembers an event it ran on, in minutes. | `10` |

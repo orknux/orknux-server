@@ -95,11 +95,10 @@ enum class ConnectionType {
     /**
      * Reddit's API, read as an app: a client id, in [WorkspaceConnection.clientId],
      * and its secret, in [WorkspaceConnection.secret] like every credential -
-     * an app somebody made at reddit.com/prefs/apps. Reddit answers no anonymous
-     * client any more, so this is what a Reddit feed source reads with; it is a
-     * connection rather than a setting of the workspace's so that it is set up,
-     * tested, shared and copied where every other outside service is. What is
-     * asked of it is [RedditApi]'s.
+     * an app somebody made at reddit.com/prefs/apps. It was what a Reddit feed
+     * source read with until feeds stopped reading Reddit; it stays a kind of
+     * connection, with its Test, because a plugin's preset may ask for one and
+     * a workspace may hold one. What is asked of it is [RedditApi]'s.
      */
     REDDIT,
 

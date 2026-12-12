@@ -28,8 +28,9 @@ import java.time.format.DateTimeFormatter
 class FeedOutputInvalidException(reason: String) : RuntimeException(reason)
 
 /**
- * Reading sources into items: an RSS source by fetching it, a workflow source
- * by reading what a run of its workflow returned.
+ * Reading sources into items: an RSS source by fetching it, a search, Mastodon
+ * or Lemmy source by asking for what it lists now, a workflow source by reading
+ * what a run of its workflow returned.
  *
  * Both end in [merge], which is the one rule for what arriving twice means: an
  * entry is matched to the item already held by its guid and updated, never
@@ -47,7 +48,8 @@ class FeedService(
     private val summaries: FeedItemSummaryRepository,
     private val reader: FeedReader,
     private val searches: FeedSearches,
-    private val reddits: FeedReddits,
+    private val mastodon: FeedMastodon,
+    private val lemmy: FeedLemmy,
     private val executions: WorkflowExecutionRepository,
     private val mapper: ObjectMapper,
     transactions: PlatformTransactionManager,
@@ -70,7 +72,10 @@ class FeedService(
     fun fetch(sourceId: Long): FeedSource? {
         val source = sources.findByIdOrNull(sourceId) ?: return null
         if (source.kind == FeedSourceKind.SEARCH) return search(source)
-        if (source.kind == FeedSourceKind.REDDIT) return reddit(source)
+        if (source.kind == FeedSourceKind.MASTODON) return posts(source) { mastodon.entries(FeedMastodon.listingOf(source)) }
+        if (source.kind == FeedSourceKind.LEMMY) return posts(source) { lemmy.entries(FeedLemmy.listingOf(source)) }
+        // Reddit is no longer read; the source keeps what it read and says why (REDDIT_RETIRED).
+        if (source.kind == FeedSourceKind.REDDIT) return source
         if (source.kind != FeedSourceKind.RSS) return source
         val url = source.url ?: return source
         val read = runCatching { reader.read(url) }
@@ -112,10 +117,14 @@ class FeedService(
         }
     }
 
-    /** Reads a REDDIT source, as [search] runs a search one: Reddit asked outside any transaction, a refusal written on the source. */
-    private fun reddit(source: FeedSource): FeedSource? {
+    /**
+     * Reads a MASTODON or LEMMY source with [read], as [search] runs a search
+     * one: the server asked outside any transaction, a refusal - a server that
+     * said no, or asked to wait - written on the source.
+     */
+    private fun posts(source: FeedSource, read: () -> List<FeedEntry>): FeedSource? {
         val id = requireNotNull(source.id)
-        val found = runCatching { reddits.entries(source.workspaceId, source.connectionId, FeedReddits.listingOf(source)) }
+        val found = runCatching(read)
         return alone.execute {
             val held = sources.findByIdOrNull(id) ?: return@execute null
             found.onSuccess { entries ->
@@ -123,17 +132,17 @@ class FeedService(
                 held.lastError = null
             }.onFailure { failed ->
                 held.lastError = (failed.message ?: failed.javaClass.simpleName).take(FeedSource.ERROR_LENGTH)
-                log.info("Reddit source {} not read: {}", id, failed.message)
+                log.info("{} source {} not read: {}", held.kind, id, failed.message)
             }
             held.lastFetchedAt = OffsetDateTime.now()
             sources.save(held)
         }
     }
 
-    /** Every RSS, search and Reddit source whose interval has passed; what the clock calls. */
+    /** Every RSS, search, Mastodon and Lemmy source whose interval has passed; what the clock calls. */
     fun tick() {
         val now = OffsetDateTime.now()
-        (sources.findByKind(FeedSourceKind.RSS) + sources.findByKind(FeedSourceKind.SEARCH) + sources.findByKind(FeedSourceKind.REDDIT))
+        CLOCKED.flatMap { sources.findByKind(it) }
             .filter { isDue(it, now) }
             .forEach { source -> runCatching { fetch(requireNotNull(source.id)) }.onFailure { log.warn("Feed {} could not be read", source.id, it) } }
     }
@@ -144,8 +153,8 @@ class FeedService(
      * leaves it to Refresh. A source never read is due at once.
      */
     fun isDue(source: FeedSource, now: OffsetDateTime): Boolean {
-        // A workflow source is read when a run of it ends, on the workflow's own schedule.
-        if (source.kind == FeedSourceKind.WORKFLOW) return false
+        // A workflow source is read when a run of it ends, on the workflow's own schedule; a Reddit one is not read at all.
+        if (source.kind !in CLOCKED) return false
         val minutes = source.fetchMinutes ?: tuning[Tunable.FEED_FETCH_MINUTES]
         if (minutes <= 0) return false
         val last = source.lastFetchedAt ?: return true
@@ -392,6 +401,9 @@ class FeedService(
         }
 
     private companion object {
+        /** The kinds the clock reads: those somebody else publishes, and a search. */
+        val CLOCKED = listOf(FeedSourceKind.RSS, FeedSourceKind.SEARCH, FeedSourceKind.MASTODON, FeedSourceKind.LEMMY)
+
         /** What a search looks in: what the list shows of an item, and the article once it was read. */
         val SEARCHED = listOf("title", "summary", "author", "articleText")
 

@@ -68,9 +68,16 @@ class FeedTools(
                     "kind" to source.kind.name,
                     "url" to source.url,
                     "query" to source.searchQuery,
+                    // A Mastodon or Lemmy source's server, and the hashtag, account or community it reads there.
+                    "server" to source.fediverseInstance,
+                    "reads" to source.fediverseTarget,
                     "items" to items.countBySourceId(requireNotNull(source.id)),
                     "lastRead" to source.lastFetchedAt?.format(DateTimeFormatter.ISO_OFFSET_DATE_TIME),
-                    "lastError" to source.lastError,
+                    "lastError" to if (source.kind == io.mszymanski.orknux.server.feed.FeedSourceKind.REDDIT) {
+                        io.mszymanski.orknux.server.feed.REDDIT_RETIRED
+                    } else {
+                        source.lastError
+                    },
                 )
             },
             "url" to link("/workspace/${scope.workspaceId}/explore/feeds"),

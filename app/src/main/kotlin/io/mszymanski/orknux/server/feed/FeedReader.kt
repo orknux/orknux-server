@@ -32,7 +32,7 @@ data class FeedEntry(
     val author: String?,
     val imageUrl: String?,
     val publishedAt: OffsetDateTime?,
-    /** Where it is discussed, where that is not [link]: a Reddit post's thread. */
+    /** Where it is discussed, where that is not [link]: a Lemmy post's page; a Mastodon post's own, which is its link. */
     val discussionUrl: String? = null,
     val points: Int? = null,
     val comments: Int? = null,
