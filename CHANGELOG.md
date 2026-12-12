@@ -15,6 +15,12 @@ released together, under one version, and a reader who has to hold two
 changelogs side by side to work out what a release contains is a reader we
 have failed.
 
+## Unreleased
+
+### 🐛 Fixed
+
+- **A watcher can wait for your computer or browser** - an agent asked to notice when Orknux for Windows or the Chrome extension connects could not set a watcher on `desktop_windows` or a `browser_*` tool, because they are lent per conversation rather than on its list.
+
 ## 1.5.7
 
 ### ✨ Added

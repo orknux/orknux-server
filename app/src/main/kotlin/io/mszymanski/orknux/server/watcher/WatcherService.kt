@@ -107,6 +107,13 @@ class WatcherService(
     transactions: PlatformTransactionManager,
     /** The numbers this reads from Admin -> Settings. Issue #453. */
     private val tuning: Tuning = Tuning.DEFAULTS,
+    /**
+     * The person's own Chrome and computers. Their tools are not in the
+     * agent's list: a chat adds them per conversation, for the person it
+     * belongs to. So "is my computer connected yet" could not be watched,
+     * which is exactly the question a watcher is for.
+     */
+    private val devices: ObjectProvider<io.mszymanski.orknux.server.device.DeviceTools>? = null,
 ) {
 
     private val log = LoggerFactory.getLogger(javaClass)
@@ -119,8 +126,18 @@ class WatcherService(
      * start a conversation every fifteen seconds, and `agent_wait` blocks the
      * clock for as long as it waits; neither is something to poll.
      */
-    fun watchable(agent: Agent): List<String> =
-        agentTools.getObject().specsFor(agent).map { it.name }.filterNot { it in UNWATCHABLE }.distinct()
+    fun watchable(agent: Agent, sessionId: Long? = null): List<String> =
+        (agentTools.getObject().specsFor(agent).map { it.name } + deviceSheds(agent, sessionId).flatMap { shed -> shed.specs().map { it.name } })
+            .filterNot { it in UNWATCHABLE }.distinct()
+
+    /** The device tools this conversation's person lent the agent: run as a chat runs them, on their device. */
+    private fun deviceSheds(agent: Agent, sessionId: Long?): List<io.mszymanski.orknux.server.chat.ToolShed> =
+        if (sessionId == null) emptyList() else devices?.orderedStream()?.toList().orEmpty().mapNotNull { it.shed(agent, sessionId) }
+
+    /** One call of a watched tool: a device's where it is one, the agent's own otherwise. */
+    private fun call(agent: Agent, call: ToolCall, sessionId: Long): String =
+        deviceSheds(agent, sessionId).firstOrNull { it.handles(call.name) }?.run(call)
+            ?: agentTools.getObject().run(agent, call, sessionId)
 
     /** How many watchers are still running for this conversation; a step owed one parks. */
     fun runningIn(sessionId: Long): Long = watchers.countBySessionIdAndStatus(sessionId, WatcherStatus.ACTIVE)
@@ -131,10 +148,11 @@ class WatcherService(
         if (most <= 0) throw WatcherRefused("Watchers are switched off on this installation.")
 
         if (asked.tool.isBlank()) throw WatcherRefused("Say in tool which of your tools the watcher should call.")
-        if (asked.tool !in watchable(agent)) {
+        if (asked.tool !in watchable(agent, sessionId)) {
             throw WatcherRefused(
                 "You have no tool called ${asked.tool} that a watcher can call. A watcher calls one of your own " +
-                    "tools, spelled exactly as your list of tools spells it, with your own permissions. " +
+                    "tools, spelled exactly as your list of tools spells it, with your own permissions - the " +
+                    "person's computer and browser tools included, where this conversation has them. " +
                     "${UNWATCHABLE.joinToString(" and ")} cannot be watched, and neither can the watcher, timer, " +
                     "note, to-do and scratchpad tools.",
             )
@@ -182,8 +200,7 @@ class WatcherService(
          * mean anything; both are the agent's to decide, today, not a wake-up
          * later. Outside any transaction, as every check is.
          */
-        val now0 = agentTools.getObject()
-            .run(agent, ToolCall("watcher-set-check", asked.tool, asked.arguments), sessionId)
+        val now0 = call(agent, ToolCall("watcher-set-check", asked.tool, asked.arguments), sessionId)
         val already = try {
             matchOf(asked.kind, asked.condition, asked.toolResultPath, now0)
         } catch (unbounded: RuntimeException) {
@@ -391,14 +408,13 @@ class WatcherService(
             fail(id, "Its agent, ${watcher.agentName}, no longer exists.")
             return
         }
-        if (watcher.tool !in watchable(agent)) {
+        if (watcher.tool !in watchable(agent, watcher.sessionId)) {
             fail(id, "${watcher.tool} is no longer one of ${agent.name}'s tools.")
             return
         }
 
         // Outside any transaction: a tool may take as long as the thing it calls.
-        val result = agentTools.getObject()
-            .run(agent, ToolCall("watcher-$id-${watcher.checks + 1}", watcher.tool, watcher.arguments), watcher.sessionId)
+        val result = call(agent, ToolCall("watcher-$id-${watcher.checks + 1}", watcher.tool, watcher.arguments), watcher.sessionId)
         /*
          * A pattern that will not finish, or a result too long to search, ends
          * this watcher and only this one: the tick goes on to the next, which

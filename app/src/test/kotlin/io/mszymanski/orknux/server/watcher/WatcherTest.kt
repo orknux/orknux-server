@@ -174,6 +174,37 @@ class WatcherTest(
         assertThat(tools.shed(agent, null)).isNull()
     }
 
+    /**
+     * The person's computer can be watched for. Its tools are lent per
+     * conversation, not on the agent's list, so a watcher on desktop_windows -
+     * "tell me when my computer is connected" - was refused as a tool the
+     * agent does not have. Here nobody's computer is connected, so each look
+     * answers that, which a pattern for a window does not match.
+     */
+    @Test
+    fun `a watcher can call the person's desktop tools, which the agent's own list does not carry`() {
+        agent.tools = mutableListOf("buildStatus", "desktop_windows")
+        agent = agents.save(agent)
+        assertThat(service.watchable(agent)).doesNotContain("desktop_windows")
+        assertThat(service.watchable(agent, session)).contains("desktop_windows")
+
+        val answer = set(condition = "\"windows\"\\s*:\\s*\\[\\s*\\{", type = "regex", toolName = "desktop_windows")
+        assertThat(answer).contains("\"watcher\":")
+        val id = idIn(answer)
+        assertThat(watchers.findById(id).orElseThrow().tool).isEqualTo("desktop_windows")
+
+        due(id)
+        service.tick()
+        val after = watchers.findById(id).orElseThrow()
+        assertThat(after.status).isEqualTo(WatcherStatus.ACTIVE)
+        assertThat(after.checks).isEqualTo(1)
+
+        // Not lent to this agent, not watchable either.
+        agent.tools = mutableListOf("buildStatus")
+        agent = agents.save(agent)
+        assertThat(service.watchable(agent, session)).doesNotContain("desktop_windows")
+    }
+
     @Test
     fun `a watcher is set, written into the session log, audited, and listed`() {
         val answer = set()

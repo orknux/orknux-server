@@ -61,7 +61,13 @@ class WatcherTools(
                         "timeout_seconds at most $longest, and at most $most running at once.",
                     summary = "call one of your tools on an interval and be woken when its result matches",
                     parameters = listOf(
-                        ToolParameterSpec(TOOL, "The name of one of your tools, exactly as your list spells it.", required = true),
+                        ToolParameterSpec(
+                            TOOL,
+                            "The name of one of your tools, exactly as your list spells it - one you reach through " +
+                                "tool_run included, and the person's computer and browser tools (desktop_*, browser_*) " +
+                                "where you have them.",
+                            required = true,
+                        ),
                         ToolParameterSpec(
                             ARGUMENTS,
                             "The arguments to call it with, as a JSON object, e.g. {\"id\": \"42\"}. {} for none.",
