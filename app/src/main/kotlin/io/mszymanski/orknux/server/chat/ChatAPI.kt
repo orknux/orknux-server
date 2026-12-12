@@ -42,6 +42,8 @@ class ChatAPI(
     /** How a sentence being typed might go on; see [ChatSentences]. */
     private val sentences: ChatSentences,
     private val replies: ChatReplies,
+    /** The sessions a chat's turns and the agents it asked were recorded in, for what they cost. */
+    private val llmSessions: io.mszymanski.orknux.server.llm.LlmSessionRepository,
 ) {
 
     /**
@@ -238,6 +240,40 @@ class ChatAPI(
         val session = chats.session(view.id) ?: return emptyList()
         val modelId = chats.modelAnswering(session) ?: return emptyList()
         return models.reasoningEfforts(modelId)
+    }
+
+    /**
+     * What this chat has cost in money: the spend its session kept - priced
+     * call by call at the model's prices when it was made - and every session
+     * an agent asked from it, at any depth. A chat on a bare model keeps no
+     * session, so its token totals are priced at its model's prices instead.
+     *
+     * Resolved per field, like [reasoningEfforts], so the sidebar's list of
+     * chats does not walk every chat's sessions; the page asks for the chat
+     * that is open.
+     */
+    @SchemaMapping(typeName = "ChatSession", field = "spentCost")
+    fun spentCost(view: ChatSessionView): ChatSpentCostView? {
+        val session = chats.session(view.id) ?: return null
+        val own = session.llmSessionId
+        if (own == null) {
+            val modelId = session.modelId ?: return null
+            if (session.spentInputTokens == 0L && session.spentOutputTokens == 0L) return null
+            val cost = models.costOf(modelId, session.spentInputTokens, session.spentOutputTokens, session.spentCachedInputTokens, 0L)
+            return ChatSpentCostView(cost?.takeIf { it.signum() > 0 }?.stripTrailingZeros()?.toPlainString(), cost == null)
+        }
+        val ids = mutableSetOf(own)
+        var level: Collection<Long> = listOf(own)
+        repeat(FAMILY_DEPTH) {
+            if (level.isEmpty()) return@repeat
+            level = llmSessions.findByParentSessionIdInOrderByIdAsc(level).mapNotNull { it.id }.filter { ids.add(it) }
+        }
+        val spent = llmSessions.findAllById(ids)
+        val total = spent.fold(java.math.BigDecimal.ZERO) { sum, one -> sum + one.spentCost }
+        return ChatSpentCostView(
+            amount = total.takeIf { it.signum() > 0 }?.stripTrailingZeros()?.toPlainString(),
+            partlyUnpriced = spent.any { it.spentPartlyUnpriced },
+        )
     }
 
     /**
@@ -609,3 +645,14 @@ data class ChatAnswerView(
 
 /** Where a chat was opened, when not in the browser. */
 enum class ChatOrigin { SHELL }
+
+/** What a chat has cost; see [ChatAPI.spentCost]. */
+data class ChatSpentCostView(
+    /** In the models' currency, as a decimal; null where nothing priced was spent. */
+    val amount: String?,
+    /** Whether some call's model had no price, so [amount] is part of the whole. */
+    val partlyUnpriced: Boolean,
+)
+
+/** How far down a chat's asked agents are followed for its cost: asks go a level or two deep. */
+private const val FAMILY_DEPTH = 6

@@ -1144,9 +1144,12 @@ class AgentRunTools(
      *
      * The policy is the one the ask came from: the step running in the asker's
      * session, or in the nearest session above it, so an agent a subagent asks
-     * is held to the same node. Where none is - a chat, a task - there is no
-     * policy and nothing is asked again, as for the asker's own turn. A failure
-     * the provider says is permanent is never asked again.
+     * is held to the same node. Where none is - a chat, a task, a node with no
+     * retries set - the installation's own ([askPolicy]) stands in: a chat's
+     * subagent stopped by an Azure token rate limit came back to its asker as
+     * "could not answer", and the asker went looking for another agent to do
+     * the same work on the same rate-limited model. A failure the provider
+     * says is permanent is never asked again.
      *
      * Waited out on the ask's own thread, which nobody is blocked on: the asker
      * carries on or waits in `agent_wait`, as it would for a slow answer. And
@@ -1164,7 +1167,7 @@ class AgentRunTools(
     ): ChatCompletion {
         var answer = first()
         if (answer !is ChatCompletion.Failed || answer.permanent) return answer
-        val policy = policyAbove(parent) ?: return answer
+        val policy = policyAbove(parent) ?: askPolicy() ?: return answer
         val began = System.nanoTime()
         var spent = 1
         while (spent < policy.attempts && hangup?.hungUp != true) {
@@ -1188,6 +1191,22 @@ class AgentRunTools(
             answer = again()
         }
         return answer
+    }
+
+    /**
+     * What an ask is retried by where no step's policy says: Admin Settings'
+     * number of tries, the first wait fifteen seconds and doubling up to the
+     * longest, as a task tries its model again. Null at no retries.
+     */
+    private fun askPolicy(): RetryPolicy? {
+        val retries = tuning[io.mszymanski.orknux.server.tuning.Tunable.ASK_MODEL_RETRIES]
+        if (retries <= 0) return null
+        return RetryPolicy(
+            attempts = retries + 1,
+            backoff = ASK_FIRST_WAIT,
+            multiplier = 2.0,
+            maxWait = Duration.ofSeconds(tuning[io.mszymanski.orknux.server.tuning.Tunable.ASK_MODEL_RETRY_LONGEST_SECONDS].toLong()),
+        )
     }
 
     /**
@@ -1586,6 +1605,9 @@ class AgentRunTools(
     }.getOrDefault(false)
 
     companion object {
+        /** The first wait of [askPolicy]'s retries; it doubles from here. */
+        private val ASK_FIRST_WAIT: Duration = Duration.ofSeconds(15)
+
         /** How far up from the asker [policyAbove] looks for a step. */
         private const val POLICY_LEVELS = 4
 

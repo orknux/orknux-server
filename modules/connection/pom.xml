@@ -88,6 +88,16 @@
             <groupId>org.springframework.boot</groupId>
             <artifactId>spring-boot-starter-mail</artifactId>
         </dependency>
+        <!--
+             SMPP, for a connection of type SMPP: an SMS gateway or an SMSC.
+             The protocol is jSMPP's; SmppMessages opens its socket, so the
+             proxy rules and the installation's trusted certificates apply.
+        -->
+        <dependency>
+            <groupId>org.jsmpp</groupId>
+            <artifactId>jsmpp</artifactId>
+            <version>3.0.2</version>
+        </dependency>
 
         <!-- Kafka's own client, for the metadata a plugin reads through
              KAFKA_READ_METADATA (KafkaMetadata). Only its Admin is used, which

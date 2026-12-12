@@ -179,6 +179,16 @@ class WorkspaceConnectionAPI(
         return created
     }
 
+    /** A copy of a connection beside it, credentials and all; see the service's duplicateWorkspaceConnection. */
+    @MutationMapping
+    fun duplicateWorkspaceConnection(@Argument id: Long): WorkspaceConnectionView {
+        val held = connections.workspaceConnection(id)?.takeIf { access.canSee(it.workspaceId) }
+            ?: throw ConnectionNotFoundException(id)
+        val copy = connections.duplicateWorkspaceConnection(id)
+        auditRecorder.record(held.workspaceId, WorkspaceAuditCategory.INTEGRATION, "Connection ${held.name} copied as ${copy.name}")
+        return copy
+    }
+
     /**
      * The Add dialog's Test: what checking the connection would find, before it
      * is added. Nothing is stored, so the entry says it was tried, not changed.

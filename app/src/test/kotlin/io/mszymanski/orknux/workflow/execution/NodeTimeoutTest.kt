@@ -107,6 +107,8 @@ class NodeTimeoutTest(
         val run = engine.start(WORKSPACE, WORKFLOW, ExecutionTrigger.API, INPUT)
 
         assertThat(run.status).isEqualTo(ExecutionStatus.COMPLETED)
+        // What the run page draws: no timeout, not a zero.
+        assertThat(ExecutionStepView(stepsBy(run).getValue("nap-a")).timeoutSeconds).isNull()
     }
 
     @Test
@@ -116,6 +118,8 @@ class NodeTimeoutTest(
 
         assertThat(run.status).isEqualTo(ExecutionStatus.COMPLETED)
         assertThat(stepsBy(run).getValue("nap-a").error).isNull()
+        // The run page says what the step was held to.
+        assertThat(ExecutionStepView(stepsBy(run).getValue("nap-a")).timeoutSeconds).isEqualTo(5)
     }
 
     private fun graph(nodes: List<GraphNode>, edges: List<GraphEdge> = emptyList()) {

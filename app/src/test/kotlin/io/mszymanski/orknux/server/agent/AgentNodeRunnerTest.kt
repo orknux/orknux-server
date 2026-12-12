@@ -69,6 +69,7 @@ class AgentNodeRunnerTest(
     @Autowired val usageRows: io.mszymanski.orknux.server.usage.PersonUsageRepository,
     /** For reading the setup snapshot back as the page does. #446. */
     @Autowired val mapper: tools.jackson.databind.ObjectMapper,
+    @Autowired val goalRows: io.mszymanski.orknux.server.chat.ChatGoalRepository,
 ) {
 
     /**
@@ -209,6 +210,77 @@ class AgentNodeRunnerTest(
         start()
         assertThat(received.single()).contains(AgentBriefing.REPORT_EVERYTHING)
             .doesNotContain(AgentBriefing.REPORT_NOTHING)
+    }
+
+    /**
+     * `/goal` in the message that started a step - a Slack mention, with no
+     * composer to read it - sets a goal on the step's session. The step's turn
+     * is its first iteration; the reviewer (here the same stub, which never
+     * says met) judges it when the step ends, and the next iteration is woken
+     * in the session the way a watcher's turn is, until the turns run out.
+     */
+    @Test
+    fun `a goal set with slash goal in the starting message is worked on turn after turn in the run's session`() {
+        val agentId = agent("Investigator", model(serveAnswer()), prompt = "You look into incidents.")
+        withSession(agentId)
+
+        start(input = """{"text":"<@U1> /goal Summarise the outage until it names the cause max 2"}""")
+
+        val step = steps.findAll().single { it.nodeKey == "think" }
+        val session = requireNotNull(step.sessionId)
+        val goal = requireNotNull(goalRows.findFirstByLlmSessionIdOrderByIdDesc(session))
+        assertThat(goal.chatId).isNull()
+        assertThat(goal.goal).isEqualTo("Summarise the outage")
+        assertThat(goal.condition).isEqualTo("it names the cause")
+        assertThat(goal.maxIterations).isEqualTo(2)
+        // The step's own turn was told the goal: it is the first iteration.
+        assertThat(received.first()).contains("Goal · iteration 1 of 2").contains("Summarise the outage")
+
+        org.awaitility.Awaitility.await().atMost(java.time.Duration.ofSeconds(30)).until {
+            goalRows.findById(requireNotNull(goal.id)).get().status == io.mszymanski.orknux.server.chat.ChatGoalStatus.EXHAUSTED
+        }
+        // The second iteration was a turn of the agent's, woken with the reviewer's feedback and told why.
+        assertThat(received.any { "Goal · iteration 2 of 2" in it && "the goal the person set" in it })
+            .describedAs(received.joinToString("\n---\n") { it.take(300) }).isTrue()
+    }
+
+    /**
+     * How far an agent goes on its own is the agent's, and a node may say
+     * otherwise for itself. Default says nothing, so an agent left alone is
+     * briefed exactly as before; Active and Passive each add their own
+     * sentence, and a node naming one wins over the agent's.
+     */
+    @Test
+    fun `an agent's initiative is in its briefing, Default says nothing, and a node may override it`() {
+        val modelId = model(serveAnswer())
+        val agentId = agent("Investigator", modelId, prompt = "You look into incidents.")
+        graph(agentId)
+        start()
+        assertThat(received.single()).doesNotContain(AgentBriefing.INITIATIVE_ACTIVE).doesNotContain(AgentBriefing.INITIATIVE_PASSIVE)
+
+        received.clear()
+        graphQlTester.document(
+            """mutation { updateAgent(id: $agentId, input: {
+                 name: "Investigator", modelId: $modelId, systemPrompt: "You look into incidents.", initiative: ACTIVE
+               }) { initiative } }""",
+        ).execute().path("updateAgent.initiative").entity(String::class.java).isEqualTo("ACTIVE")
+        start()
+        assertThat(received.single()).contains(AgentBriefing.INITIATIVE_ACTIVE).doesNotContain(AgentBriefing.INITIATIVE_PASSIVE)
+
+        received.clear()
+        graphQlTester.document(
+            """
+            mutation {
+              saveWorkflowGraph(workspaceId: $workspaceId, workflowId: $workflowId, input: {
+                nodes: [{ key: "think", kind: AGENT, name: "Investigator", agentId: $agentId, x: 0, y: 0,
+                          mappings: [{ name: "initiative", expression: "passive", mode: VALUE }] }],
+                edges: []
+              }) { nodes { key } }
+            }
+            """,
+        ).execute()
+        start()
+        assertThat(received.single()).contains(AgentBriefing.INITIATIVE_PASSIVE).doesNotContain(AgentBriefing.INITIATIVE_ACTIVE)
     }
 
     /**
@@ -855,12 +927,18 @@ class AgentNodeRunnerTest(
      * the node, as it always did.
      */
     @Test
-    fun `a question from Slack is said by its author, any other by the node`() {
+    fun `a question from Slack is said by its author in its channel, any other by the node`() {
         val agentId = agent("Reviewer", model(serveAnswer()), prompt = "You summarise incidents.")
         withSession(agentId)
 
         start(input = """{"text":"the database fell over","channel":"C0123","ts":"1700000000.000100","user":"U0123ABCD"}""")
         val asked = { sessionEvents.findAll().filter { it.kind == io.mszymanski.orknux.server.llm.LlmSessionEventKind.USER }.map { it.actor } }
+        // The channel beside them, in the form the decorator draws as #its-name.
+        assertThat(asked()).containsExactly("U0123ABCD in <#C0123>")
+
+        // A direct message has no channel name to draw, so only the author is said.
+        sessionEvents.deleteAll()
+        start(input = """{"text":"the database fell over","channel":"D0123","ts":"1700000000.000200","user":"U0123ABCD"}""")
         assertThat(asked()).containsExactly("U0123ABCD")
 
         sessionEvents.deleteAll()

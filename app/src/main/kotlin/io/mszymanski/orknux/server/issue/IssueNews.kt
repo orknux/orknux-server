@@ -74,6 +74,13 @@ enum class IssueNewsKind {
      * over and how it went, and how it went is in the words beside it.
      */
     TASK_FINISHED,
+
+    /**
+     * Something an agent told a person with `notify_person`: a reminder they
+     * asked for, or news from work it is doing for them. [IssueNewsItem.link]
+     * is the conversation it came from.
+     */
+    NOTE,
 }
 
 /**
@@ -165,6 +172,10 @@ class IssueNewsItem(
 
     @Column(name = "audience_name", nullable = false, length = 120)
     val audienceName: String,
+
+    /** What pressing it opens, where the news is about neither an issue nor a task: a NOTE's conversation. */
+    @Column(length = 500)
+    val link: String? = null,
 
     @Column(nullable = false)
     val at: OffsetDateTime = OffsetDateTime.now(),

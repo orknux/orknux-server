@@ -86,6 +86,17 @@ data class PersonSaidInTurn(val sessionId: Long, val saidBy: String, val text: S
 
 interface SessionEventRepository : JpaRepository<SessionEvent, Long> {
 
+    /** A workspace's reminders still to come up - timers its agents set - soonest first; for `/schedules`. */
+    @Query(
+        "SELECT e FROM SessionEvent e, LlmSession s WHERE e.sessionId = s.id AND s.workspaceId = :workspace " +
+            "AND e.kind = :kind AND e.deliveredAt IS NULL ORDER BY e.dueAt ASC",
+    )
+    fun waitingIn(
+        @Param("workspace") workspace: Long,
+        @Param("kind") kind: SessionEventKind,
+        pageable: org.springframework.data.domain.Pageable,
+    ): List<SessionEvent>
+
     @Query(
         "SELECT e FROM SessionEvent e WHERE e.sessionId = :session AND e.deliveredAt IS NULL " +
             "AND e.dueAt <= :now ORDER BY e.dueAt, e.id",

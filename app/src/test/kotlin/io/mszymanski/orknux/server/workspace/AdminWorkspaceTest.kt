@@ -366,6 +366,32 @@ class AdminWorkspaceTest(
     }
 
     @Test
+    fun `making a workspace is off until switched on, then makes one audited as coming from here`() {
+        makeAdmin(opsId)
+        val overseer = agent(opsId)
+        val tool = AdminWorkspaceTool.CREATE_WORKSPACE.toolName
+        val name = "made-${System.nanoTime()}"
+
+        assertThat(agentTools.specsFor(overseer).map { it.name }).doesNotContain(tool)
+        assertThat(call(overseer, tool, """{"name":"$name"}""")).contains("switched off for this admin workspace")
+        assertThat(workspaces.findByName(name)).isNull()
+
+        val held = requireNotNull(settings.findByIdOrNull(opsId))
+        held.tools.add(AdminWorkspaceTool.CREATE_WORKSPACE)
+        settings.save(held)
+        assertThat(agentTools.specsFor(overseer).single { it.name == tool }.readOnly).isFalse()
+
+        val answer = call(overseer, tool, """{"name":"$name","description":"for the new team"}""")
+        assertThat(answer).doesNotContain("\"error\"").contains(name)
+        val made = requireNotNull(workspaces.findByName(name))
+        assertThat(made.description).isEqualTo("for the new team")
+        assertThat(audit.findAll().filter { it.workspaceId == made.id }.map { it.message })
+            .anyMatch { it.startsWith("Workspace $name made from admin workspace ops") }
+        // A name that is taken is refused in words.
+        assertThat(call(overseer, tool, """{"name":"$name"}""")).contains("\"error\"")
+    }
+
+    @Test
     fun `a scope switched off is refused in words`() {
         makeAdmin(opsId, scopes = (AdminWorkspaceScope.entries - AdminWorkspaceScope.SESSIONS).toMutableSet())
         val id = conversation(backendId, "in-reach")

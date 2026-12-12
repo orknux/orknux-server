@@ -52,9 +52,19 @@ import java.util.concurrent.atomic.AtomicReference
  * at politely. The permit count is what turns a bound on a run into a bound on
  * the installation.
  */
+/** The timeout a run is held to now: the setting where there is one, the fixed number otherwise. */
+internal fun Bounds.timeout(): Long = timeoutOf?.invoke() ?: timeoutMillis
+
 internal data class Bounds(
     /** How long one run may hold its thread. */
     val timeoutMillis: Long,
+
+    /**
+     * Where the current [timeoutMillis] is read from on every run, when it is an
+     * Admin Settings limit that may change while the server is up; the fixed
+     * number above where it is null.
+     */
+    val timeoutOf: (() -> Long)? = null,
 
     /**
      * How full the heap may be, after a collection, before runs start being
@@ -129,7 +139,7 @@ internal class ScriptGuard(name: String, private val bounds: Bounds) {
         acquire()
         try {
             return newContext().use { polyglot ->
-                val watch = Watch(stopped, timeoutMillis ?: bounds.timeoutMillis)
+                val watch = Watch(stopped, timeoutMillis ?: bounds.timeout())
                 /*
                  * Polled rather than scheduled once, because there are now two
                  * ways to overrun and only one of them is a point in time. Both
@@ -174,7 +184,7 @@ internal class ScriptGuard(name: String, private val bounds: Bounds) {
     /** How the overrun should be described to whoever has to act on it. */
     fun overrunReason(stopped: Overrun?, timeoutMillis: Long? = null): String? = when (stopped) {
         Overrun.MEMORY -> "was taking more of the heap than the server could spare"
-        Overrun.TIME -> "took longer than ${timeoutMillis ?: bounds.timeoutMillis} ms"
+        Overrun.TIME -> "took longer than ${timeoutMillis ?: bounds.timeout()} ms"
         Overrun.STOPPED -> "was cut short because its run was asked to stop"
         null -> null
     }

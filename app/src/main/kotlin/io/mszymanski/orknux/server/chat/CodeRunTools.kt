@@ -98,6 +98,12 @@ class CodeRunTools(
                     required = true,
                 ),
                 ToolParameterSpec(LANGUAGE, "\"python\" (the default) or \"javascript\".", required = false),
+                ToolParameterSpec(
+                    DESCRIPTION,
+                    "What this program does, in a few words - \"count paid orders by month\". Shown beside the call " +
+                        "to whoever reads the conversation, so they need not read the code to know what it was for.",
+                    required = false,
+                ),
             ),
         )
     }
@@ -143,6 +149,8 @@ class CodeRunTools(
             sessionId = session,
             language = language,
             timeoutMillis = tuning[Tunable.CODE_RUN_SECONDS] * 1000L,
+            // Its own count, none by default: the clock above is what stops a program, not its row count.
+            statementLimit = tuning[Tunable.CODE_RUN_STATEMENTS] * 1_000_000L,
             tools = agent?.let { door(it, session, called) },
             // Nothing a function gets without asking: what it reaches is the agent's grants, through the door.
             confined = true,
@@ -192,6 +200,9 @@ class CodeRunTools(
         const val RUN = "code_run"
         const val CODE = "code"
         const val LANGUAGE = "language"
+
+        /** Said for the reader of the transcript; the run itself never reads it. */
+        const val DESCRIPTION = "description"
 
         /**
          * Asking another agent starts a conversation and waiting for one holds

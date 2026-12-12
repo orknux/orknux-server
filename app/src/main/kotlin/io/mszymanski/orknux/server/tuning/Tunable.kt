@@ -37,6 +37,8 @@ enum class TuningUnit(val said: String) {
     KILOBITS_PER_SECOND("kbit/s"),
     MILLISECONDS("ms"),
     DAYS("days"),
+    MILLION_STATEMENTS("million statements"),
+    STATEMENTS("statements"),
 }
 
 /**
@@ -257,6 +259,36 @@ enum class Tunable(
         "How many matches one XML or SVG question lists",
         "An agent querying an XML file or measuring an SVG is handed this many nodes or rows at a time, with the total counted, and pages through the rest.",
     ),
+    ZIP_MB(
+        "zip.mb", 25, 1, null, TuningSection.AGENTS, TuningUnit.MB,
+        "ZIP archives: the most their files may come to",
+        "Unpacked with zip_extract or pdf_fromHtmlZip, or packed with zip_files. The files are held in memory while it is done, and unpacked into scratchpads, which have a budget of their own.",
+    ),
+    ZIP_FILES_MOST(
+        "zip.files.most", 50, 1, null, TuningSection.AGENTS, TuningUnit.ITEMS,
+        "ZIP archives: how many files one may hold",
+        "Unpacked with zip_extract or pdf_fromHtmlZip, or packed with zip_files; each unpacked file becomes a scratchpad.",
+    ),
+    SQLITE_ROWS_MOST(
+        "sqlite.rows.most", 100, 1, null, TuningSection.AGENTS, TuningUnit.ITEMS,
+        "How many rows one SQLite query answers",
+        "An agent querying an attached SQLite database is handed this many rows at a time and pages through the rest.",
+    ),
+    SQLITE_ANSWER_CHARACTERS(
+        "sqlite.answer.characters", 60000, 1000, null, TuningSection.AGENTS, TuningUnit.CHARACTERS,
+        "How much of a SQLite query's result one answer hands a model",
+        "Rows stop being added once the answer would pass this; the agent is told to page on or to let the query count.",
+    ),
+    SQLITE_VALUE_CHARACTERS(
+        "sqlite.value.characters", 500, 20, null, TuningSection.AGENTS, TuningUnit.CHARACTERS,
+        "How much of one long value a SQLite query shows",
+        "A longer text in one cell is cut to this with its length said.",
+    ),
+    SQLITE_QUERY_SECONDS(
+        "sqlite.query.seconds", 30, 1, null, TuningSection.AGENTS, TuningUnit.SECONDS,
+        "How long one SQLite query may run",
+        "A query still running then is stopped and the agent told to let it do less.",
+    ),
     XML_FILE_MB(
         "xml.file.mb", 20, 1, null, TuningSection.AGENTS, TuningUnit.MB,
         "The largest XML or SVG file an agent may query or measure",
@@ -331,6 +363,11 @@ enum class Tunable(
         "How long a program an agent runs with code_run may take",
         "Longer than a function's limit, because such a program may call the agent's own tools in a loop - a status per hundred orders - and every call is waited for. Past this it is stopped, and the agent is told so.",
     ),
+    CODE_RUN_STATEMENTS(
+        "code.run.statements", 0, 0, null, TuningSection.AGENTS, TuningUnit.MILLION_STATEMENTS,
+        "How many statements a program an agent runs with code_run may execute",
+        "In millions. 0 is no count at all, and the time limit above is what stops it: a program reading a large CSV runs several statements a row, and the five million functions are held to stopped one a few hundred thousand rows in, far inside its time.",
+    ),
     CODE_RUN_TOOL_CALLS(
         "code.run.tool.calls", 500, 0, null, TuningSection.AGENTS, TuningUnit.TIMES,
         "How many of its tools one code_run program may call",
@@ -368,6 +405,32 @@ enum class Tunable(
         "search.timeout.seconds", 20, 1, null, TuningSection.CODE, TuningUnit.SECONDS,
         "How long one web search may take",
         "Counted for the search provider's answer, not for reading the pages it names.",
+    ),
+    // A share of the heap, and the rest of the server has to live in what is left: 90 leaves it a tenth.
+    LARGE_FILES_HEAP_PERCENT(
+        ExecutionKnob.LARGE_FILES_HEAP_PERCENT, TuningSection.CODE, TuningUnit.PERCENT,
+        "Large files' share of the heap",
+        "How much of the server's memory large files may use at once. A file that code_run or a plugin reads, or that orkbox_import puts into a box, takes several times its size in memory while it is in use. When the next one would go past this share, it waits for room and is then refused with a message - instead of the server running out of memory and stopping every chat and run. Raise it to let bigger files through; lower it to keep more memory for everything else.",
+    ),
+    LARGE_FILES_WAIT_SECONDS(
+        ExecutionKnob.LARGE_FILES_WAIT_SECONDS, TuningSection.CODE, TuningUnit.SECONDS,
+        "How long a large file waits for room in memory",
+        "When other large files are using the share above, the next one waits this long for them to finish. After that it is refused, saying the server is busy with other large files; asking again later can work.",
+    ),
+    SCRIPT_TIMEOUT_MILLIS(
+        ExecutionKnob.SCRIPT_TIMEOUT_MILLIS, TuningSection.CODE, TuningUnit.MILLISECONDS,
+        "How long a function or tool may run",
+        "A workspace's function or tool, written in JavaScript or Python, is stopped after this long and the run says so. A function or tool with a timeout of its own, or a workspace default, uses that instead. Starts from ORKNUX_SCRIPT_TIMEOUT_MILLIS.",
+    ),
+    SCRIPT_STATEMENT_LIMIT(
+        ExecutionKnob.SCRIPT_STATEMENT_LIMIT, TuningSection.CODE, TuningUnit.STATEMENTS,
+        "How many statements a function or tool may execute",
+        "What catches a loop that never ends. A program that walks a large file runs several statements per row, so a big file can reach this long before it is slow. code_run has its own setting. Starts from ORKNUX_SCRIPT_STATEMENT_LIMIT.",
+    ),
+    PLUGIN_STATEMENT_LIMIT(
+        ExecutionKnob.PLUGIN_STATEMENT_LIMIT, TuningSection.CODE, TuningUnit.STATEMENTS,
+        "How many statements a plugin call may execute",
+        "Larger than a function's: a plugin is a whole bundle, and loading it is more work than calling one function. Starts from ORKNUX_PLUGIN_STATEMENT_LIMIT.",
     ),
     SCRIPT_LOG_LINES(
         ExecutionKnob.SCRIPT_LOG_LINES, TuningSection.CODE, TuningUnit.LINES,
@@ -1071,6 +1134,26 @@ enum class Tunable(
         "task.model.retries", 6, 0, null, TuningSection.AGENTS, TuningUnit.TIMES,
         "How many times a task tries its model again after it could not be reached",
         "A rate limit or an outage parks the task and tries again, waiting longer each time; 0 ends the task at the first.",
+    ),
+    RATE_LIMIT_RETRIES(
+        "model.rate.limit.retries", 5, 0, null, TuningSection.AGENTS, TuningUnit.TIMES,
+        "How many times an agent's turn waits out a rate limit",
+        "A model call the provider rate limits is waited out and the same round asked again, keeping the work done so far - for every agent, asked or asking, in a chat, a step or a task. 0 ends the turn at the first.",
+    ),
+    RATE_LIMIT_LONGEST_SECONDS(
+        "model.rate.limit.longest.seconds", 120, 5, null, TuningSection.AGENTS, TuningUnit.SECONDS,
+        "The longest an agent waits out a rate limit before asking again",
+        "The wait starts at fifteen seconds and doubles each time, up to this.",
+    ),
+    ASK_MODEL_RETRIES(
+        "ask.model.retries", 4, 0, null, TuningSection.AGENTS, TuningUnit.TIMES,
+        "How many times an asked agent is tried again after its model could not be reached",
+        "A rate limit or an outage in a subagent's turn is waited out and the turn asked again, where the workflow node it was asked from sets no retries of its own - always, from a chat or a task. 0 hands the failure straight back to the agent that asked.",
+    ),
+    ASK_MODEL_RETRY_LONGEST_SECONDS(
+        "ask.model.retry.longest.seconds", 120, 5, null, TuningSection.AGENTS, TuningUnit.SECONDS,
+        "The longest an asked agent waits before its model is tried again",
+        "The wait starts at fifteen seconds and doubles each time, up to this.",
     ),
     TASK_MODEL_RETRY_LONGEST_SECONDS(
         "task.model.retry.longest.seconds", 300, 10, null, TuningSection.AGENTS, TuningUnit.SECONDS,

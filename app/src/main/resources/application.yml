@@ -977,6 +977,17 @@ orknux:
     sheet.unpacked.mb: ${ORKNUX_TUNING_SHEET_UNPACKED_MB:100}
     # xml_query, svg_measure and pdf_search: answers about a large file instead of the file.
     xml.matches.most: ${ORKNUX_TUNING_XML_MATCHES_MOST:50}
+    # Large files read whole into a sandbox or moved by a box: their share of the heap, and the wait for room.
+    large.files.heap.percent: ${ORKNUX_TUNING_LARGE_FILES_HEAP_PERCENT:30}
+    large.files.wait.seconds: ${ORKNUX_TUNING_LARGE_FILES_WAIT_SECONDS:30}
+    # zip_extract, zip_files and pdf_fromHtmlZip: what one archive may hold.
+    zip.mb: ${ORKNUX_TUNING_ZIP_MB:25}
+    zip.files.most: ${ORKNUX_TUNING_ZIP_FILES_MOST:50}
+    # sqlite_tables and sqlite_query: an attached database asked, never read whole.
+    sqlite.rows.most: ${ORKNUX_TUNING_SQLITE_ROWS_MOST:100}
+    sqlite.answer.characters: ${ORKNUX_TUNING_SQLITE_ANSWER_CHARACTERS:60000}
+    sqlite.value.characters: ${ORKNUX_TUNING_SQLITE_VALUE_CHARACTERS:500}
+    sqlite.query.seconds: ${ORKNUX_TUNING_SQLITE_QUERY_SECONDS:30}
     xml.file.mb: ${ORKNUX_TUNING_XML_FILE_MB:20}
     xml.attribute.characters: ${ORKNUX_TUNING_XML_ATTRIBUTE_CHARACTERS:200}
     svg.group.gap.percent: ${ORKNUX_TUNING_SVG_GROUP_GAP_PERCENT:100}
@@ -992,6 +1003,8 @@ orknux:
     watcher.match.characters: ${ORKNUX_TUNING_WATCHER_MATCH_CHARACTERS:1000000}
     watcher.result.characters: ${ORKNUX_TUNING_WATCHER_RESULT_CHARACTERS:10000}
     code.run.seconds: ${ORKNUX_TUNING_CODE_RUN_SECONDS:300}
+    # In millions; 0 is no statement count for code_run, whose time limit stops it instead.
+    code.run.statements: ${ORKNUX_TUNING_CODE_RUN_STATEMENTS:0}
     code.run.tool.calls: ${ORKNUX_TUNING_CODE_RUN_TOOL_CALLS:500}
     http.timeout.seconds: ${ORKNUX_TUNING_HTTP_TIMEOUT_SECONDS:30}
     http.body.characters: ${ORKNUX_TUNING_HTTP_BODY_CHARACTERS:200000}
@@ -1000,6 +1013,12 @@ orknux:
     search.results.most: ${ORKNUX_TUNING_SEARCH_RESULTS_MOST:20}
     search.timeout.seconds: ${ORKNUX_TUNING_SEARCH_TIMEOUT_SECONDS:20}
     script.log.lines: ${ORKNUX_TUNING_SCRIPT_LOG_LINES:500}
+    # The sandboxes' bounds, on Admin Settings. Each starts from the older variable
+    # under orknux.script / orknux.plugin, so an installation that set one keeps it.
+    # A plugin's time is the Plugin timeout setting already, and is not here.
+    script.timeout.millis: ${ORKNUX_TUNING_SCRIPT_TIMEOUT_MILLIS:${orknux.script.timeout-millis:30000}}
+    script.statement.limit: ${ORKNUX_TUNING_SCRIPT_STATEMENT_LIMIT:${orknux.script.statement-limit:5000000}}
+    plugin.statement.limit: ${ORKNUX_TUNING_PLUGIN_STATEMENT_LIMIT:${orknux.plugin.statement-limit:10000000}}
     command.timeout.seconds: ${ORKNUX_TUNING_COMMAND_TIMEOUT_SECONDS:600}
     command.output.characters: ${ORKNUX_TUNING_COMMAND_OUTPUT_CHARACTERS:200000}
     pictures.per.run: ${ORKNUX_TUNING_PICTURES_PER_RUN:20}
@@ -1114,6 +1133,12 @@ orknux:
     # Waited out by the tool runner, outside the sandbox and its wall clock.
     task.model.retries: ${ORKNUX_TUNING_TASK_MODEL_RETRIES:6}
     task.model.retry.longest.seconds: ${ORKNUX_TUNING_TASK_MODEL_RETRY_LONGEST_SECONDS:300}
+    # A rate-limited model call, waited out inside the turn and the round asked again.
+    model.rate.limit.retries: ${ORKNUX_TUNING_MODEL_RATE_LIMIT_RETRIES:5}
+    model.rate.limit.longest.seconds: ${ORKNUX_TUNING_MODEL_RATE_LIMIT_LONGEST_SECONDS:120}
+    # An asked agent's turn stopped by a rate limit or an outage, where no workflow node's retries apply.
+    ask.model.retries: ${ORKNUX_TUNING_ASK_MODEL_RETRIES:4}
+    ask.model.retry.longest.seconds: ${ORKNUX_TUNING_ASK_MODEL_RETRY_LONGEST_SECONDS:120}
     plugin.rate.limit.wait.seconds: ${ORKNUX_TUNING_PLUGIN_RATE_LIMIT_WAIT_SECONDS:90}
     kafka.timeout.seconds: ${ORKNUX_TUNING_KAFKA_TIMEOUT_SECONDS:15}
     plugin.rate.limit.attempts: ${ORKNUX_TUNING_PLUGIN_RATE_LIMIT_ATTEMPTS:2}

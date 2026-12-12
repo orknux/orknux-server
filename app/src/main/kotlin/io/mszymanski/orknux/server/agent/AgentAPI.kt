@@ -484,8 +484,10 @@ class AgentAPI(
          */
         val roundsWere = agent.maxRounds
         val chattinessWas = agent.chattiness
+        val initiativeWas = agent.initiative
         // Left out, left alone: an older client or a tool updating something else.
         input.chattiness?.let { agent.chattiness = it }
+        input.initiative?.let { agent.initiative = it }
         input.maxRounds?.let {
             if (it !in MIN_CHAT_ROUNDS..MAX_CHAT_ROUNDS) throw ChatRoundsOutOfRangeException(it)
         }
@@ -812,6 +814,13 @@ class AgentAPI(
                 agent.workspaceId,
                 WorkspaceAuditCategory.AGENT,
                 "Agent ${agent.name} progress messages set to ${agent.chattiness.name.lowercase()}",
+            )
+        }
+        if (agent.initiative != initiativeWas) {
+            auditRecorder.record(
+                agent.workspaceId,
+                WorkspaceAuditCategory.AGENT,
+                "Agent ${agent.name} initiative set to ${agent.initiative.name.lowercase()}",
             )
         }
         if (agent.maxRounds != roundsWere) {
@@ -1462,6 +1471,8 @@ data class UpdateAgentInput(
     val reasoningEffort: String? = null,
     /** How much it says while it works; null leaves it alone. */
     val chattiness: Chattiness? = null,
+    /** How far it goes on its own before handing back; null leaves it alone. */
+    val initiative: Initiative? = null,
 )
 
 data class AgentView(
@@ -1524,6 +1535,8 @@ data class AgentView(
     val reasoningEffort: String?,
     /** How much it says while it works. */
     val chattiness: Chattiness,
+    /** How far it goes on its own before handing back. */
+    val initiative: Initiative = Initiative.DEFAULT,
 ) {
     /**
      * @param withheld names left out of [tools] and [requiredTools]: the flag
@@ -1578,6 +1591,7 @@ data class AgentView(
         maxSubagentsAtOnce = agent.maxSubagentsAtOnce,
         reasoningEffort = agent.reasoningEffort,
         chattiness = agent.chattiness,
+        initiative = agent.initiative,
     )
 }
 

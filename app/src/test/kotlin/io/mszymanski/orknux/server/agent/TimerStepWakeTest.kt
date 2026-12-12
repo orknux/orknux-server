@@ -179,7 +179,7 @@ class TimerStepWakeTest(
             assertThat(carried!!.status).isEqualTo(ExecutionStatus.COMPLETED)
             assertThat(carried.startedFrom).isEqualTo(first)
         }
-        assertThat(asked.last()).contains("no open pull requests").contains("started by the answer of an agent you asked")
+        assertThat(asked.last()).contains("no open pull requests").contains("started by an answer you were waiting for")
         assertThat(lines.findAll().any { "was woken by an answer it asked for" in (it.content ?: "") }).isTrue()
     }
 

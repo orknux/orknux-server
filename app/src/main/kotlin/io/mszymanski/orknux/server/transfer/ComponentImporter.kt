@@ -27,6 +27,7 @@ import io.mszymanski.orknux.server.agent.AgentToolParam
 import io.mszymanski.orknux.server.agent.AgentToolRepository
 import io.mszymanski.orknux.server.agent.AgentType
 import io.mszymanski.orknux.server.agent.Chattiness
+import io.mszymanski.orknux.server.agent.Initiative
 import io.mszymanski.orknux.server.agent.SkillCatalog
 import io.mszymanski.orknux.server.agent.SkillCatalogRepository
 import io.mszymanski.orknux.server.agent.SkillKeys
@@ -1475,6 +1476,7 @@ class ComponentImporter(
                     maxSubagentsAtOnce = node.integer("maxSubagentsAtOnce"),
                     reasoningEffort = node.text("reasoningEffort"),
                     chattiness = node.enumOf("chattiness", Chattiness.MEDIUM, component),
+                    initiative = node.enumOf("initiative", Initiative.DEFAULT, component),
                     icon = node.text("icon"),
                 ),
             ).id!!

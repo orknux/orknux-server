@@ -259,6 +259,12 @@ class OrknuxTools(
     /** The model page's own save, for its access check and audit entry. Lazy: it is a controller. */
     @param:Lazy private val modelApi: io.mszymanski.orknux.server.model.ModelAPI,
     private val connections: io.mszymanski.orknux.connector.connection.WorkspaceConnectionService,
+    /**
+     * The Integrations page's own save, for orknux_create_connection: its access
+     * check, its defaults for an address and a preset, and its audit entry.
+     * Lazy: it is a controller.
+     */
+    @param:Lazy private val connectionApi: io.mszymanski.orknux.server.integration.WorkspaceConnectionAPI,
     private val mcpServers: io.mszymanski.orknux.connector.connection.McpServerService,
     /** The Tasks page's own start, for its access check and audit entry. Lazy: it is a controller, and tasks run agents. */
     @param:Lazy private val taskApi: io.mszymanski.orknux.server.task.TaskAPI,
@@ -273,6 +279,8 @@ class OrknuxTools(
      * words it can act on, rather than drawn as a diff somebody accepts.
      */
     private val scripts: io.mszymanski.orknux.workflow.script.ScriptRunner,
+    /** Everything that will happen later in the workspace, for orknux_schedules and /schedules. */
+    private val coming: io.mszymanski.orknux.server.schedule.WorkspaceSchedules,
 ) {
 
     /**
@@ -331,7 +339,7 @@ class OrknuxTools(
      * else starts at Offer (BuiltInTools.startsOffered). Read by every place that gives an agent its marks -
      * a new agent, the grant given afresh - and by the migration's test.
      */
-    fun startsHidden(): Set<String> = DiagramTools.STARTS_HIDDEN
+    fun startsHidden(): Set<String> = STARTS_HIDDEN
 
     private fun ownSpecs(scope: OrknuxScope): List<ToolSpec> = buildList {
         add(
@@ -353,6 +361,15 @@ class OrknuxTools(
                     ),
                     ToolParameterSpec("limit", "How many to return; 20 by default, 100 at most.", required = false),
                 ),
+            ),
+        )
+        add(
+            ToolSpec(
+                name = SCHEDULES,
+                description = "What will happen later in this workspace on its own, soonest first: agents' schedules " +
+                    "that come round, reminders agents set once, and workflow triggers that fire on a cron - each with " +
+                    "when it next comes up.",
+                parameters = emptyList(),
             ),
         )
         add(
@@ -971,6 +988,42 @@ class OrknuxTools(
             )
             add(
                 ToolSpec(
+                    name = CREATE_CONNECTION,
+                    description =
+                        "Adds a connection to this workspace, as the Integrations page's Add does - a Slack bot, a " +
+                            "mail account, an HTTP API, SMPP and the rest - with its credential, which is stored " +
+                            "encrypted. Nothing is tested by adding it; the page's Test does that. Answers its id and " +
+                            "the page to open it on, where everything else about it is set.",
+                    parameters = listOf(
+                        ToolParameterSpec("name", "What it is called in the workspace.", required = true),
+                        ToolParameterSpec(
+                            "type",
+                            "Its kind: " + io.mszymanski.orknux.connector.connection.ConnectionType.entries.joinToString(", ") { it.name } + ".",
+                            required = true,
+                        ),
+                        ToolParameterSpec("url", "Its address: a base URL, or a host for mail and SMPP. Left out, the kind's own default where it has one.", required = false),
+                        ToolParameterSpec("description", "A line saying what it is for.", required = false),
+                        ToolParameterSpec(
+                            "authType",
+                            "How an HTTP connection signs in: " + io.mszymanski.orknux.connector.connection.AuthType.entries.joinToString(", ") { it.name } + ".",
+                            required = false,
+                        ),
+                        ToolParameterSpec("secret", "The credential: a token, an API key, a password, a Slack bot token.", required = false),
+                        ToolParameterSpec("appToken", "A Slack app-level token (xapp-...), for Socket Mode.", required = false),
+                        ToolParameterSpec("username", "The user name a mail or SMPP connection signs in with (SMPP's System ID).", required = false),
+                        ToolParameterSpec("from", "The sender a mail or SMPP connection sends as.", required = false),
+                        ToolParameterSpec("port", "The port, for mail and SMPP.", required = false, schema = mapOf("type" to "integer")),
+                        ToolParameterSpec(
+                            "security",
+                            "Mail or SMPP transport security: " + io.mszymanski.orknux.connector.connection.MailSecurity.entries.joinToString(", ") { it.name } + ".",
+                            required = false,
+                        ),
+                        ToolParameterSpec("pluginType", "For type PLUGIN: which plugin's kind of connection.", required = false),
+                    ),
+                ),
+            )
+            add(
+                ToolSpec(
                     name = UPDATE_AGENT,
                     description =
                         "Changes an agent's settings. Only what you send changes; a list you send replaces " +
@@ -1042,11 +1095,13 @@ class OrknuxTools(
         when (name) {
             "orknux_workflows" -> workflows(scope)
             "orknux_executions" -> executions(scope, arguments)
+            SCHEDULES -> schedulesComing(scope)
             "orknux_execution" -> execution(scope, arguments)
             AGENTS -> agentList(scope)
             AGENT -> agentDetail(scope, arguments)
             MODELS -> modelList(scope)
             CREATE_AGENT -> createAgent(scope, arguments)
+            CREATE_CONNECTION -> createConnection(scope, arguments)
             UPDATE_AGENT -> updateAgent(scope, arguments)
             UPDATE_MODEL -> updateModel(scope, arguments)
             "orknux_sessions" -> sessionList(scope, arguments)
@@ -1174,6 +1229,28 @@ class OrknuxTools(
                         "url" to runLink(scope.workspaceId, it.id),
                     )
                 },
+            ),
+        )
+    }
+
+    private fun schedulesComing(scope: OrknuxScope): String {
+        val zone = coming.zone()
+        val found = coming.of(scope.workspaceId)
+        return mapper.writeValueAsString(
+            mapOf(
+                "timezone" to zone.id,
+                "count" to found.size,
+                "coming" to found.map {
+                    mapOf(
+                        "kind" to it.kind,
+                        "what" to it.what,
+                        "who" to it.who,
+                        "when" to it.when_,
+                        "next" to it.next?.atZoneSameInstant(zone)?.toOffsetDateTime()?.toString(),
+                        "id" to it.id,
+                    )
+                },
+                "note" to if (found.isEmpty()) "Nothing is scheduled in this workspace." else null,
             ),
         )
     }
@@ -1397,6 +1474,7 @@ class OrknuxTools(
                 "maxSubagentsAtOnce" to view.maxSubagentsAtOnce,
                 "reasoningEffort" to view.reasoningEffort,
                 "chattiness" to view.chattiness.name,
+                "initiative" to view.initiative.name,
                 "memoryShare" to view.memoryShare,
                 "url" to agentLink(scope.workspaceId, view.id),
             ),
@@ -1554,6 +1632,56 @@ class OrknuxTools(
         }
         return mapper.writeValueAsString(
             mapOf("created" to made?.name, "id" to made?.id, "url" to agentLink(scope.workspaceId, made?.id)),
+        )
+    }
+
+    /**
+     * A connection added the way the Integrations page adds one, through its
+     * controller, as whoever the agent acts for. Off on every agent until its
+     * owner turns it on (STARTS_HIDDEN): a connection holds a credential and is
+     * where this workspace's agents reach out from.
+     */
+    private fun createConnection(scope: OrknuxScope, arguments: String): String {
+        if (!scope.mayWrite) return readOnly()
+        val name = text(arguments, "name") ?: return refuse("What is the connection called? Give it a name.")
+        val typed = text(arguments, "type") ?: return refuse("What kind of connection? Give its type.")
+        val type = io.mszymanski.orknux.connector.connection.ConnectionType.entries.firstOrNull { it.name.equals(typed.trim(), ignoreCase = true) }
+            ?: return refuse("There is no connection type called $typed; it is one of " + io.mszymanski.orknux.connector.connection.ConnectionType.entries.joinToString(", ") { it.name })
+        val auth = text(arguments, "authType")?.let { wanted ->
+            io.mszymanski.orknux.connector.connection.AuthType.entries.firstOrNull { it.name.equals(wanted.trim(), ignoreCase = true) }
+                ?: return refuse("There is no sign-in called $wanted; it is one of " + io.mszymanski.orknux.connector.connection.AuthType.entries.joinToString(", ") { it.name })
+        }
+        val security = text(arguments, "security")?.let { wanted ->
+            io.mszymanski.orknux.connector.connection.MailSecurity.entries.firstOrNull { it.name.equals(wanted.trim(), ignoreCase = true) }
+                ?: return refuse("There is no security called $wanted; it is one of " + io.mszymanski.orknux.connector.connection.MailSecurity.entries.joinToString(", ") { it.name })
+        }
+        val made = access.actingIn(scope.workspaceId, scope.actor) {
+            connectionApi.createWorkspaceConnection(
+                io.mszymanski.orknux.connector.connection.CreateWorkspaceConnectionInput(
+                    workspaceId = scope.workspaceId,
+                    name = name,
+                    type = type,
+                    pluginType = text(arguments, "pluginType"),
+                    url = text(arguments, "url"),
+                    description = text(arguments, "description"),
+                    authType = auth,
+                    secret = text(arguments, "secret"),
+                    appToken = text(arguments, "appToken"),
+                    smtpUsername = text(arguments, "username"),
+                    smtpFrom = text(arguments, "from"),
+                    smtpPort = number(arguments, "port")?.toInt(),
+                    smtpSecurity = security,
+                ),
+            )
+        }
+        return mapper.writeValueAsString(
+            mapOf(
+                "created" to made?.name,
+                "id" to made?.id,
+                "type" to made?.type,
+                "url" to link("/workspace/${scope.workspaceId}/integrations"),
+                "note" to "Added, not tested: open it on the Integrations page to test it and to set what else it needs.",
+            ),
         )
     }
 
@@ -2497,14 +2625,29 @@ class OrknuxTools(
         if (node.isNumber) node.asLong() else node.stringValue()?.trim()?.toLongOrNull()
     }.getOrNull()
 
-    private companion object {
+    companion object {
         const val PREFIX = "orknux_"
 
         const val AGENTS = "orknux_agents"
         const val AGENT = "orknux_agent"
         const val MODELS = "orknux_models"
         const val CREATE_AGENT = "orknux_create_agent"
+
+        /** Adds a connection; starts hidden on every agent, see [startsHidden]. */
+        const val CREATE_CONNECTION = "orknux_create_connection"
+
+        /**
+         * The orknux_* tools a new agent starts with hidden: the one that takes
+         * away what people drew, and the one that adds a connection - a
+         * credential, and somewhere every agent here could reach out to. Each
+         * is turned on one agent at a time; V451 and V731 hid them on the
+         * agents already there.
+         */
+        val STARTS_HIDDEN: Set<String> = DiagramTools.STARTS_HIDDEN + CREATE_CONNECTION
         const val UPDATE_AGENT = "orknux_update_agent"
+
+        /** Everything that will happen later in the workspace; `/schedules` in a chat. */
+        const val SCHEDULES = "orknux_schedules"
         const val UPDATE_MODEL = "orknux_update_model"
         const val START_RESEARCH = "orknux_start_research"
         const val RESEARCH = "orknux_research"

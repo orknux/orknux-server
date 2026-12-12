@@ -37,6 +37,7 @@ object AttachmentTypes {
     const val OGG = "audio/ogg"
     const val M4A = "audio/mp4"
     const val AAC = "audio/aac"
+    const val SQLITE = "application/vnd.sqlite3"
 
     /** What every browser sends for a file whose type it does not know. */
     private const val UNKNOWN = "application/octet-stream"
@@ -58,6 +59,10 @@ object AttachmentTypes {
         "oga" to (OGG to setOf("", UNKNOWN, "application/ogg", "audio/x-ogg", "audio/vorbis")),
         "m4a" to (M4A to setOf("", UNKNOWN, "audio/x-m4a", "audio/m4a")),
         "aac" to (AAC to setOf("", UNKNOWN, "audio/x-aac", "audio/aacp")),
+        // A database is read by sqlite_tables and sqlite_query, which go by the file's first bytes anyway.
+        "sqlite" to (SQLITE to setOf("", UNKNOWN, "application/x-sqlite3")),
+        "sqlite3" to (SQLITE to setOf("", UNKNOWN, "application/x-sqlite3")),
+        "db" to (SQLITE to setOf("", UNKNOWN, "application/x-sqlite3")),
     )
 
     /** The type [filename] is filed under, given what the browser [declared]. */

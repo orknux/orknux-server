@@ -1,0 +1,152 @@
+package io.mszymanski.orknux.server.chat
+
+import com.sun.net.httpserver.HttpServer
+import io.mszymanski.orknux.connector.model.ChatCompletion
+import io.mszymanski.orknux.connector.model.ChatTurn
+import io.mszymanski.orknux.connector.model.Hangup
+import io.mszymanski.orknux.connector.model.ModelProviderRepository
+import io.mszymanski.orknux.server.llm.LlmSessionEventRepository
+import io.mszymanski.orknux.server.llm.LlmSessionRecorder
+import io.mszymanski.orknux.server.tuning.Tunable
+import io.mszymanski.orknux.server.tuning.Tunables
+import io.mszymanski.orknux.server.workspace.Workspace
+import io.mszymanski.orknux.server.workspace.WorkspaceRepository
+import org.assertj.core.api.Assertions.assertThat
+import org.junit.jupiter.api.AfterEach
+import org.junit.jupiter.api.BeforeEach
+import org.junit.jupiter.api.Test
+import org.springframework.beans.factory.annotation.Autowired
+import org.springframework.boot.graphql.test.autoconfigure.tester.AutoConfigureGraphQlTester
+import org.springframework.boot.test.context.SpringBootTest
+import org.springframework.data.repository.findByIdOrNull
+import org.springframework.graphql.test.tester.ExecutionGraphQlServiceTester
+import org.springframework.security.test.context.support.WithMockUser
+import java.net.InetAddress
+import java.net.InetSocketAddress
+import java.nio.charset.StandardCharsets
+import java.util.concurrent.atomic.AtomicInteger
+
+/**
+ * A turn the provider rate limits waits it out and asks the same round again,
+ * whoever's turn it is.
+ *
+ * Only a workflow step's failure used to be retried - by its node's policy,
+ * the whole step over - so a main agent on a node came back from an Azure token
+ * limit while an agent it asked ended "could not answer" mid-work, and in a
+ * chat nothing was retried at all. The turn is what every one of them shares,
+ * so the wait is there. Driven against a stub that answers 429 with no
+ * Retry-After - which the client hands straight back - and then answers.
+ */
+@SpringBootTest
+@AutoConfigureGraphQlTester
+@WithMockUser(username = "alice", roles = ["ADMINS"])
+class RateLimitedTurnTest(
+    @Autowired val graphQlTester: ExecutionGraphQlServiceTester,
+    @Autowired val conversation: AgentConversation,
+    @Autowired val providers: ModelProviderRepository,
+    @Autowired val workspaces: WorkspaceRepository,
+    @Autowired val recorder: LlmSessionRecorder,
+    @Autowired val lines: LlmSessionEventRepository,
+    @Autowired val tunables: Tunables,
+) {
+
+    private var workspaceId: Long = 0
+    private var server: HttpServer? = null
+    private val calls = AtomicInteger(0)
+
+    @BeforeEach
+    fun reset() {
+        workspaceId = requireNotNull(workspaces.save(Workspace(name = "rate-limited-${System.nanoTime()}")).id)
+        calls.set(0)
+        // The shortest wait there is, so the test waits seconds rather than a minute; and the
+        // installation's number of waits, which the suite otherwise turns off.
+        tunables.set(Tunable.RATE_LIMIT_LONGEST_SECONDS, 5, "test")
+        tunables.set(Tunable.RATE_LIMIT_RETRIES, 5, "test")
+    }
+
+    @AfterEach
+    fun stop() {
+        server?.stop(0)
+        tunables.set(Tunable.RATE_LIMIT_LONGEST_SECONDS, null, "test")
+        tunables.set(Tunable.RATE_LIMIT_RETRIES, null, "test")
+    }
+
+    @Test
+    fun `a rate-limited round is waited out and asked again, and the session says so`() {
+        val (modelId, agentId) = agent(limitedTimes = 1)
+        val session = recorder.open(workspaceId, "chat", "rate-${System.nanoTime()}")
+
+        val started = System.nanoTime()
+        val answer = conversation.answer(modelId, agentId, listOf(ChatTurn("user", "Two and two?")), into = session)
+
+        assertThat(answer).describedAs(answer.toString()).isInstanceOf(ChatCompletion.Answered::class.java)
+        assertThat((answer as ChatCompletion.Answered).content).isEqualTo("Four.")
+        assertThat(calls.get()).isEqualTo(2)
+        assertThat((System.nanoTime() - started) / 1_000_000).isGreaterThanOrEqualTo(4_500)
+        assertThat(lines.findAll().filter { it.sessionId == session }.mapNotNull { it.content })
+            .anyMatch { "rate limited" in it && "(1 of 5)" in it }
+    }
+
+    @Test
+    fun `it gives up after the setting's number of waits`() {
+        tunables.set(Tunable.RATE_LIMIT_RETRIES, 1, "test")
+        val (modelId, agentId) = agent(limitedTimes = 5)
+
+        val answer = conversation.answer(modelId, agentId, listOf(ChatTurn("user", "Two and two?")))
+
+        assertThat(answer).isInstanceOf(ChatCompletion.Failed::class.java)
+        assertThat(calls.get()).isEqualTo(2)
+    }
+
+    @Test
+    fun `Stop ends the wait at once`() {
+        val (modelId, agentId) = agent(limitedTimes = 5)
+        val hangup = Hangup()
+        Thread { Thread.sleep(500); hangup.hangUp() }.start()
+
+        val started = System.nanoTime()
+        val answer = conversation.answer(modelId, agentId, listOf(ChatTurn("user", "Two and two?")), hangup = hangup)
+
+        assertThat(answer).isInstanceOf(ChatCompletion.Failed::class.java)
+        assertThat((System.nanoTime() - started) / 1_000_000).isLessThan(4_000)
+        assertThat(calls.get()).isEqualTo(1)
+    }
+
+    /** An agent on a stub that answers 429, with no Retry-After, [limitedTimes] times and then "Four.". */
+    private fun agent(limitedTimes: Int): Pair<Long, Long> {
+        val stub = HttpServer.create(InetSocketAddress(InetAddress.getLoopbackAddress(), 0), 0)
+        stub.createContext("/chat/completions") { exchange ->
+            exchange.requestBody.reader(StandardCharsets.UTF_8).use { it.readText() }
+            val (status, body) = if (calls.getAndIncrement() < limitedTimes) {
+                429 to """{"error":{"code":"429","message":"Your requests to stub have exceeded token rate limit."}}"""
+            } else {
+                200 to """{"choices":[{"message":{"role":"assistant","content":"Four."},"finish_reason":"stop"}],""" +
+                    """"usage":{"prompt_tokens":3,"completion_tokens":1}}"""
+            }
+            exchange.responseHeaders.add("Content-Type", "application/json")
+            val bytes = body.toByteArray(StandardCharsets.UTF_8)
+            exchange.sendResponseHeaders(status, bytes.size.toLong())
+            exchange.responseBody.use { it.write(bytes) }
+            exchange.close()
+        }
+        stub.start()
+        server = stub
+        val endpoint = "http://${stub.address.hostString}:${stub.address.port}"
+        val providerId = graphQlTester.document(
+            """mutation { createModelProvider(input: {
+                 workspaceId: $workspaceId, name: "Stub", endpoint: "$endpoint", type: OPENAI, secret: "sk-test"
+               }) { id } }""",
+        ).execute().errors().verify().path("createModelProvider.id").entity(Long::class.java).get()
+        // The client's own Retry-After wait is not what is under test.
+        requireNotNull(providers.findByIdOrNull(providerId)).let { it.acceptRetryAfter = false; providers.save(it) }
+        val modelId = graphQlTester.document(
+            """mutation { createModel(input: { providerId: $providerId, name: "Stub", modelId: "stub", kind: CHAT }) { id } }""",
+        ).execute().errors().verify().path("createModel.id").entity(Long::class.java).get()
+        val agentId = graphQlTester.document(
+            """mutation { createAgent(input: { workspaceId: $workspaceId, name: "Limited", type: LLM }) { id } }""",
+        ).execute().errors().verify().path("createAgent.id").entity(Long::class.java).get()
+        graphQlTester.document("""mutation { updateAgent(id: $agentId, input: { name: "Limited", modelId: $modelId }) { id } }""")
+            .execute().errors().verify()
+        return modelId to agentId
+    }
+}

@@ -118,6 +118,15 @@ enum class ConnectionType {
      * a form handler is the receiver's business and was never visible from here.
      */
     HTTP,
+
+    /**
+     * An SMS gateway or a carrier's SMSC, spoken to over SMPP: agents granted
+     * it send text messages with sms_send. Its url is a host name, its port
+     * and system id are the smtp* fields - they describe a server whichever
+     * protocol it speaks - its password the secret, and smtpFrom the sender a
+     * phone shows: a number, or a name of up to eleven letters.
+     */
+    SMPP,
 }
 
 /**
@@ -551,6 +560,7 @@ class WorkspaceConnection(
              * as: a user name and a password, or there is nothing to read.
              */
             ConnectionType.IMAP -> url.isNotBlank() && !smtpUsername.isNullOrBlank() && credentialSet
+            ConnectionType.SMPP -> url.isNotBlank() && !smtpUsername.isNullOrBlank() && credentialSet && !smtpFrom.isNullOrBlank()
 
             // An app is its id and its secret; either alone asks Reddit for nothing.
             ConnectionType.REDDIT -> !clientId.isNullOrBlank() && credentialSet

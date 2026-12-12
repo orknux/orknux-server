@@ -103,6 +103,10 @@ class WatcherFollowUp(
     private val held: io.mszymanski.orknux.server.llm.LlmSessionRepository,
     /** The working timezone, which a retry's time is said in. */
     private val installation: io.mszymanski.orknux.server.attachment.InstallationSettings,
+    /** A goal set in the thread is reviewed after each turn woken here; see ChatGoals.sessionTurnEnded. */
+    private val goals: org.springframework.beans.factory.ObjectProvider<io.mszymanski.orknux.server.chat.ChatGoals>,
+    /** The Slack "is typing" mark, on the message the run came from while a turn after it works. */
+    private val working: ObjectProvider<io.mszymanski.orknux.server.trigger.SessionWorkingMark>,
 ) {
 
     private val log = LoggerFactory.getLogger(javaClass)
@@ -129,12 +133,17 @@ class WatcherFollowUp(
         if (!running.add(session)) return
         turns.execute {
             try {
-                followRetrying(session)
+                // The run's message shows the agent working through this turn, as it did through the step's.
+                val marks = working.ifAvailable
+                if (marks != null) marks.during(session) { followRetrying(session) } else followRetrying(session)
             } catch (failure: Exception) {
                 log.warn("Session {} could not be followed up after its watcher: {}", session, failure.message)
             } finally {
                 running.remove(session)
             }
+            // Its turn is over: a goal running in the thread judges it, and may wake the next.
+            runCatching { goals.getObject().sessionTurnEnded(session) }
+                .onFailure { log.warn("Session {}'s goal could not be reviewed: {}", session, it.message) }
         }
     }
 
@@ -258,7 +267,10 @@ class WatcherFollowUp(
             add(ChatTurn("system", system))
             addAll(history)
             arrived.forEach { add(ChatTurn("user", it)) }
-            add(ChatTurn("user", followUp(mayFinish, reminder, answer = byAnswer)))
+            // A goal running here put the next iteration in the inbox, not an asked agent.
+            val goal = runCatching { goals.getObject().currentOnSession(session) }.getOrNull()
+                ?.status == io.mszymanski.orknux.server.chat.ChatGoalStatus.RUNNING
+            add(ChatTurn("user", followUp(mayFinish && !goal, reminder, answer = byAnswer, goal = goal)))
         }
         // The tools every turn in a session is lent, and the ending, which is this door's own.
         val shed = sheds(
@@ -371,10 +383,11 @@ class WatcherFollowUp(
          * posted into their thread every few minutes is the agent talking to
          * itself in public.
          */
-        fun followUp(mayFinish: Boolean, reminder: Boolean = false, answer: Boolean = false): String =
+        fun followUp(mayFinish: Boolean, reminder: Boolean = false, answer: Boolean = false, goal: Boolean = false): String =
             "This turn was started by ${
                 when {
-                    answer -> "the answer of an agent you asked"
+                    goal -> "the goal the person set, whose reviewer judged it not met yet - its feedback is above"
+                    answer -> "an answer you were waiting for - the person's answer to your question, or an agent you asked"
                     reminder -> "a reminder you set"
                     else -> "your watcher"
                 }

@@ -1,0 +1,69 @@
+# Boards: a workspace's issues as columns of cards, one per status, holding
+# what a query finds - written the way Jira's JQL is:
+#   status in (Open, "In progress") AND assignee = currentUser() ORDER BY updated DESC
+# Moving a card is updateIssue with a status.
+
+extend type Query {
+    issueBoards(workspaceId: ID!): [IssueBoard!]!
+    "One board, drawn: a column per status of the workspace, with the cards its query finds."
+    issueBoard(id: ID!): IssueBoardDrawn!
+    "Whether a query reads, and how many issues it finds - checked as it is typed."
+    checkIssueQuery(workspaceId: ID!, query: String!): IssueQueryCheck!
+}
+
+extend type Mutation {
+    createIssueBoard(workspaceId: ID!, name: String!, query: String!): IssueBoard!
+    updateIssueBoard(id: ID!, name: String!, query: String!): IssueBoard!
+    deleteIssueBoard(id: ID!): Boolean!
+}
+
+type IssueBoard {
+    id: ID!
+    workspaceId: ID!
+    name: String!
+    "The JQL-style query; blank is every issue."
+    query: String!
+    createdBy: String!
+}
+
+type IssueBoardDrawn {
+    board: IssueBoard!
+    columns: [IssueBoardColumn!]!
+    "How many issues the query found in all."
+    total: Int!
+    "Whether there were more than a board draws, and the query should narrow."
+    cut: Boolean!
+}
+
+type IssueBoardColumn {
+    "The status key a card dropped here is given."
+    status: String!
+    label: String!
+    color: String
+    closed: Boolean!
+    total: Int!
+    issues: [IssueCard!]!
+}
+
+type IssueCard {
+    id: ID!
+    number: Int!
+    title: String!
+    status: String!
+    type: String
+    labels: [String!]!
+    assignee: String
+    assigneeKind: AssigneeKind
+    "ISO-8601 offset date-time."
+    updatedAt: String!
+}
+
+type IssueQueryCheck {
+    valid: Boolean!
+    "What is wrong, where it is not valid."
+    message: String
+    "The character it is wrong at, counting from 1."
+    position: Int
+    "How many issues it finds, where it is valid."
+    count: Int
+}

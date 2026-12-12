@@ -204,6 +204,7 @@ object ComponentSnapshot {
             "maxSubagentsAtOnce" to agent.maxSubagentsAtOnce,
             "reasoningEffort" to agent.reasoningEffort,
             "chattiness" to agent.chattiness.name,
+            "initiative" to agent.initiative.name,
         ),
     )
 
@@ -525,6 +526,7 @@ object ComponentSnapshot {
         if (held.has("maxSubagentsAtOnce")) agent.maxSubagentsAtOnce = number(held, "maxSubagentsAtOnce")?.toInt()
         if (held.has("reasoningEffort")) agent.reasoningEffort = held.path("reasoningEffort").takeIf { it.isString }?.asString()
         if (held.has("chattiness")) agent.chattiness = enumOf(held, "chattiness", agent.chattiness)
+        if (held.has("initiative")) agent.initiative = enumOf(held, "initiative", agent.initiative)
     }
 
     /**

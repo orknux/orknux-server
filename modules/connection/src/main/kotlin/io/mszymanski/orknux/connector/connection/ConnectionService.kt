@@ -128,7 +128,7 @@ private fun ConnectionInput.slackAwareUrl(): String =
  * a host name and is only trimmed.
  */
 internal fun typedUrl(type: ConnectionType, url: String?): String =
-    if (type == ConnectionType.SMTP || type == ConnectionType.IMAP) url.orEmpty().trim() else Addresses.withScheme(url.orEmpty())
+    if (type == ConnectionType.SMTP || type == ConnectionType.IMAP || type == ConnectionType.SMPP) url.orEmpty().trim() else Addresses.withScheme(url.orEmpty())
 
 /** A description as it is kept: trimmed, at most [DESCRIPTION_LENGTH] characters, and nothing rather than blank. */
 internal fun String?.described(): String? = this?.trim()?.take(DESCRIPTION_LENGTH)?.ifEmpty { null }

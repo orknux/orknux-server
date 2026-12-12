@@ -239,8 +239,8 @@ class PdfCapability(
         val entries = unzipped(bytes)
             ?: return refusal(
                 "\"$zipKey\" is not a zip this can open: it is not an archive, or it holds more than " +
-                    "${io.mszymanski.orknux.server.chat.ZipTools.MOST_FILES} files or " +
-                    "${io.mszymanski.orknux.server.chat.ZipTools.MOST_BYTES / (1024 * 1024)} MB.",
+                    "${tuning[io.mszymanski.orknux.server.tuning.Tunable.ZIP_FILES_MOST]} files or " +
+                    "${tuning[io.mszymanski.orknux.server.tuning.Tunable.ZIP_MB]} MB.",
             )
         val file = text(asked, FILE)?.trim()?.ifEmpty { null }
         val pageName = file?.let { normalised(it) }
@@ -261,7 +261,11 @@ class PdfCapability(
 
     /** Every file in the archive by its path; see [io.mszymanski.orknux.server.chat.ZipTools.unpacked]. */
     private fun unzipped(bytes: ByteArray): Map<String, ByteArray>? =
-        io.mszymanski.orknux.server.chat.ZipTools.unpacked(bytes)
+        io.mszymanski.orknux.server.chat.ZipTools.unpacked(
+            bytes,
+            tuning[io.mszymanski.orknux.server.tuning.Tunable.ZIP_FILES_MOST],
+            tuning[io.mszymanski.orknux.server.tuning.Tunable.ZIP_MB],
+        )
 
     private fun normalised(path: String): String = io.mszymanski.orknux.server.chat.ZipTools.normalised(path)
 

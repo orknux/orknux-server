@@ -37,6 +37,7 @@ class TunablesTest(
     @Autowired val audit: WorkspaceAuditRepository,
     @Autowired val runTools: AgentRunTools,
     @Autowired val connectionTuning: ConnectionTuning,
+    @Autowired val scripts: io.mszymanski.orknux.workflow.script.ScriptRunner,
 ) {
 
     /** Before and after: a test that stores the largest number for every setting must not leave it for the next class. */
@@ -90,6 +91,7 @@ class TunablesTest(
             .isEqualTo(
                 mapOf(
                     "tool.result.window.percent" to 90,
+                    "large.files.heap.percent" to 90,
                     "turn.window.reserve.percent" to 75,
                     "speech.speed.percent" to 400,
                     "midi.render.sample.rate" to 48_000,
@@ -133,7 +135,10 @@ class TunablesTest(
         val yml = File("src/main/resources/application.yml").readText()
         val readme = File("../docs/reference.md").readText()
         Tunable.entries.forEach {
-            assertThat(yml).describedAs(it.key).contains("${it.key}: \${${it.variable}:${it.fallback}}")
+            // Or starting from an older property, where the setting replaced one an installation may have set.
+            assertThat(yml).describedAs(it.key).containsPattern(
+                Regex.escape("${it.key}: \${${it.variable}:") + "(\\$\\{[a-z.-]+:)?" + Regex.escape("${it.fallback}}"),
+            )
             assertThat(readme).describedAs(it.key).contains("`${it.variable}`")
         }
         assertThat(File("../DOCKERHUB.md").readText()).contains("ORKNUX_TUNING_*")
@@ -142,8 +147,10 @@ class TunablesTest(
     @Test
     fun `a fresh installation reads what the file says`() {
         Tunable.entries.forEach {
-            assertThat(tunables[it]).describedAs(it.key).isEqualTo(it.fallback)
-            assertThat(tunables.configured(it)).isEqualTo(it.fallback)
+            // What the build sets for the whole suite on purpose - app/pom.xml says why - is what is read instead.
+            val expected = System.getProperty(it.property)?.toIntOrNull() ?: it.fallback
+            assertThat(tunables[it]).describedAs(it.key).isEqualTo(expected)
+            assertThat(tunables.configured(it)).isEqualTo(expected)
         }
 
         graphQlTester.document("{ tunables { key value configured set least most variable sectionTitle unit } }")
@@ -168,6 +175,26 @@ class TunablesTest(
         assertThat(runTools.waitSecondsIn("{}")).isEqualTo(45)
         assertThat(audit.findAll().map { it.message })
             .contains("How long agent_wait waits when not told: set to 45 seconds")
+    }
+
+    /*
+     * The sandboxes' statement bound was a start-up variable, so changing it
+     * meant a restart. It is a setting now, and the next run is held to it.
+     */
+    @Test
+    fun `a function is held to the statement limit set on the screen, from its next run`() {
+        val loop = "export default function spin() { let n = 0; for (let i = 0; i < 20000; i++) { n += i; } return n; }"
+        assertThat(scripts.call(loop, "spin", emptyList()))
+            .isInstanceOf(io.mszymanski.orknux.workflow.script.ScriptResult.Returned::class.java)
+
+        tunables.set(Tunable.SCRIPT_STATEMENT_LIMIT, 1_000, "test")
+        try {
+            val held = scripts.call(loop, "spin", emptyList())
+            assertThat(held).isInstanceOf(io.mszymanski.orknux.workflow.script.ScriptResult.Failed::class.java)
+            assertThat((held as io.mszymanski.orknux.workflow.script.ScriptResult.Failed).reason).contains("ran more than 1000 statements")
+        } finally {
+            tunables.set(Tunable.SCRIPT_STATEMENT_LIMIT, null, "test")
+        }
     }
 
     /** A module reads its knob through the interface it declared, and gets the screen's answer. */

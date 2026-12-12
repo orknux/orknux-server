@@ -130,10 +130,91 @@ class OutgoingMessages(
         }
     }
 
+    /**
+     * Posts Block Kit [blocks] - JSON, an array - into a thread, with [text] as
+     * what a notification or an old client shows instead. How a question an
+     * agent asks reaches a Slack thread as buttons; see `SlackChoice`.
+     */
+    fun sendBlocks(connectionId: Long, channel: String, text: String, blocks: String, threadTs: String?, on: Long? = null): Delivery {
+        val token = when (val held = tokenFor(connectionId, on)) {
+            is Delivery -> return held
+            else -> held as String
+        }
+        return try {
+            val answer = slack.methods(token).chatPostMessage { request ->
+                request.channel(channel).text(text).blocksAsString(blocks)
+                if (!threadTs.isNullOrBlank()) request.threadTs(threadTs)
+                request
+            }
+            if (answer.isOk) {
+                if (!threadTs.isNullOrBlank()) runCatching { events?.publishEvent(SlackPosted(connectionId, answer.channel ?: channel, threadTs)) }
+                Delivery.Sent(answer.channel ?: channel, answer.ts)
+            } else {
+                Delivery.Refused(answer.error ?: "Slack refused the message")
+            }
+        } catch (failure: Exception) {
+            log.warn("Could not post to Slack on connection {}", connectionId, failure)
+            Delivery.Refused(failure.message ?: "Slack could not be reached")
+        }
+    }
+
+    /** Rewrites a message this app posted - a question's buttons replaced by what was chosen. */
+    fun update(connectionId: Long, channel: String, ts: String, text: String, blocks: String? = null): Delivery {
+        val token = when (val held = tokenFor(connectionId, null)) {
+            is Delivery -> return held
+            else -> held as String
+        }
+        return try {
+            val answer = slack.methods(token).chatUpdate { request ->
+                request.channel(channel).ts(ts).text(text)
+                if (blocks != null) request.blocksAsString(blocks)
+                request
+            }
+            if (answer.isOk) Delivery.Sent(answer.channel ?: channel, answer.ts) else Delivery.Refused(answer.error ?: "Slack refused the update")
+        } catch (failure: Exception) {
+            log.warn("Could not update a Slack message on connection {}", connectionId, failure)
+            Delivery.Refused(failure.message ?: "Slack could not be reached")
+        }
+    }
+
+    /** The bot token to post with, or why there is none. */
+    private fun tokenFor(connectionId: Long, on: Long?): Any {
+        val connection = connections.findByIdOrNull(connectionId)
+            ?: return Delivery.NotPossible("the connection it sends through has been deleted")
+        if (!reach.allows(on, connection)) return Delivery.NotPossible("the connection it sends through has been deleted")
+        if (connection.type != ConnectionType.SLACK) return Delivery.NotPossible("${connection.type} connections cannot send messages yet")
+        val token = credentials.secretOf(connection).credential
+            ?: return Delivery.NotPossible("${connection.name} has no bot token stored")
+        if (token.startsWith(APP_TOKEN_PREFIX)) {
+            return Delivery.Refused("${connection.name} has an app-level token where its bot token belongs; posting needs the xoxb- token")
+        }
+        return token
+    }
+
     private companion object {
         const val APP_TOKEN_PREFIX = "xapp-"
     }
 }
+
+/**
+ * A button pressed, or a choice submitted, on a message this app posted -
+ * Slack's `block_actions`, over the same socket mentions arrive on. Published
+ * as it came, like [IncomingEvent]; what it answers is the app's business.
+ *
+ * @param actionId the button's own id, which names what it answers.
+ * @param chosen the values chosen: the button's own, or the ticked boxes' where
+ *   the message asked for several and this is its Submit.
+ */
+data class SlackChoice(
+    val connectionId: Long,
+    val workspaceId: Long,
+    val actionId: String,
+    val chosen: List<String>,
+    val userId: String?,
+    val userName: String?,
+    val channel: String?,
+    val messageTs: String?,
+)
 
 /**
  * The bot posted into [threadTs]. Slack takes an app's "is typing…" off a

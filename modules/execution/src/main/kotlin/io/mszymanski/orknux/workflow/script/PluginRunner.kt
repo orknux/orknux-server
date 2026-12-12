@@ -63,7 +63,21 @@ class PluginRunner(
      * scratchpads here. Issue #411.
      */
     private val scratchpads: SessionScratchpads? = null,
+    /** The wall large stored files are read through; see [GuestMemory]. Null in tests that do not care. */
+    private val memory: GuestMemory? = null,
+    /** What the installation says a plugin's statement bound is; see [pluginStatements]. */
+    private val tuning: io.mszymanski.orknux.workflow.ExecutionTuning = io.mszymanski.orknux.workflow.ExecutionTuning.DEFAULTS,
 ) {
+
+    /*
+     * A plugin's statement bound is an Admin Settings limit, read on every
+     * run; a runner built with no installation behind it - a test - goes by
+     * the properties it was built with. Its time is the Plugin timeout setting,
+     * which every call passes in.
+     */
+    private fun pluginStatements(): Long =
+        if (tuning === io.mszymanski.orknux.workflow.ExecutionTuning.DEFAULTS) properties.statementLimit
+        else tuning.valueOf(io.mszymanski.orknux.workflow.ExecutionKnob.PLUGIN_STATEMENT_LIMIT).toLong()
 
     /**
      * The contract, with this installation's helpers filled in.
@@ -246,13 +260,20 @@ class PluginRunner(
         val started = System.nanoTime()
         val stopped = AtomicReference<Overrun?>(null)
         return try {
-            guard.bounded(stopped, { newContext(permissions, sizeOf(source, libraries), PythonGuest.isPython(source)) }, timeoutMillis) {
-                ScriptResult.Returned(
-                    invoke(it, source, functionName, arguments, settings, capabilities, on, surface, sessionId, libraries),
-                    millis(started),
-                )
+            val call = {
+                guard.bounded(stopped, { newContext(permissions, sizeOf(source, libraries), PythonGuest.isPython(source)) }, timeoutMillis) {
+                    ScriptResult.Returned(
+                        invoke(it, source, functionName, arguments, settings, capabilities, on, surface, sessionId, libraries),
+                        millis(started),
+                    )
+                }
             }
+            memory?.scoped(call) ?: call()
         } catch (failure: PolyglotException) {
+            // A large file the server would not hold: said as itself, not as the plugin failing.
+            refusedIn(failure)?.let { refused ->
+                return ScriptResult.Failed(refused.message.orEmpty(), millis(started), settled = refused.settled)
+            }
             ScriptResult.Failed(
                 describe(failure, doing = "running", stopped = stopped.get(), timeoutMillis = timeoutMillis),
                 millis(started),
@@ -1010,7 +1031,7 @@ class PluginRunner(
         return if (memory) {
             "asked for more memory than it was given while $doing"
         } else {
-            "ran more than ${properties.statementLimit} statements while $doing"
+            "ran more than ${pluginStatements()} statements while $doing"
         }
     }
 
@@ -1216,6 +1237,8 @@ class PluginRunner(
                 ProxyExecutable { given ->
                     val key = given.getOrNull(0)?.takeIf { it.isString }?.asString()
                         ?: return@ProxyExecutable null
+                    // Charged before it is read: a file too large to hold is refused while it is still on disk.
+                    memory?.charge(store.sizeOf(sessionId, key) ?: 0L, "\"$key\"")
                     store.get(sessionId, key)
                 },
             )
@@ -1300,7 +1323,7 @@ class PluginRunner(
         .allowValueSharing(false)
         .resourceLimits(
             ResourceLimits.newBuilder()
-                .statementLimit(properties.statementLimit, null)
+                .statementLimit(pluginStatements(), null)
                 .build(),
         )
         .option("js.load", "false")

@@ -131,6 +131,13 @@ class ChatCommands(
                 parameter = "",
                 tool = "orknux_executions",
             ),
+            ChatCommandView(
+                name = "schedules",
+                summary = "What will run later in this workspace: agents' schedules and reminders, and scheduled workflows",
+                argument = null,
+                parameter = "",
+                tool = "orknux_schedules",
+            ),
         )
     }
 }

@@ -373,6 +373,11 @@ data class ExecutionStepView(
      */
     val attempts: Int,
     /**
+     * How long one attempt of the step may take, in seconds, as its node said
+     * when the run started; null where it may take as long as it takes.
+     */
+    val timeoutSeconds: Int? = null,
+    /**
      * Copied from an earlier run rather than performed by this one, which is
      * what every step ahead of the one a re-run started at looks like.
      */
@@ -405,6 +410,7 @@ data class ExecutionStepView(
         childExecutionId = step.childExecutionId,
         streamOutput = step.streamOutput,
         attempts = step.attempts,
+        timeoutSeconds = step.timeoutSeconds?.takeIf { it > 0 },
         carriedOver = step.carriedOver,
         enabled = step.enabled,
         x = step.x,

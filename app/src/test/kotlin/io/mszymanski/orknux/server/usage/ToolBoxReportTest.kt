@@ -65,6 +65,10 @@ class ToolBoxReportTest(
         shown.path("toolReport.rows[1].agent").entity(String::class.java).isEqualTo("Writer-$stamp")
         shown.path("toolReport.rows[1].uses").entity(Int::class.java).isEqualTo(1)
 
+        // The search reads the tool's name only: an agent's name finds nothing.
+        graphQlTester.document("""{ toolReport(filter: { workspaceId: $workspaceId, search: "Reader-$stamp" }) { total } }""").execute()
+            .path("toolReport.total").entity(Int::class.java).isEqualTo(0)
+
         val page = graphQlTester.document(
             """{ toolReportSessions(filter: $filter, subject: "zz_read_$stamp", agent: "Reader-$stamp", size: 1) {
                  total items { sessionId uses workspaceId } } }""",

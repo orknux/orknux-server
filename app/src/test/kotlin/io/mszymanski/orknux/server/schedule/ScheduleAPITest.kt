@@ -37,6 +37,8 @@ class ScheduleAPITest(
     @Autowired val audit: WorkspaceAuditRepository,
     @Autowired val stored: InstallationSettingRepository,
     @Autowired val jdbc: org.springframework.jdbc.core.JdbcTemplate,
+    @Autowired val triggers: io.mszymanski.orknux.server.trigger.WorkflowTriggerRepository,
+    @Autowired val inbox: io.mszymanski.orknux.server.llm.SessionInbox,
 ) {
 
     private var workspaceId: Long = 0
@@ -80,6 +82,39 @@ class ScheduleAPITest(
 
     private val fields = """id sessionId sessionTitle agentName note everySeconds cron timezone status runs times
         until createdAt nextRunAt lastRunAt finishedAt outcome"""
+
+    /**
+     * `/schedules` in a chat: everything that will happen later in the
+     * workspace in one list, soonest first - an agent's schedule, a reminder
+     * an agent set once, and a workflow trigger on a cron - and nothing of
+     * another workspace's.
+     */
+    @Test
+    fun `slash schedules lists agents' schedules, their reminders and scheduled triggers, soonest first`() {
+        schedule("Post the morning report")
+        inbox.post(session, io.mszymanski.orknux.server.llm.SessionEventKind.TIMER, "Check the deploy", OffsetDateTime.now().plusMinutes(10))
+        triggers.save(
+            io.mszymanski.orknux.server.trigger.WorkflowTrigger(
+                workspaceId = workspaceId, name = "Nightly backup", type = io.mszymanski.orknux.server.trigger.TriggerType.SCHEDULED,
+            ).also { it.cron = "0 0 3 * * *" },
+        )
+        val elsewhere = requireNotNull(workspaces.save(Workspace(name = "elsewhere")).id)
+        inbox.post(recorder.open(elsewhere, "chat", "theirs"), io.mszymanski.orknux.server.llm.SessionEventKind.TIMER, "Not ours", OffsetDateTime.now().plusMinutes(5))
+
+        val said = graphQlTester.document("""mutation { runChatCommand(workspaceId: $workspaceId, name: "schedules") }""")
+            .execute().errors().verify().path("runChatCommand").entity(String::class.java).get()
+        val coming = tools.jackson.databind.json.JsonMapper.builder().build().readTree(said).path("coming").values()
+
+        assertThat(coming.map { it.path("kind").stringValue() to it.path("what").stringValue() }).containsExactly(
+            "reminder" to "Check the deploy",
+            "agent schedule" to "Post the morning report",
+            "workflow trigger" to "Nightly backup",
+        )
+        assertThat(coming.first().path("who").stringValue()).isEqualTo("in \"Morning report\"")
+        assertThat(coming.last().path("when").stringValue()).isEqualTo("cron 0 0 3 * * *")
+        assertThat(coming.last().path("next").isString).isTrue()
+        triggers.deleteAll(triggers.findAll().filter { it.workspaceId == workspaceId })
+    }
 
     @Test
     fun `the page lists active schedules by default, newest first, and ended ones when asked`() {

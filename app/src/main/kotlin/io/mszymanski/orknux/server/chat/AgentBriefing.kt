@@ -2,6 +2,7 @@ package io.mszymanski.orknux.server.chat
 
 import io.mszymanski.orknux.server.agent.Agent
 import io.mszymanski.orknux.server.agent.Chattiness
+import io.mszymanski.orknux.server.agent.Initiative
 import io.mszymanski.orknux.server.agent.MOST_TOOL_SUMMARY_CHARS
 import io.mszymanski.orknux.server.agent.SkillTool
 import org.springframework.stereotype.Service
@@ -93,8 +94,13 @@ class AgentBriefing(
      * The agent's own prose first, then [grants] - what it was given and the
      * rules for using it.
      */
-    fun of(agent: Agent, chattiness: Chattiness = agent.chattiness, session: Long? = null): String? =
-        listOfNotNull(agent.systemPrompt?.takeIf { it.isNotBlank() }, grants(agent, chattiness, session))
+    fun of(
+        agent: Agent,
+        chattiness: Chattiness = agent.chattiness,
+        session: Long? = null,
+        initiative: Initiative = agent.initiative,
+    ): String? =
+        listOfNotNull(agent.systemPrompt?.takeIf { it.isNotBlank() }, grants(agent, chattiness, session, initiative))
             .takeIf { it.isNotEmpty() }
             ?.joinToString("\n\n")
 
@@ -150,7 +156,12 @@ class AgentBriefing(
      * appends this, so a Slack bot with a bespoke voice still knows its own
      * commands and still says so. Issue #381.
      */
-    fun grants(agent: Agent, chattiness: Chattiness = agent.chattiness, session: Long? = null): String? {
+    fun grants(
+        agent: Agent,
+        chattiness: Chattiness = agent.chattiness,
+        session: Long? = null,
+        initiative: Initiative = agent.initiative,
+    ): String? {
         val parts = mutableListOf<String>()
 
         /*
@@ -185,6 +196,17 @@ class AgentBriefing(
          * chat, a task or a thread all have a before.
          */
         parts += READ_BEFORE_ASKING
+        /*
+         * And how far to go on its own, where somebody chose. Left at Default,
+         * nothing is said and the model keeps its own habit - which for some is
+         * one step and "next I would check X", or giving up at the first thing
+         * that fails, and for others is fixing what nobody asked about.
+         */
+        when (initiative) {
+            Initiative.DEFAULT -> Unit
+            Initiative.PASSIVE -> parts += INITIATIVE_PASSIVE
+            Initiative.ACTIVE -> parts += INITIATIVE_ACTIVE
+        }
         /*
          * And to say what it is doing while it does it. A model on a long piece
          * of work thought for minutes and called tool after tool in silence:
@@ -867,6 +889,27 @@ class AgentBriefing(
                 "messages in this session and, where it arrived from a thread or channel you can read, the " +
                 "messages before it there. A short request usually refers to something said just before it. " +
                 "Ask only when that does not settle it, and say what you read."
+
+        /** Initiative at Passive; see [Initiative]. */
+        const val INITIATIVE_PASSIVE =
+            "Initiative: keep to what was asked. Do the least that answers the request, with as few tool calls " +
+                "as it takes, and stop there. Do not look further, fix what nobody asked about or start a next " +
+                "step on your own; where more could be done, say so in one sentence and let the person decide. " +
+                "When something fails, say what failed rather than working round it."
+
+        /** Initiative at Active; see [Initiative]. */
+        const val INITIATIVE_ACTIVE =
+            "Initiative: take it. You are here to reach the person's goal, not to describe the way there. " +
+                "When the next step is something your tools can do - look something up, check a guess, read the " +
+                "file, run the query - do it now instead of suggesting it or asking whether to: never end with " +
+                "'next I would check X' or 'would you like me to' when you could have checked X. When an " +
+                "attempt fails or comes back empty, try another way - a different tool, query, source or a " +
+                "smaller step - and keep going until the goal is reached. Stop and hand back only when it is " +
+                "reached, when you have run out of things your tools can try (then say exactly what you tried " +
+                "and what stands in the way), or when the next step needs a decision only the person can make. " +
+                "Ask first before anything that cannot be undone or reaches beyond what was asked: deleting or " +
+                "overwriting, sending or posting to other people, spending money, changing production or shared " +
+                "settings, or acting on somebody else's behalf."
 
         /** Saying what it is doing while it works; see [grants]. */
         /*

@@ -67,4 +67,6 @@ enum AdminWorkspaceTool {
     PLUGINS
     AUDIT
     USERS
+    "Making new workspaces, as Admin > Workspaces > Add does. Off by default."
+    CREATE_WORKSPACE
 }

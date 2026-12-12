@@ -38,6 +38,7 @@ class AskRetryTest(
     @Autowired val executions: WorkflowExecutionRepository,
     @Autowired val steps: ExecutionStepRepository,
     @Autowired val lines: LlmSessionEventRepository,
+    @Autowired val tunables: io.mszymanski.orknux.server.tuning.Tunables,
 ) {
 
     private val rateLimited = ChatCompletion.Failed("The provider stopped part way: rate limit", permanent = false)
@@ -115,20 +116,49 @@ class AskRetryTest(
         assertThat(ask(parent, child, refused, answered)).isEqualTo(refused to emptyList<Duration>())
     }
 
-    /** A chat or a task has no node and no policy: asked once, as its own turn is. */
+    /**
+     * A chat or a task has no node, and a node may set no retries: the
+     * installation's own stand in. Session 1537: a chat's subagent stopped by
+     * an Azure token rate limit was handed back as "could not answer" at once.
+     */
     @Test
-    fun `an ask from a conversation with no step is asked once`() {
+    fun `an ask from a conversation with no step is asked again by the installation's retries`() {
         val (parent, child) = sessions()
 
-        assertThat(ask(parent, child, rateLimited, answered).first).isEqualTo(rateLimited)
+        val (said, waited) = ask(parent, child, rateLimited, rateLimited, answered)
+
+        assertThat(said).isEqualTo(answered)
+        assertThat(waited).containsExactly(Duration.ofSeconds(15), Duration.ofSeconds(30))
+        assertThat(lines.findAll().filter { it.sessionId == child }.mapNotNull { it.content })
+            .anyMatch { "attempt 2 of 5" in it && "rate limit" in it }
     }
 
-    /** A step with no retries set is the same: nothing to retry by. */
     @Test
-    fun `an ask from a step with no retries is asked once`() {
+    fun `an ask from a step with no retries set is asked again the same way`() {
         val (parent, child) = sessions()
         stepIn(parent, attempts = null)
 
-        assertThat(ask(parent, child, rateLimited, answered).first).isEqualTo(rateLimited)
+        assertThat(ask(parent, child, rateLimited, answered)).isEqualTo(answered to listOf(Duration.ofSeconds(15)))
+    }
+
+    @Test
+    fun `the installation's waits double up to the longest, and stop at its number of tries`() {
+        val (parent, child) = sessions()
+
+        val (said, waited) = ask(parent, child, rateLimited, rateLimited, rateLimited, rateLimited, rateLimited, answered)
+
+        assertThat(said).isEqualTo(rateLimited)
+        assertThat(waited).containsExactly(Duration.ofSeconds(15), Duration.ofSeconds(30), Duration.ofSeconds(60), Duration.ofSeconds(120))
+    }
+
+    @Test
+    fun `no retries in Admin Settings hands the failure straight back`() {
+        tunables.set(io.mszymanski.orknux.server.tuning.Tunable.ASK_MODEL_RETRIES, 0, "test")
+        try {
+            val (parent, child) = sessions()
+            assertThat(ask(parent, child, rateLimited, answered).first).isEqualTo(rateLimited)
+        } finally {
+            tunables.set(io.mszymanski.orknux.server.tuning.Tunable.ASK_MODEL_RETRIES, null, "test")
+        }
     }
 }

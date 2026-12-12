@@ -36,6 +36,10 @@ class QuestionTools(
     private val mapper: ObjectMapper,
     private val chats: ChatSessionRepository,
     private val sessions: io.mszymanski.orknux.server.llm.LlmSessionRepository,
+    /** Where a question in a Slack thread's run is posted, as buttons. */
+    private val outgoing: ObjectProvider<io.mszymanski.orknux.connector.connection.OutgoingMessages>,
+    private val steps: io.mszymanski.orknux.workflow.execution.ExecutionStepRepository,
+    private val executions: io.mszymanski.orknux.workflow.execution.WorkflowExecutionRepository,
 ) {
 
     /**
@@ -48,7 +52,27 @@ class QuestionTools(
      * that way - and [run] refuses anything but a chat.
      */
     fun offered(agent: Agent, session: Long?): Boolean =
-        BuiltInTools.granted(agent, ASK) && (session == null || readInOrknux(session))
+        BuiltInTools.granted(agent, ASK) && (session == null || readInOrknux(session) || slackThreadOf(session) != null)
+
+    /** Where a run started from Slack is answering, for a question posted there as buttons. */
+    data class SlackThread(val connectionId: Long, val channel: String, val threadTs: String)
+
+    /**
+     * The Slack thread a run's session answers in - read off the message that
+     * started its newest step's run - or null where the session is not one.
+     */
+    fun slackThreadOf(session: Long): SlackThread? = runCatching {
+        if (chats.findFirstByLlmSessionId(session) != null) return null
+        val step = steps.findFirstBySessionIdOrderByIdDesc(session) ?: return null
+        val input = executions.findById(step.executionId).orElse(null)?.input ?: return null
+        val node = mapper.readTree(input)
+        val text = { field: String -> node.path(field).takeIf { it.isString }?.stringValue()?.trim()?.ifEmpty { null } }
+        SlackThread(
+            connectionId = text("connection")?.toLongOrNull() ?: return null,
+            channel = text("channel") ?: return null,
+            threadTs = text("threadTs") ?: text("ts") ?: return null,
+        )
+    }.getOrNull()
 
     private fun readInOrknux(session: Long): Boolean =
         chats.findFirstByLlmSessionId(session) != null ||
@@ -103,6 +127,35 @@ class QuestionTools(
             multiple = multiple,
             allowsText = true,
         )
+        // A Slack thread's run: the question goes into the thread, a button per option.
+        slackThreadOf(conversation)?.let { thread ->
+            val posted = outgoing.getObject().sendBlocks(
+                thread.connectionId,
+                thread.channel,
+                question,
+                SlackQuestion.blocks(requireNotNull(asked.id), question, options, multiple),
+                thread.threadTs,
+                agent.workspaceId,
+            )
+            if (posted !is io.mszymanski.orknux.connector.connection.Delivery.Sent) {
+                return refuse(
+                    "The question could not be posted to the Slack thread (" + when (posted) {
+                        is io.mszymanski.orknux.connector.connection.Delivery.Refused -> posted.reason
+                        is io.mszymanski.orknux.connector.connection.Delivery.NotPossible -> posted.reason
+                        else -> "no answer"
+                    } + "). Ask in your reply instead, with the options written out",
+                )
+            }
+            return mapper.writeValueAsString(
+                mapOf(
+                    "asked" to asked.id,
+                    AwaitingPerson.STATUS to AwaitingPerson.PENDING,
+                    "note" to "The question is posted in the Slack thread with a button per option" +
+                        (if (multiple) " to tick, and Submit" else "") + ". Their answer reaches you later; end " +
+                        "your turn now without writing anything - what you write would be posted under the question.",
+                ),
+            )
+        }
         return mapper.writeValueAsString(
             mapOf(
                 "asked" to asked.id,

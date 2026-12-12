@@ -116,6 +116,8 @@ class AgentNodeRunner(
     private val turns: SessionTurns,
     /** Which reasoning efforts the step's model takes; see [REASONING_EFFORT]. Issue #674. */
     private val catalogue: io.mszymanski.orknux.connector.model.ModelService,
+    /** `/goal` in the message that started the step - a Slack thread's goal; see [goalNoteFor]. */
+    private val goals: org.springframework.beans.factory.ObjectProvider<io.mszymanski.orknux.server.chat.ChatGoals>,
 ) : NodeRunner {
 
     private val log = org.slf4j.LoggerFactory.getLogger(javaClass)
@@ -315,6 +317,11 @@ class AgentNodeRunner(
             ?.let { expressions.textOf(it, payload, started) }
             ?.let(Chattiness::of)
             ?: agent.chattiness
+        // And its own level of initiative, the same way.
+        val initiative = mappings[INITIATIVE]
+            ?.let { expressions.textOf(it, payload, started) }
+            ?.let(Initiative::of)
+            ?: agent.initiative
         val effort = effortFor(mappings, payload, started, modelId, step)
 
         /*
@@ -343,9 +350,9 @@ class AgentNodeRunner(
         step.id?.let { steps.save(step) }
 
         val briefed = if (override != null) {
-            listOfNotNull(override, briefing.grants(agent, chattiness, session)).joinToString("\n\n")
+            listOfNotNull(override, briefing.grants(agent, chattiness, session, initiative)).joinToString("\n\n")
         } else {
-            briefing.of(agent, chattiness, session)
+            briefing.of(agent, chattiness, session, initiative)
         }
 
         /*
@@ -428,9 +435,10 @@ class AgentNodeRunner(
                 "no prose around it and no code fence:\n$held"
         }
 
+        val goalNote = goalNoteFor(agent, session, started, payload)
         val asked = (prompt ?: input ?: "There is no input for this step. Say what you would do.").let { base ->
             commanded?.let { base + "\n\n" + io.mszymanski.orknux.server.trigger.ProgressCommands.note(it) } ?: base
-        }
+        }.let { base -> goalNote?.let { base + "\n\n" + it } ?: base }
         // What the server holds the turn to: the level the message asked for, over the node's and the agent's.
         val speaking = commanded ?: chattiness
 
@@ -738,10 +746,17 @@ class AgentNodeRunner(
          * Said by whoever said it, where the run knows: a Slack message's
          * author, by the member id the trigger carries - which the Slack
          * plugin's decorator draws as their name. The node's name stands in
-         * where nobody in particular asked.
+         * where nobody in particular asked. The channel goes beside them in
+         * Slack's own mention form, which the decorator draws as #its-name: a
+         * transcript otherwise never said where the message was posted.
          */
         val asker = started?.takeIf { it.path("channel").isTextual && it.path("ts").isTextual }
-            ?.path("user")?.asString("")?.trim()?.ifEmpty { null }
+            ?.let { slack ->
+                slack.path("user").asString("").trim().ifEmpty { null }?.let { member ->
+                    val channel = slack.path("channel").asString("").trim()
+                    if (channel.isEmpty() || channel.startsWith("D")) member else "$member in <#$channel>"
+                }
+            }
             ?: step.name
         if (step.agentSleeps == 0 && step.attempts <= 1) session?.let { sessions.userSaid(it, asker, question) }
 
@@ -1266,6 +1281,41 @@ class AgentNodeRunner(
             ?.toBooleanStrictOrNull() == true
 
     /** The commands the message that started the run carried, where a trigger read any. */
+    /**
+     * `/goal` in the message that started this step - a Slack mention, where
+     * there is no composer to read it - acted on before the turn, and what the
+     * agent is told about it: the goal's briefing where one was set (this turn
+     * is its first iteration), or how it stands, or that it stopped, or why it
+     * could not be set. Null where the message has no goal command.
+     */
+    private fun goalNoteFor(agent: Agent, session: Long?, started: JsonNode?, payload: JsonNode?): String? {
+        if (session == null || agent.temporary) return null
+        // The trigger's message, or - where the run was started by hand - what reached the node.
+        val from = listOfNotNull(started, payload).firstOrNull { it.path("text").isString } ?: return null
+        val text = from.path("text").stringValue()
+        val marker = workspaces.findById(agent.workspaceId).map { it.commandMarker }.orElse(null) ?: settings.commandMarker()
+        val command = io.mszymanski.orknux.server.chat.GoalCommand.parse(text, marker) ?: return null
+        val by = from.path("userName").takeIf { it.isString }?.stringValue()
+            ?: from.path("user").takeIf { it.isString }?.stringValue()
+            ?: "Slack"
+        val held = goals.getObject()
+        return when (command) {
+            io.mszymanski.orknux.server.chat.GoalCommand.Show ->
+                "The person asked how the goal stands. ${held.said(held.currentOnSession(session))} Tell them."
+            io.mszymanski.orknux.server.chat.GoalCommand.Stop -> {
+                val was = held.stopOnSession(session, by)
+                if (was == null) "The person asked to stop the goal, but there is none here. Say so." else "The person stopped the goal \"${was.goal}\". Say so, and stop working on it."
+            }
+            is io.mszymanski.orknux.server.chat.GoalCommand.Unclear ->
+                "The person tried to set a goal with /goal, and it could not be read: ${command.why} Tell them how to write it."
+            is io.mszymanski.orknux.server.chat.GoalCommand.Set -> try {
+                held.briefing(held.startOnSession(agent.workspaceId, session, agent, command, by), null)
+            } catch (refused: io.mszymanski.orknux.server.chat.ChatGoalRefusedException) {
+                "The person tried to set a goal with /goal, and it was refused: ${refused.message} Tell them."
+            }
+        }
+    }
+
     private fun commandsOf(started: JsonNode?): List<String> =
         started?.path("commands")?.takeIf { it.isArray }?.values()?.mapNotNull { it.asString()?.takeIf { word -> word.isNotBlank() } }.orEmpty()
 
@@ -1349,6 +1399,9 @@ class AgentNodeRunner(
 
         /** NONE, LOW, MEDIUM or HIGH: how much the agent says while it works, for this node only. */
         const val CHATTINESS = "chattiness"
+
+        /** A node's own [Initiative] for its agent, overriding the agent's. */
+        const val INITIATIVE = "initiative"
 
         /**
          * Which conversation this node's turn belongs to, put here by the

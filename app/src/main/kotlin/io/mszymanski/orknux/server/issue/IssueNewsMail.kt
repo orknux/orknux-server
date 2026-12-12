@@ -204,7 +204,9 @@ class IssueNewsMailer(
 
     /** Whichever of the two subjects this row is about. */
     private fun titleOf(item: IssueNewsItem): String =
-        item.issueTitle ?: item.taskTitle ?: "(untitled)"
+        item.issueTitle ?: item.taskTitle
+            ?: item.says?.takeIf { item.kind == IssueNewsKind.NOTE }?.lineSequence()?.firstOrNull()?.trim()?.ifEmpty { null }
+            ?: "(untitled)"
 
     /**
      * A subject is one line, whatever was typed into the title.
@@ -229,6 +231,8 @@ class IssueNewsMailer(
              */
             IssueNewsKind.TASK_WAITING -> "A task is waiting for you"
             IssueNewsKind.TASK_FINISHED -> "A task has finished"
+            // An agent's reminder or news: the agent is who is speaking.
+            IssueNewsKind.NOTE -> "${item.actor} sent you a note"
 
             IssueNewsKind.OPENED -> "${item.actor} opened $issue"
             IssueNewsKind.ASSIGNED -> "${item.actor} assigned you $issue"
@@ -282,7 +286,12 @@ class IssueNewsMailer(
 
         return buildString {
             append(happening(item)).append(where).append(".\n\n")
-            append(if (item.taskId != null) "Task: " else "Issue: ").append(titleOf(item)).append('\n')
+            if (item.kind == IssueNewsKind.NOTE) {
+                // The note is the whole of it, asked for by the person it is sent to.
+                append(shortened(item.says.orEmpty(), LONGEST_QUOTE)).append('\n')
+            } else {
+                append(if (item.taskId != null) "Task: " else "Issue: ").append(titleOf(item)).append('\n')
+            }
             // What a task is waiting for, in full. A permission nobody reads is
             // a task nobody unblocks.
             item.says?.takeIf { item.kind == IssueNewsKind.TASK_WAITING }?.let {
@@ -303,6 +312,7 @@ class IssueNewsMailer(
         IssueNewsKind.MENTIONED -> "You are hearing about this because your name is in the comment."
         IssueNewsKind.TASK_WAITING, IssueNewsKind.TASK_FINISHED ->
             "You are hearing about this because you asked for the task, or you are observing what it works on."
+        IssueNewsKind.NOTE -> "You are hearing about this because an agent working for you sent it - a reminder you asked for, or news of the work."
         IssueNewsKind.ASSIGNED -> "You are hearing about this because it was assigned to you."
         IssueNewsKind.OBSERVING -> "You are hearing about this because you were made an observer."
         else ->
@@ -317,8 +327,8 @@ class IssueNewsMailer(
      * whoever is calling, so a link built from one is a link an attacker chooses
      * the address of.
      */
-    private fun link(item: IssueNewsItem): String = item.taskId
-        ?.let { "${base()}/workspace/${item.workspaceId}/tasks/$it" }
+    private fun link(item: IssueNewsItem): String = item.link?.let { if (it.startsWith("/")) "${base()}$it" else it }
+        ?: item.taskId?.let { "${base()}/workspace/${item.workspaceId}/tasks/$it" }
         ?: "${base()}/workspace/${item.workspaceId}/issues/${item.issueNumber}"
 
     private fun base(): String? = address.base().ifEmpty { null }

@@ -497,6 +497,41 @@ class SlackListener(
             lastEvents[id] = Instant.now()
             context.ack()
         }
+
+        /*
+         * A button on a message this app posted - an agent's question - pressed,
+         * or its Submit where it took several. Only ours: every action id this
+         * app writes starts with [CHOICE_PREFIX], so anything else is left to
+         * Bolt's own "no handler" answer. Acknowledged at once and published,
+         * the way a mention is; ticking a box on its own carries no answer and
+         * is acknowledged and nothing more.
+         */
+        app.blockAction(java.util.regex.Pattern.compile("^" + java.util.regex.Pattern.quote(CHOICE_PREFIX) + ".*")) { request, context ->
+            lastEvents[id] = Instant.now()
+            runCatching {
+                val payload = request.payload
+                val action = payload.actions.firstOrNull()
+                if (action != null && action.type == "button") {
+                    // Ticked boxes, where the message asked for several, are in the message's state.
+                    val ticked = payload.state?.values.orEmpty().values.flatMap { it.values }
+                        .flatMap { value -> value.selectedOptions.orEmpty().mapNotNull { it.value } }
+                    val chosen = listOfNotNull(action.value?.takeIf { it.isNotBlank() && it != SUBMIT_VALUE }) + ticked
+                    events.publishEvent(
+                        SlackChoice(
+                            connectionId = id,
+                            workspaceId = workspaceId,
+                            actionId = action.actionId,
+                            chosen = chosen,
+                            userId = payload.user?.id,
+                            userName = payload.user?.username ?: payload.user?.name,
+                            channel = payload.channel?.id ?: payload.container?.channelId,
+                            messageTs = payload.container?.messageTs ?: payload.message?.ts,
+                        ),
+                    )
+                }
+            }.onFailure { log.warn("A Slack button on connection {} could not be read: {}", id, it.message) }
+            context.ack()
+        }
     }
 
     /**
@@ -920,7 +955,12 @@ class SlackListener(
         return failure.at.plusSeconds(properties.retryFailedSeconds).isAfter(Instant.now())
     }
 
-    private companion object {
+    companion object {
+        /** What every action id this app writes on a Slack message starts with, so a press is known for ours. */
+        const val CHOICE_PREFIX = "orknux:"
+
+        /** The value of a question's Submit button, which carries no answer of its own. */
+        const val SUBMIT_VALUE = "submit"
         val log = LoggerFactory.getLogger(SlackListener::class.java)
 
         /**

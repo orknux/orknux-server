@@ -9,6 +9,7 @@ import io.mszymanski.orknux.server.agent.Agent
 import io.mszymanski.orknux.server.agent.AgentRepository
 import io.mszymanski.orknux.server.agent.AgentType
 import io.mszymanski.orknux.server.agent.Chattiness
+import io.mszymanski.orknux.server.agent.Initiative
 import io.mszymanski.orknux.server.workspace.Workspace
 import io.mszymanski.orknux.server.workspace.WorkspaceRepository
 import org.assertj.core.api.Assertions.assertThat
@@ -67,7 +68,7 @@ class AgentCopyGrantsTest(
                 // By catalog and name, so a copy reads its own variable of that name.
                 recipeVariables = mutableListOf(io.mszymanski.orknux.server.agent.AgentRecipeVariable("git_token", "Vault", "GH_TOKEN")),
                 maxTools = 12, memoryShare = 30, maxRounds = 40, maxSubagentsAtOnce = 2,
-                reasoningEffort = "high", chattiness = Chattiness.NONE,
+                reasoningEffort = "high", chattiness = Chattiness.NONE, initiative = Initiative.ACTIVE,
             ),
         )
         return ws to requireNotNull(agent.id)
@@ -88,6 +89,7 @@ class AgentCopyGrantsTest(
         assertThat(copy.maxSubagentsAtOnce).isEqualTo(2)
         assertThat(copy.reasoningEffort).isEqualTo("high")
         assertThat(copy.chattiness).isEqualTo(Chattiness.NONE)
+        assertThat(copy.initiative).isEqualTo(Initiative.ACTIVE)
     }
 
     @Test
@@ -126,7 +128,7 @@ class AgentCopyGrantsTest(
             .map { it.name }.toSet()
         val carried = setOf(
             "name", "type", "description", "systemPrompt", "enabled", "modelId", "memoryShare", "maxRounds",
-            "maxSubagentsAtOnce", "reasoningEffort", "chattiness", "maxTools", "orknuxAccess", "mayAskForTools",
+            "maxSubagentsAtOnce", "reasoningEffort", "chattiness", "initiative", "maxTools", "orknuxAccess", "mayAskForTools",
             "boxLabelsText", "mcpServers", "memoryCatalogs", "skillCatalogs", "secretCatalogs", "variableCatalogs",
             // recipeMarks by box name and recipe id, kept where the boxes and recipes are there; AgentRecipeMarkTest round-trips it.
             "recipeVariables", "recipeMarks", "hiddenSkills", "requiredSkills", "tools", "requiredTools", "hiddenTools", "delegatedTools",

@@ -43,6 +43,8 @@ class TriggerWorkingTest(
     @Autowired val slackClients: SlackClients,
     @Autowired val working: TriggerWorking,
     @Autowired val workspaces: WorkspaceRepository,
+    @Autowired val slackWorking: io.mszymanski.orknux.connector.connection.SlackWorking,
+    @Autowired val mapper: tools.jackson.databind.ObjectMapper,
 ) {
 
     private lateinit var api: HttpServer
@@ -193,9 +195,63 @@ class TriggerWorkingTest(
     }
 
     @Test
+    fun `an agent parked while agents it asked are still answering keeps the typing, and its own end takes it off`() {
+        // Session 7 has an ask out; session 8 has none.
+        val asks = org.mockito.Mockito.mock(io.mszymanski.orknux.server.chat.AgentRunTools::class.java)
+        org.mockito.Mockito.`when`(asks.stillWorking(7L)).thenReturn(1)
+        val provider = org.springframework.beans.factory.support.StaticListableBeanFactory(mapOf("asks" to asks))
+            .getBeanProvider(io.mszymanski.orknux.server.chat.AgentRunTools::class.java)
+        val withAsks = TriggerWorking(slackWorking, mapper, provider)
+
+        withAsks.around(trigger(), payload(thread = "1699999999.000007"), start = { (RUN + 91L) }, runOf = { it to false })
+        called.clear()
+
+        // Its subagents are working: the person is still waiting.
+        withAsks.parked(io.mszymanski.orknux.workflow.execution.StepParked((RUN + 91L), "agent", 7L))
+        withAsks.finished(io.mszymanski.orknux.workflow.execution.StepFinished((RUN + 91L), "agent", 7L))
+        assertThat(called).isEmpty()
+        // A subagent posting in the thread is the work going on, so the typing goes back.
+        withAsks.posted(io.mszymanski.orknux.connector.connection.SlackPosted(connectionId, "C1", "1699999999.000007"))
+        assertThat(called.map { it.second["status"] }).containsExactly("is typing…")
+
+        // The answer woke it, and it finished with nothing out.
+        withAsks.resumed(io.mszymanski.orknux.workflow.execution.StepResumed((RUN + 91L), "agent", 8L))
+        withAsks.finished(io.mszymanski.orknux.workflow.execution.StepFinished((RUN + 91L), "agent", 8L))
+        assertThat(called.map { it.second["status"] }).containsExactly("is typing…", "")
+        withAsks.ended(RunEnded((RUN + 91L)))
+    }
+
+    @Test
     fun `a trigger that does not ask, or an event that is no message, marks nothing`() {
         working.around(trigger(show = false), payload(), start = { (RUN + 71L) }, runOf = { it to false })
         working.around(trigger(), """{"text":"no message"}""", start = { (RUN + 72L) }, runOf = { it to false })
+        assertThat(called).isEmpty()
+    }
+
+    /*
+     * A goal's next iteration, a watcher firing, a reminder: a turn after the
+     * step finished, which the person waits on as much as the first. It ran
+     * with no mark at all, so a goal in a thread looked like a bot that had
+     * stopped after its first answer.
+     */
+    @Test
+    fun `a turn after the run marks the message the run did, and only one a trigger marked`() {
+        val thread = "1699999999.000010"
+        working.around(trigger(), payload(thread = thread), start = { (RUN + 91L) }, runOf = { it to true })
+        called.clear()
+
+        var during: List<Pair<String, Map<String, String>>> = emptyList()
+        working.following(payload(thread = thread), workspaceId) { during = called.toList() }
+        assertThat(during).singleElement().satisfies({ (method, form) ->
+            assertThat(method).isEqualTo("assistant.threads.setStatus")
+            assertThat(form).containsEntry("thread_ts", thread).containsEntry("status", "is typing…")
+        })
+        assertThat(called.last().second).containsEntry("status", "")
+
+        // A message no trigger marked - one whose trigger does not show working - stays unmarked.
+        called.clear()
+        working.around(trigger(show = false), payload(ts = "1700000000.000200", thread = "1699999999.000011"), start = { (RUN + 92L) }, runOf = { it to true })
+        working.following(payload(ts = "1700000000.000200", thread = "1699999999.000011"), workspaceId) { }
         assertThat(called).isEmpty()
     }
 }

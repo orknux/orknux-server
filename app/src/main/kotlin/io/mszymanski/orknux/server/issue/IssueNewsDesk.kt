@@ -36,6 +36,8 @@ class IssueNewsDesk(
     private val models: ModelService,
     private val observers: IssueObserverRepository,
     private val mailer: IssueNewsMailer,
+    /** The news, pushed to the devices each person switched on; see [io.mszymanski.orknux.server.notify.PushNews]. */
+    private val pushes: org.springframework.beans.factory.ObjectProvider<io.mszymanski.orknux.server.notify.PushNews>,
 ) {
 
     /*
@@ -313,6 +315,29 @@ class IssueNewsDesk(
     }
 
     /**
+     * Something an agent tells a person, with neither an issue nor a task
+     * behind it: a reminder they asked for, news from work it is doing for
+     * them. The same machinery as the rest - the bell, the mail for whoever
+     * chose it, a push to their devices - so an agent's reminder is not a
+     * fourth way of being told something.
+     */
+    @Transactional
+    fun note(workspaceId: Long, actor: String, says: String, link: String?, to: NewsReader) {
+        record(actor, listOf(to)) { reader ->
+            IssueNewsItem(
+                workspaceId = workspaceId,
+                kind = IssueNewsKind.NOTE,
+                actor = actor,
+                says = says,
+                link = link,
+                audienceKind = reader.kind,
+                audienceName = reader.name,
+                audienceId = reader.id,
+            )
+        }
+    }
+
+    /**
      * The half both subjects share: who is actually told, and what happens next.
      *
      * The actor is dropped and the audience de-duplicated here rather than in
@@ -351,6 +376,7 @@ class IssueNewsDesk(
         if (written.isEmpty()) return
         if (!TransactionSynchronizationManager.isSynchronizationActive()) {
             mailer.post(written)
+            pushes.ifAvailable?.post(written)
             return
         }
 
@@ -365,7 +391,11 @@ class IssueNewsDesk(
         TransactionSynchronizationManager.bindResource(POSTING, collecting)
         TransactionSynchronizationManager.registerSynchronization(
             object : TransactionSynchronization {
-                override fun afterCommit() = mailer.post(collecting)
+                override fun afterCommit() {
+                    mailer.post(collecting)
+                    // And to every device its people switched on for push: the third delivery of the same rows.
+                    pushes.ifAvailable?.post(collecting)
+                }
 
                 /*
                  * Unbound however it ended, and after the posting above, so a

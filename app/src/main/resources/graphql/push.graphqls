@@ -1,0 +1,29 @@
+# Push: the browsers a person switched on to be told things - a phone's, so an
+# agent's reminder arrives in a pocket. Each person sees and changes only their own.
+
+extend type Query {
+    "The key a browser subscribes with: what pushManager.subscribe takes as applicationServerKey, base64url."
+    pushPublicKey: String!
+    "The browsers the person signed in has switched on for push."
+    myPushDevices: [PushDevice!]!
+}
+
+extend type Mutation {
+    "Switches this browser on, as its push service handed it over; again for one already on updates its keys."
+    addPushDevice(endpoint: String!, p256dh: String!, auth: String!, label: String): PushDevice!
+    "Switches one of the person's browsers off."
+    removePushDevice(id: ID!): Boolean!
+    "Sends the person's browsers a test notification; answers how many took it."
+    testPush: Int!
+}
+
+type PushDevice {
+    id: ID!
+    "Where its push service takes it: how a browser knows which of the person's devices is itself."
+    endpoint: String!
+    label: String
+    "ISO-8601 offset date-time."
+    createdAt: String!
+    "When it last took a notification; ISO-8601, or null if never."
+    lastSentAt: String
+}

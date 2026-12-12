@@ -438,6 +438,17 @@ allows, the variable is ignored and the default applies.
 | `ORKNUX_TUNING_SHEET_ANSWER_CHARACTERS` | How much of a sheet one read hands a model, in characters. | `60000` |
 | `ORKNUX_TUNING_SHEET_UNPACKED_MB` | The most one part of a workbook may unpack to, in MB. | `100` |
 | `ORKNUX_TUNING_XML_MATCHES_MOST` | How many matches one XML or SVG question lists, in items. | `50` |
+| `ORKNUX_TUNING_LARGE_FILES_HEAP_PERCENT` | Large files' share of the heap, in percent. | `30` |
+| `ORKNUX_TUNING_SCRIPT_TIMEOUT_MILLIS` | How long a function or tool may run, in ms. Starts from `ORKNUX_SCRIPT_TIMEOUT_MILLIS`. | `30000` |
+| `ORKNUX_TUNING_SCRIPT_STATEMENT_LIMIT` | How many statements a function or tool may execute. Starts from `ORKNUX_SCRIPT_STATEMENT_LIMIT`. | `5000000` |
+| `ORKNUX_TUNING_PLUGIN_STATEMENT_LIMIT` | How many statements a plugin call may execute. Starts from `ORKNUX_PLUGIN_STATEMENT_LIMIT`. | `10000000` |
+| `ORKNUX_TUNING_LARGE_FILES_WAIT_SECONDS` | How long a large file waits for room in memory, in seconds. | `30` |
+| `ORKNUX_TUNING_ZIP_MB` | ZIP archives: the most their files may come to, in MB. | `25` |
+| `ORKNUX_TUNING_ZIP_FILES_MOST` | ZIP archives: how many files one may hold, in items. | `50` |
+| `ORKNUX_TUNING_SQLITE_ROWS_MOST` | How many rows one SQLite query answers, in items. | `100` |
+| `ORKNUX_TUNING_SQLITE_ANSWER_CHARACTERS` | How much of a SQLite query's result one answer hands a model, in characters. | `60000` |
+| `ORKNUX_TUNING_SQLITE_VALUE_CHARACTERS` | How much of one long value a SQLite query shows, in characters. | `500` |
+| `ORKNUX_TUNING_SQLITE_QUERY_SECONDS` | How long one SQLite query may run, in seconds. | `30` |
 | `ORKNUX_TUNING_XML_FILE_MB` | The largest XML or SVG file an agent may query or measure, in MB. | `20` |
 | `ORKNUX_TUNING_XML_ATTRIBUTE_CHARACTERS` | How much of a long attribute or text an XML query shows, in characters. | `200` |
 | `ORKNUX_TUNING_SVG_GROUP_GAP_PERCENT` | How close SVG shapes must be to be grouped, when the agent gives no gap, in percent. | `100` |
@@ -451,6 +462,7 @@ allows, the variable is ignored and the default applies.
 | `ORKNUX_TUNING_WATCHER_MATCH_CHARACTERS` | The longest result a watcher's regular expression is held against, in characters. | `1000000` |
 | `ORKNUX_TUNING_WATCHER_RESULT_CHARACTERS` | How much of a watcher's result is kept and shown to its agent, in characters. | `10000` |
 | `ORKNUX_TUNING_CODE_RUN_SECONDS` | How long a program an agent runs with code_run may take, in seconds. | `300` |
+| `ORKNUX_TUNING_CODE_RUN_STATEMENTS` | How many statements a program an agent runs with code_run may execute, in millions; 0 is no count, and the time limit stops it. | `0` |
 | `ORKNUX_TUNING_CODE_RUN_TOOL_CALLS` | How many of its tools one code_run program may call. | `500` |
 | `ORKNUX_TUNING_HTTP_TIMEOUT_SECONDS` | How long one HTTP request from a tool may take, in seconds. | `30` |
 | `ORKNUX_TUNING_HTTP_BODY_CHARACTERS` | How much of an HTTP answer a tool hands a model, in characters. | `200000` |
@@ -561,6 +573,10 @@ allows, the variable is ignored and the default applies.
 | `ORKNUX_TUNING_KAFKA_TIMEOUT_SECONDS` | How long a Kafka metadata read waits for the cluster, per step, in seconds. | `15` |
 | `ORKNUX_TUNING_TASK_MODEL_RETRIES` | How many times a task tries its model again after it could not be reached, in times; 0 ends the task at the first. | `6` |
 | `ORKNUX_TUNING_TASK_MODEL_RETRY_LONGEST_SECONDS` | The longest a task waits before trying its model again, in seconds. | `300` |
+| `ORKNUX_TUNING_MODEL_RATE_LIMIT_RETRIES` | How many times an agent's turn waits out a rate limit, in times. | `5` |
+| `ORKNUX_TUNING_MODEL_RATE_LIMIT_LONGEST_SECONDS` | The longest an agent waits out a rate limit before asking again, in seconds. | `120` |
+| `ORKNUX_TUNING_ASK_MODEL_RETRIES` | How many times an asked agent is tried again after its model could not be reached, in times. | `4` |
+| `ORKNUX_TUNING_ASK_MODEL_RETRY_LONGEST_SECONDS` | The longest an asked agent waits before its model is tried again, in seconds. | `120` |
 | `ORKNUX_TUNING_PLUGIN_RATE_LIMIT_WAIT_SECONDS` | The longest an agent's plugin tool waits out a service's rate limit, in seconds; 0 never waits. | `90` |
 | `ORKNUX_TUNING_PLUGIN_RATE_LIMIT_ATTEMPTS` | How many times a rate-limited plugin tool is run again, in times. | `2` |
 | `ORKNUX_TUNING_LIBRARY_MB` | The largest script library a workspace may add, in MB. | `4` |

@@ -88,6 +88,8 @@ class ScriptRunner(
     private val validation: FormatValidation? = null,
     /** What the installation says the numbers below are. Issue #453. */
     private val tuning: io.mszymanski.orknux.workflow.ExecutionTuning = io.mszymanski.orknux.workflow.ExecutionTuning.DEFAULTS,
+    /** The wall large stored files are read through; see [GuestMemory]. Null in tests that do not care. */
+    private val memory: GuestMemory? = null,
 ) {
 
     private val engine: Engine = Engine.newBuilder("js")
@@ -96,11 +98,27 @@ class ScriptRunner(
         .option("engine.WarnInterpreterOnly", "false")
         .build()
 
+    /*
+     * The time and statement bounds are Admin Settings limits, read on every
+     * run so a change takes the next one. Where nothing set them - a test that
+     * built this runner with no installation behind it - the properties it was
+     * built with are what count; the installation's own starting values are
+     * those same environment variables (application.yml).
+     */
+    private fun scriptTimeout(): Long =
+        if (tuning === io.mszymanski.orknux.workflow.ExecutionTuning.DEFAULTS) properties.timeoutMillis
+        else tuning.valueOf(io.mszymanski.orknux.workflow.ExecutionKnob.SCRIPT_TIMEOUT_MILLIS).toLong()
+
+    private fun scriptStatements(): Long =
+        if (tuning === io.mszymanski.orknux.workflow.ExecutionTuning.DEFAULTS) properties.statementLimit
+        else tuning.valueOf(io.mszymanski.orknux.workflow.ExecutionKnob.SCRIPT_STATEMENT_LIMIT).toLong()
+
     /** Stops a run that outstays its time, its heap, or its turn. */
     private val guard = ScriptGuard(
         "script",
         Bounds(
             timeoutMillis = properties.timeoutMillis,
+            timeoutOf = { scriptTimeout() },
             heapPressurePercent = properties.heapPressurePercent,
             suspectAfterBytes = properties.suspectAfterBytes,
             concurrency = properties.concurrency,
@@ -183,8 +201,17 @@ class ScriptRunner(
          * the agent may reach, it reaches through [tools] and its own grants.
          */
         confined: Boolean = false,
+        /**
+         * How many statements this run may execute: null for the installation's
+         * bound, 0 for none at all, where something else - [timeoutMillis] -
+         * is what stops it. code_run passes its own: an agent's program reading
+         * a CSV runs several statements a row, and five million stopped one a few
+         * hundred thousand rows in, well inside its clock.
+         */
+        statementLimit: Long? = null,
     ): ScriptResult {
         val started = System.nanoTime()
+        val statements = statementLimit ?: scriptStatements()
         val stopped = AtomicReference<Overrun?>(null)
         /*
          * One list per call, and the guest writes into it through a binding of
@@ -197,7 +224,7 @@ class ScriptRunner(
             if (language == ScriptLanguage.PYTHON && (modules.isNotEmpty() || imports.isNotEmpty())) {
                 throw ScriptContractException("$functionName is Python, and a Python script cannot import JavaScript functions or libraries")
             }
-            guard.bounded(stopped, contextFor(language), timeoutMillis) {
+            scopedIn(memory) { guard.bounded(stopped, contextFor(language, statements), timeoutMillis) {
                 val answer = when (language) {
                     ScriptLanguage.JAVASCRIPT ->
                         evaluate(it, source, functionName, arguments, context, modules, imports, on, said, functionName, origin, sessionId, tools, confined)
@@ -205,9 +232,24 @@ class ScriptRunner(
                         evaluatePython(it, source, functionName, arguments, context, on, said, origin, sessionId, tools, confined)
                 }
                 ScriptResult.Returned(answer, millisSince(started), said.toList())
-            }
+            } }
         } catch (failure: PolyglotException) {
-            val budget = failure.isCancelled || failure.isResourceExhausted
+            // A large file the server would not hold: said as itself, not as the script failing.
+            refusedIn(failure)?.let { refused ->
+                return ScriptResult.Failed(refused.message.orEmpty(), millisSince(started), settled = refused.settled, logs = said.toList())
+            }
+            /*
+             * The limit a failure is hiding, where it hides one. A Python script's
+             * top level - which is where a code_run program with no main runs -
+             * stopped by the statement limit does not come back as that: GraalPy's
+             * top-level handler releases a lock it no longer holds on the way out,
+             * and the IllegalMonitorStateException that throws replaces the stop.
+             * So a program that counted too many rows of a large CSV was told the
+             * sandbox had broken and that running it again might work, which it
+             * never did. The stop itself survives as what closing the context said.
+             */
+            val limit = limitUnder(failure)
+            val budget = limit != null
             val reason = when {
                 // What the guard says comes first. A cancelled context only says
                 // that somebody stopped it, and the guard is the only one who
@@ -217,8 +259,8 @@ class ScriptRunner(
                 // statement limit is hit, so that failure carries both flags, and
                 // read in the other order it was reported as the clock - which sent
                 // somebody to raise a timeout that was never what stopped it.
-                failure.isResourceExhausted -> exhausted(failure)
-                failure.isCancelled -> "took longer than ${timeoutMillis ?: properties.timeoutMillis} ms and was stopped"
+                limit != null && limit.isResourceExhausted -> exhausted(limit, statements)
+                limit != null -> "took longer than ${timeoutMillis ?: scriptTimeout()} ms and was stopped"
                 /*
                  * The sandbox's own fault, not the script's: a chat's program
                  * came back as nothing but `java.lang.IllegalMonitorStateException`,
@@ -226,6 +268,18 @@ class ScriptRunner(
                  * as what it is, and logged whole, since the stack is the only
                  * thing that says where it came from.
                  */
+                /*
+                 * The code reached for something the sandbox denies - a file, a
+                 * directory, a process. GraalVM reports the host's refusal as an
+                 * internal error, so it read as the sandbox breaking and "running
+                 * it again may work", and the agent ran it again. It is the code,
+                 * and it will be refused every time.
+                 */
+                failure.isInternalError && deniedIn(failure) != null ->
+                    "the code tried to use something this sandbox does not have - files, directories, processes " +
+                        "or the network directly (${deniedIn(failure)}). There are no files here: a stored file or " +
+                        "attachment is read with orknux.session.store.get(key), the session's scratchpads with " +
+                        "orknux.scratchpad.text(name); for real files and tools, put it into a box with orkbox_import"
                 failure.isInternalError -> {
                     log.warn("{} {} failed inside the sandbox", origin.said(on), functionName, failure)
                     "the sandbox failed inside itself (${failure.message ?: "no reason given"}) - this is not something " +
@@ -268,14 +322,14 @@ class ScriptRunner(
      * Read off the message because the flag does not distinguish them; the guest
      * heap failure arrives as "Java heap space".
      */
-    private fun exhausted(failure: PolyglotException): String {
+    private fun exhausted(failure: PolyglotException, statements: Long = scriptStatements()): String {
         val said = failure.message ?: ""
         val memory = said.contains("heap space", ignoreCase = true) ||
             said.contains("out of memory", ignoreCase = true)
         return if (memory) {
             "asked for more memory than it was given and was stopped"
         } else {
-            "ran more than ${properties.statementLimit} statements and was stopped"
+            "ran more than $statements statements and was stopped"
         }
     }
 
@@ -434,7 +488,7 @@ class ScriptRunner(
      * builder's defaults are already restrictive, and they are repeated so that
      * loosening one is a visible edit rather than an upgrade's side effect.
      */
-    private fun newContext(): Context = Context.newBuilder("js")
+    private fun newContext(statements: Long = scriptStatements()): Context = Context.newBuilder("js")
         .engine(engine)
         // The options below that remove host globals are marked experimental by
         // GraalJS; they only ever take capability away, so they are worth the
@@ -450,11 +504,7 @@ class ScriptRunner(
         .allowPolyglotAccess(org.graalvm.polyglot.PolyglotAccess.NONE)
         .allowEnvironmentAccess(org.graalvm.polyglot.EnvironmentAccess.NONE)
         .allowValueSharing(false)
-        .resourceLimits(
-            ResourceLimits.newBuilder()
-                .statementLimit(properties.statementLimit, null)
-                .build(),
-        )
+        .resourceLimits(limits(statements))
         // `Java`, `Packages` and `Polyglot` are gone with host and polyglot
         // access; `load` and `print` are turned off by name, since a script has
         // no business reading a file or writing to the process's output.
@@ -471,10 +521,14 @@ class ScriptRunner(
         .option("js.esm-eval-returns-exports", "true")
         .build()
 
-    private fun contextFor(language: ScriptLanguage): () -> Context = when (language) {
-        ScriptLanguage.JAVASCRIPT -> ::newContext
-        ScriptLanguage.PYTHON -> ::newPythonContext
+    private fun contextFor(language: ScriptLanguage, statements: Long = scriptStatements()): () -> Context = when (language) {
+        ScriptLanguage.JAVASCRIPT -> { { newContext(statements) } }
+        ScriptLanguage.PYTHON -> { { newPythonContext(statements) } }
     }
+
+    /** The statement bound, or none where [statements] is 0 or less - the clock alone stops such a run. */
+    private fun limits(statements: Long): ResourceLimits =
+        if (statements > 0) ResourceLimits.newBuilder().statementLimit(statements, null).build() else ResourceLimits.newBuilder().build()
 
     /**
      * An engine holding both languages, made the first time anything asks for
@@ -500,13 +554,14 @@ class ScriptRunner(
      * access stays [PolyglotAccess.NONE]: the guest cannot evaluate JavaScript
      * itself, and the one function that crosses is put there by the host.
      *
-     * **The clock is what stops a Python loop.** The statement limit is set, as
-     * for JavaScript, but GraalPy counts a statement only where the line changes
-     * and, in a context that also holds JavaScript, was not seen to stop a loop
-     * at all - so for Python the wall-clock bound in [ScriptGuard] is the one
-     * that holds, and `ScriptRunnerPythonTest` checks that it does.
+     * **The clock is what is sure to stop a Python loop.** The statement limit
+     * is set, as for JavaScript, and it does stop a loop whose body is on lines
+     * of its own - but GraalPy counts a statement only where the line changes,
+     * so a loop written on one line runs past it, and for Python the wall-clock
+     * bound in [ScriptGuard] is the one that always holds;
+     * `ScriptRunnerPythonTest` checks both.
      */
-    private fun newPythonContext(): Context = Context.newBuilder("js", "python")
+    private fun newPythonContext(statements: Long = scriptStatements()): Context = Context.newBuilder("js", "python")
         .engine(pythonEngine)
         .allowExperimentalOptions(true)
         .allowHostAccess(hostAccess)
@@ -519,11 +574,7 @@ class ScriptRunner(
         .allowPolyglotAccess(org.graalvm.polyglot.PolyglotAccess.NONE)
         .allowEnvironmentAccess(org.graalvm.polyglot.EnvironmentAccess.NONE)
         .allowValueSharing(false)
-        .resourceLimits(
-            ResourceLimits.newBuilder()
-                .statementLimit(properties.statementLimit, null)
-                .build(),
-        )
+        .resourceLimits(limits(statements))
         .out(java.io.OutputStream.nullOutputStream())
         .err(java.io.OutputStream.nullOutputStream())
         .`in`(java.io.InputStream.nullInputStream())
@@ -906,6 +957,8 @@ class ScriptRunner(
                 ProxyExecutable { given ->
                     val key = given.getOrNull(0)?.takeIf { it.isString }?.asString()
                         ?: return@ProxyExecutable null
+                    // Charged before it is read: a file too large to hold is refused while it is still on disk.
+                    memory?.charge(scratch.sizeOf(sessionId, key) ?: 0L, "\"$key\"")
                     scratch.get(sessionId, key)
                 },
             )
@@ -1450,3 +1503,41 @@ data class ScriptProperties(
      */
     val resultLimitChars: Long = 4L * 1024 * 1024,
 )
+
+/** Runs [body] in [GuestMemory]'s scope where there is a wall, so what its reads charged is released when it ends. */
+private fun <T> ScriptRunner.scopedIn(memory: GuestMemory?, body: () -> T): T = memory?.scoped(body) ?: body()
+
+/**
+ * The stop behind a failure: the failure itself where it says it was cancelled
+ * or ran out of a budget, and otherwise what closing the context said, which
+ * `use` keeps as suppressed. Null where nothing stopped the run.
+ */
+internal fun limitUnder(failure: PolyglotException): PolyglotException? {
+    if (failure.isResourceExhausted || failure.isCancelled) return failure
+    if (!failure.isInternalError) return null
+    return failure.suppressed.filterIsInstance<PolyglotException>().firstOrNull { it.isResourceExhausted || it.isCancelled }
+}
+
+/** The large-file refusal a sandbox call ended on, wherever in the guest it was thrown. */
+internal fun refusedIn(failure: PolyglotException): GuestMemory.Refused? {
+    if (failure.isHostException) (failure.asHostException() as? GuestMemory.Refused)?.let { return it }
+    // Through a guest that wrapped it - Python reaching the helpers through JavaScript - only the words survive.
+    val said = failure.message ?: return null
+    return if (said.contains(GuestMemory.REFUSED_MARK)) GuestMemory.Refused(said.substringAfter("Refused: ").trim()) else null
+}
+
+/**
+ * What the sandbox refused, where the failure is the host's SecurityException
+ * - its words, or the exception's name where it gave none. Null for any other
+ * internal error.
+ */
+internal fun deniedIn(failure: PolyglotException): String? {
+    var cause: Throwable? = if (failure.isHostException) failure.asHostException() else failure.cause
+    val seen = mutableSetOf<Throwable>()
+    while (cause != null && seen.add(cause)) {
+        if (cause is SecurityException) return cause.message?.trim()?.takeIf { it.isNotEmpty() && !it.endsWith(":") } ?: "SecurityException"
+        cause = cause.cause
+    }
+    val said = failure.message.orEmpty()
+    return if (said.contains("SecurityException")) said.substringAfter("SecurityException").trimStart(':', ' ').trim().ifEmpty { "SecurityException" } else null
+}

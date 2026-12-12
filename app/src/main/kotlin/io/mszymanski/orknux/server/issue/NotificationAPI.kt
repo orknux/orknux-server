@@ -114,5 +114,6 @@ class NotificationView(item: IssueNewsItem, val unread: Boolean) {
     val kind: IssueNewsKind = item.kind
     val actor: String = item.actor
     val says: String? = item.says
+    val link: String? = item.link
     val at: String = item.at.toString()
 }

@@ -213,6 +213,30 @@ class ScriptRunnerPythonTest {
         assertThat(loops).allSatisfy { assertThat(it.settled).isFalse() }
     }
 
+    /**
+     * The same loop outside any function, which is where a `code_run` program
+     * written as a script runs. GraalPy's top-level handler releases a lock it
+     * no longer holds when the limit stops it there, and what came back was
+     * `java.lang.IllegalMonitorStateException` - "the sandbox failed inside
+     * itself, running it again may work" - to an agent counting the rows of a
+     * large CSV, every time it ran it again. With assertions on, as here, the
+     * same fault is an AssertionError about the GIL; either way it is the limit.
+     */
+    @Test
+    fun `a script stopped by the statement limit at its top level says so, not that the sandbox broke`() {
+        val stuck = ScriptRunner(ScriptProperties(timeoutMillis = 30_000, statementLimit = 200_000))
+
+        val stopped = stuck.call(
+            "n = 0\nfor i in range(10000000):\n    n += 1\n    n -= 1\n\ndef main():\n    return n",
+            "main",
+            emptyList(),
+            language = ScriptLanguage.PYTHON,
+        ) as ScriptResult.Failed
+
+        assertThat(stopped.reason).isEqualTo("ran more than 200000 statements and was stopped")
+        assertThat(stopped.settled).isFalse()
+    }
+
     @Test
     fun `importing JavaScript is refused`() {
         val answer = runner.call(

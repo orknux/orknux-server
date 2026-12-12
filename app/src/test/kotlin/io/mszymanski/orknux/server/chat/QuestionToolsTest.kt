@@ -43,6 +43,7 @@ class QuestionToolsTest(
     @Autowired val lines: LlmSessionEventRepository,
     @Autowired val audit: WorkspaceAuditRepository,
     @Autowired val mapper: ObjectMapper,
+    @Autowired val published: org.springframework.context.ApplicationEventPublisher,
 ) {
 
     private var workspaceId = 0L
@@ -94,6 +95,50 @@ class QuestionToolsTest(
         )
         assertThat(answer.path("error").stringValue()).contains("it is not a chat").contains("Ask in your reply")
         assertThat(requests.findAll()).isEmpty()
+    }
+
+    /**
+     * In a Slack thread the question is buttons: a press arrives from the
+     * socket as a SlackChoice, and answers the request exactly as the chat's
+     * card does - the agent told by the option's label, through the inbox
+     * that wakes the thread's run. A second press finds it answered.
+     */
+    @Test
+    fun `a button pressed in Slack answers the question as the card does`() {
+        ask(mapOf("question" to "Which map?", "options" to options))
+        val id = requireNotNull(open())
+
+        val choice = { option: String, user: String ->
+            io.mszymanski.orknux.connector.connection.SlackChoice(
+                connectionId = 1, workspaceId = workspaceId, actionId = SlackQuestion.actionId(id, option),
+                chosen = listOf(option), userId = "U1", userName = user, channel = null, messageTs = null,
+            )
+        }
+        published.publishEvent(choice("2", "ana"))
+
+        val answered = requests.findByIdOrNull(id)!!
+        assertThat(answered.chosen).isEqualTo("2")
+        assertThat(answered.chosenBy).isEqualTo("@ana")
+        assertThat(told().single()).contains("@ana answered your question \"Which map?\"").contains("\"Issues\"")
+
+        published.publishEvent(choice("1", "bo"))
+        assertThat(requests.findByIdOrNull(id)!!.chosen).isEqualTo("2")
+        assertThat(told()).hasSize(1)
+    }
+
+    @Test
+    fun `the Slack question is a button per option, or boxes and a Submit where several may be chosen`() {
+        val one = mapper.readTree(SlackQuestion.blocks(7, "Which?", listOf("A" to "first", "B" to null), multiple = false))
+        val buttons = one.values().last().path("elements").values()
+        assertThat(buttons.map { it.path("text").path("text").stringValue() }).containsExactly("A", "B")
+        assertThat(buttons.map { SlackQuestion.parse(it.path("action_id").stringValue()) }).containsExactly(7L to "1", 7L to "2")
+
+        val several = mapper.readTree(SlackQuestion.blocks(8, "Which?", listOf("A" to null, "B" to null), multiple = true))
+        val elements = several.values().last().path("elements").values()
+        assertThat(elements.map { it.path("type").stringValue() }).containsExactly("checkboxes", "button")
+        assertThat(SlackQuestion.parse(elements.last().path("action_id").stringValue())).isEqualTo(8L to "submit")
+        assertThat(SlackQuestion.parse("orknux:tick:8")).isNull()
+        assertThat(SlackQuestion.parse("somebody_else")).isNull()
     }
 
     @Test

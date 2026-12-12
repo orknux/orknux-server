@@ -134,6 +134,14 @@ enum class AdminWorkspaceTool(val toolName: String) {
      * agent that can rewrite another workspace's agents can give them tools.
      */
     AGENT_SETTINGS("admin_agent_update"),
+
+    /**
+     * Making a new workspace, as Admin -> Workspaces -> Add does. Off until an
+     * administrator switches it on: a workspace is a place other people are
+     * given access to, and it arrives with the installation's default
+     * connections.
+     */
+    CREATE_WORKSPACE("admin_workspace_create"),
     ;
 
     companion object {

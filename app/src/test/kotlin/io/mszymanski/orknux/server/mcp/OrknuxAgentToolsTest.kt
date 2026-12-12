@@ -169,7 +169,7 @@ class OrknuxAgentToolsTest(
         assertThat(agent.modelId).isEqualTo(chat)
         // The tool asked for, beside the browser every new agent starts with: a list given on creation adds to that.
         assertThat(agent.tools).containsExactlyInAnyOrderElementsOf(io.mszymanski.orknux.server.browser.BrowserTools.NAMES + "searchPullRequests")
-        assertThat(agent.hiddenTools).describedAs("no built-in or orknux_ tool hidden but what starts hidden").containsExactlyElementsOf(DiagramTools.STARTS_HIDDEN)
+        assertThat(agent.hiddenTools).describedAs("no built-in or orknux_ tool hidden but what starts hidden").containsExactlyInAnyOrderElementsOf(OrknuxTools.STARTS_HIDDEN)
         assertThat(agent.orknuxAccess).isTrue()
         assertThat(agent.description).isEqualTo("Searches pull requests.")
         assertThat(messages()).contains(
@@ -238,7 +238,7 @@ class OrknuxAgentToolsTest(
         assertThat(agent.description).describedAs("not sent, so not cleared").isEqualTo("Searches pull requests.")
         assertThat(agent.modelId).describedAs("not sent, so not cleared").isEqualTo(chat)
         assertThat(agent.tools).containsExactly("searchIssues")
-        assertThat(agent.hiddenTools).containsExactlyElementsOf(DiagramTools.STARTS_HIDDEN)
+        assertThat(agent.hiddenTools).containsExactlyInAnyOrderElementsOf(OrknuxTools.STARTS_HIDDEN)
         // A list given on an update is the whole of what it holds, so the browser it was made with goes too.
         assertThat(messages()).containsExactlyInAnyOrderElementsOf(
             listOf(

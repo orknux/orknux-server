@@ -670,6 +670,9 @@ interface LlmSessionEventRepository : JpaRepository<LlmSessionEvent, Long> {
     /** How many lines of one kind a session holds - the questions put to an asked agent, for one. */
     fun countBySessionIdAndKind(sessionId: Long, kind: LlmSessionEventKind): Long
 
+    /** The newest line of one kind in a session - its last answer, for a goal's reviewer. */
+    fun findFirstBySessionIdAndKindOrderByIdDesc(sessionId: Long, kind: LlmSessionEventKind): LlmSessionEvent?
+
     /** One session's calls to these tools: what [io.mszymanski.orknux.server.flag.ConcealedTools.hiddenRows] reads. */
     fun findBySessionIdAndKindAndActorIn(sessionId: Long, kind: LlmSessionEventKind, actors: Collection<String>): List<LlmSessionEvent>
 

@@ -3,11 +3,13 @@ package io.mszymanski.orknux.server.trigger
 import io.mszymanski.orknux.connector.connection.SlackPosted
 import io.mszymanski.orknux.connector.connection.SlackWorking
 import io.mszymanski.orknux.connector.connection.Working
+import io.mszymanski.orknux.server.chat.AgentRunTools
 import io.mszymanski.orknux.workflow.execution.RunEnded
 import io.mszymanski.orknux.workflow.execution.RunStarted
 import io.mszymanski.orknux.workflow.execution.StepFinished
 import io.mszymanski.orknux.workflow.execution.StepParked
 import io.mszymanski.orknux.workflow.execution.StepResumed
+import org.springframework.beans.factory.ObjectProvider
 import org.springframework.context.event.EventListener
 import org.springframework.stereotype.Component
 import tools.jackson.databind.ObjectMapper
@@ -29,11 +31,27 @@ import java.util.concurrent.ConcurrentHashMap
  * ended. So the mark comes off once every run on the message is resting, and
  * goes back on when a sleeping agent wakes. And Slack takes an app's status off
  * a thread whenever the app posts there; while the work goes on it is put back.
+ *
+ * **An agent waiting on agents it asked is working.** A turn that ends with
+ * asks still out parks its step until their answers wake it, and the asked
+ * agents are doing the work the person is waiting on - so a step parked or
+ * finished with an ask of its session still running does not rest, and the
+ * answer arriving wakes the asker, whose own end is what takes the mark off.
+ *
+ * **And a turn after the run.** A goal set in the thread, a watcher firing, a
+ * reminder or an answer arriving wakes the agent once its step has finished -
+ * [following] - and the person is waiting on that turn just the same. It used
+ * to run with no mark at all, so a goal's second iteration looked like a bot
+ * that had stopped. The messages a trigger marked are remembered, so a turn
+ * after the run marks the same message the run did, and only where the
+ * trigger asked for one.
  */
 @Component
 class TriggerWorking(
     private val slack: SlackWorking,
     private val mapper: ObjectMapper,
+    /** Lazily: the asks are deep in the chat machinery, and only their count is wanted here. */
+    private val asks: ObjectProvider<AgentRunTools>,
 ) {
 
     /** The message a mark is on: connection, channel and ts. */
@@ -69,6 +87,35 @@ class TriggerWorking(
         override fun removeEldestEntry(eldest: MutableMap.MutableEntry<Long, Boolean>?) = size > 256
     })
 
+    /**
+     * The messages a trigger that shows working has marked, so a turn after
+     * the run marks them again. A few recent ones, in memory, as the marks are.
+     */
+    private val marking = java.util.Collections.synchronizedSet(java.util.Collections.newSetFromMap(object : LinkedHashMap<String, Boolean>() {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, Boolean>?) = size > 1024
+    }))
+
+    /**
+     * Runs [body] - a turn of an agent woken after its step finished, in the
+     * run started by [payload] - with the message that started it marked as
+     * working, where the trigger marked it; counted with the message's runs, so
+     * a run still going keeps the mark and the last to finish takes it off.
+     */
+    fun <T> following(payload: String?, workspaceId: Long, body: () -> T): T {
+        val message = payload?.let { messageOf(it, workspaceId) }?.takeIf { it.key in marking } ?: return body()
+        marks.compute(message.key) { _, held ->
+            held?.also {
+                it.runs += 1
+                if (it.shown == null) it.shown = show(message)
+            } ?: Mark(message, show(message), 1)
+        }
+        try {
+            return body()
+        } finally {
+            release(message.key, null)
+        }
+    }
+
     private fun messageOf(payload: String, workspaceId: Long): Message? = runCatching {
         val node = mapper.readTree(payload)
         val text = { field: String -> node.path(field).asString("").trim().ifEmpty { null } }
@@ -92,6 +139,7 @@ class TriggerWorking(
     fun <T> around(trigger: WorkflowTrigger, payload: String, start: () -> T, runOf: (T) -> Pair<Long, Boolean>): T {
         val message = messageOf(payload, trigger.workspaceId)?.takeIf { trigger.showWorking && trigger.type == TriggerType.INCOMING_CONNECTION }
             ?: return start()
+        marking += message.key
         marks.compute(message.key) { _, held ->
             held?.also {
                 it.runs += 1
@@ -138,11 +186,11 @@ class TriggerWorking(
 
     /** A step parked: an agent gone to sleep, or a step waiting on something. Nothing for a person to wait on meanwhile. */
     @EventListener
-    fun parked(event: StepParked) = rest(event.executionId)
+    fun parked(event: StepParked) = rest(event.executionId, event.sessionId)
 
     /** An agent's turn ended - answered, or `finish_answer` - so whatever runs after it is not the agent working. */
     @EventListener
-    fun finished(event: StepFinished) = rest(event.executionId)
+    fun finished(event: StepFinished) = rest(event.executionId, event.sessionId)
 
     /**
      * A parked agent was woken: working again. Only a step with a session -
@@ -160,8 +208,10 @@ class TriggerWorking(
         }
     }
 
-    private fun rest(runId: Long) {
+    private fun rest(runId: Long, sessionId: Long?) {
         val key = byRun[runId] ?: return
+        // Its subagents are still at it: the person is still waiting on this run.
+        if (sessionId != null && asking(sessionId)) return
         var off: Working? = null
         marks.computeIfPresent(key) { _, held ->
             held.resting += runId
@@ -186,6 +236,10 @@ class TriggerWorking(
             .filter { it.connectionId == event.connectionId && it.channel == event.channel && it.threadTs == event.threadTs }
             .forEach(slack::again)
     }
+
+    /** Whether an agent this session asked is still answering. */
+    private fun asking(sessionId: Long): Boolean =
+        runCatching { (asks.ifAvailable?.stillWorking(sessionId) ?: 0) > 0 }.getOrDefault(false)
 
     private fun release(key: String, runId: Long?) {
         var done: Working? = null

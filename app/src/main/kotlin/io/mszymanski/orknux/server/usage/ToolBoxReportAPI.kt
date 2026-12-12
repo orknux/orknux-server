@@ -165,10 +165,14 @@ class ToolBoxReportAPI(
         return opened.map { Use(it.llmSessionId, it.boxName, it.agentName, it.createdAt, it.workspaceId, it.agentId, it.boxRef) }.filter { matches(filter, it) }
     }
 
-    /** The search narrows by the tool's or box's name, or the agent's. */
+    /**
+     * The search narrows by the tool's or box's own name, and nothing else. It
+     * used to match the agent's name too, so "agent" kept every tool any agent
+     * called "... Agent" had used - which reads as a search that does nothing.
+     */
     private fun matches(filter: UsageReportFilter?, use: Use): Boolean {
         val said = filter?.search?.trim()?.takeIf { it.isNotEmpty() } ?: return true
-        return use.subject.contains(said, ignoreCase = true) || use.agent?.contains(said, ignoreCase = true) == true
+        return use.subject.contains(said, ignoreCase = true)
     }
 
     /**

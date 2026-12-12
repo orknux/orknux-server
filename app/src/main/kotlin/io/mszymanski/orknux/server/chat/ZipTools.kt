@@ -39,9 +39,16 @@ class ZipTools(
     private val pads: SessionScratchpadService,
     private val scratch: LlmSessionStore,
     private val mapper: ObjectMapper,
+    private val tuning: io.mszymanski.orknux.server.tuning.Tuning = io.mszymanski.orknux.server.tuning.Tuning.DEFAULTS,
 ) {
 
-    fun descriptors(): List<ToolDescriptor> = listOf(ZIP, EXTRACT)
+    /** How many files one archive may hold, packed or unpacked: Admin Settings'. */
+    private fun mostFiles(): Int = tuning[io.mszymanski.orknux.server.tuning.Tunable.ZIP_FILES_MOST]
+
+    /** How large one archive's files may come to, packed or unpacked: Admin Settings', in MB. */
+    private fun mostMb(): Int = tuning[io.mszymanski.orknux.server.tuning.Tunable.ZIP_MB]
+
+    fun descriptors(): List<ToolDescriptor> = listOf(zip(mostFiles()), EXTRACT)
 
     fun handles(name: String): Boolean = name == ZIP_FILES || name == ZIP_EXTRACT
 
@@ -65,10 +72,10 @@ class ZipTools(
             ?: return refusal("That is not valid JSON.")
         val key = text(asked, KEY)?.trim()?.ifEmpty { null } ?: return refusal("Give the $KEY of the archive to open.")
         val bytes = read(asked, sessionId) ?: return refusal(scratch.nothingUnder(sessionId, key))
-        val entries = unpacked(bytes)
+        val entries = unpacked(bytes, mostFiles(), mostMb())
             ?: return refusal(
-                "\"$key\" is not a zip this can open: it is not an archive, or it holds more than $MOST_FILES " +
-                    "files or ${MOST_BYTES / (1024 * 1024)} MB.",
+                "\"$key\" is not a zip this can open: it is not an archive, or it holds more than ${mostFiles()} " +
+                    "files or ${mostMb()} MB. An administrator can raise both under Admin -> Settings -> Limits.",
             )
         /*
          * Every file must fit the session's file budget together, checked before
@@ -164,8 +171,8 @@ class ZipTools(
                 "Say which files to put in. $FILES is a list of objects, each with \"$NAME\" and one of " +
                     "\"$PAD\", \"$KEY\" or \"$TEXT\", like this: $SHAPE",
             )
-        if (wanted.size() > MOST_FILES) {
-            return refusal("That is ${wanted.size()} files, and at most $MOST_FILES go in one archive.")
+        if (wanted.size() > mostFiles()) {
+            return refusal("That is ${wanted.size()} files, and at most ${mostFiles()} go in one archive.")
         }
 
         val entries = mutableListOf<Pair<String, ByteArray>>()
@@ -182,8 +189,8 @@ class ZipTools(
                     "or the $TEXT itself.",
             )
             total += bytes.size
-            if (total > MOST_BYTES) {
-                return refusal("Those files come to more than ${MOST_BYTES / (1024 * 1024)} MB, which is too much " +
+            if (total > mostMb() * MB) {
+                return refusal("Those files come to more than ${mostMb()} MB, which is too much " +
                     "for one archive. Send them in two.")
             }
             entries += name to bytes
@@ -314,26 +321,26 @@ class ZipTools(
 
         /**
          * Every file in an archive by its path, or null for one that is not a
-         * zip or holds more than [MOST_FILES] files or [MOST_BYTES] - the same
+         * zip or holds more than [mostFiles] files or [mostMb] MB - the same
          * bounds as what zip_files packs, so a key cannot unpack into more
          * than an archive made here could hold. Paths lose ./, ../ and leading
          * slashes. Shared with pdf_fromHtmlZip.
          */
-        fun unpacked(bytes: ByteArray): Map<String, ByteArray>? = runCatching {
+        fun unpacked(bytes: ByteArray, mostFiles: Int, mostMb: Int): Map<String, ByteArray>? = runCatching {
             val held = linkedMapOf<String, ByteArray>()
             var total = 0L
             java.util.zip.ZipInputStream(bytes.inputStream()).use { zip ->
                 while (true) {
                     val entry = zip.nextEntry ?: break
                     if (entry.isDirectory) continue
-                    if (held.size >= MOST_FILES) return null
+                    if (held.size >= mostFiles) return null
                     val read = java.io.ByteArrayOutputStream()
                     val buffer = ByteArray(8192)
                     while (true) {
                         val n = zip.read(buffer)
                         if (n < 0) break
                         total += n
-                        if (total > MOST_BYTES) return null
+                        if (total > mostMb * MB) return null
                         read.write(buffer, 0, n)
                     }
                     val path = normalised(entry.name)
@@ -361,11 +368,12 @@ class ZipTools(
         const val KEY = "contentKey"
         const val TEXT = "text"
 
-        /** Enough for a report and its pictures; past this it is a folder, not an attachment. */
-        const val MOST_FILES = 50
-
-        /** What one archive may come to before it is somebody's disk rather than a message. */
-        const val MOST_BYTES = 25L * 1024 * 1024
+        /**
+         * One megabyte. How many files and megabytes an archive may hold are
+         * Admin Settings' (`zip.files.most`, `zip.mb`); they were 50 and 25 in
+         * the code, and a 30 MB export could not be opened at all.
+         */
+        private const val MB = 1024L * 1024
 
         /** Below this, a string that decodes as base64 is far likelier to be short text. */
         const val SHORTEST_BASE64 = 32
@@ -405,7 +413,7 @@ class ZipTools(
             ),
         )
 
-        val ZIP = ToolDescriptor(
+        fun zip(mostFiles: Int) = ToolDescriptor(
             name = ZIP_FILES,
             readOnly = true,
             description = "Puts several files into one zip and answers with a key for it - for sending, " +
@@ -422,7 +430,7 @@ class ZipTools(
                         "string. Each is an object with \"$NAME\" - what it is called inside the archive, " +
                         "like report.pdf - and one of \"$PAD\" (a scratchpad in this session), \"$KEY\" " +
                         "(a key something handed you) or \"$TEXT\" (short text written out here). At most " +
-                        "$MOST_FILES files. A whole call looks like this: $SHAPE",
+                        "$mostFiles files. A whole call looks like this: $SHAPE",
                     required = true,
                 ),
                 ToolParameter(

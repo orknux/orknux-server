@@ -279,6 +279,13 @@ sealed interface ChatCompletion {
          * reply, which arrived.
          */
         val unreachable: Boolean = false,
+        /**
+         * Whether the provider rate limited the call: a 429, or Azure's limit
+         * said inside a stream that had begun. Nothing about the request, and
+         * it passes, so the turn waits it out and asks the same round again -
+         * a main agent and an agent it asked alike, in a chat as in a step.
+         */
+        val rateLimited: Boolean = false,
     ) : ChatCompletion
 }
 
@@ -496,6 +503,7 @@ class ModelChatClient(
                     reason(response.statusCode(), body),
                     permanent = settled(response.statusCode()),
                     replyFault = aboutTheCall(body),
+                    rateLimited = response.statusCode() == HTTP_TOO_MANY_REQUESTS,
                 )
             }
 
@@ -1010,6 +1018,7 @@ class ModelChatClient(
                     reason(response.statusCode(), response.body()),
                     permanent = settled(response.statusCode()),
                     replyFault = aboutTheCall(response.body()),
+                    rateLimited = response.statusCode() == HTTP_TOO_MANY_REQUESTS,
                 )
             }
             return wholeAnswer(modelId, ready, response.body(), millis)
@@ -1196,6 +1205,7 @@ class ModelChatClient(
                     saidBy(refused),
                     settled(status),
                     replyFault = aboutTheCall(refused.message.orEmpty()),
+                    rateLimited = status == HTTP_TOO_MANY_REQUESTS,
                 )
             } catch (failure: Exception) {
                 // Nothing came back at all: a socket that closed, a name that
@@ -1207,7 +1217,11 @@ class ModelChatClient(
             val millis = (System.nanoTime() - started) / 1_000_000
 
             return when (outcome) {
-                is OpenAiChat.Outcome.Failed -> ChatCompletion.Failed(outcome.reason, outcome.permanent)
+                is OpenAiChat.Outcome.Failed -> ChatCompletion.Failed(
+                    outcome.reason,
+                    outcome.permanent,
+                    rateLimited = !outcome.permanent && RATE_LIMITED.any { it in outcome.reason.lowercase() },
+                )
                 is OpenAiChat.Outcome.Answered -> answered(modelId, outcome, millis)
             }
         }

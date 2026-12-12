@@ -75,6 +75,8 @@ class AdminWorkspaceTools(
     @param:Lazy private val pluginApi: io.mszymanski.orknux.server.plugin.PluginAPI,
     @param:Lazy private val auditApi: WorkspaceAuditAPI,
     @param:Lazy private val userApi: io.mszymanski.orknux.server.user.UserAPI,
+    /** Where a workspace is made, the way Admin -> Workspaces makes one. Lazy, as the other controllers here are. */
+    @param:Lazy private val workspaceApi: WorkspaceAPI,
     private val access: WorkspaceAccess,
     private val security: SecurityProperties,
     private val secrets: KnownSecrets,
@@ -190,6 +192,21 @@ class AdminWorkspaceTools(
                 ),
             )
         }
+        if (AdminWorkspaceTool.CREATE_WORKSPACE in held.tools) {
+            add(
+                ToolSpec(
+                    name = AdminWorkspaceTool.CREATE_WORKSPACE.toolName,
+                    description = "Makes a new workspace, as Admin > Workspaces > Add does: it arrives with the " +
+                        "installation's default connections and the usual issue types and statuses, and only " +
+                        "administrators can open it until somebody gives it roles. Its name must not be taken.",
+                    parameters = listOf(
+                        ToolParameterSpec("name", "The new workspace's name.", required = true),
+                        ToolParameterSpec("description", "One line on what it is for.", required = false),
+                    ),
+                    summary = "Makes a new workspace.",
+                ),
+            )
+        }
         AdminWorkspaceTool.entries.filter { it in held.tools && it in ADMIN_SPECS }.forEach { tool ->
             val spec = ADMIN_SPECS.getValue(tool)
             add(spec.copy(parameters = spec.parameters.map { if (it === LIMIT) limit else it }))
@@ -224,6 +241,12 @@ class AdminWorkspaceTools(
             name == WORKSPACES -> reach(held)
             name == LIST -> list(agent, held, arguments)
             name == READ -> read(agent, held, arguments)
+            name == AdminWorkspaceTool.CREATE_WORKSPACE.toolName ->
+                if (AdminWorkspaceTool.CREATE_WORKSPACE !in held.tools) {
+                    refuse("$name is switched off for this admin workspace, in Admin > Workspaces.")
+                } else {
+                    createWorkspace(agent, arguments)
+                }
             name == AdminWorkspaceTool.AGENT_SETTINGS.toolName ->
                 if (AdminWorkspaceTool.AGENT_SETTINGS !in held.tools) {
                     refuse("$name is switched off for this admin workspace, in Admin > Workspaces.")
@@ -274,6 +297,32 @@ class AdminWorkspaceTools(
             }
             answer
         }
+    }
+
+    /**
+     * A new workspace, made as the Add button makes one and audited in it as
+     * coming from here. Not run as anybody: making a workspace needs no reader
+     * of another, and [WorkspaceAPI.create] is the half after the access check.
+     */
+    private fun createWorkspace(agent: Caller, arguments: String): String {
+        val name = text(arguments, "name")?.trim()?.ifEmpty { null } ?: return refuse("Give the new workspace a name.")
+        val from = workspaces.findByIdOrNull(agent.workspaceId)?.name ?: "an admin workspace"
+        // As the agent, acting in its own admin workspace: the lines the making writes are put down to it.
+        val made = runCatching {
+            reading(agent.workspaceId, agent) {
+                val made = workspaceApi.create(name, text(arguments, "description"))
+                audit.record(requireNotNull(made.id), WorkspaceAuditCategory.WORKSPACE, "Workspace ${made.name} made from admin workspace $from by ${agent.name}")
+                mapper.writeValueAsString(mapOf("id" to made.id, "name" to made.name))
+            }
+        }.getOrElse { return refuse(it.message ?: "The workspace could not be made") }
+            .let { mapper.readTree(it) }
+        return mapper.writeValueAsString(
+            mapOf(
+                "created" to made.path("name").asString(),
+                "id" to made.path("id").asLong(),
+                "note" to "Only administrators can open it until somebody gives it roles, in Admin > Workspaces.",
+            ),
+        )
     }
 
     private fun reach(held: AdminWorkspace): String {
@@ -442,6 +491,7 @@ class AdminWorkspaceTools(
                 AdminWorkspaceTool.USERS -> mapOf("users" to userApi.users(text(arguments, "search")).take(limit))
                 // Never read here: it writes, and run() sends it to updateAgent before it could arrive.
                 AdminWorkspaceTool.AGENT_SETTINGS -> error("admin_agent_update is not an admin page")
+                AdminWorkspaceTool.CREATE_WORKSPACE -> error("admin_workspace_create is not an admin page")
                 AdminWorkspaceTool.AUDIT -> auditApi.workspaceAudit(
                     workspaceId = number(arguments, "workspaceId"),
                     page = 0,

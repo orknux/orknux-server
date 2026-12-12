@@ -31,6 +31,8 @@ class WorkspaceConnectionService(
     private val inbox: IncomingMail,
     /** Reddit, asked for a token with a Reddit connection's app, for Test. */
     private val reddit: RedditApi,
+    /** An SMS gateway's Test: a bind and an unbind. */
+    private val sms: SmppMessages,
     private val events: ApplicationEventPublisher,
     /** The one place a stored credential is read; see [ConnectionCredentials]. */
     private val credentials: ConnectionCredentials,
@@ -149,6 +151,61 @@ class WorkspaceConnectionService(
         // just given a credential does not sit on "Not checked".
         events.publishEvent(WorkspaceConnectionSaved(requireNotNull(connection.id)))
         return view(connection)
+    }
+
+    /**
+     * A copy of a connection beside it, under "(copy)": every field, its
+     * credentials included - its own, re-encrypted on the way in, or the same
+     * workspace variables it reads. Somebody copying a connection is usually
+     * pointing the same service at another address or account, and a copy that
+     * had to be given every key again would be the step they came to skip.
+     * What the last check found is not copied: the copy has not been checked.
+     * An inherited connection is copied as one of the workspace's own.
+     */
+    @Transactional
+    fun duplicateWorkspaceConnection(id: Long): WorkspaceConnectionView {
+        val held = workspaceConnections.findByIdOrNull(id) ?: throw ConnectionNotFoundException(id)
+        val name = generateSequence(1) { it + 1 }
+            .map { n -> if (n == 1) "${held.name} (copy)" else "${held.name} (copy $n)" }
+            .first { workspaceConnections.findByWorkspaceIdAndName(held.workspaceId, it) == null }
+        val copy = workspaceConnections.save(
+            WorkspaceConnection(
+                workspaceId = held.workspaceId,
+                name = name,
+                type = held.type,
+                url = held.effectiveUrl,
+                description = held.description,
+                grantNewAgents = held.grantNewAgents,
+                agentHttpPaths = held.agentHttpPaths,
+                agentHttpMethods = held.agentHttpMethods,
+                pluginType = held.pluginType,
+                preset = held.preset,
+                authType = held.authType,
+                smtpPort = held.smtpPort,
+                smtpUsername = held.smtpUsername,
+                smtpFrom = held.smtpFrom,
+                smtpSecurity = held.smtpSecurity,
+                mailFolder = held.mailFolder,
+                clientId = held.clientId,
+                headers = held.headers.map { HttpHeader(it.name, it.value, it.variableId) }.toMutableList(),
+                pluginFields = held.pluginFields.map { ConnectionField(it.name, it.value) }.toMutableList(),
+            ).also {
+                it.secret = held.secret
+                it.secretVariableId = held.secretVariableId
+                it.appToken = held.appToken
+                it.appTokenVariableId = held.appTokenVariableId
+                it.userToken = held.userToken
+                it.userTokenVariableId = held.userTokenVariableId
+                it.clientCertificate = held.clientCertificate
+                it.clientCertificateVariableId = held.clientCertificateVariableId
+                it.clientKey = held.clientKey
+                it.clientKeyVariableId = held.clientKeyVariableId
+                it.clientKeyPassword = held.clientKeyPassword
+                it.clientKeyPasswordVariableId = held.clientKeyPasswordVariableId
+            },
+        )
+        events.publishEvent(WorkspaceConnectionSaved(requireNotNull(copy.id)))
+        return view(copy)
     }
 
     /**
@@ -464,6 +521,9 @@ class WorkspaceConnectionService(
         } else if (connection.type == ConnectionType.IMAP) {
             // Logs in, opens the folder and counts what is in it - read only, so nothing is marked.
             inbox.check(connection)
+        } else if (connection.type == ConnectionType.SMPP) {
+            // Logs in to the gateway and out again: the one thing a system id and a password are for.
+            sms.probe(connection).let { (ok, said) -> CheckResult(if (ok) CheckOutcome.CONNECTED else CheckOutcome.FAILED, said) }
         } else if (connection.type == ConnectionType.REDDIT) {
             // Asks Reddit for an app-only token: the one thing an id and a secret are for.
             reddit.check(connection)
@@ -576,8 +636,12 @@ fun SecretReferences.boundHeaders(workspaceId: Long, given: List<HttpHeaderInput
  * 587 for sending, as it always was, and TLS on 993 for reading - which is what
  * every public mailbox provider listens on.
  */
-private fun defaultSecurity(type: ConnectionType): MailSecurity =
-    if (type == ConnectionType.IMAP) MailSecurity.TLS else MailSecurity.STARTTLS
+private fun defaultSecurity(type: ConnectionType): MailSecurity = when (type) {
+    ConnectionType.IMAP -> MailSecurity.TLS
+    // SMPP has no STARTTLS: plain on 2775, or TLS where the gateway offers it.
+    ConnectionType.SMPP -> MailSecurity.NONE
+    else -> MailSecurity.STARTTLS
+}
 
 /**
  * The address a type with only one has, filled in rather than asked for: Slack's

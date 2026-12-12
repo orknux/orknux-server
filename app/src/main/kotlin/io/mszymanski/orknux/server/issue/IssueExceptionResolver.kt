@@ -61,6 +61,13 @@ class IssueExceptionResolver : DataFetcherExceptionResolverAdapter() {
              * cannot go names the rule - where new issues start, the last that
              * counts as closed, or how many issues hold it.
              */
+            /*
+             * A board's: a query that does not read, or names what the
+             * workspace has not got, says where; a name blank or taken.
+             */
+            is IssueQueryInvalidException,
+            is IssueBoardNameInvalidException,
+            is IssueBoardNameTakenException,
             is IssueStatusUnknownException,
             is IssueStatusKeyInvalidException,
             is IssueStatusKeyTakenException,
@@ -84,6 +91,7 @@ class IssueExceptionResolver : DataFetcherExceptionResolverAdapter() {
             is IssueRelationNotFoundException,
             is IssueTypeNotFoundException,
             is IssueStatusNotFoundException,
+            is IssueBoardNotFoundException,
             -> ErrorType.NOT_FOUND
 
             else -> return null

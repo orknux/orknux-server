@@ -53,6 +53,13 @@ interface SessionScratch {
     fun get(sessionId: Long, key: String): String?
 
     /**
+     * How large what [key] holds is, in bytes or characters, without reading
+     * it - so a sandbox can be refused a file before it is in memory, not after.
+     * Null where it is not known or nothing is kept.
+     */
+    fun sizeOf(sessionId: Long, key: String): Long? = null
+
+    /**
      * Removes what [key] holds for this session, if anything. Idempotent: a key
      * that holds nothing is left as it was. Issue #418.
      */

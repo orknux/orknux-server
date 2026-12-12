@@ -718,6 +718,7 @@ class ComponentExporter(
             put("maxSubagentsAtOnce", held.maxSubagentsAtOnce)
             put("reasoningEffort", held.reasoningEffort)
             put("chattiness", held.chattiness.name)
+            put("initiative", held.initiative.name)
         }
 
     /**

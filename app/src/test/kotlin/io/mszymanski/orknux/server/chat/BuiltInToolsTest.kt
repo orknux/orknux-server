@@ -115,7 +115,7 @@ class BuiltInToolsTest(
             assertThat(requireNotNull(agents.findByIdOrNull(id)).hiddenTools)
                 .describedAs("nothing is hidden while the workspace has not allowed it, but what may be hidden anyway")
                 // And the orknux_* tools that start hidden on every agent, kept as they were.
-                .containsExactlyElementsOf(BuiltInTools.OPTIONAL + DiagramTools.STARTS_HIDDEN)
+                .containsExactlyInAnyOrderElementsOf(BuiltInTools.OPTIONAL + io.mszymanski.orknux.server.mcp.OrknuxTools.STARTS_HIDDEN)
         } finally {
             workspace.unsafeBuiltInTools = true
             workspaces.save(workspace)
@@ -291,7 +291,7 @@ class BuiltInToolsTest(
         assertThat(BuiltInTools.GRANTED).containsAll(BuiltInTools.STARTS_OFFERED)
         assertThat(BuiltInTools.STARTS_OFFERED).contains(
             "rate_session", "remove_session_rating", "picture_view", "svg_draw", "svg_toPng", "pdf_toPng",
-            "midi_read", "midi_write", "midi_render", "svg_read", "svg_measure", "xml_query", "pdf_search",
+            "midi_read", "midi_write", "midi_render", "svg_read", "svg_measure", "xml_query", "pdf_search", "sqlite_tables", "sqlite_query",
         )
         assertThat(BuiltInTools.startingAlways()).contains("pdf_read", "sheet_read", "finish_answer", "note_to_self", "save_artifact")
         assertThat(BuiltInTools.STARTS_OFFERED).doesNotContain("pdf_read", "sheet_read", "finish_answer")
@@ -576,6 +576,6 @@ class BuiltInToolsTest(
             """mutation { updateAgent(id: $id, input: { name: "Stored", tools: [] }) { tools } }""",
         ).execute().path("updateAgent.tools").entityList(String::class.java).hasSize(0)
         assertThat(requireNotNull(agents.findByIdOrNull(id)).hiddenTools)
-            .containsExactlyInAnyOrderElementsOf(BuiltInTools.GRANTED + DiagramTools.STARTS_HIDDEN)
+            .containsExactlyInAnyOrderElementsOf(BuiltInTools.GRANTED + io.mszymanski.orknux.server.mcp.OrknuxTools.STARTS_HIDDEN)
     }
 }

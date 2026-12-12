@@ -190,6 +190,7 @@ class BasicToolsAlwaysTest(
             "db/migration/postgresql/V648__agent_stop.sql",
             "db/migration/postgresql/V649__session_usage.sql",
             "db/migration/postgresql/V671__code_run.sql",
+            "db/migration/postgresql/V728__notify_person.sql",
         )
         val SQLITE_ALL = listOf(
             SQLITE,
@@ -197,6 +198,7 @@ class BasicToolsAlwaysTest(
             "db/migration/sqlite/V328__agent_stop.sql",
             "db/migration/sqlite/V329__session_usage.sql",
             "db/migration/sqlite/V351__code_run.sql",
+            "db/migration/sqlite/V407__notify_person.sql",
         )
 
         /** Where the marking statement starts in a migration written in V600's shape. */

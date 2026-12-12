@@ -2350,6 +2350,8 @@ type Mutation {
     untrustCertificate(id: ID!): Boolean!
     "Adds a connection that belongs to this workspace alone."
     createWorkspaceConnection(input: CreateWorkspaceConnectionInput!): WorkspaceConnection!
+    "A copy of a connection beside it, under \"(copy)\", with every field and its credentials - its own or the same workspace variables. Not its last check."
+    duplicateWorkspaceConnection(id: ID!): WorkspaceConnection!
     "Saves the connection settings form; inherited fields are left to the default."
     updateWorkspaceConnection(id: ID!, input: UpdateWorkspaceConnectionInput!): WorkspaceConnection!
     "Clears the workspace's credentials; a workspace-owned connection is removed outright."
@@ -3985,6 +3987,20 @@ type Agent {
     reasoningEffort: String
     "How much it says while it works. A workflow node may override it with a `chattiness` parameter."
     chattiness: Chattiness!
+    "How far it goes on its own before handing back. A workflow node may override it with an `initiative` parameter."
+    initiative: AgentInitiative!
+}
+
+"""
+How far an agent goes on its own before it hands back to the person.
+DEFAULT says nothing about it to the model; PASSIVE keeps to what was asked;
+ACTIVE does the next step itself and keeps trying until the goal is reached,
+asking first only before what is risky.
+"""
+enum AgentInitiative {
+    DEFAULT
+    PASSIVE
+    ACTIVE
 }
 
 """
@@ -4136,6 +4152,14 @@ type LlmSession {
     agentDetails: SessionAgentDetails
     "What every model call made into this session was charged, and its price."
     spent: SessionSpend
+}
+
+"What a chat has cost."
+type ChatSpentCost {
+    "In the models' currency, as a decimal; null where nothing priced was spent."
+    amount: String
+    "Whether some call's model had no price, so amount is part of the whole."
+    partlyUnpriced: Boolean!
 }
 
 "What a session has cost."
@@ -4795,6 +4819,13 @@ type ChatSession {
     """
     spentPictures: Int!
     """
+    What this chat has cost in money: its session's spend, priced call by call
+    at each model's prices when it was made, and every agent it asked. A chat
+    on a bare model is priced from its token totals. Null where nothing was
+    recorded.
+    """
+    spentCost: ChatSpentCost
+    """
     The reasoning effort this chat asks for in place of its model's own, or
     null for the model's setting - which is what a chat starts with.
     """
@@ -5303,6 +5334,7 @@ input UpdateAgentInput {
     reasoningEffort: String
     "How much it says while it works. Left out, it is left alone."
     chattiness: Chattiness
+    initiative: AgentInitiative
 }
 
 enum WorkspaceOperationType {
@@ -5382,6 +5414,8 @@ enum ConnectionType {
     it list and read messages and never mark, move or send anything.
     """
     IMAP
+    "An SMS gateway or a carrier's SMSC, over SMPP: url is the host, smtpPort and smtpUsername its port and system id, secret its password, smtpFrom the sender a phone shows. Agents granted it text with sms_send."
+    SMPP
     """
     Reddit's API, read as an app made at reddit.com/prefs/apps: clientId is its
     client id and the secret its secret, as its own copy or a workspace variable
@@ -6684,6 +6718,12 @@ type ExecutionStep {
     childExecutionId: ID
     "How many attempts the step spent; more than one only where its node was given a retry policy and needed it."
     attempts: Int!
+    """
+    How long one attempt of this step may take, in seconds, as its node said
+    when the run started - held to the installation's longest when it runs.
+    Null where it may take as long as it takes.
+    """
+    timeoutSeconds: Int
     "Copied from an earlier run rather than performed here, which is what every step ahead of a re-run's starting point is."
     carriedOver: Boolean!
     "Whether the node was switched on when the run reached it; a switched-off one is skipped and the run passes through it unchanged."
@@ -7474,6 +7514,8 @@ enum BuiltInToolGovernance {
     CREATABLE_MODELS
     "Any IMAP connection granted: the mail_* tools that read it."
     MAIL_CONNECTIONS
+    "Any SMPP connection granted: sms_send, which texts a phone through it."
+    SMS_CONNECTIONS
 }
 
 """
@@ -10443,6 +10485,8 @@ enum NotificationKind {
     and how it went.
     """
     TASK_FINISHED
+    "An agent told the person it works for something, with notify_person; `says` is the message and `link` its conversation."
+    NOTE
 }
 
 """
@@ -10471,6 +10515,8 @@ type Notification {
     at: String!
     "Whether it was still unread when it was asked for. The bell counts these; the panel shows everything." 
     unread: Boolean!
+    "Where pressing it goes, for news about neither an issue nor a task: a NOTE's conversation, as a path."
+    link: String
 }
 
 """

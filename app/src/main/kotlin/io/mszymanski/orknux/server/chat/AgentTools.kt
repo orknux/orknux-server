@@ -80,6 +80,8 @@ class AgentTools(
     private val connectionRequests: ConnectionRequests,
     /** Reading a mailbox, for an agent granted an IMAP connection; see [io.mszymanski.orknux.server.mail.MailboxTools]. */
     private val mailbox: io.mszymanski.orknux.server.mail.MailboxTools,
+    /** Texting a phone, for an agent granted an SMPP connection; see [io.mszymanski.orknux.server.sms.SmsTools]. */
+    private val texts: io.mszymanski.orknux.server.sms.SmsTools,
 ) {
 
     /**
@@ -205,6 +207,8 @@ class AgentTools(
 
         // The mailboxes, for an agent granted an IMAP connection: the grant is the switch.
         if (mailbox.offered(agent)) addAll(mailbox.specs())
+        // And texting a phone, for one granted an SMS gateway: the grant is the switch.
+        if (texts.offered(agent)) addAll(texts.specs())
 
         // The workspace's variables, for an agent granted a secret or variable catalog.
         if (variables.offered(agent)) addAll(variables.specs())
@@ -505,6 +509,8 @@ class AgentTools(
         } else if (boxes.handles(call.name)) {
             // Checked by the thing that would run it as well as left off the menu.
             boxes.run(agent, call.name, call.arguments, sessionId)
+        } else if (texts.handles(call.name)) {
+            texts.run(agent, call.arguments)
         } else if (mailbox.handles(call.name)) {
             // The grant is read fresh by the tool itself, which refuses one held to no mailbox.
             mailbox.run(agent, call.name, call.arguments, sessionId) { opener -> opens(agent, opener) }

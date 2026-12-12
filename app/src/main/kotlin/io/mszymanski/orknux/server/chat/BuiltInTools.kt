@@ -123,6 +123,12 @@ enum class BuiltInGovernance {
      * [io.mszymanski.orknux.server.mail.MailboxTools].
      */
     MAIL_CONNECTIONS,
+
+    /**
+     * Offered while the agent holds any SMPP connection: sms_send, which texts
+     * a phone through it; see [io.mszymanski.orknux.server.sms.SmsTools].
+     */
+    SMS_CONNECTIONS,
 }
 
 /** One of the server's own tools, and what switches it. */
@@ -192,6 +198,7 @@ class BuiltInTools(
         TemporaryAgentTools.SPECS.forEach { add(BuiltInTool(it.name, BuiltInGovernance.CREATABLE_MODELS)) }
         GoalTools.SPECS.forEach { add(BuiltInTool(it.name, BuiltInGovernance.CREATABLE_MODELS)) }
         io.mszymanski.orknux.server.mail.MailboxTools.SPECS.forEach { add(BuiltInTool(it.name, BuiltInGovernance.MAIL_CONNECTIONS)) }
+        io.mszymanski.orknux.server.sms.SmsTools.SPECS.forEach { add(BuiltInTool(it.name, BuiltInGovernance.SMS_CONNECTIONS)) }
     }
 
     companion object {
@@ -297,6 +304,9 @@ class BuiltInTools(
              */
             io.mszymanski.orknux.server.embedded.SvgCapability.MEASURE_TOOL,
             io.mszymanski.orknux.server.embedded.XmlCapability.QUERY_TOOL,
+            // An attached SQLite database, asked rather than read: at Offer, found when one arrives.
+            io.mszymanski.orknux.server.embedded.SqliteCapability.TABLES_TOOL,
+            io.mszymanski.orknux.server.embedded.SqliteCapability.QUERY_TOOL,
             "sheet_read",
             "midi_read",
             "midi_write",
@@ -337,10 +347,17 @@ class BuiltInTools(
              */
             AgentRunTools.STOP,
             SessionUsageTools.USAGE,
-            // A program over the session's files, lent with them like zip_extract. The last of
-            // those a migration marks Always: V671 marks it on the agents before it, and that
-            // order is the test's. What follows starts at Offer and no migration names it.
+            // A program over the session's files, lent with them like zip_extract. V671 marks it
+            // on the agents before it, and that order is the test's.
             CodeRunTools.RUN,
+            /*
+             * Telling the person it works for something - now, or "in two
+             * hours" - on their bell, phone and mail. Always: a reminder asked
+             * for is a reminder expected, and one the model had to go and find
+             * was one it said it would set and did not. V728 (V407 on SQLite)
+             * marks it on the agents before it, after V671's code_run.
+             */
+            io.mszymanski.orknux.server.notify.PersonNotifications.NOTIFY,
             /*
              * How the workspace's MCP servers are doing, every one of them and
              * whatever this agent holds. At Offer (STARTS_OFFERED), so no
@@ -450,6 +467,8 @@ class BuiltInTools(
             io.mszymanski.orknux.server.embedded.SvgCapability.MEASURE_TOOL,
             io.mszymanski.orknux.server.embedded.XmlCapability.QUERY_TOOL,
             io.mszymanski.orknux.server.embedded.PdfCapability.SEARCH_TOOL,
+            io.mszymanski.orknux.server.embedded.SqliteCapability.TABLES_TOOL,
+            io.mszymanski.orknux.server.embedded.SqliteCapability.QUERY_TOOL,
             AgentTools.VALIDATE,
             // Asked when an MCP tool fails, which is rare: found then rather than carried every turn.
             McpStatusTools.STATUS,

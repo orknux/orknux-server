@@ -1011,6 +1011,8 @@ class AgentConversation(
          * the provider sent nothing back at all.
          */
         var emptied = 0
+        /** How many times this turn has waited out a rate limit; see [rateLimitWait]. */
+        var limited = 0
 
         /*
          * Whether the last round's tools put something in front of a person
@@ -1332,6 +1334,32 @@ class AgentConversation(
                             )
                         }
                         return@repeat
+                    }
+                    /*
+                     * A rate limit is waited out and the same round asked
+                     * again, in every turn alike. Only a workflow step's
+                     * failure was retried - by its node's policy, the whole
+                     * step over - so a main agent on a node came back from an
+                     * Azure token limit and an agent it asked did not: that
+                     * turn ended "could not answer" mid-work, and in a chat
+                     * nothing retried anything. Here, in the turn, the work
+                     * done so far is kept and nothing is done twice.
+                     */
+                    if (answer.rateLimited && !answer.permanent && hangup?.hungUp != true &&
+                        limited < tuning[io.mszymanski.orknux.server.tuning.Tunable.RATE_LIMIT_RETRIES]
+                    ) {
+                        limited += 1
+                        val wait = rateLimitWait(limited)
+                        log.warn("Agent {} was rate limited; asking again in {}s ({} of {})", agent.name, wait.toSeconds(), limited,
+                            tuning[io.mszymanski.orknux.server.tuning.Tunable.RATE_LIMIT_RETRIES])
+                        into?.let { session ->
+                            sessions.note(
+                                session,
+                                "The provider rate limited the call (${answer.reason}), so the same round is asked again in " +
+                                    "${wait.toSeconds()} seconds ($limited of ${tuning[io.mszymanski.orknux.server.tuning.Tunable.RATE_LIMIT_RETRIES]}).",
+                            )
+                        }
+                        if (pauseUnlessHungUp(wait, hangup)) return@repeat
                     }
                     if (!answer.replyFault || answer.permanent || retried >= settings.unusableReplyRetries()) {
                         return answer.also { record(into, agent, it, hangup) }
@@ -2312,6 +2340,33 @@ class AgentConversation(
      * somebody talks over an answer. What the agent said before the cut is
      * already in the session as said; the cut itself is nobody's fault.
      */
+    /**
+     * The wait before the [attempt]th time a rate-limited round is asked again:
+     * fifteen seconds, doubling, up to Admin Settings' longest.
+     */
+    internal fun rateLimitWait(attempt: Int): java.time.Duration {
+        val longest = tuning[io.mszymanski.orknux.server.tuning.Tunable.RATE_LIMIT_LONGEST_SECONDS].toLong()
+        val seconds = (RATE_LIMIT_FIRST_WAIT_SECONDS shl (attempt - 1).coerceIn(0, 20)).coerceAtMost(longest)
+        return java.time.Duration.ofSeconds(seconds)
+    }
+
+    /**
+     * Waits [wait] out, or until [hangup] is pulled - a person pressing Stop
+     * means the wait as much as the call. True where the whole wait passed.
+     */
+    private fun pauseUnlessHungUp(wait: java.time.Duration, hangup: Hangup?): Boolean {
+        val woken = java.util.concurrent.CountDownLatch(1)
+        val listening = hangup?.whenHungUp { woken.countDown() }
+        return try {
+            !woken.await(wait.toMillis(), java.util.concurrent.TimeUnit.MILLISECONDS)
+        } catch (interrupted: InterruptedException) {
+            Thread.currentThread().interrupt()
+            false
+        } finally {
+            listening?.close()
+        }
+    }
+
     private fun record(into: Long?, agent: Agent, answer: ChatCompletion, hangup: Hangup? = null) {
         if (answer is ChatCompletion.Failed && hangup?.ordinary == true) return
         if (answer is ChatCompletion.Failed) {
@@ -2327,6 +2382,9 @@ class AgentConversation(
     }
 
     private companion object {
+        /** The first wait before a rate-limited round is asked again; it doubles from here. */
+        const val RATE_LIMIT_FIRST_WAIT_SECONDS = 15L
+
 
 
         /**

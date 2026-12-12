@@ -244,6 +244,14 @@ class LlmSessionStore(
      * build the base64 at all.
      */
     @Transactional(readOnly = true)
+    override fun sizeOf(sessionId: Long, key: String): Long? {
+        val held = entry(sessionId, key) ?: return null
+        held.temporaryFileId?.let { return temporary.live(it)?.size }
+        held.attachmentId?.let { return attachments.findByIdOrNull(it)?.sizeBytes }
+        return held.value.length.toLong()
+    }
+
+    @Transactional(readOnly = true)
     override fun get(sessionId: Long, key: String): String? {
         val held = entry(sessionId, key) ?: return null
         if (held.attachmentId == null && held.temporaryFileId == null) return held.value

@@ -192,6 +192,11 @@ class Agent(
     @Column(name = "chattiness", nullable = false, length = 16)
     var chattiness: Chattiness = Chattiness.MEDIUM,
 
+    /** How far it goes on its own before handing back; see [Initiative]. A workflow node may override it. */
+    @Enumerated(EnumType.STRING)
+    @Column(name = "initiative", nullable = false, length = 16)
+    var initiative: Initiative = Initiative.DEFAULT,
+
     /**
      * How many tools this agent carries at once; null is the provider's ceiling.
      *

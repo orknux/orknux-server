@@ -31,6 +31,8 @@ class CodeRunTest(
     @Autowired val mapper: ObjectMapper,
     @Autowired val agents: io.mszymanski.orknux.server.agent.AgentRepository,
     @Autowired val tuning: io.mszymanski.orknux.server.tuning.Tuning,
+    @Autowired val tunables: io.mszymanski.orknux.server.tuning.Tunables,
+    @Autowired val settingsRepo: io.mszymanski.orknux.server.attachment.InstallationSettingRepository,
 ) {
 
     private var session: Long = 0
@@ -161,6 +163,64 @@ class CodeRunTest(
             .isEqualTo("id,status,cancelled\n1,NEW,N\n2,CANCELED,Y\n3,SHIPPED,Y\n4,CANCELED,N\n")
     }
 
+    /** A description says what the program is for, to the reader of the transcript; the run takes no notice of it. */
+    @Test
+    fun `a program may say what it is for, and runs the same either way`() {
+        val spec = requireNotNull(tools.shed(session, null)).specs().single { it.name == CodeRunTools.RUN }
+        assertThat(spec.parameters.single { it.name == CodeRunTools.DESCRIPTION }.required).isFalse()
+
+        val answer = call(session, CodeRunTools.RUN, mapOf("code" to "result = 6 * 7", "description" to "multiply two numbers"))
+        assertThat(answer.path("returned").asInt()).describedAs(answer.toString()).isEqualTo(42)
+    }
+
+    /**
+     * A file too large for the server's memory is refused before it is read,
+     * pointing at the box. A 150 MB ZIP read whole by a program, beside a
+     * plugin uploading another, took the server down with everything on it.
+     */
+    @Test
+    fun `a stored file too large to hold is refused before it is read, saying where to work on it`() {
+        tunables.set(io.mszymanski.orknux.server.tuning.Tunable.LARGE_FILES_HEAP_PERCENT, 1, "test")
+        settingsRepo.save(io.mszymanski.orknux.server.attachment.InstallationSetting(name = "session.store.value.max.mb").apply { value = "256" })
+        try {
+            val huge = "a".repeat(((Runtime.getRuntime().maxMemory() / 100) / 4).toInt().coerceAtMost(200_000_000))
+            store.put(session, "slack.FHUGE", mapper.writeValueAsString(huge))
+            val answer = run("def main():\n    return len(orknux.session.store.get('slack.FHUGE'))\n")
+            assertThat(answer.path("error").stringValue()).describedAs(answer.toString())
+                .contains("slack.FHUGE").contains("cannot hold in memory").contains("orkbox_import")
+            // A small one still reads.
+            store.put(session, "small", mapper.writeValueAsString("abc"))
+            assertThat(run("def main():\n    return len(orknux.session.store.get('small'))\n").path("returned").asInt()).isEqualTo(3)
+        } finally {
+            tunables.set(io.mszymanski.orknux.server.tuning.Tunable.LARGE_FILES_HEAP_PERCENT, null, "test")
+            settingsRepo.deleteById("session.store.value.max.mb")
+        }
+    }
+
+    /*
+     * A program walking a large CSV at its top level runs several statements a
+     * row; held to the five million a function is, it was stopped a few hundred
+     * thousand rows in - and GraalPy hid that as "the sandbox failed inside
+     * itself". code_run has its own count now, none by default, and its clock
+     * is what stops it.
+     */
+    @Test
+    fun `a program is held to code_run's own statement count, none unless one is set`() {
+        val loop = "n = 0\nfor i in range(1500000):\n    n += 1\n    n += 2\n    n += 3\n    n += 4\ndef main():\n    return n\n"
+        val free = run(loop)
+        assertThat(free.path("returned").asLong()).describedAs(free.toString()).isEqualTo(15_000_000L)
+
+        tunables.set(io.mszymanski.orknux.server.tuning.Tunable.CODE_RUN_STATEMENTS, 1, "test")
+        try {
+            val held = run(loop)
+            assertThat(held.path("error").stringValue()).describedAs(held.toString())
+                .contains("ran more than 1000000 statements")
+                .doesNotContain("failed inside itself")
+        } finally {
+            tunables.set(io.mszymanski.orknux.server.tuning.Tunable.CODE_RUN_STATEMENTS, null, "test")
+        }
+    }
+
     /** A spreadsheet export starts with a byte-order mark, and a program reading it by column name must not see it. */
     @Test
     fun `a CSV with a byte-order mark reads by its column names`() {
@@ -219,6 +279,24 @@ class CodeRunTest(
         val answer = run("import os\n\ndef main():\n    return os.listdir('/')\n")
         assertThat(answer.path("returned").isMissingNode).describedAs(answer.toString()).isTrue()
         assertThat(answer.path("error").isString).isTrue()
+    }
+
+    /**
+     * Chat 101's program, looking for its file: the host's refusal came back
+     * as "the sandbox failed inside itself ... running it again may work", and
+     * the agent ran it again. It is the code reaching for what is not here,
+     * and the answer says where the file is instead.
+     */
+    @Test
+    fun `a program reaching for files is told there are none and where its file is, not to try again`() {
+        val answer = run(
+            "import os\nprint(os.getcwd())\nprint(os.listdir('.'))\n" +
+                "for p in ['/workspace', '/data', '/tmp']:\n    try: print(p, os.listdir(p)[:20])\n    except Exception as e: print(p, 'ERR', e)\n",
+        )
+        val said = answer.path("error").stringValue()
+        assertThat(said).describedAs(answer.toString()).isNotEmpty()
+        assertThat(said).doesNotContain("running it again may work").doesNotContain("failed inside itself")
+        assertThat(said).contains("orknux.session.store.get(key)").contains("orkbox_import")
     }
 
     @Test

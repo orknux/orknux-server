@@ -99,7 +99,7 @@ class AgentFromModelTest(
         // Bar the person's own Chrome, which every new agent is given (STARTS_GRANTED): the
         // one reaching built-in, and still nothing of the workspace's.
         assertThat(made.tools).containsExactlyElementsOf(io.mszymanski.orknux.server.browser.BrowserTools.NAMES)
-        assertThat(made.hiddenTools).describedAs("only what starts hidden on every agent").containsExactlyElementsOf(io.mszymanski.orknux.server.mcp.DiagramTools.STARTS_HIDDEN)
+        assertThat(made.hiddenTools).describedAs("only what starts hidden on every agent").containsExactlyElementsOf(io.mszymanski.orknux.server.mcp.OrknuxTools.STARTS_HIDDEN)
         assertThat(io.mszymanski.orknux.server.chat.BuiltInTools.grantedTo(made))
             .containsExactlyElementsOf(io.mszymanski.orknux.server.chat.BuiltInTools.GRANTED + io.mszymanski.orknux.server.browser.BrowserTools.NAMES)
         // Nothing named: the server's own skill catalog is every agent's

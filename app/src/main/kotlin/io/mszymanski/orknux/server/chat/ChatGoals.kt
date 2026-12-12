@@ -80,7 +80,11 @@ class ChatGoals(
     private val audit: WorkspaceAuditRecorder,
     private val tuning: Tuning,
     private val mapper: ObjectMapper,
+    /** A run's session has no chat to read the answer from: its last answer line is it. */
+    private val lines: io.mszymanski.orknux.server.llm.LlmSessionEventRepository,
     transactions: PlatformTransactionManager,
+    /** A goal in a Slack thread keeps the "is typing" mark on while its turn is judged; see SessionWorkingMark. */
+    private val working: org.springframework.beans.factory.ObjectProvider<io.mszymanski.orknux.server.trigger.SessionWorkingMark>,
 ) {
 
     private val writing = TransactionTemplate(transactions)
@@ -94,6 +98,16 @@ class ChatGoals(
     init {
         generations.whenIdle { chatId -> turnEnded(chatId) }
     }
+
+    /**
+     * A run's step finished its turn: reviewed where its session has a goal -
+     * the first iteration, set by `/goal` in the message that started it.
+     */
+    @org.springframework.transaction.event.TransactionalEventListener(
+        phase = org.springframework.transaction.event.TransactionPhase.AFTER_COMMIT,
+        fallbackExecution = true,
+    )
+    fun stepFinished(event: io.mszymanski.orknux.workflow.execution.StepFinished) = sessionTurnEnded(event.sessionId)
 
     /** The chat's newest goal, whatever became of it, or null where it never had one. */
     fun current(chatId: Long): ChatGoal? = goals.findFirstByChatIdOrderByIdDesc(chatId)
@@ -158,6 +172,91 @@ class ChatGoals(
         return held
     }
 
+    /** The newest goal on a session that is not a chat's - a Slack thread's run - or null. */
+    fun currentOnSession(session: Long): ChatGoal? =
+        goals.findFirstByLlmSessionIdOrderByIdDesc(session)?.takeIf { it.chatId == null }
+
+    /**
+     * Sets a goal on a run's session from a message - `/goal` in a Slack
+     * thread - replacing one still running there. The turn the message starts
+     * is the first iteration, as `goal_start`'s is; when it ends the reviewer
+     * judges it, and each turn after is woken through the session's inbox,
+     * whose answer goes on to the run's next node - the thread - the way a
+     * watcher's does. See [sessionTurnEnded].
+     *
+     * @param reviewer a model's name, as a person writes it in the message.
+     */
+    fun startOnSession(workspaceId: Long, session: Long, agent: Agent, asked: GoalCommand.Set, by: String): ChatGoal {
+        val goal = asked.goal.trim()
+        val condition = asked.condition.trim()
+        if (goal.isEmpty()) throw ChatGoalEmptyException()
+        if (condition.isEmpty()) throw ChatGoalConditionMissingException()
+        val most = tuning[Tunable.GOAL_ITERATIONS_MOST]
+        val turns = asked.max ?: minOf(tuning[Tunable.GOAL_ITERATIONS_DEFAULT], most)
+        if (turns !in 1..most) throw ChatGoalTurnsOutOfRangeException(most, turns)
+        val reviewerModel = reviewerModel(agent, asked.reviewer?.let { named -> modelNamed(agent, named) })
+
+        currentOnSession(session)?.takeIf { it.status == ChatGoalStatus.RUNNING }
+            ?.let { end(it, ChatGoalStatus.STOPPED, "Replaced by a new goal.", by) }
+        val made = writing.execute {
+            goals.save(
+                ChatGoal(
+                    workspaceId = workspaceId,
+                    llmSessionId = session,
+                    goal = goal,
+                    condition = condition,
+                    maxIterations = turns,
+                    iteration = 1,
+                    reviewerModelId = reviewerModel,
+                    startedBy = by,
+                ),
+            )
+        }!!
+        val reviewer = temporary.createReviewer(agent, session, "Reviewer of goal ${made.id}", reviewerModel, REVIEWER_INSTRUCTIONS)
+        val held = writing.execute {
+            goals.findByIdOrNull(requireNotNull(made.id))!!.also {
+                it.reviewerAgentId = reviewer.id
+                goals.save(it)
+            }
+        }!!
+        audit.record(workspaceId, WorkspaceAuditCategory.CHAT, "Goal set in session $session by $by: $goal")
+        return held
+    }
+
+    /** Stops the running goal on a run's session; answers it as it now stands, or null where there was none. */
+    fun stopOnSession(session: Long, by: String): ChatGoal? {
+        val running = currentOnSession(session)?.takeIf { it.status == ChatGoalStatus.RUNNING } ?: return currentOnSession(session)
+        return end(running, ChatGoalStatus.STOPPED, null, by)
+    }
+
+    /**
+     * A turn on a run's session ended - its step finished, or a follow-up turn
+     * the inbox woke did - and is reviewed where a goal is running there.
+     */
+    fun sessionTurnEnded(session: Long) {
+        val goal = currentOnSession(session)?.takeIf { it.status == ChatGoalStatus.RUNNING } ?: return
+        reviewLater(requireNotNull(goal.id))
+    }
+
+    /** How a goal stands, in a sentence an agent can pass on. */
+    fun said(goal: ChatGoal?): String = when (goal?.status) {
+        null -> "There is no goal here. Set one with /goal <what> until <condition>."
+        ChatGoalStatus.RUNNING -> "Goal: ${goal.goal} - until ${goal.condition}. Turn ${goal.iteration} of ${goal.maxIterations}."
+        ChatGoalStatus.MET -> "The goal \"${goal.goal}\" was met after ${goal.iteration} of ${goal.maxIterations} turns."
+        ChatGoalStatus.EXHAUSTED -> "The goal \"${goal.goal}\" was not met after ${goal.maxIterations} turns."
+        ChatGoalStatus.STOPPED -> "The goal \"${goal.goal}\" was stopped."
+    }
+
+    /** A model the agent may use, by the name a person wrote. */
+    private fun modelNamed(agent: Agent, named: String): Long =
+        (listOfNotNull(agent.modelId) + agent.creatableModelIds).distinct()
+            .firstOrNull { id -> modelInfo.model(id)?.name?.equals(named.trim(), ignoreCase = true) == true }
+            ?: throw ChatGoalReviewerRefusedException(
+                named,
+                agent.name,
+                (listOfNotNull(agent.modelId) + agent.creatableModelIds).distinct().mapNotNull { modelInfo.model(it)?.name },
+            )
+
     /** Stops the chat's running goal, if it has one; answers it as it now stands, or null where there was none. */
     fun stop(chatId: Long, by: String): ChatGoal? {
         val running = current(chatId)?.takeIf { it.status == ChatGoalStatus.RUNNING } ?: return current(chatId)
@@ -177,11 +276,17 @@ class ChatGoals(
     /** Called whenever a turn on [chatId] ends; reviews it where a goal is running. */
     private fun turnEnded(chatId: Long) {
         val goal = current(chatId)?.takeIf { it.status == ChatGoalStatus.RUNNING } ?: return
-        val id = requireNotNull(goal.id)
+        reviewLater(requireNotNull(goal.id))
+    }
+
+    private fun reviewLater(id: Long) {
         if (!reviewing.add(id)) return
         reviews.execute {
             try {
-                review(id)
+                // A goal on a session - a Slack thread's - shows the agent working while the turn is judged too.
+                val session = goals.findByIdOrNull(id)?.takeIf { it.chatId == null }?.llmSessionId
+                val marks = working.ifAvailable
+                if (session != null && marks != null) marks.during(session) { review(id) } else review(id)
             } catch (failure: Exception) {
                 log.warn("Goal {} could not be reviewed: {}", id, failure.message)
                 goals.findByIdOrNull(id)?.takeIf { it.status == ChatGoalStatus.RUNNING }
@@ -194,11 +299,17 @@ class ChatGoals(
 
     private fun review(id: Long) {
         val goal = goals.findByIdOrNull(id)?.takeIf { it.status == ChatGoalStatus.RUNNING } ?: return
-        val chat = goal.chatId?.let { chats.findByIdOrNull(it) } ?: return
+        val chat = goal.chatId?.let { chats.findByIdOrNull(it) }
+        if (goal.chatId != null && chat == null) return
         val reviewer = goal.reviewerAgentId?.let { agents.findByIdOrNull(it) }
         val chars = tuning[Tunable.GOAL_REVIEW_CHARS]
-        val answer = history.findByConversationId(chat.conversationId)
-            .lastOrNull { it.messageType == MessageType.ASSISTANT }?.text.orEmpty()
+        val answer = if (chat != null) {
+            history.findByConversationId(chat.conversationId)
+                .lastOrNull { it.messageType == MessageType.ASSISTANT }?.text.orEmpty()
+        } else {
+            // A run's session: the last answer it gave, which is what reached the thread.
+            lines.findFirstBySessionIdAndKindOrderByIdDesc(goal.llmSessionId, io.mszymanski.orknux.server.llm.LlmSessionEventKind.AGENT)?.content.orEmpty()
+        }
         val files = pads.list(goal.llmSessionId).joinToString("\n\n") { pad ->
             "--- ${pad.name}${pad.description?.let { " ($it)" } ?: ""}\n${pad.content.take(chars)}"
         }
@@ -253,7 +364,7 @@ class ChatGoals(
         audit.recordAutomated(
             ended.workspaceId,
             WorkspaceAuditCategory.CHAT,
-            "Goal in chat ${chat?.title ?: ended.chatId} " + when (status) {
+            (if (ended.chatId == null) "Goal in session ${ended.llmSessionId} " else "Goal in chat ${chat?.title ?: ended.chatId} ") + when (status) {
                 ChatGoalStatus.MET -> "met after ${ended.iteration} of ${ended.maxIterations} turns"
                 ChatGoalStatus.EXHAUSTED -> "not met after ${ended.maxIterations} turns"
                 ChatGoalStatus.STOPPED -> "stopped by $by"

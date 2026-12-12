@@ -205,6 +205,7 @@ class NewsTools(
             // anything else happens.
             IssueNewsKind.TASK_WAITING -> "a task is waiting for an answer"
             IssueNewsKind.TASK_FINISHED -> "a task finished"
+            IssueNewsKind.NOTE -> "an agent sent a note"
         },
         "issue" to item.issueNumber,
         "task" to item.taskId,
@@ -216,7 +217,8 @@ class NewsTools(
         "said" to item.says.takeIf {
             item.kind == IssueNewsKind.COMMENT ||
                 item.kind == IssueNewsKind.MENTIONED ||
-                item.kind == IssueNewsKind.TASK_WAITING
+                item.kind == IssueNewsKind.TASK_WAITING ||
+                item.kind == IssueNewsKind.NOTE
         },
         "url" to link(item),
     )

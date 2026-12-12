@@ -72,6 +72,8 @@ class BoxTools(
     private val sessions: BoxSessionRepository,
     private val settings: BoxSettings,
     private val store: LlmSessionStore,
+    /** The wall a large file is moved through, shared with the sandboxes; see [io.mszymanski.orknux.workflow.script.GuestMemory]. */
+    private val memory: io.mszymanski.orknux.workflow.script.GuestMemory,
     private val auditRecorder: WorkspaceAuditRecorder,
     private val mapper: ObjectMapper,
     private val sessionLog: BoxSessionLog,
@@ -1190,29 +1192,59 @@ class BoxTools(
     /** Whole kilobytes, rounded down as the archive's refusal rounds them. */
     private fun kilobytes(bytes: Long) = bytes / 1024
 
+    /**
+     * What the store holds, put into a box: an archive unpacked, anything else
+     * written as one file.
+     *
+     * A file that is not an archive used to be refused - text outright, and
+     * anything else read as a tar that was not one. So a 176 MB CSV somebody
+     * sent over Slack, kept as text because it is text, had no way into a box
+     * at all, and the agent tried to read it whole through its own answer
+     * instead, which no limit could ever let through.
+     */
     private fun import(agent: Agent, args: JsonNode, sessionId: Long?): String {
         val held = held(agent, args, sessionId)
-        val key = args.text("key") ?: throw Refused("Say which key holds the archive")
+        val key = args.text("key") ?: throw Refused("Say which key holds the file")
         if (!store.has(held.conversation, key)) {
             throw Refused(store.nothingUnder(held.conversation, key, "This conversation holds nothing under $key"))
         }
         val kind = store.kindOf(held.conversation, key)
-        if (kind != null && !kind.binary) throw Refused("$key holds text, not an archive")
+        val size = store.sizeOf(held.conversation, key) ?: 0L
+        return try {
+            memory.holding(size, key) { imported(held, key, kind, args) }
+        } catch (refused: io.mszymanski.orknux.workflow.script.GuestMemory.Refused) {
+            throw Refused(refused.message)
+        }
+    }
+
+    private fun imported(held: Held, key: String, kind: io.mszymanski.orknux.workflow.script.StoredKind?, args: JsonNode): String {
         val bytes = store.content(held.conversation, key)?.bytes()
             ?: throw Refused("$key does not hold the bytes of a file")
         val path = args.text("path")
+        val named = args.text("name")
         val zipped = BoxArchives.isZip(bytes)
-        val archive = if (zipped) BoxArchives.zipToTar(bytes) else bytes
-        held.client.importArchive(held.row.remoteSessionId, path, archive)
+        if (named == null && (kind == null || kind.binary) && (zipped || BoxArchives.isTar(bytes))) {
+            held.client.importArchive(held.row.remoteSessionId, path, if (zipped) BoxArchives.zipToTar(bytes) else bytes)
+            touch(held)
+            return answer(
+                mapOf(
+                    "key" to key,
+                    "format" to if (zipped) "zip" else "tar",
+                    "bytes" to bytes.size,
+                    "unpackedInto" to (path ?: "the workspace root"),
+                ),
+            )
+        }
+        val file = named ?: BoxArchives.fileNameFor(key, kind?.contentType)
+        if (file.contains('/') || file.contains('\\') || file == "." || file == "..") {
+            throw Refused("name is a file name, not a path - give the directory as path")
+        }
+        val target = path?.trimEnd('/')?.takeIf { it.isNotEmpty() }?.let { "$it/$file" } ?: file
+        val before = snapshot(held, target)
+        val written = held.client.write(held.row.remoteSessionId, target, bytes, null)
+        val kept = kept(held, written.path, before, bytes, before?.mode)
         touch(held)
-        return answer(
-            mapOf(
-                "key" to key,
-                "format" to if (zipped) "zip" else "tar",
-                "bytes" to bytes.size,
-                "unpackedInto" to (path ?: "the workspace root"),
-            ),
-        )
+        return answer(mapOf("key" to key, "path" to written.path, "size" to written.size, "etag" to written.etag) + kept)
     }
 
     /**
@@ -1914,15 +1946,18 @@ class BoxTools(
             ),
             ToolSpec(
                 IMPORT,
-                "Unpacks an archive held in this conversation's store - a .zip, .tar or .tar.gz, told apart by its " +
-                    "contents rather than its name - into a session's workspace, keeping its folders. This is how a " +
-                    "file you saved, were sent or exported (an artifact, an attachment, orkbox_export) gets into a box: " +
-                    "the box cannot reach this server or its links, so do not try to download it from inside the box. " +
-                    "Files already at those paths are overwritten. Answers with the format it read and where it unpacked.",
+                "Puts a file held in this conversation's store into a session's workspace. An archive - a .zip, .tar " +
+                    "or .tar.gz, told apart by its contents rather than its name - is unpacked, keeping its folders; " +
+                    "anything else, text included, is written as one file. This is how a file you saved, were sent or " +
+                    "exported (an artifact, an attachment, a download, orkbox_export) gets into a box, whatever its " +
+                    "size: the box cannot reach this server or its links, so do not try to download it from inside the " +
+                    "box, and do not read a large file into the conversation to write it again - import it and work on " +
+                    "it there. Files already at those paths are overwritten.",
                 listOf(
                     SESSION,
-                    text("key", "The store key the archive is held under, such as artifact.18 or the key orkbox_export answered with.", required = true),
-                    text("path", "The directory in the workspace to unpack into, created if missing; the workspace root by default."),
+                    text("key", "The store key the file is held under, such as artifact.18 or the key orkbox_export answered with.", required = true),
+                    text("path", "The directory in the workspace to put it in, created if missing; the workspace root by default."),
+                    text("name", "The file name to write it as, for a file that is not unpacked; given, even an archive is written as one file. Left out, one is made from the key and its type."),
                 ),
             ),
             ToolSpec(

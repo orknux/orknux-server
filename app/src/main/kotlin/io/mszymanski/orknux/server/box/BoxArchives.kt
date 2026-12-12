@@ -79,6 +79,32 @@ internal object BoxArchives {
         bytes.size >= 4 && bytes[0] == 'P'.code.toByte() && bytes[1] == 'K'.code.toByte() &&
             ((bytes[2].toInt() == 3 && bytes[3].toInt() == 4) || (bytes[2].toInt() == 5 && bytes[3].toInt() == 6))
 
+    /** Whether [bytes] are a tar - "ustar" at its place in the first header - or gzip, which is how a .tar.gz opens. */
+    fun isTar(bytes: ByteArray): Boolean =
+        (bytes.size >= 2 && bytes[0] == 0x1f.toByte() && bytes[1] == 0x8b.toByte()) ||
+            (bytes.size >= 262 && String(bytes, 257, 5, Charsets.US_ASCII) == "ustar")
+
+    /**
+     * A file name for what is kept under [key]: the key's last part, made safe
+     * for a path, with an extension for its type where it has none.
+     */
+    fun fileNameFor(key: String, contentType: String?): String {
+        val base = key.substringAfterLast('/').replace(Regex("[^A-Za-z0-9._-]"), "_").trim('.').ifEmpty { "file" }
+        val extension = when (contentType?.substringBefore(';')?.trim()?.lowercase()) {
+            "text/csv" -> "csv"
+            "text/plain" -> "txt"
+            "text/markdown" -> "md"
+            "text/html" -> "html"
+            "application/json" -> "json"
+            "application/xml", "text/xml" -> "xml"
+            "application/pdf" -> "pdf"
+            "image/png" -> "png"
+            "image/jpeg" -> "jpg"
+            else -> null
+        }
+        return if (extension == null || base.endsWith(".$extension", ignoreCase = true)) base else "$base.$extension"
+    }
+
     /**
      * The same entries as a tar, folders and Unix modes kept where the zip has them.
      *

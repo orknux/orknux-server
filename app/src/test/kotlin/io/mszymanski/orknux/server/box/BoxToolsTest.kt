@@ -525,6 +525,41 @@ class BoxToolsTest(
         assertThat(read(session, "staging/site/css/app.css").path("content").stringValue()).isEqualTo("body{}")
     }
 
+    /**
+     * A file that is not an archive goes in as one file. A CSV sent over Slack
+     * is kept as text, and text was refused - so a 176 MB one had no way into a
+     * box, and the agent tried to read it whole through its own answer.
+     */
+    @Test
+    fun `a text or binary file that is no archive goes into a session as one file`() {
+        val session = opened()
+        store.put(conversation, "slack.file.F0MAILS", mapper.writeValueAsString("to,subject\na@b.c,hi\n"),
+            io.mszymanski.orknux.workflow.script.StoredKind("text/csv", false))
+
+        val imported = call("orkbox_import", mapOf("session" to session, "key" to "slack.file.F0MAILS"))
+        assertThat(imported.path("error").isMissingNode).describedAs(imported.toString()).isTrue()
+        assertThat(imported.path("path").stringValue()).endsWith("slack.file.F0MAILS.csv")
+        assertThat(read(session, "slack.file.F0MAILS.csv").path("content").stringValue()).isEqualTo("to,subject\na@b.c,hi\n")
+
+        // Named, into a directory.
+        call("orkbox_import", mapOf("session" to session, "key" to "slack.file.F0MAILS", "path" to "data", "name" to "mails_sent.csv")).also {
+            assertThat(it.path("error").isMissingNode).describedAs(it.toString()).isTrue()
+        }
+        assertThat(read(session, "data/mails_sent.csv").path("content").stringValue()).isEqualTo("to,subject\na@b.c,hi\n")
+        assertThat(call("orkbox_import", mapOf("session" to session, "key" to "slack.file.F0MAILS", "name" to "../x.csv")).path("error").isMissingNode).isFalse()
+
+        // Bytes that are no archive are a file too, not a broken tar.
+        val png = java.util.Base64.getDecoder().decode(
+            "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==",
+        )
+        store.put(conversation, "picture.dot", mapper.writeValueAsString(java.util.Base64.getEncoder().encodeToString(png)),
+            io.mszymanski.orknux.workflow.script.StoredKind("image/png", true))
+        call("orkbox_import", mapOf("session" to session, "key" to "picture.dot")).also {
+            assertThat(it.path("error").isMissingNode).describedAs(it.toString()).isTrue()
+            assertThat(it.path("size").asLong()).isEqualTo(png.size.toLong())
+        }
+    }
+
     @Test
     fun `a zip naming a path outside where it unpacks is refused whole`() {
         val session = opened()
