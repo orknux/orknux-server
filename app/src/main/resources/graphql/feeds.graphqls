@@ -23,7 +23,7 @@ extend type Query {
     FeedItemType. A source the person does
     not see - somebody else's private one - is refused as FeedSourceNotFound.
     """
-    feedItems(workspaceId: ID!, sourceId: ID, page: Int = 0, size: Int = 50, query: String, sourceIds: [ID!], type: FeedItemType): FeedItemPage!
+    feedItems(workspaceId: ID!, sourceId: ID, page: Int = 0, size: Int = 50, query: String, sourceIds: [ID!], type: FeedItemType, bookmarked: Boolean): FeedItemPage!
     "What the reading pane shows for one item: the article as the feed carried it, or its page reduced to the article. Fetches the page the first time; read again from what was kept after that."
     feedArticle(itemId: ID!): FeedArticle!
     "What an address holds as a feed, without keeping anything: its title and its first few items, for the Add source dialog. A site's address is followed to the feed it names."

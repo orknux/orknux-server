@@ -404,12 +404,14 @@ class FeedService(
         until: OffsetDateTime? = null,
         among: Collection<Long>? = null,
         type: FeedItemType? = null,
+        /** Only what this person bookmarked - the list's Pinned filter. */
+        bookmarkedBy: String? = null,
     ): List<FeedItem> {
         if (among != null && among.isEmpty()) return emptyList()
         val words = wordsOf(query)
-        if (words.isNotEmpty() || since != null || until != null || among != null || type != null) {
+        if (words.isNotEmpty() || since != null || until != null || among != null || type != null || bookmarkedBy != null) {
             val order = Sort.by(Sort.Order.desc("publishedAt"), Sort.Order.desc("id"))
-            return items.findAll(narrowed(workspaceId, sourceId, words, since, until, among, type), PageRequest.of(page, size, order)).content
+            return items.findAll(narrowed(workspaceId, sourceId, words, since, until, among, type, bookmarkedBy), PageRequest.of(page, size, order)).content
         }
         val request = PageRequest.of(page, size)
         return if (sourceId == null) {
@@ -427,8 +429,9 @@ class FeedService(
         until: OffsetDateTime?,
         among: Collection<Long>?,
         type: FeedItemType?,
+        bookmarkedBy: String? = null,
     ): Specification<FeedItem> =
-        Specification { root, _, cb ->
+        Specification { root, query, cb ->
             val where = mutableListOf(cb.equal(root.get<Long>("workspaceId"), workspaceId))
             sourceId?.let { where += cb.equal(root.get<Long>("sourceId"), it) }
             among?.let { where += root.get<Long>("sourceId").`in`(it) }
@@ -436,6 +439,13 @@ class FeedService(
                 val typed = cb.equal(root.get<FeedItemType>("type"), it)
                 // An entry not typed yet reads as news until FeedItemTypeSweep reaches it.
                 where += if (it == FeedItemType.NEWS) cb.or(typed, cb.isNull(root.get<FeedItemType>("type"))) else typed
+            }
+            bookmarkedBy?.let { user ->
+                val marked = query!!.subquery(Long::class.java)
+                val state = marked.from(FeedItemState::class.java)
+                val id = state.get<FeedItemStateId>("id")
+                marked.select(id.get("itemId")).where(cb.equal(id.get<String>("userName"), user), cb.isTrue(state.get("bookmarked")))
+                where += root.get<Long>("id").`in`(marked)
             }
             since?.let { where += cb.greaterThanOrEqualTo(root.get("publishedAt"), it) }
             until?.let { where += cb.lessThan(root.get("publishedAt"), it) }

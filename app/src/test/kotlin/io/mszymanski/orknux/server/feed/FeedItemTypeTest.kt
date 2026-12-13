@@ -90,6 +90,35 @@ class FeedItemTypeTest(
     }
 
     @Test
+    fun `pinned lists only the asker's bookmarks, with the type, the list and the search still applied`() {
+        val source = add("$base/mixed.xml")
+        val ids = feedItems.findAll().filter { it.workspaceId == workspaceId }.associate { it.title to requireNotNull(it.id) }
+        for (title in listOf("Episode 7: Harbours", "The storm, filmed")) {
+            graphQlTester.document("""mutation { bookmarkFeedItem(id: ${ids.getValue(title)}, bookmarked: true) { id } }""").execute()
+        }
+        fun pinned(filters: String) = graphQlTester.document("""{ feedItems(workspaceId: $workspaceId, bookmarked: true$filters) { items { title } } }""")
+            .execute().path("feedItems.items[*].title").entityList(String::class.java)
+        pinned("").containsExactly("Episode 7: Harbours", "The storm, filmed")
+        pinned(", type: VIDEO").containsExactly("The storm, filmed")
+        pinned(", sourceIds: [$source], type: AUDIO").containsExactly("Episode 7: Harbours")
+        pinned(", query: \"storm\"").containsExactly("The storm, filmed")
+        pinned(", type: NEWS").hasSize(0)
+        // Somebody else's bookmarks are theirs: bob has pinned nothing.
+        val bob = org.springframework.security.authentication.UsernamePasswordAuthenticationToken.authenticated(
+            "bob", "x", listOf(org.springframework.security.core.authority.SimpleGrantedAuthority("ROLE_ADMINS")),
+        )
+        val held = org.springframework.security.core.context.SecurityContextHolder.getContext().authentication
+        org.springframework.security.core.context.SecurityContextHolder.getContext().authentication = bob
+        try {
+            pinned("").hasSize(0)
+        } finally {
+            org.springframework.security.core.context.SecurityContextHolder.getContext().authentication = held
+        }
+        // Left out, every entry, as before.
+        assertThat(listed(source, null)).hasSize(4)
+    }
+
+    @Test
     fun `mark all read marks only the type being looked at`() {
         val source = add("$base/mixed.xml")
         graphQlTester.document("""mutation { markFeedRead(workspaceId: $workspaceId, sourceId: $source, type: AUDIO) }""").execute()

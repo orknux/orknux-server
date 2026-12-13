@@ -669,12 +669,14 @@ class FeedAPI(
         @Argument query: String?,
         @Argument sourceIds: List<Long>?,
         @Argument type: FeedItemType?,
+        @Argument bookmarked: Boolean?,
     ): FeedItemPageView {
         access.requireVisible(workspaceId)
         val among = among(workspaceId, sourceId, sourceIds)
         val at = (page ?: 0).coerceAtLeast(0)
         val wanted = (size ?: DEFAULT_PAGE).coerceIn(1, MOST_PAGE)
-        val shown = pageOf(workspaceId, among, at, wanted, query, type)
+        // Pinned is the asker's own: their bookmarks, with every other filter still applied.
+        val shown = pageOf(workspaceId, among, at, wanted, query, type, if (bookmarked == true) who() else null)
         return FeedItemPageView(itemViews(workspaceId, shown.take(wanted)), at, wanted, hasMore = shown.size > wanted)
     }
 
@@ -856,10 +858,18 @@ class FeedAPI(
 
     // ---- Reading ----
 
-    private fun pageOf(workspaceId: Long, among: Collection<Long>, page: Int, size: Int, query: String? = null, type: FeedItemType? = null): List<FeedItem> {
+    private fun pageOf(
+        workspaceId: Long,
+        among: Collection<Long>,
+        page: Int,
+        size: Int,
+        query: String? = null,
+        type: FeedItemType? = null,
+        bookmarkedBy: String? = null,
+    ): List<FeedItem> {
         // Pages of the asked size, and the first row of the next page to know there is one.
-        val rows = service.page(workspaceId, null, page, size, query, among = among, type = type)
-        val next = service.page(workspaceId, null, page + 1, size, query, among = among, type = type).take(1)
+        val rows = service.page(workspaceId, null, page, size, query, among = among, type = type, bookmarkedBy = bookmarkedBy)
+        val next = service.page(workspaceId, null, page + 1, size, query, among = among, type = type, bookmarkedBy = bookmarkedBy).take(1)
         return rows + next
     }
 
