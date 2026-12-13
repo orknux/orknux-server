@@ -2152,11 +2152,17 @@ class PluginRunner(
                 }
 
                 this.name = declared.name;
+                // Kept, not dropped: it is what a graph or a command names the
+                // skill by, and losing it here derived one from the name.
+                this.id = declared.id === undefined ? null : declared.id;
                 this.description = declared.description === undefined ? null : declared.description;
                 this.content = declared.content;
 
                 if (typeof this.name !== 'string' || this.name.length === 0) {
                   throw new Error('an OrknuxSkill needs a name');
+                }
+                if (this.id !== null && typeof this.id !== 'string') {
+                  throw new Error(this.name + ' has an id that is not text');
                 }
                 if (typeof this.content !== 'string' || this.content.trim().length === 0) {
                   throw new Error(this.name + ' needs content: the markdown an agent reads');

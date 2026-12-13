@@ -140,6 +140,19 @@ class PluginSkillsTest(
     }
 
     /**
+     * The id a plugin's code declares reaches the server. The host's own
+     * OrknuxSkill class used to copy name, description and content and drop
+     * the id, so every plugin skill got one derived from its name.
+     */
+    @Test
+    fun `the id a plugin's code declares is the id its skill is kept under`() {
+        load(source.replace("name: 'Rolling back a deploy',", "id: 'rollback', name: 'Rolling back a deploy',"))
+
+        val held = declarations.readSkills(plugins.findByKey("deploys")!!.declaredSkills)
+        assertThat(held.map { it.key }).containsExactly("rollback", "reading-the-deploy-log")
+    }
+
+    /**
      * A plugin that wrote markdown and named the skill in its declaration has
      * said both facts once. Refusing it for not saying them twice would be a
      * trap, so the block is written from what it declared.

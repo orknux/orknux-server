@@ -33,6 +33,7 @@ have failed.
 
 ### 🐛 Fixed
 
+- A plugin's skill keeps the id its plugin declares; it was always given one made from its name, so a graph or command naming the declared id found nothing.
 - **A chat answers one turn at a time.** A message sent just as the agent woke for something else - a reminder, an answer it asked for, a message that arrived after its last round - started a second turn beside the first, and a page open on the chat drew every line of both. It now goes into the running turn, as a message written mid-turn does.
 - **A model's thinking that arrives in one fast frame** is shown as thinking; it measured 0 ms and was drawn as none.
 - **A chat's "The server could not be reached" line clears itself** once the server answers again; only a bare network error did before, and this sentence stayed under a chat that was working.
