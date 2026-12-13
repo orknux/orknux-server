@@ -43,6 +43,39 @@ class GroupChatAPI(
         return held.map { describe(it, unread[it.id] ?: 0) }
     }
 
+    /**
+     * The caller's direct conversations - each with one other person - in a
+     * workspace, less those they have hidden. The Chat page lists them among
+     * the person's Chats, not among Channels, which `groupChats` alone is.
+     */
+    @QueryMapping
+    fun directChats(@Argument workspaceId: Long): List<GroupChatView> {
+        access.requireVisible(workspaceId)
+        val me = chats.currentUser()
+        val held = chats.directOf(workspaceId, me)
+        val unread = chats.unread(held, me)
+        return held.map { describe(it, unread[it.id] ?: 0) }
+    }
+
+    /**
+     * Starts a direct conversation between the caller and [username], or
+     * reopens the one already there - shown again if the caller had hidden it.
+     * It is the channel machinery with two people in it, so it is behind the
+     * Channels switch: with that off there are no person-to-person chats either.
+     */
+    @MutationMapping
+    fun startDirectChat(@Argument workspaceId: Long, @Argument username: String): GroupChatView {
+        pages.require(io.mszymanski.orknux.server.modules.OrknuxModule.GROUP_CHATS)
+        val workspace = access.requireVisible(workspaceId)
+        val other = chats.requirePerson(workspace, username)
+        if (other.username.equals(chats.currentUser(), ignoreCase = true)) throw DirectChatWithYourselfException()
+        val (group, started) = chats.startDirect(workspaceId, other)
+        if (started) {
+            audit.record(workspaceId, WorkspaceAuditCategory.CHAT, "Direct conversation between ${chats.currentUser()} and ${other.username} started")
+        }
+        return describe(group)
+    }
+
     @QueryMapping
     fun groupChat(@Argument id: Long): GroupChatView? {
         val group = chats.group(id)?.takeIf { chats.isMember(it) } ?: return null
@@ -92,6 +125,7 @@ class GroupChatAPI(
     @Transactional
     fun renameGroupChat(@Argument id: Long, @Argument title: String): GroupChatView {
         val group = chats.requireMember(id)
+        if (group.direct) throw DirectChatNotRenamableException()
         val before = group.title
         val renamed = chats.rename(group, title)
         if (before != renamed.title) {
@@ -105,6 +139,7 @@ class GroupChatAPI(
     @Transactional
     fun deleteGroupChat(@Argument id: Long): Boolean {
         val group = chats.requireMember(id)
+        if (group.direct) throw DirectChatNotDeletableException()
         if (!mayDelete(group)) throw GroupChatNotDeletableException()
         answering.forget(group)
         chats.delete(group)
@@ -117,6 +152,7 @@ class GroupChatAPI(
     @Transactional
     fun addGroupChatPerson(@Argument id: Long, @Argument username: String): GroupChatView {
         val group = chats.requireMember(id)
+        if (group.direct) throw DirectChatPeopleFixedException()
         val person = chats.requirePerson(chats.workspaceOf(group), username)
         chats.addPerson(group, person.username)
         audit.record(group.workspaceId, WorkspaceAuditCategory.CHAT, "${person.username} added to group chat ${group.title}")
@@ -156,6 +192,16 @@ class GroupChatAPI(
     @Transactional
     fun leaveGroupChat(@Argument id: Long): Boolean {
         val group = chats.requireMember(id)
+        /*
+         * Leaving a direct conversation is hiding it: taking one of its two
+         * people out would leave a conversation of one. Not audited - it is
+         * the caller's own list, as reading a conversation is - and it comes
+         * back when somebody writes in it again.
+         */
+        if (group.direct) {
+            chats.hide(group, chats.currentUser())
+            return true
+        }
         val me = chats.membersOf(id).first { it.userId == chats.currentUser() }
         chats.remove(group, me)
         audit.record(group.workspaceId, WorkspaceAuditCategory.CHAT, "${chats.currentUser()} left group chat ${group.title}")
@@ -195,7 +241,7 @@ class GroupChatAPI(
     }
 
     private fun mayDelete(group: GroupChat): Boolean =
-        group.createdBy == chats.currentUser() || access.canAdminister(chats.workspaceOf(group))
+        !group.direct && (group.createdBy == chats.currentUser() || access.canAdminister(chats.workspaceOf(group)))
 
     private fun nameOf(member: GroupChatMember): String =
         member.userId ?: member.agentId?.let { agents.findByIdOrNull(it)?.name?.let { name -> "Agent $name" } } ?: "An agent"
@@ -203,10 +249,12 @@ class GroupChatAPI(
     private fun describe(group: GroupChat, unread: Int? = null): GroupChatView {
         val id = requireNotNull(group.id)
         val held = chats.membersOf(id)
+        val me = chats.currentUser()
         return GroupChatView(
             id = id,
             workspaceId = group.workspaceId,
-            title = group.title,
+            // A direct conversation is called, for each of its two, by the other's name.
+            title = if (group.direct) chats.otherOf(group, me)?.let(chats::nameOf) ?: group.title else group.title,
             createdBy = group.createdBy,
             createdAt = group.createdAt.format(DateTimeFormatter.ISO_OFFSET_DATE_TIME),
             lastMessageAt = group.lastMessageAt?.format(DateTimeFormatter.ISO_OFFSET_DATE_TIME),
@@ -223,6 +271,7 @@ class GroupChatAPI(
                 }
             },
             mayDelete = mayDelete(group),
+            direct = group.direct,
         )
     }
 
@@ -248,6 +297,8 @@ data class GroupChatView(
     val unreadCount: Int,
     val members: List<GroupChatMemberView>,
     val mayDelete: Boolean,
+    /** A direct conversation between two people, listed among Chats, rather than a channel. */
+    val direct: Boolean = false,
 )
 
 data class GroupChatMemberView(

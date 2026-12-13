@@ -119,6 +119,27 @@ input DocumentChatTurnInput {
     content: String!
     "Files uploaded to the attachments endpoint and sent with this turn: pictures go to the model as pictures, other files as their text."
     attachmentIds: [ID!]
+    "What the person had selected in the document when they sent this turn: the lines they are referring to."
+    selection: DocumentSelectionInput
+}
+
+"""
+A selection in the document, as the editor's chat sends it with a turn. The
+model is told the person is referring to these lines, and - for the newest
+turn - which top-level blocks hold them, looked for again where the document
+changed since.
+"""
+input DocumentSelectionInput {
+    "The selected words, a block to a line."
+    text: String!
+    "The selected blocks as the editor slices them, as JSON: a part of a paragraph is a paragraph holding that part."
+    content: String
+    "The first top-level block the selection reaches into, from 0, as orknux_document numbers them."
+    firstBlock: Int
+    "The last one."
+    lastBlock: Int
+    "The heading the selection stands under, where there is one."
+    section: String
 }
 
 "A folder of documents."

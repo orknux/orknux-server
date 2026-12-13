@@ -413,8 +413,21 @@ class DocumentAPI(
         @Argument readOnly: Boolean?,
     ): DocumentAnswerView {
         val held = find(id)
+        /*
+         * What was selected is said with the turn it was sent on, under the words, so "rewrite these" names
+         * lines. Only the newest turn's selection is placed in the document as it is now: the blocks an older
+         * one named may have been rewritten by the answers since.
+         */
+        val newest = messages.indexOfLast { it.role.equals("user", ignoreCase = true) }
+        val selections = DocumentSelections(mapper, tuning[Tunable.DOCUMENT_MARKDOWN_INLINE_CHARACTERS])
+        val tree by lazy { tree(held) }
+        val said = messages.mapIndexed { at, turn ->
+            val selection = turn.selection?.takeIf { turn.role.equals("user", ignoreCase = true) }
+            val content = selection?.let { selections.said(turn.content, it, if (at == newest) tree else null, readOnly == true) } ?: turn.content
+            EditorChatTurn(turn.role, content, turn.attachmentIds.orEmpty())
+        }
         // What was attached goes with the turn it was sent on: pictures as pictures, the rest as text.
-        val turns = files.turns(held.workspaceId, who(), messages.map { EditorChatTurn(it.role, it.content, it.attachmentIds.orEmpty()) })
+        val turns = files.turns(held.workspaceId, who(), said)
         if (turns.none { it.role == "user" }) throw DocumentAnswerFailedException("there is nothing to answer")
         // The workspace's compaction, here as in a chat: past its line the older turns go to a summary first.
         val compacted = compaction?.let { shrinker ->
@@ -738,6 +751,8 @@ data class DocumentChatTurnInput @com.fasterxml.jackson.annotation.JsonCreator c
     @com.fasterxml.jackson.annotation.JsonProperty("content") val content: String,
     /** Files uploaded through the attachments endpoint, sent with this turn. */
     @com.fasterxml.jackson.annotation.JsonProperty("attachmentIds") val attachmentIds: List<Long>? = null,
+    /** What the person had selected in the document when they sent this turn: the lines they are referring to. */
+    @com.fasterxml.jackson.annotation.JsonProperty("selection") val selection: DocumentSelectionInput? = null,
 )
 
 /** [DocumentAPI.snippet], [room] characters long. */

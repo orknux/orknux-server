@@ -3,8 +3,11 @@
 # with @, or when they judge a person's message is for them.
 
 extend type Query {
-    "The group chats the caller is in, in one workspace, most recently spoken in first."
+    "The channels the caller is in, in one workspace, most recently spoken in first. Direct conversations are not among them."
     groupChats(workspaceId: ID!): [GroupChat!]!
+
+    "The caller's direct conversations with one other person each, in one workspace, less those they hid; most recently spoken in first."
+    directChats(workspaceId: ID!): [GroupChat!]!
 
     "One group chat, or null where there is none the caller is in."
     groupChat(id: ID!): GroupChat
@@ -20,6 +23,10 @@ extend type Mutation {
     "Starts a group chat with the caller in it, and whoever else is named."
     createGroupChat(input: CreateGroupChatInput!): GroupChat!
 
+    "Starts a direct conversation between the caller and one other person of the workspace, or reopens the one already there."
+    startDirectChat(workspaceId: ID!, username: String!): GroupChat!
+
+    "Renames a channel. A direct conversation is named after the other person and is refused."
     renameGroupChat(id: ID!, title: String!): GroupChat!
 
     "Deletes a group chat and everything said in it: for whoever started it, or a workspace administrator."
@@ -33,7 +40,7 @@ extend type Mutation {
     "Takes a person or an agent out. The last person cannot be taken out."
     removeGroupChatMember(id: ID!, memberId: ID!): GroupChat!
 
-    "The caller leaves. The last person cannot."
+    "The caller leaves. The last person cannot. On a direct conversation it hides it for the caller until somebody writes in it again."
     leaveGroupChat(id: ID!): Boolean!
 
     "Says something. The agents it wakes answer afterwards, and every page following the group chat hears both."
@@ -72,8 +79,10 @@ type GroupChat {
     "How many messages the caller has not read."
     unreadCount: Int!
     members: [GroupChatMember!]!
-    "Whether the caller may delete it: whoever started it, or a workspace administrator."
+    "Whether the caller may delete it: whoever started it, or a workspace administrator. Never for a direct conversation."
     mayDelete: Boolean!
+    "A direct conversation between two people rather than a channel; its title is then the other person's name."
+    direct: Boolean!
 }
 
 type GroupChatMember {

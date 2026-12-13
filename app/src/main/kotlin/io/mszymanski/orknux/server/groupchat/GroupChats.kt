@@ -91,6 +91,63 @@ class GroupChats(
 
     fun groupsOf(workspaceId: Long, user: String): List<GroupChat> = groups.of(workspaceId, user)
 
+    /** The direct conversations [user] holds in a workspace and has not hidden. */
+    fun directOf(workspaceId: Long, user: String): List<GroupChat> = groups.directOf(workspaceId, user)
+
+    /** One serialises every start of a direct conversation, so two pressed at once make one and not two. */
+    private val starting = Any()
+
+    /**
+     * The direct conversation between the caller and [other] in a workspace,
+     * started if there is none - and shown again to the caller if they had
+     * hidden it. True beside it where it was started now.
+     *
+     * Under a lock and in a transaction of its own, rather than the caller's:
+     * the unique pair is what stops a second one, and a second one found by a
+     * failed insert would have spoilt the caller's transaction on Postgres.
+     */
+    fun startDirect(workspaceId: Long, other: AppUser): Pair<GroupChat, Boolean> = synchronized(starting) {
+        requireNotNull(
+            writing.execute {
+                val me = currentUser()
+                val pair = GroupChat.pairOf(me, other.username)
+                val held = groups.findByWorkspaceIdAndDirectPair(workspaceId, pair)
+                if (held != null) {
+                    members.findByGroupChatIdAndUserId(requireNotNull(held.id), me)?.takeIf { it.hidden }?.let {
+                        it.hidden = false
+                        members.save(it)
+                    }
+                    return@execute held to false
+                }
+                val group = groups.save(
+                    GroupChat(
+                        workspaceId = workspaceId,
+                        conversationId = java.util.UUID.randomUUID().toString(),
+                        // Never shown - each of the two sees the other's name - but it is what the audit says.
+                        title = "$me and ${other.username}".take(TITLE_LENGTH),
+                        createdBy = me,
+                        directPair = pair,
+                    ),
+                )
+                val id = requireNotNull(group.id)
+                members.save(GroupChatMember(groupChatId = id, userId = me, addedBy = me))
+                members.save(GroupChatMember(groupChatId = id, userId = other.username, addedBy = me))
+                group to true
+            },
+        )
+    }
+
+    /** Takes a direct conversation out of [user]'s list until somebody writes in it again. */
+    fun hide(group: GroupChat, user: String) {
+        val member = members.findByGroupChatIdAndUserId(requireNotNull(group.id), user) ?: return
+        member.hidden = true
+        members.save(member)
+    }
+
+    /** For a direct conversation: the person in it who is not [user]. */
+    fun otherOf(group: GroupChat, user: String): String? =
+        membersOf(requireNotNull(group.id)).mapNotNull { it.userId }.firstOrNull { !it.equals(user, ignoreCase = true) }
+
     /** How many of each group chat's messages [user] has not read, by group id. */
     fun unread(held: List<GroupChat>, user: String): Map<Long, Int> {
         if (held.isEmpty()) return emptyMap()
@@ -153,6 +210,7 @@ class GroupChats(
     fun addPerson(group: GroupChat, username: String): GroupChatMember {
         val groupId = requireNotNull(group.id)
         members.findByGroupChatIdAndUserId(groupId, username)?.let { return it }
+        if (group.direct) throw DirectChatPeopleFixedException()
         // Somebody joining reads from now on, not the whole history as unread.
         val length = history.findByConversationId(group.conversationId).size
         return members.save(GroupChatMember(groupChatId = groupId, userId = username, seen = length, addedBy = currentUser()))
@@ -174,11 +232,14 @@ class GroupChats(
 
     /** Takes somebody out; the last person cannot be, because a group chat of agents alone is one nobody can open. */
     fun remove(group: GroupChat, member: GroupChatMember) {
+        // An agent invited into a direct conversation may go again; either of its two people may not.
+        if (group.direct && member.userId != null) throw DirectChatPeopleFixedException()
         if (member.userId != null && membersOf(requireNotNull(group.id)).count { it.userId != null } <= 1) throw GroupChatLastPersonException()
         members.delete(member)
     }
 
     fun rename(group: GroupChat, title: String): GroupChat {
+        if (group.direct) throw DirectChatNotRenamableException()
         val named = title.trim().take(TITLE_LENGTH)
         if (named.isEmpty()) throw GroupChatTitleInvalidException()
         group.title = named
@@ -253,6 +314,13 @@ class GroupChats(
                     )
                     group.lastMessageAt = now
                     groups.save(group)
+                    // Something new said in a direct conversation brings it back to whoever had hidden it.
+                    if (group.direct) {
+                        members.findByGroupChatIdOrderByIdAsc(groupId).filter { it.hidden }.forEach {
+                            it.hidden = false
+                            members.save(it)
+                        }
+                    }
                     // Who wrote it has read it.
                     userId?.let { members.findByGroupChatIdAndUserId(groupId, it) }?.let {
                         it.seen = thread.size + 1

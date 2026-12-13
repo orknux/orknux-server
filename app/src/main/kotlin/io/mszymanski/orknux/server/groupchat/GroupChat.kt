@@ -51,7 +51,25 @@ class GroupChat(
     /** Orders the sidebar's section; null on a group chat nobody has said anything in. */
     @Column(name = "last_message_at")
     var lastMessageAt: OffsetDateTime? = null,
-)
+
+    /**
+     * Set on a direct conversation - two people, listed among their Chats and
+     * not among Channels - and null on a channel. V742. The two usernames,
+     * lower-cased, sorted and joined with `|`: unique per workspace, which is
+     * what makes starting one with somebody reopen the one already there.
+     */
+    @Column(name = "direct_pair", length = 250)
+    val directPair: String? = null,
+) {
+    /** Whether this is a direct conversation between two people rather than a channel. */
+    val direct: Boolean get() = directPair != null
+
+    companion object {
+        /** The [directPair] of a conversation between [one] and [other], whichever of them starts it. */
+        fun pairOf(one: String, other: String): String =
+            listOf(one.lowercase(), other.lowercase()).sorted().joinToString("|")
+    }
+}
 
 /** When an agent in a group chat answers. */
 enum class GroupChatReplies {
@@ -103,6 +121,14 @@ class GroupChatMember(
 
     @Column(name = "added_at", nullable = false)
     val addedAt: OffsetDateTime = OffsetDateTime.now(),
+
+    /**
+     * A person's "Hide conversation" on a direct one: it is out of their list
+     * until somebody writes in it again, or they start it again. V742. Their
+     * own view only - the other person keeps it, and nothing said is lost.
+     */
+    @Column(nullable = false)
+    var hidden: Boolean = false,
 )
 
 /**
@@ -146,13 +172,23 @@ class GroupChatLine(
 
 interface GroupChatRepository : JpaRepository<GroupChat, Long> {
 
-    /** The group chats [userId] is in, in one workspace, most recently spoken in first. */
+    /** The channels [userId] is in, in one workspace, most recently spoken in first; direct conversations are not channels. */
     @Query(
-        "select g from GroupChat g where g.workspaceId = :workspaceId and exists " +
+        "select g from GroupChat g where g.workspaceId = :workspaceId and g.directPair is null and exists " +
             "(select m.id from GroupChatMember m where m.groupChatId = g.id and m.userId = :userId) " +
             "order by coalesce(g.lastMessageAt, g.createdAt) desc, g.id desc",
     )
     fun of(workspaceId: Long, userId: String): List<GroupChat>
+
+    /** The direct conversations [userId] is one of the two people in and has not hidden, most recently spoken in first. */
+    @Query(
+        "select g from GroupChat g where g.workspaceId = :workspaceId and g.directPair is not null and exists " +
+            "(select m.id from GroupChatMember m where m.groupChatId = g.id and m.userId = :userId and m.hidden = false) " +
+            "order by coalesce(g.lastMessageAt, g.createdAt) desc, g.id desc",
+    )
+    fun directOf(workspaceId: Long, userId: String): List<GroupChat>
+
+    fun findByWorkspaceIdAndDirectPair(workspaceId: Long, directPair: String): GroupChat?
 }
 
 interface GroupChatMemberRepository : JpaRepository<GroupChatMember, Long> {
@@ -200,6 +236,21 @@ class GroupChatLastPersonException :
 /** Deleting is for whoever started it, or somebody who administers the workspace. */
 class GroupChatNotDeletableException :
     RuntimeException("Only the person who started a group chat, or a workspace administrator, may delete it")
+
+/** Nobody holds a direct conversation with themselves. */
+class DirectChatWithYourselfException : RuntimeException("A direct conversation is with somebody else")
+
+/** A direct conversation is its two people: nobody is added to it, and neither is taken out. */
+class DirectChatPeopleFixedException :
+    RuntimeException("A direct conversation is between its two people; start a channel to bring anybody else in")
+
+/** A direct conversation is called by the other person's name, for each of the two. */
+class DirectChatNotRenamableException :
+    RuntimeException("A direct conversation is named after the person it is with, and cannot be renamed")
+
+/** Deleting would take it from the other person too; each of the two hides it instead. */
+class DirectChatNotDeletableException :
+    RuntimeException("A direct conversation is not deleted, because it is the other person's too; hide it instead")
 
 class GroupChatsShownInvalidException(val least: Int, val most: Int) :
     RuntimeException("The number of group chats shown must be between $least and $most"), Refusal {

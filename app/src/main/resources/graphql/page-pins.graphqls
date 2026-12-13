@@ -1,0 +1,29 @@
+# Pinned pages: the chips at the left end of the footer. Each person's own,
+# kept on the server so they follow the person to every browser and device.
+
+"One pinned page."
+type PagePin {
+    id: ID!
+    "The whole address inside Orknux - path, query and fragment, never a host."
+    address: String!
+    "What the chip says: the page's name when it was pinned, or what it was renamed to."
+    title: String!
+    "Its place along the footer, from 0."
+    position: Int!
+}
+
+extend type Query {
+    "The signed-in person's pins, in order."
+    pagePins: [PagePin!]!
+}
+
+extend type Mutation {
+    "Pins an address at the end of the row; one already pinned is left as it is. At most 30. Answers the whole row."
+    pinPage(address: String!, title: String!): [PagePin!]!
+    "Renames one of the person's pins. Answers the whole row."
+    renamePagePin(id: ID!, title: String!): [PagePin!]!
+    "Puts the person's pins in this order; every pin they hold, each once. Answers the whole row."
+    reorderPagePins(ids: [ID!]!): [PagePin!]!
+    "Removes one of the person's pins. Answers the whole row."
+    unpinPage(id: ID!): [PagePin!]!
+}

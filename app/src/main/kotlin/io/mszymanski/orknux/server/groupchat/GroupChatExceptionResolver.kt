@@ -19,9 +19,14 @@ class GroupChatExceptionResolver : DataFetcherExceptionResolverAdapter() {
             is GroupChatAgentUnusableException,
             is GroupChatLastPersonException,
             is GroupChatsShownInvalidException,
+            is DirectChatWithYourselfException,
+            is DirectChatPeopleFixedException,
+            is DirectChatNotRenamableException,
             -> ErrorType.BAD_REQUEST
 
-            is GroupChatNotDeletableException -> ErrorType.FORBIDDEN
+            is GroupChatNotDeletableException,
+            is DirectChatNotDeletableException,
+            -> ErrorType.FORBIDDEN
 
             is GroupChatNotFoundException,
             is GroupChatMemberNotFoundException,
