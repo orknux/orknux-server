@@ -1391,6 +1391,17 @@ enum class Tunable(
         "How long a Mastodon or Lemmy server that said too many requests is left alone",
         "A server that answers 429 is not asked again until the time it names; where it names none, for this long. The sources on it say so meanwhile.",
     ),
+    /*
+     * What the Add a source dialog offers under a community, hashtag or account
+     * field as somebody types: each keystroke's pause is one request to
+     * somebody else's server, and this is how many rows it asks for. Mastodon
+     * gives at most 40 at a time, so more is asked as 40.
+     */
+    FEED_FEDIVERSE_SUGGESTIONS(
+        "feed.fediverse.suggestions", 8, 1, null, TuningSection.FEEDS, TuningUnit.ITEMS,
+        "How many suggestions a Mastodon or Lemmy field offers",
+        "Typing a Lemmy community, a hashtag or an account in the Add a source dialog asks the server for this many matches. Mastodon gives at most 40 at a time; more is asked as 40.",
+    ),
     ;
 
     constructor(

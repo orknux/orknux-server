@@ -225,6 +225,20 @@ class FediverseApi(
 }
 
 /** A Mastodon or Lemmy server that could not be read, said no, or asked to wait; the sentence says which, and the source shows it. */
-class FediverseRefusedException(val server: String, reason: String) : RuntimeException(reason), Refusal {
-    override val arguments get() = mapOf("server" to FediverseApi.hostOf(server))
+open class FediverseRefusedException(val server: String, reason: String) : RuntimeException(reason), Refusal {
+    override val arguments: Map<String, Any?> get() = mapOf("server" to FediverseApi.hostOf(server))
+}
+
+/**
+ * A Mastodon server that keeps a timeline to its own members - mastodon.social
+ * answers its local and federated timelines 422 "This method requires an
+ * authenticated user". Said plainly, with what can be read there instead,
+ * because the server's own words are about a method and an authentication
+ * nobody here chose; they are kept as [detail], for a tooltip and a log.
+ */
+class FediverseMembersOnlyException(server: String, val detail: String) : FediverseRefusedException(
+    server,
+    "${FediverseApi.hostOf(server)} shows this timeline only to accounts signed in to it. A hashtag or an account's posts can be read there instead.",
+) {
+    override val arguments: Map<String, Any?> get() = mapOf("server" to FediverseApi.hostOf(server), "detail" to detail)
 }

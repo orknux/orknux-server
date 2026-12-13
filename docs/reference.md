@@ -551,6 +551,7 @@ allows, the variable is ignored and the default applies.
 | `ORKNUX_TUNING_FEED_OPML_MB` | The largest OPML file read, in MB. | `2` |
 | `ORKNUX_TUNING_FEED_FEDIVERSE_POSTS` | How many posts a Mastodon or Lemmy source asks its server for at a time, in items; Mastodon gives at most 40. | `40` |
 | `ORKNUX_TUNING_FEED_FEDIVERSE_WAIT_SECONDS` | How long a Mastodon or Lemmy server that answered 429 without naming a time is left alone before any source on it is read again, in seconds. | `60` |
+| `ORKNUX_TUNING_FEED_FEDIVERSE_SUGGESTIONS` | How many communities, hashtags or accounts the Add a source dialog asks a Mastodon or Lemmy server for as somebody types, in items; Mastodon gives at most 40. | `8` |
 | `ORKNUX_TUNING_ACTION_RETRY_SECONDS` | How often a waiting action asks again, in seconds. | `30` |
 | `ORKNUX_TUNING_ACTION_WAIT_SECONDS` | How long a waiting action waits when it does not say, in seconds. | `3600` |
 | `ORKNUX_TUNING_TRIGGER_REMEMBER_MINUTES` | How long a trigger remembers an event it ran on, in minutes. | `10` |

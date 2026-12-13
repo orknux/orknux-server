@@ -52,6 +52,7 @@ class FeedAPI(
     private val searches: FeedSearches,
     private val mastodonReader: FeedMastodon,
     private val lemmyReader: FeedLemmy,
+    private val fediverseSuggestions: FeedFediverseSuggestions,
     private val access: WorkspaceAccess,
     private val audit: WorkspaceAuditRecorder,
     private val tuning: Tuning,
@@ -390,6 +391,18 @@ class FeedAPI(
     fun feedLemmyPreview(@Argument workspaceId: Long, @Argument lemmy: LemmySourceInput): List<FeedSearchResultView> {
         access.requireVisible(workspaceId)
         return lemmyReader.entries(FeedLemmy.listingOf(lemmy.instance, lemmy.community, lemmy.sort)).map(::resultOf)
+    }
+
+    /** What a Lemmy or Mastodon server suggests for a field as it is typed into; see [FeedFediverseSuggestions]. */
+    @QueryMapping
+    fun feedFediverseSuggestions(
+        @Argument workspaceId: Long,
+        @Argument what: FeedFediverseSuggestionWhat,
+        @Argument instance: String,
+        @Argument prefix: String?,
+    ): List<FeedFediverseSuggestionView> {
+        access.requireVisible(workspaceId)
+        return fediverseSuggestions.suggest(what, instance, prefix)
     }
 
     private fun resultOf(entry: FeedEntry) =

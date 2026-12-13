@@ -87,7 +87,7 @@ class FeedMastodon(
     } catch (refused: FediverseRefusedException) {
         val said = refused.message.orEmpty()
         if (said.contains(" answered 401") || said.contains(" answered 422")) {
-            throw FediverseRefusedException(base, "${FediverseApi.hostOf(base)} shows this timeline only to accounts signed in to it ($said)")
+            throw FediverseMembersOnlyException(base, said)
         }
         throw refused
     }

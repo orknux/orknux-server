@@ -236,8 +236,14 @@ class FeedFediverseSourceTest(
         try {
             closed.status = 422
             addMastodon("LOCAL", instance = closed.base).errors().satisfy { errors ->
-                assertThat(errors.single().extensions?.get("code")).isEqualTo("FediverseRefused")
-                assertThat(errors.single().message).startsWith("$host shows this timeline only to accounts signed in to it")
+                // Plainly, with what can be read instead; the server's own words stay as a detail, not the sentence.
+                assertThat(errors.single().extensions?.get("code")).isEqualTo("FediverseMembersOnly")
+                assertThat(errors.single().message)
+                    .isEqualTo("$host shows this timeline only to accounts signed in to it. A hashtag or an account's posts can be read there instead.")
+                @Suppress("UNCHECKED_CAST")
+                val arguments = errors.single().extensions?.get("arguments") as Map<String, Any?>
+                assertThat(arguments["server"]).isEqualTo(host)
+                assertThat(arguments["detail"] as String).contains("answered 422")
             }
         } finally {
             closed.stop()
