@@ -74,3 +74,10 @@ class ChatNothingToRegenerateException(val says: String) : RuntimeException(says
     override val arguments get() = mapOf("says" to says)
 }
 
+
+/**
+ * A turn is being answered on this chat already, and what was sent cannot be
+ * put into it: one turn at a time, so two answers are never written into one
+ * conversation side by side.
+ */
+class ChatAnsweringException : RuntimeException("This chat is answering already; wait for it, or stop it first")

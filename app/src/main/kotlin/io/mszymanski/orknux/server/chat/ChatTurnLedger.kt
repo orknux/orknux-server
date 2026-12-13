@@ -121,7 +121,23 @@ class ChatTurnLedger(
     private var clock: ScheduledExecutorService? = null
 
     init {
-        generations.whenBusy { chatId, generation -> if (generation.durable) generation.take = began(chatId) }
+        generations.whenBusy { chatId, generation ->
+            if (generation.durable) {
+                val begun = begin(chatId)
+                generation.take = begun?.first
+                generation.wroteLedger = begun?.second == true
+            }
+        }
+        /*
+         * A claim taken back - a wake that found nothing to answer - wrote a
+         * row like any turn, and with no idle listener told, nothing let go of
+         * it: the sweep then found a turn "cut off" that never ran and answered
+         * the chat's last message again. Only the row this claim made, so one a
+         * cut-off turn left for the sweep is still there for it.
+         */
+        generations.whenWithdrawn { chatId, generation ->
+            if (generation.wroteLedger && !stopping && !generations.answering(chatId)) ended(chatId)
+        }
         /*
          * Not while another turn on the chat is being written: a turn the person
          * queued, or a wake, can register between the last one's release and
@@ -135,15 +151,18 @@ class ChatTurnLedger(
      * life. A resumed turn keeps its count, and the count is answered - the
      * take [ChatGeneration.take] holds; null where the row could not be written.
      */
-    fun began(chatId: Long): Int? =
+    fun began(chatId: Long): Int? = begin(chatId)?.first
+
+    /** [began], and whether the row is new - written by this turn rather than left by one before it. */
+    private fun begin(chatId: Long): Pair<Int, Boolean>? =
         runCatching {
             writing.execute {
                 val held = turns.findById(chatId).orElse(null)
                 if (held == null) {
-                    turns.save(ChatTurnRecord(chatId = chatId)).resumes
+                    turns.save(ChatTurnRecord(chatId = chatId)).resumes to true
                 } else {
                     held.beatAt = OffsetDateTime.now()
-                    turns.save(held).resumes
+                    turns.save(held).resumes to false
                 }
             }
         }.onFailure { log.warn("Chat {}'s turn could not be written down; a restart would lose it", chatId, it) }.getOrNull()

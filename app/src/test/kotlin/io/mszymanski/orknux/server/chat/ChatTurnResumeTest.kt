@@ -126,6 +126,28 @@ class ChatTurnResumeTest(
         generations.release(chatId, claude)
     }
 
+    /**
+     * A wake that claims the chat and finds nothing to answer takes the claim
+     * back. Its row went with it only on a release, so a withdrawn claim left a
+     * row nothing beat, and the sweep took it for a turn a restart cut off.
+     * A row a cut-off turn left before the claim is the sweep's, and stays.
+     */
+    @Test
+    fun `a claim taken back lets go of the row it wrote, and only that one`() {
+        val chatId = chatAskedButNeverAnswered(model(serveSaying("Unused.")))
+        val woken = ChatGeneration(woken = true)
+        assertThat(generations.registerIfIdle(chatId, woken)).isTrue()
+        assertThat(turns.existsById(chatId)).isTrue()
+        generations.withdraw(chatId, woken)
+        assertThat(turns.existsById(chatId)).isFalse()
+
+        turns.save(ChatTurnRecord(chatId = chatId, beatAt = OffsetDateTime.now().minusMinutes(10)))
+        val again = ChatGeneration(woken = true)
+        assertThat(generations.registerIfIdle(chatId, again)).isTrue()
+        generations.withdraw(chatId, again)
+        assertThat(turns.existsById(chatId)).isTrue()
+    }
+
     @Test
     fun `a server stopping hands its turns over at once rather than ending them`() {
         val chatId = chatAskedButNeverAnswered(model(serveSaying("Unused.")))

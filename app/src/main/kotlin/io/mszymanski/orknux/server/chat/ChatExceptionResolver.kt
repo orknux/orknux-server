@@ -28,6 +28,7 @@ class ChatExceptionResolver : DataFetcherExceptionResolverAdapter() {
             is ChatLlmSessionUnusableException,
             is ChatDisabledException,
             is ChatNothingToRegenerateException,
+            is ChatAnsweringException,
             is ChatVideoNotTakenException,
             is ChatVideoNotCarriedException,
             is ChatVideoTooLargeException,

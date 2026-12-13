@@ -963,6 +963,8 @@ orknux:
     # Group chats: how often agents may answer each other after a person speaks, and how much of the chat an agent reads.
     group.chat.agent.replies: ${ORKNUX_TUNING_GROUP_CHAT_AGENT_REPLIES:3}
     group.chat.context.messages: ${ORKNUX_TUNING_GROUP_CHAT_CONTEXT_MESSAGES:60}
+    # How many unread events a page following a group chat may hold before it is dropped as gone.
+    group.chat.follow.waiting: ${ORKNUX_TUNING_GROUP_CHAT_FOLLOW_WAITING:5000}
     # What an admin workspace's agent is handed per read of another workspace or an admin page.
     admin.workspace.rows.default: ${ORKNUX_TUNING_ADMIN_WORKSPACE_ROWS_DEFAULT:20}
     admin.workspace.page.rows.default: ${ORKNUX_TUNING_ADMIN_WORKSPACE_PAGE_ROWS_DEFAULT:50}

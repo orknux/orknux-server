@@ -57,6 +57,8 @@ class FeedFediverseSourceTest(
     @Autowired val feeds: FeedService,
     @Autowired val transfer: FeedTransfer,
     @Autowired val dataSource: DataSource,
+    @Autowired val proxies: io.mszymanski.orknux.connector.proxy.ProxyRouter,
+    @Autowired val mapper: tools.jackson.databind.ObjectMapper,
 ) {
 
     private var workspaceId = 0L
@@ -313,6 +315,90 @@ class FeedFediverseSourceTest(
         addMastodon("TAG", "two words").errors().expect { it.extensions?.get("code") == "FeedSourceInvalid" }.verify()
         addLemmy("not/a community").errors().expect { it.extensions?.get("code") == "FeedSourceInvalid" }.verify()
         assertThat(asked).isEmpty()
+    }
+
+    /**
+     * A file is anybody's JSON. A Mastodon source with no timeline, or a Lemmy
+     * one with no server, met the table's CHECK and the refusal undid the whole
+     * import; each is left out with a note instead, as a workflow source whose
+     * workflow did not come is, and the rest of the file comes.
+     */
+    @Test
+    fun `an imported fediverse source that does not say what it reads is left out, and the rest comes`() {
+        fun source(kind: FeedSourceKind, name: String, instance: String?, target: String?, timeline: FeedMastodonTimeline?) = FeedTransfer.Source(
+            kind = kind, name = name, url = null, siteUrl = null, workflow = null, fetchMinutes = null, searchQuery = null, searchNews = false,
+            fediverseInstance = instance, fediverseTarget = target, mastodonTimeline = timeline, lemmySort = null, createdBy = "alice", items = emptyList(),
+        )
+        val notes = mutableListOf<String>()
+        val written = transfer.write(
+            workspaceId,
+            listOf(
+                source(FeedSourceKind.MASTODON, "No timeline", server, "rust", null),
+                source(FeedSourceKind.LEMMY, "No server", null, "technology", null),
+                source(FeedSourceKind.LEMMY, "Fine", server, "Technology", null),
+            ),
+            "alice",
+            notes,
+        )
+        assertThat(written).isEqualTo(1)
+        assertThat(notes).hasSize(2)
+        assertThat(notes[0]).startsWith("the feed No timeline was left out: A Mastodon source needs a timeline")
+        assertThat(notes[1]).startsWith("the feed No server was left out: Say which server to read")
+        val kept = sources.findByWorkspaceIdOrderByNameAsc(workspaceId).single()
+        assertThat(kept.name to kept.fediverseTarget).isEqualTo("Fine" to "technology")
+        assertThat(kept.lemmySort).isEqualTo(FeedLemmySort.HOT)
+    }
+
+    /**
+     * The fetch's time holds the whole answer, body included. The request's
+     * own timeout ends at the headers, so a server that sent them and then
+     * trickled its body kept the reader for as long as it went on.
+     */
+    @Test
+    fun `a server that sends its headers and then stalls is given up on within the fetch time`() {
+        val stalling = HttpServer.create(InetSocketAddress(InetAddress.getLoopbackAddress(), 0), 0).apply {
+            executor = java.util.concurrent.Executors.newCachedThreadPool()
+            createContext("/") { exchange ->
+                exchange.responseHeaders.add("Content-Type", "application/json")
+                exchange.sendResponseHeaders(200, 1_000)
+                runCatching {
+                    exchange.responseBody.write("[".toByteArray())
+                    exchange.responseBody.flush()
+                    Thread.sleep(8_000)
+                }
+                exchange.close()
+            }
+            start()
+        }
+        try {
+            val quick = FediverseApi(proxies, mapper) { if (it == io.mszymanski.orknux.server.tuning.Tunable.FEED_FETCH_SECONDS) 1 else it.fallback }
+            val began = System.nanoTime()
+            val refused = org.junit.jupiter.api.assertThrows<FediverseRefusedException> {
+                quick.get("http://${stalling.address.hostString}:${stalling.address.port}", "/api/v1/timelines/public")
+            }
+            assertThat(refused.message).contains("did not answer within 1s")
+            assertThat((System.nanoTime() - began) / 1_000_000).isLessThan(5_000)
+        } finally {
+            stalling.stop(0)
+        }
+    }
+
+    /** A server told to wait is forgotten once its time is up, rather than kept for as long as the process runs. */
+    @Test
+    fun `a wait that has run out is forgotten`() {
+        val limited = Stub()
+        try {
+            limited.status = 429
+            limited.headers = mapOf("Retry-After" to "1")
+            val api = FediverseApi(proxies, mapper)
+            org.junit.jupiter.api.assertThrows<FediverseRefusedException> { api.get(limited.base, "/api/v1/timelines/public") }
+            assertThat(api.waiting()).isEqualTo(1)
+            Thread.sleep(1_100)
+            api.get(server, "/api/v1/timelines/public")
+            assertThat(api.waiting()).isZero()
+        } finally {
+            limited.stop()
+        }
     }
 
     /** A server of its own for a test that makes it wait, so the wait does not reach the shared stub. */

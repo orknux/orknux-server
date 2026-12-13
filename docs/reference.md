@@ -424,6 +424,7 @@ allows, the variable is ignored and the default applies.
 | `ORKNUX_TUNING_GOAL_REVIEW_CHARS` | How much of a goal's work its reviewer reads, in characters. | `20000` |
 | `ORKNUX_TUNING_GROUP_CHAT_AGENT_REPLIES` | How many times agents in a group chat may answer each other, in times. | `3` |
 | `ORKNUX_TUNING_GROUP_CHAT_CONTEXT_MESSAGES` | How much of a group chat an agent reads, in items. | `60` |
+| `ORKNUX_TUNING_GROUP_CHAT_FOLLOW_WAITING` | How far a page following a group chat may fall behind, in items. | `5000` |
 | `ORKNUX_TUNING_AGENT_WAIT_LONGEST_SECONDS` | The longest agent_wait may wait, in seconds. | `300` |
 | `ORKNUX_TUNING_AGENT_ANSWER_DATED_AFTER_SECONDS` | How old an asked agent's answer is before it says when it was asked, in seconds. | `120` |
 | `ORKNUX_TUNING_TOOLS_LOADED_AT_ONCE` | How many findable tools one search loads, in items. | `20` |

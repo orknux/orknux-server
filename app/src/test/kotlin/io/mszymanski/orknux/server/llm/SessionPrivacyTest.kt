@@ -52,6 +52,8 @@ class SessionPrivacyTest(
     @Autowired val visibility: SessionVisibility,
     @Autowired val settings: io.mszymanski.orknux.server.attachment.InstallationSettings,
     @Autowired val mapper: ObjectMapper,
+    @Autowired val groups: io.mszymanski.orknux.server.groupchat.GroupChatRepository,
+    @Autowired val groupMembers: io.mszymanski.orknux.server.groupchat.GroupChatMemberRepository,
 ) {
 
     private var workspaceId = 0L
@@ -265,6 +267,56 @@ class SessionPrivacyTest(
             val ruled = everyone.filter { visibility.mayRead(it, reader) }.mapNotNull { it.id }
             assertThat(queried).describedAs("as %s", reader).containsExactlyInAnyOrderElementsOf(ruled)
         }
+    }
+
+    /**
+     * A group chat agent's session holds what every member said there, so it
+     * is the group chat's: its members and an administrator read it, and
+     * another member of the workspace does not - by the rule in code and by
+     * the query alike. It used to be the workspace's, because only `chat:`
+     * keys were private.
+     */
+    @Test
+    fun `a group chat agent's session is read by the group chat's members only`() {
+        val group = groups.save(
+            io.mszymanski.orknux.server.groupchat.GroupChat(
+                workspaceId = workspaceId, conversationId = UUID.randomUUID().toString(), title = "room", createdBy = alice,
+            ),
+        )
+        groupMembers.save(io.mszymanski.orknux.server.groupchat.GroupChatMember(groupChatId = requireNotNull(group.id), userId = alice, addedBy = alice))
+        val room = recorder.open(workspaceId, "group", "${group.id}:agent-7")
+        recorder.userSaid(room, "Alice", "what alice said in the room")
+        val askedInRoom = recorder.openUnder(room, "look it up")
+        // Only starts like one: the workspace's, as before.
+        val lookalike = recorder.open(workspaceId, "group", "standup")
+
+        signIn(bob)
+        assertThat(listed(subagents = true).second).doesNotContain(room, askedInRoom).contains(lookalike)
+        graphQlTester.document("query(${'$'}id: ID!) { llmSession(id: ${'$'}id) { id } }")
+            .variable("id", room).execute().path("llmSession").valueIsNull()
+        notFound("query(${'$'}id: ID!) { llmSessionEvents(sessionId: ${'$'}id) { totalElements } }", room)
+
+        signIn(alice)
+        assertThat(listed(subagents = true).second).contains(room, askedInRoom, lookalike)
+        assertThat(events(room)).isEqualTo(1)
+
+        val everyone = listOf(room, askedInRoom, lookalike, chat, ticket).map { requireNotNull(sessions.findById(it).orElse(null)) }
+        val readers = listOf(
+            SessionReader(everyone = false, person = alice, chat = ""),
+            SessionReader(everyone = false, person = bob, chat = ""),
+            SessionReader(everyone = false, person = "", chat = ""),
+            SessionReader(everyone = false, person = "", chat = requireNotNull(SessionVisibility.groupFamilyOf(sessions.findById(askedInRoom).get().sessionKey))),
+            SessionReader(everyone = true, person = "", chat = ""),
+        )
+        readers.forEach { reader ->
+            val queried = sessions.search(workspaceId, "", true, reader.everyone, reader.person, reader.chat, PageRequest.of(0, 50, Sort.by("id")))
+                .content.mapNotNull { it.id }.filter { it in everyone.map { s -> s.id } }
+            val ruled = everyone.filter { visibility.mayRead(it, reader) }.mapNotNull { it.id }
+            assertThat(queried).describedAs("as %s", reader).containsExactlyInAnyOrderElementsOf(ruled)
+        }
+        // The agent working in the room reads its own session and what it asked, and no chat.
+        val inRoom = SessionReader(everyone = false, person = "", chat = "group:${group.id}:agent-7")
+        assertThat(everyone.filter { visibility.mayRead(it, inRoom) }.map { it.id }).containsExactlyInAnyOrder(room, askedInRoom, lookalike, ticket)
     }
 
     @Test

@@ -214,6 +214,11 @@ enum class Tunable(
         "How much of a group chat an agent reads",
         "An agent answering in a group chat is handed this many of the latest messages, and an agent deciding whether to answer a fifth of them.",
     ),
+    GROUP_CHAT_FOLLOW_WAITING(
+        "group.chat.follow.waiting", 5_000, 1, null, TuningSection.AGENTS, TuningUnit.ITEMS,
+        "How far a page following a group chat may fall behind",
+        "A page open on a group chat is handed everything that happens there. One that has not read this many is taken for gone and dropped; it reads the chat again when it reconnects.",
+    ),
     SESSION_FLAGS_MOST(
         "session.flags.most", 10, 1, null, TuningSection.AGENTS, TuningUnit.ITEMS,
         "The most flags one conversation may hold open",

@@ -55,12 +55,33 @@ class ChatWake(
      * turn ending with something unread wakes the chat at once.
      */
     init {
-        generations.whenIdle { chatId ->
-            val session = chats.findById(chatId).orElse(null)?.llmSessionId ?: return@whenIdle
-            if (inbox.nextDue(session)?.let { !it.isAfter(java.time.OffsetDateTime.now()) } == true) {
-                due(SessionEventDue(session))
-            }
+        generations.whenIdle { chatId -> answerUnread(chatId) }
+    }
+
+    /** Wakes [chatId] where something in its session's inbox is unread and due. */
+    private fun answerUnread(chatId: Long) {
+        val session = chats.findById(chatId).orElse(null)?.llmSessionId ?: return
+        if (inbox.nextDue(session)?.let { !it.isAfter(java.time.OffsetDateTime.now()) } == true) {
+            due(SessionEventDue(session))
         }
+    }
+
+    /**
+     * A woken turn has ended and this chat is no longer [waking]. Its own
+     * release told the idle listeners while the chat was still marked, so
+     * [due] stood back - and a message written into the turn after its last
+     * round was left for nobody. Asked again here, once the mark is gone; only
+     * after a turn that ran ([began] set), since one that found nothing to
+     * answer would find nothing again.
+     */
+    private fun woke(id: Long, began: java.time.OffsetDateTime?) {
+        waking.remove(id)
+        if (began == null || generations.answering(id)) return
+        runCatching {
+            val session = chats.findById(id).orElse(null)?.llmSessionId ?: return@runCatching
+            // Only what arrived during the turn: something it was handed and left unread would wake it for ever.
+            if (inbox.dueSince(session, began)) due(SessionEventDue(session))
+        }.onFailure { log.warn("Chat {} could not be looked at after its woken turn: {}", id, it.message) }
     }
 
     @TransactionalEventListener(phase = TransactionPhase.AFTER_COMMIT, fallbackExecution = true)
@@ -85,12 +106,13 @@ class ChatWake(
         val id = requireNotNull(chat.id)
         if (generations.answering(id) || !waking.add(id)) return
         turns.execute {
+            var began: java.time.OffsetDateTime? = null
             try {
-                answer(id)
+                began = answer(id)
             } catch (failure: Exception) {
                 log.warn("Chat {} could not be woken: {}", id, failure.message)
             } finally {
-                waking.remove(id)
+                woke(id, began)
             }
         }
     }
@@ -105,12 +127,13 @@ class ChatWake(
         if (generations.answering(id) || !waking.add(id)) return true
         return try {
             turns.execute {
+                var began: java.time.OffsetDateTime? = null
                 try {
-                    answer(id, resumed = true)
+                    began = answer(id, resumed = true)
                 } catch (failure: Exception) {
                     log.warn("Chat {}'s cut-off answer could not be answered again: {}", id, failure.message)
                 } finally {
-                    waking.remove(id)
+                    woke(id, began)
                 }
             }
             true
@@ -120,14 +143,16 @@ class ChatWake(
         }
     }
 
-    private fun answer(id: Long, resumed: Boolean = false) {
+    /** The woken turn itself; when it began where one was asked of the model, null where there was nothing to answer. */
+    private fun answer(id: Long, resumed: Boolean = false): java.time.OffsetDateTime? {
+        val began = java.time.OffsetDateTime.now()
         // Followable like a turn somebody asked for, so a page open on this chat
         // - or opened on it while this is being written - sees it arrive (#201).
         // Claimed before the turn is built, and only where the chat is idle: a
         // person's send arriving while this was being built used to start a
         // second turn beside it.
         val generation = ChatGeneration(woken = true)
-        if (!generations.registerIfIdle(id, generation)) return
+        if (!generations.registerIfIdle(id, generation)) return null
         val start = try {
             if (resumed) service.beginResume(id) else service.beginWake(id)
         } catch (failure: Exception) {
@@ -139,7 +164,7 @@ class ChatWake(
             generations.withdraw(id, generation)
             // Nothing left to answer: the turn is over, and nothing should look for it again.
             if (start == null && resumed) ledger.ended(id)
-            return
+            return null
         }
         val watch = generation.watch(links)
         try {
@@ -162,5 +187,6 @@ class ChatWake(
         } finally {
             generations.release(id, generation)
         }
+        return began
     }
 }

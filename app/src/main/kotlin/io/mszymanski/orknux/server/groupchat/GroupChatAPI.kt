@@ -107,6 +107,7 @@ class GroupChatAPI(
     fun deleteGroupChat(@Argument id: Long): Boolean {
         val group = chats.requireMember(id)
         if (!mayDelete(group)) throw GroupChatNotDeletableException()
+        answering.forget(group)
         chats.delete(group)
         audit.record(group.workspaceId, WorkspaceAuditCategory.CHAT, "Group chat ${group.title} deleted")
         hub.post(id, "deleted", mapOf<String, Any>())

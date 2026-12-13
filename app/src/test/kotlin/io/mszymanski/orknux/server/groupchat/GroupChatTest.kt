@@ -50,6 +50,9 @@ class GroupChatTest(
     @Autowired val users: AppUserRepository,
     @Autowired val audit: WorkspaceAuditRepository,
     @Autowired val hub: GroupChatHub,
+    @Autowired val chats: GroupChats,
+    @Autowired val sessions: io.mszymanski.orknux.server.llm.LlmSessionRepository,
+    @Autowired val inbox: io.mszymanski.orknux.server.llm.SessionInbox,
 ) {
 
     private var workspaceId: Long = 0
@@ -217,6 +220,69 @@ class GroupChatTest(
         await().pollInSameThread().atMost(Duration.ofSeconds(20)).until { lines(id).size == 10 }
         Thread.sleep(1500)
         assertThat(lines(id)).hasSize(10)
+    }
+
+    /**
+     * Something an agent is owed - a reminder, an answer it asked for - wakes
+     * it in its group chat even though the last line is its own, and even when
+     * it arrives while that agent is mid-turn, after the turn last read its
+     * inbox. Both used to be dropped: the turn refused to answer after its own
+     * line, and a wake for an agent at work was thrown away - and the sweep
+     * announces an event only once.
+     *
+     * The turn is held where it has finished asking its model and is about to
+     * write its answer - the group chat's write lock, taken here - so the event
+     * lands after its last look at the inbox and while it is still working.
+     */
+    @Test
+    fun `an agent woken by what it is owed answers after its own line, also when it arrived mid-turn`() {
+        val endpoint = serve { body ->
+            when {
+                body.contains("BUILD-REMINDER-XYZ") -> "Build is green."
+                body.contains("You are Helper,") -> "Hello."
+                else -> "?"
+            }
+        }
+        val helper = agent("Helper", model(endpoint))
+        val id = create("Room", agents = listOf(helper to "MENTIONED"))
+        @Suppress("UNCHECKED_CAST")
+        val locks = GroupChats::class.java.getDeclaredField("locks").apply { isAccessible = true }
+            .get(org.springframework.test.util.AopTestUtils.getTargetObject<GroupChats>(chats)) as java.util.concurrent.ConcurrentHashMap<Long, Any>
+        val frames = hub.follow(id)
+
+        say(id, "@Helper hi")
+        synchronized(locks.computeIfAbsent(id) { Any() }) {
+            val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(15)
+            while (frames.poll(100, TimeUnit.MILLISECONDS)?.event != "idle") {
+                check(System.nanoTime() < deadline) { "the agent never finished asking its model" }
+            }
+            val session = requireNotNull(sessions.findByWorkspaceIdAndSessionKey(workspaceId, "group:$id:agent-$helper")?.id)
+            inbox.post(session, io.mszymanski.orknux.server.llm.SessionEventKind.ANSWER, "BUILD-REMINDER-XYZ")
+        }
+        hub.leave(id, frames)
+
+        awaitAgentLines(id, "Hello.", "Build is green.")
+    }
+
+    /**
+     * A group agent's session holds what every member said, so it is the group
+     * chat's: it goes when the group chat is deleted. And a session in another
+     * workspace keyed like one - a workflow node may use any prefix - is not
+     * taken for this group chat's agent.
+     */
+    @Test
+    fun `deleting a group chat deletes its agents' sessions, and only its own workspace's key is its own`() {
+        val helper = agent("Helper", model(serve { "Hello." }))
+        val id = create("Room", agents = listOf(helper to "MENTIONED"))
+        say(id, "@Helper hi")
+        awaitAgentLines(id, "Hello.")
+        val key = "group:$id:agent-$helper"
+        assertThat(sessions.findByWorkspaceIdAndSessionKey(workspaceId, key)).isNotNull
+        assertThat(chats.agentSessionOf(workspaceId, key)).isEqualTo(id to helper)
+        assertThat(chats.agentSessionOf(workspaceId + 1_000_000, key)).isNull()
+
+        graphQlTester.document("""mutation { deleteGroupChat(id: $id) }""").execute().path("deleteGroupChat").entity(Boolean::class.java).isEqualTo(true)
+        assertThat(sessions.findByWorkspaceIdAndSessionKey(workspaceId, key)).isNull()
     }
 
     @Test

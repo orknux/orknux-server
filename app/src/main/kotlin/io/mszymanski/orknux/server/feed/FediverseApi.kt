@@ -64,6 +64,9 @@ class FediverseApi(
         val uri = runCatching { URI(base + path) }.getOrNull() ?: throw FediverseRefusedException(base, "it is not a web address")
         val server = uri.authority ?: throw FediverseRefusedException(base, "it is not a web address")
         val host = uri.host ?: server
+        // Every server ever told to wait was kept for ever; the ones whose time is up go as anything is asked.
+        val now = Instant.now()
+        waits.entries.removeIf { !it.value.isAfter(now) }
         waits[server]?.let { until ->
             val left = secondsUntil(until)
             if (left > 0) throw FediverseRefusedException(base, "$host asked to wait; it is asked again in ${left}s")
@@ -75,16 +78,29 @@ class FediverseApi(
             .header("User-Agent", USER_AGENT)
             .GET()
             .build()
+        /*
+         * The whole exchange is held to the fetch's time, body included. The
+         * request's own timeout ends at the headers, and a server that sent
+         * them and then trickled its body - or never finished it - held the
+         * feed sweep's thread for as long as it liked.
+         */
+        val patience = tuning[Tunable.FEED_FETCH_SECONDS].toLong()
+        val most = tuning[Tunable.FEED_PAGE_MB].toLong() * 1024 * 1024
+        val asking = http.sendAsync(request) { Capped(most) }
         val answer = try {
-            http.send(request, HttpResponse.BodyHandlers.ofInputStream())
-        } catch (failed: java.io.IOException) {
-            throw FediverseRefusedException(base, "$host could not be reached: ${failed.message ?: failed.javaClass.simpleName}")
+            asking.get(patience, java.util.concurrent.TimeUnit.SECONDS)
+        } catch (_: java.util.concurrent.TimeoutException) {
+            asking.cancel(true)
+            throw FediverseRefusedException(base, "$host did not answer within ${patience}s")
+        } catch (failed: java.util.concurrent.ExecutionException) {
+            val cause = failed.cause ?: failed
+            throw FediverseRefusedException(base, "$host could not be reached: ${cause.message ?: cause.javaClass.simpleName}")
         } catch (_: InterruptedException) {
+            asking.cancel(true)
             Thread.currentThread().interrupt()
             throw FediverseRefusedException(base, "reading $host was interrupted")
         }
-        val most = tuning[Tunable.FEED_PAGE_MB].toLong() * 1024 * 1024
-        val bytes = answer.body().use { it.readNBytes((most + 1).coerceAtMost(Int.MAX_VALUE.toLong()).toInt()) }
+        val bytes = answer.body()
         val status = answer.statusCode()
         val headers = answer.headers()
         if (status == TOO_MANY) {
@@ -107,6 +123,47 @@ class FediverseApi(
             throw FediverseRefusedException(base, "$host answered $status" + (said?.let { ": ${it.take(SAID_LENGTH)}" } ?: ""))
         }
         return read ?: throw FediverseRefusedException(base, "$host answered something that is not JSON")
+    }
+
+    /** How many servers are being waited out; for tests and nothing else. */
+    internal fun waiting(): Int = waits.size
+
+    /**
+     * A body read up to one byte past [most] and no further: enough to tell
+     * that it was too large, without holding the rest of it.
+     */
+    private class Capped(private val most: Long) : HttpResponse.BodySubscriber<ByteArray> {
+        private val read = java.io.ByteArrayOutputStream()
+        private val done = java.util.concurrent.CompletableFuture<ByteArray>()
+        private var subscription: java.util.concurrent.Flow.Subscription? = null
+
+        override fun getBody(): java.util.concurrent.CompletionStage<ByteArray> = done
+
+        override fun onSubscribe(subscription: java.util.concurrent.Flow.Subscription) {
+            this.subscription = subscription
+            subscription.request(1)
+        }
+
+        override fun onNext(item: List<java.nio.ByteBuffer>) {
+            for (buffer in item) {
+                val room = (most + 1 - read.size()).coerceAtMost(buffer.remaining().toLong()).toInt()
+                if (room > 0) ByteArray(room).also { buffer.get(it) }.let { read.write(it) }
+            }
+            if (read.size() > most) {
+                subscription?.cancel()
+                done.complete(read.toByteArray())
+            } else {
+                subscription?.request(1)
+            }
+        }
+
+        override fun onError(throwable: Throwable) {
+            done.completeExceptionally(throwable)
+        }
+
+        override fun onComplete() {
+            done.complete(read.toByteArray())
+        }
     }
 
     /** Whole seconds from now to [until], rounded up, so a wait of 30 seconds is said as 30 a moment later. */

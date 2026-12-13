@@ -1,5 +1,7 @@
 package io.mszymanski.orknux.server.groupchat
 
+import io.mszymanski.orknux.server.tuning.Tunable
+import io.mszymanski.orknux.server.tuning.Tuning
 import org.springframework.stereotype.Component
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.LinkedBlockingQueue
@@ -23,13 +25,13 @@ data class GroupChatEvent(val event: String, val payload: Any)
  * reads the thread again and follows from there.
  */
 @Component
-class GroupChatHub {
+class GroupChatHub(private val tuning: Tuning = Tuning.DEFAULTS) {
 
     private val followers = ConcurrentHashMap<Long, MutableSet<LinkedBlockingQueue<GroupChatEvent>>>()
 
     /** A queue that hears everything said in [groupId] from now on, until [leave]. */
     fun follow(groupId: Long): LinkedBlockingQueue<GroupChatEvent> =
-        LinkedBlockingQueue<GroupChatEvent>(MOST_WAITING).also { followers.computeIfAbsent(groupId) { ConcurrentHashMap.newKeySet() }.add(it) }
+        LinkedBlockingQueue<GroupChatEvent>(tuning[Tunable.GROUP_CHAT_FOLLOW_WAITING]).also { followers.computeIfAbsent(groupId) { ConcurrentHashMap.newKeySet() }.add(it) }
 
     fun leave(groupId: Long, queue: LinkedBlockingQueue<GroupChatEvent>) {
         followers[groupId]?.remove(queue)
@@ -68,9 +70,4 @@ class GroupChatHub {
 
     /** How many are following [groupId]; for tests and nothing else. */
     fun following(groupId: Long): Int = followers[groupId]?.size ?: 0
-
-    private companion object {
-        /** A page that has not read this many is not reading. */
-        const val MOST_WAITING = 5_000
-    }
 }

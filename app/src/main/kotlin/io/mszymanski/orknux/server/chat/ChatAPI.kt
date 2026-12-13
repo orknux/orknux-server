@@ -378,7 +378,6 @@ class ChatAPI(
         val session = chats.session(id) ?: throw ChatSessionNotFoundException(id)
         requireOwn(session)
 
-        val start = chats.beginSend(id, text)
         // The chat's own tools, lent for this round only. The same shed the
         // streaming door lends, so what an agent may do does not depend on
         // which of the two the browser happened to use.
@@ -389,9 +388,21 @@ class ChatAPI(
          * Not durable: the caller holds this request open for the answer and is
          * told when it fails, so a restart in the middle is theirs to retry -
          * answering it again as well would leave the chat with two.
+         *
+         * Claimed only where the chat is idle, and before anything is written:
+         * this door answers with the answer, so it has no turn to join, and a
+         * second turn beside a running one is two answers written into one
+         * conversation. Refused instead; postChatMessageDuringTurn is how
+         * something is said into a turn that is running.
          */
         val generation = ChatGeneration(durable = false)
-        generations.register(id, generation)
+        if (!generations.registerIfIdle(id, generation)) throw ChatAnsweringException()
+        val start = try {
+            chats.beginSend(id, text)
+        } catch (failure: Exception) {
+            generations.withdraw(id, generation)
+            throw failure
+        }
         /*
          * Released only once the answer is kept, as the streaming door does: a
          * message written while this turn ran and not yet read wakes the chat

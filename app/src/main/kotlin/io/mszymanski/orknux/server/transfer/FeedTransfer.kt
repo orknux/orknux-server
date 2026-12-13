@@ -5,9 +5,12 @@ import io.mszymanski.orknux.server.feed.FeedItemRepository
 import io.mszymanski.orknux.server.feed.FeedItemState
 import io.mszymanski.orknux.server.feed.FeedItemStateId
 import io.mszymanski.orknux.server.feed.FeedItemStateRepository
+import io.mszymanski.orknux.server.feed.FeedLemmy
 import io.mszymanski.orknux.server.feed.FeedLemmySort
+import io.mszymanski.orknux.server.feed.FeedMastodon
 import io.mszymanski.orknux.server.feed.FeedMastodonTimeline
 import io.mszymanski.orknux.server.feed.FeedSource
+import io.mszymanski.orknux.server.feed.FeedSourceInvalidException
 import io.mszymanski.orknux.server.feed.FeedSourceKind
 import io.mszymanski.orknux.server.feed.FeedSourceRepository
 import io.mszymanski.orknux.server.security.OPEN_ACCESS_USERNAME
@@ -138,6 +141,18 @@ class FeedTransfer(
                 notes += "the feed ${source.name} was left out: Reddit is no longer read"
                 return@forEach
             }
+            /*
+             * What it reads, read as the screen reads it before keeping a
+             * source. A file is anybody's JSON: a Mastodon source with no
+             * timeline met the table's CHECK, and the refusal undid the whole
+             * import rather than leaving this one source out.
+             */
+            val reads = try {
+                readsOf(source)
+            } catch (wrong: FeedSourceInvalidException) {
+                notes += "the feed ${source.name} was left out: ${wrong.message}"
+                return@forEach
+            }
             val made = sources.save(
                 FeedSource(
                     workspaceId = into,
@@ -149,10 +164,10 @@ class FeedTransfer(
                     fetchMinutes = source.fetchMinutes,
                     searchQuery = source.searchQuery,
                     searchNews = source.searchNews,
-                    fediverseInstance = source.fediverseInstance,
-                    fediverseTarget = source.fediverseTarget,
-                    mastodonTimeline = source.mastodonTimeline,
-                    lemmySort = source.lemmySort,
+                    fediverseInstance = reads.instance,
+                    fediverseTarget = reads.target,
+                    mastodonTimeline = reads.timeline,
+                    lemmySort = reads.sort,
                     createdBy = ownerOf(source.createdBy, by),
                 ),
             )
@@ -187,6 +202,30 @@ class FeedTransfer(
             count += 1
         }
         return count
+    }
+
+    /** What a fediverse source reads, as it is kept; nothing for the other kinds. */
+    private data class Reads(
+        val instance: String? = null,
+        val target: String? = null,
+        val timeline: FeedMastodonTimeline? = null,
+        val sort: FeedLemmySort? = null,
+    )
+
+    /**
+     * What [source] reads, made what the table will hold, or
+     * [FeedSourceInvalidException] saying what it lacks. A Mastodon or Lemmy
+     * source goes through the same reading of a server and a timeline or
+     * community that adding one does; the others need what their kind reads.
+     */
+    private fun readsOf(source: Source): Reads = when (source.kind) {
+        FeedSourceKind.MASTODON -> FeedMastodon.listingOf(source.fediverseInstance, source.mastodonTimeline, source.fediverseTarget)
+            .let { Reads(instance = it.instance, target = it.target, timeline = it.timeline) }
+        FeedSourceKind.LEMMY -> FeedLemmy.listingOf(source.fediverseInstance, source.fediverseTarget, source.lemmySort)
+            .let { Reads(instance = it.instance, target = it.community, sort = it.sort) }
+        FeedSourceKind.RSS -> if (source.url.isNullOrBlank()) throw FeedSourceInvalidException("it has no address to read") else Reads()
+        FeedSourceKind.SEARCH -> if (source.searchQuery.isNullOrBlank()) throw FeedSourceInvalidException("it has nothing to search for") else Reads()
+        FeedSourceKind.WORKFLOW, FeedSourceKind.REDDIT -> Reads()
     }
 
     companion object {

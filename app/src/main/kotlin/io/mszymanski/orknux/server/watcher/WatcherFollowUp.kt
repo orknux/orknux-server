@@ -101,6 +101,8 @@ class WatcherFollowUp(
     private val prompt: io.mszymanski.orknux.server.llm.SessionPrompt,
     /** Which sessions are an ask's, and so [io.mszymanski.orknux.server.chat.SubagentWake]'s. */
     private val held: io.mszymanski.orknux.server.llm.LlmSessionRepository,
+    /** Which sessions are a group chat agent's, and so GroupChatAgents' to wake. */
+    private val groupChats: ObjectProvider<io.mszymanski.orknux.server.groupchat.GroupChats>,
     /** The working timezone, which a retry's time is said in. */
     private val installation: io.mszymanski.orknux.server.attachment.InstallationSettings,
     /** A goal set in the thread is reviewed after each turn woken here; see ChatGoals.sessionTurnEnded. */
@@ -157,11 +159,12 @@ class WatcherFollowUp(
      * the agent that asked is where it belongs - see
      * [io.mszymanski.orknux.server.chat.SubagentWake]. Nor a group chat
      * agent's, which [io.mszymanski.orknux.server.groupchat.GroupChatAgents]
-     * wakes into its group chat.
+     * wakes into its group chat - told by its whole key and its workspace, not
+     * by its prefix, which a workflow's agent node may also set to `group`.
      */
     fun owned(session: Long): Boolean =
         (inbox.pending(session, SessionEventKind.WATCHER) || reminded(session)) &&
-            (held.findByIdOrNull(session)?.let { it.parentSessionId == null && it.keyPrefix != io.mszymanski.orknux.server.groupchat.GroupChatAgents.SESSION_PREFIX } ?: true) &&
+            (held.findByIdOrNull(session)?.let { it.parentSessionId == null && groupChats.getObject().agentSessionOf(it.workspaceId, it.sessionKey) == null } ?: true) &&
             (chats.findFirstByLlmSessionId(session) == null || steps.existsBySessionId(session)) &&
             tasks.findFirstBySessionId(session) == null &&
             !steps.existsBySessionIdAndStatusIn(session, BUSY)

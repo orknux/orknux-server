@@ -64,6 +64,10 @@ class ChatGeneration(
     @Volatile
     var take: Int? = null
 
+    /** Whether [ChatTurnLedger] made this turn's `chat_turn` row, rather than finding one; a withdrawn claim lets go of only its own. */
+    @Volatile
+    var wroteLedger: Boolean = false
+
     /**
      * Which turn this is, as its first frame says. A page that lost its stream
      * and follows again can then tell the answer it was reading from one the
@@ -160,6 +164,14 @@ class ChatGenerations {
     /** Told of every turn that starts; see [whenBusy]. */
     private val busy = java.util.concurrent.CopyOnWriteArrayList<(Long, ChatGeneration) -> Unit>()
 
+    /** Told of every claim taken back unanswered; see [whenWithdrawn]. */
+    private val withdrawn = java.util.concurrent.CopyOnWriteArrayList<(Long, ChatGeneration) -> Unit>()
+
+    /** Calls [listener] as each claim is [withdraw]n. How [ChatTurnLedger] lets go of the row the claim made it write. */
+    fun whenWithdrawn(listener: (Long, ChatGeneration) -> Unit) {
+        withdrawn += listener
+    }
+
     /** Calls [listener] as each turn is registered. How [ChatTurnLedger] writes down that one is being answered. */
     fun whenBusy(listener: (Long, ChatGeneration) -> Unit) {
         busy += listener
@@ -247,6 +259,7 @@ class ChatGenerations {
             held.remove(generation)
             held.ifEmpty { null }
         }
+        withdrawn.forEach { listener -> runCatching { listener(chatId, generation) } }
     }
 
     fun release(chatId: Long, generation: ChatGeneration) {

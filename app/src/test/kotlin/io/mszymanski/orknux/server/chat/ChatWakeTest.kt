@@ -52,7 +52,19 @@ class ChatWakeTest(
     @Autowired val inbox: SessionEventRepository,
     @Autowired val sweeper: SessionDueSweeper,
     @Autowired val generations: ChatGenerations,
+    @Autowired val personInbox: io.mszymanski.orknux.server.llm.SessionInbox,
 ) {
+
+    /** Said as a woken turn is let go of, on the wake's own thread, once; see the test that uses it. */
+    @Volatile
+    private var noteAsWakeEnds: (() -> Unit)? = null
+
+    init {
+        // Listeners stay for the context's life, so this one does nothing until a test arms it.
+        generations.whenIdle { _ ->
+            if (Thread.currentThread().name == "chat-wake") noteAsWakeEnds?.also { noteAsWakeEnds = null }?.invoke()
+        }
+    }
 
     private var workspaceId: Long = 0
     private lateinit var server: HttpServer
@@ -126,6 +138,54 @@ class ChatWakeTest(
         assertThat(assistantSaid(chat.conversationId)).hasSize(2)
     }
 
+    /**
+     * A message written into a woken turn after its last round is answered.
+     * The turn ends without reading it, and its release - on the wake's own
+     * thread - tells the idle listeners while the chat is still marked as
+     * waking, so the wake they asked for stood back and the message waited for
+     * nobody. Written here from an idle listener on that thread: the moment
+     * after the last round, as late as it can be.
+     */
+    @Test
+    fun `a message written into a woken turn after its last round is answered once the turn ends`() {
+        val chatId = chatWithAgent(serve())
+        graphQlTester.document("""mutation { sendChatMessage(id: $chatId, text: "Check the build in a second") { millis } }""")
+            .execute().path("sendChatMessage.millis").hasValue()
+        val chat = chats.findById(chatId).orElseThrow()
+        val session = requireNotNull(chat.llmSessionId)
+        noteAsWakeEnds = { personInbox.postFromPerson(session, "alice", "Also check the docs") }
+
+        Thread.sleep(1200)
+        assertThat(sweeper.sweep()).isEqualTo(1)
+
+        await().atMost(Duration.ofSeconds(15)).untilAsserted {
+            assertThat(assistantSaid(chat.conversationId))
+                .containsExactly("Okay, I will look again in a moment.", "Build checked: green.", "Docs checked too.")
+        }
+    }
+
+    /**
+     * The blocking door claims the chat as the stream does. It used to register
+     * beside whatever was running, so a send while a woken turn worked was a
+     * second turn writing into the same conversation; now it is refused in
+     * words, before anything is written.
+     */
+    @Test
+    fun `a send through the blocking door while a turn runs is refused, and nothing is written`() {
+        val chatId = chatWithAgent(serve())
+        val chat = chats.findById(chatId).orElseThrow()
+        val running = ChatGeneration(woken = true)
+        assertThat(generations.registerIfIdle(chatId, running)).isTrue()
+        try {
+            graphQlTester.document("""mutation { sendChatMessage(id: $chatId, text: "Check the build in a second") { millis } }""")
+                .execute().errors().satisfy { assertThat(it.single().extensions["code"]).isEqualTo("ChatAnswering") }
+            assertThat(history.findByConversationId(chat.conversationId)).isEmpty()
+            assertThat(generations.current(chatId)).isSameAs(running)
+        } finally {
+            generations.release(chatId, running)
+        }
+    }
+
     private fun assistantSaid(conversation: String): List<String> =
         history.findByConversationId(conversation).filter { it.messageType == MessageType.ASSISTANT }.map { it.text.orEmpty() }
 
@@ -135,6 +195,7 @@ class ChatWakeTest(
         server.createContext("/chat/completions") { exchange ->
             val body = exchange.requestBody.reader(StandardCharsets.UTF_8).use { it.readText() }
             val reply = when {
+                body.contains("Also check the docs") -> said("Docs checked too.")
                 body.contains("The reminder you set") -> said("Build checked: green.")
                 body.contains("\"tool_call_id\"") -> said("Okay, I will look again in a moment.")
                 else -> """

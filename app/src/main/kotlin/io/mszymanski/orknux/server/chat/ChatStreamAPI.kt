@@ -197,11 +197,16 @@ class ChatStreamAPI(
         response.setHeader("Cache-Control", "no-cache, no-transform")
         response.setHeader("X-Accel-Buffering", "no")
         val asker = SecurityContextHolder.getContext()
+        // One turn at a time here too: a second message while Claude Code is still answering the first is refused before it is written.
+        if (generations.answering(id)) throw ChatAnsweringException()
         val started = chats.beginClaudeCode(id, text)
         return StreamingResponseBody { _ ->
             val stream = ServerSentEvents(response, mapper)
             val generation = ChatGeneration(durable = false)
-            generations.register(id, generation)
+            if (!generations.registerIfIdle(id, generation)) {
+                runCatching { stream.send("error", mapOf("reason" to ChatAnsweringException().message)) }
+                return@StreamingResponseBody
+            }
             val worker = Thread.ofPlatform().name("chat-$id-claude-code").daemon().start {
                 SecurityContextHolder.setContext(asker)
                 val begun = System.currentTimeMillis()
@@ -385,17 +390,38 @@ class ChatStreamAPI(
              * goes into the running turn instead, read at its next round, and
              * this stream follows that turn to its end.
              */
-            if (!generations.registerIfIdle(id, generation)) {
-                val running = generations.current(id)
-                val joined = joining != null && running != null && runCatching {
+            /*
+             * Claimed, joined or refused - never registered beside a running
+             * turn, which is what this used to fall back to. The turn found
+             * running may end between the claim failing and the join, leaving
+             * nothing to join and the chat idle, so the claim is tried again a
+             * few times. A join that is refused - a bare model, which reads
+             * nothing mid-turn - is said in words, and nothing is written.
+             */
+            var claimed = false
+            var refusal: Throwable? = null
+            for (attempt in 1..CLAIM_ATTEMPTS) {
+                if (generations.registerIfIdle(id, generation)) {
+                    claimed = true
+                    break
+                }
+                val running = generations.current(id) ?: continue
+                if (joining == null) break
+                val joined = runCatching {
                     SecurityContextHolder.setContext(asker)
                     try { joining() } finally { SecurityContextHolder.clearContext() }
-                }.isSuccess
-                if (joined) {
-                    relay(stream, requireNotNull(running)) {}
+                }
+                if (joined.isSuccess) {
+                    relay(stream, running) {}
                     return@StreamingResponseBody
                 }
-                generations.register(id, generation)
+                refusal = joined.exceptionOrNull()
+                break
+            }
+            if (!claimed) {
+                val reason = refusal?.message ?: ChatAnsweringException().message
+                runCatching { stream.send("error", mapOf("reason" to reason)) }
+                return@StreamingResponseBody
             }
 
             val worker = Thread.ofPlatform().name("chat-$id-answer").daemon().start {
@@ -735,6 +761,13 @@ class ChatStreamAPI(
 
         /** How long Stop waits for the turn it stopped to end before answering. */
         const val STOP_WAIT_MILLIS = 8_000L
+
+        /**
+         * How many times a send tries to claim an idle chat or join the turn
+         * running on it. More than one only because a turn can end between the
+         * two; a format of the race rather than anybody's setting.
+         */
+        private const val CLAIM_ATTEMPTS = 3
     }
 }
 

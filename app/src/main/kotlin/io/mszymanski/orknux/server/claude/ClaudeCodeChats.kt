@@ -252,8 +252,17 @@ class ClaudeCodeChats(
     private fun arrived(chatId: Long, text: String) {
         try {
             service.finishSend(chatId, text)
+            /*
+             * Shown as a woken turn, which is a claim like any other: never
+             * beside a turn already running there, which would be two turns
+             * on one chat. Where one is running the message is in the thread
+             * all the same, and a page reads it there when that turn ends.
+             */
             val generation = ChatGeneration(woken = true, durable = false)
-            generations.register(chatId, generation)
+            if (!generations.registerIfIdle(chatId, generation)) {
+                log.debug("Chat {} was answering when Claude Code's message arrived; it is in the thread", chatId)
+                return
+            }
             try {
                 generation.post("chunk", mapOf("text" to text))
                 generation.post("answered", emptyMap<String, Any>())

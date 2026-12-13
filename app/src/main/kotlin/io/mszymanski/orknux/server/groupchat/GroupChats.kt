@@ -189,6 +189,23 @@ class GroupChats(
     fun delete(group: GroupChat) {
         history.deleteByConversationId(group.conversationId)
         groups.delete(group)
+        // A lock per group chat ever written in would otherwise outlive every one of them.
+        group.id?.let { locks.remove(it) }
+    }
+
+    /**
+     * The group chat and agent a session is the group agent's session of, or
+     * null where it is not one: the key `GroupChatAgents` writes, naming a
+     * group chat of the session's own workspace. The key alone is not enough,
+     * because a workflow's agent node may be given any prefix - `group`
+     * included - and a session in another workspace must not wake a turn in
+     * this one's group chat. Whether the agent is still in it is the turn's
+     * question, not this one's.
+     */
+    fun agentSessionOf(workspaceId: Long, sessionKey: String): Pair<Long, Long>? {
+        val (groupId, agentId) = GroupChatAgents.ofSessionKey(sessionKey) ?: return null
+        groups.findByIdOrNull(groupId)?.takeIf { it.workspaceId == workspaceId } ?: return null
+        return groupId to agentId
     }
 
     /** Everything said, with who said it, in order. */

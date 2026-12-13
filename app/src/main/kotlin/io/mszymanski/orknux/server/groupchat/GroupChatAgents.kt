@@ -14,8 +14,10 @@ import io.mszymanski.orknux.server.chat.ItemLinks
 import io.mszymanski.orknux.server.chat.RoundWatch
 import io.mszymanski.orknux.server.chat.SessionSheds
 import io.mszymanski.orknux.server.llm.LlmSessionRecorder
+import io.mszymanski.orknux.server.llm.LlmSessionEventRepository
 import io.mszymanski.orknux.server.llm.LlmSessionRepository
 import io.mszymanski.orknux.server.llm.SessionEventDue
+import io.mszymanski.orknux.server.llm.SessionInbox
 import io.mszymanski.orknux.server.tuning.Tunable
 import io.mszymanski.orknux.server.tuning.Tuning
 import io.mszymanski.orknux.server.usage.PromptSource
@@ -76,6 +78,8 @@ class GroupChatAgents(
     private val models: ModelChatClient,
     private val recorder: LlmSessionRecorder,
     private val sessions: LlmSessionRepository,
+    private val sessionEvents: LlmSessionEventRepository,
+    private val inbox: SessionInbox,
     private val sessionSheds: SessionSheds,
     private val hub: GroupChatHub,
     private val tuning: Tuning,
@@ -88,10 +92,17 @@ class GroupChatAgents(
         val frames: MutableList<Map<String, Any?>> = java.util.Collections.synchronizedList(mutableListOf())
     }
 
+    /**
+     * Why an agent is queued: [named] agents answer without being asked
+     * whether to, and a [woken] one answers although the thread's last line is
+     * its own - what it is answering is in its session's inbox, not the thread.
+     */
+    private data class Ask(val named: Boolean, val woken: Boolean = false)
+
     /** One group chat's queue of agents to answer, its allowance, and the turn being worked on. */
     private class Round {
-        /** Agent id to whether it was named - named agents answer without being asked whether to. */
-        val queue = LinkedHashMap<Long, Boolean>()
+        /** Agent id to why it is to answer. */
+        val queue = LinkedHashMap<Long, Ask>()
         var agentRepliesLeft = 0
         var running = false
         var working: Working? = null
@@ -129,33 +140,58 @@ class GroupChatAgents(
                 val agentId = requireNotNull(member.agentId)
                 if (agentId == said.agentId || named[at] == null) return@forEachIndexed
                 when {
-                    at in mentioned && fromPerson -> round.queue[agentId] = true
+                    at in mentioned && fromPerson -> round.queue[agentId] = Ask(named = true, woken = round.queue[agentId]?.woken == true)
                     at in mentioned -> {
                         // An agent naming an agent spends the allowance; at nought it is not woken.
-                        if (round.queue[agentId] == true || (round.working?.agentId == agentId)) return@forEachIndexed
+                        if (round.queue[agentId]?.named == true || (round.working?.agentId == agentId)) return@forEachIndexed
                         if (round.agentRepliesLeft <= 0) {
                             hub.post(groupId, "held", mapOf("agentId" to agentId.toString(), "name" to named[at]?.name))
                             return@forEachIndexed
                         }
                         round.agentRepliesLeft--
-                        round.queue[agentId] = true
+                        round.queue[agentId] = Ask(named = true, woken = round.queue[agentId]?.woken == true)
                     }
-                    fromPerson && member.replies == GroupChatReplies.JUDGES -> round.queue.putIfAbsent(agentId, false)
+                    fromPerson && member.replies == GroupChatReplies.JUDGES -> round.queue.putIfAbsent(agentId, Ask(named = false))
                 }
             }
             startIfIdle(group, round)
         }
     }
 
-    /** Wakes [agentId] in [groupId] for a turn of its own: something it set, or was sent, has arrived. */
+    /**
+     * Wakes [agentId] in [groupId] for a turn of its own: something it set, or
+     * was sent, has arrived. Queued even while that agent is mid-turn - the
+     * turn may have read its inbox for the last time already, and the sweep
+     * announces an event once, so one dropped here was never answered.
+     */
     fun wake(groupId: Long, agentId: Long) {
         val group = chats.group(groupId) ?: return
         val round = round(groupId)
         synchronized(round) {
-            if (round.working?.agentId == agentId) return
-            round.queue[agentId] = true
+            round.queue[agentId] = Ask(named = round.queue[agentId]?.named == true, woken = true)
             startIfIdle(group, round)
         }
+    }
+
+    /**
+     * A group chat being deleted: its queue and allowance dropped, the turn
+     * being worked on stopped, and its agents' sessions - which hold what every
+     * member said there - deleted with it, inside the caller's transaction.
+     */
+    fun forget(group: GroupChat) {
+        val groupId = requireNotNull(group.id)
+        rounds.remove(groupId)?.let { round ->
+            synchronized(round) {
+                round.queue.clear()
+                round.working?.hangup?.hangUp()
+            }
+        }
+        sessions.findByWorkspaceIdAndSessionKeyStartingWith(group.workspaceId, "$SESSION_PREFIX:$groupId:agent-")
+            .filter { ofFamily(it.sessionKey) == groupId }
+            .forEach { session ->
+                sessionEvents.deleteBySessionId(requireNotNull(session.id))
+                sessions.delete(session)
+            }
     }
 
     /**
@@ -189,7 +225,7 @@ class GroupChatAgents(
 
     private fun work(groupId: Long, round: Round) {
         while (true) {
-            val (agentId, named) = synchronized(round) {
+            val (agentId, ask) = synchronized(round) {
                 val next = round.queue.entries.firstOrNull()
                 if (next == null) {
                     round.running = false
@@ -199,7 +235,7 @@ class GroupChatAgents(
                 next.key to next.value
             }
             try {
-                answer(groupId, agentId, named)
+                answer(groupId, agentId, ask)
             } catch (failure: Throwable) {
                 log.warn("Agent {} could not answer in group chat {}", agentId, groupId, failure)
                 hub.post(groupId, "failed", mapOf("agentId" to agentId.toString(), "reason" to (failure.message ?: failure.javaClass.simpleName)))
@@ -209,7 +245,7 @@ class GroupChatAgents(
         }
     }
 
-    private fun answer(groupId: Long, agentId: Long, named: Boolean) {
+    private fun answer(groupId: Long, agentId: Long, ask: Ask) {
         val group = chats.group(groupId) ?: return
         val member = members.findByGroupChatIdAndAgentId(groupId, agentId) ?: return
         val agent = agents.findByIdOrNull(agentId) ?: return
@@ -219,11 +255,17 @@ class GroupChatAgents(
             return
         }
         val thread = chats.thread(group)
-        // Nothing new since its own last word: nothing to answer.
-        if (thread.isEmpty() || thread.last().agentId == agentId) return
+        // Nothing new since its own last word: nothing to answer - unless what it is answering came to its inbox.
+        if (thread.isEmpty() || (!ask.woken && thread.last().agentId == agentId)) return
+        /*
+         * Woken and not named: what woke it may already have been read - by
+         * the turn it was in the middle of when the event came - and a turn
+         * with nothing to act on is a model asked to make something up.
+         */
+        if (ask.woken && !ask.named && !owed(group, agentId)) return
         val asker = SecurityContextHolder.getContext().authentication?.name
         val prompter = asker?.let { Prompter(PromptSource.ORKNUX, it) } ?: Prompter.NOBODY
-        if (!named && !Prompting.by(prompter) { judges(groupId, agent, modelId, thread) }) {
+        if (!ask.named && !ask.woken && !Prompting.by(prompter) { judges(groupId, agent, modelId, thread) }) {
             hub.post(groupId, "passed", mapOf("agentId" to agentId.toString(), "name" to agent.name))
             return
         }
@@ -244,7 +286,7 @@ class GroupChatAgents(
         val start = ChatSendStart(
             modelId = modelId,
             conversationId = group.conversationId,
-            turns = turns(group, agent, thread, named, session),
+            turns = turns(group, agent, thread, ask, session),
             agentId = agentId,
             llmSessionId = session,
         )
@@ -273,6 +315,13 @@ class GroupChatAgents(
             is ChatCompletion.CalledTools ->
                 hub.post(groupId, "failed", mapOf("agentId" to agentId.toString(), "reason" to "The model asked for a tool that could not be run"))
         }
+    }
+
+    /** Whether something unread and due is waiting in [agentId]'s session in [group]. */
+    private fun owed(group: GroupChat, agentId: Long): Boolean {
+        val session = sessions.findByWorkspaceIdAndSessionKey(group.workspaceId, "$SESSION_PREFIX:${sessionKey(requireNotNull(group.id), agentId)}")
+            ?: return false
+        return inbox.nextDue(requireNotNull(session.id))?.let { !it.isAfter(java.time.OffsetDateTime.now()) } == true
     }
 
     /**
@@ -326,7 +375,7 @@ class GroupChatAgents(
      * expects user and assistant to take turns is what most local models are
      * served with, and two user turns in a row is refused by some of them.
      */
-    private fun turns(group: GroupChat, agent: Agent, thread: List<GroupSaid>, named: Boolean, session: Long): List<ChatTurn> {
+    private fun turns(group: GroupChat, agent: Agent, thread: List<GroupSaid>, ask: Ask, session: Long): List<ChatTurn> {
         val system = listOfNotNull(briefing.of(agent, session = session), rules(agent)).joinToString("\n\n")
         val window = thread.takeLast(tuning[Tunable.GROUP_CHAT_CONTEXT_MESSAGES]).dropWhile { it.agentId == agent.id }
         val turns = mutableListOf(ChatTurn("system", system))
@@ -350,7 +399,10 @@ class GroupChatAgents(
         others.append("[Group chat \"").append(group.title).append("\". In it: ").append(people.joinToString(", ")).append(".]\n")
         sessionSheds.standing(session)?.let { others.append("\n").append(it).append("\n") }
         others.append(
-            if (named) {
+            if (ask.woken) {
+                "\nSomething you set or asked for has arrived - a reminder, a watcher, an answer - and woke you. " +
+                    "Act on it, and say in the group chat what the others should know; if there is nothing, answer with exactly PASS."
+            } else if (ask.named) {
                 "\nYou were named in the latest message: answer it."
             } else {
                 "\nNobody named you. Answer only if you have something the others need; otherwise answer with exactly PASS."
@@ -391,8 +443,8 @@ class GroupChatAgents(
      */
     @TransactionalEventListener(phase = TransactionPhase.AFTER_COMMIT, fallbackExecution = true)
     fun due(event: SessionEventDue) {
-        val key = sessions.findByIdOrNull(event.sessionId)?.sessionKey ?: return
-        val (groupId, agentId) = ofSessionKey(key) ?: return
+        val session = sessions.findByIdOrNull(event.sessionId) ?: return
+        val (groupId, agentId) = chats.agentSessionOf(session.workspaceId, session.sessionKey) ?: return
         wake(groupId, agentId)
     }
 
@@ -417,6 +469,10 @@ class GroupChatAgents(
 
         fun ofSessionKey(key: String): Pair<Long, Long>? =
             KEY.matchEntire(key)?.let { it.groupValues[1].toLong() to it.groupValues[2].toLong() }
+
+        /** The group chat a group agent's session, or one it asked, belongs to. */
+        private fun ofFamily(key: String): Long? =
+            io.mszymanski.orknux.server.llm.SessionVisibility.groupFamilyOf(key)?.let { ofSessionKey(it)?.first }
 
         /** Whether an answer is the agent passing: the word alone, give or take its punctuation and case. */
         fun passes(text: String): Boolean = text.trim().trim('.', '!', '*', '"', '\'', '`', ' ').equals(PASS, ignoreCase = true)

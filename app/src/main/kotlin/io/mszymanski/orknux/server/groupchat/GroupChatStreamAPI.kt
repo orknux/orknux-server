@@ -7,6 +7,8 @@ import io.mszymanski.orknux.server.stream.ServerSentEvents
 import io.mszymanski.orknux.server.stream.Untimed
 import jakarta.servlet.http.HttpServletResponse
 import org.springframework.http.MediaType
+import org.springframework.security.core.context.SecurityContext
+import org.springframework.security.core.context.SecurityContextHolder
 import org.springframework.web.bind.annotation.GetMapping
 import org.springframework.web.bind.annotation.PathVariable
 import org.springframework.web.bind.annotation.RestController
@@ -51,10 +53,11 @@ class GroupChatStreamAPI(
     @GetMapping("/api/group-chats/{id}/follow", produces = [MediaType.TEXT_EVENT_STREAM_VALUE])
     fun follow(@PathVariable id: Long, response: HttpServletResponse): StreamingResponseBody {
         if (!settings.chatEnabled()) throw ChatDisabledException()
-        chats.requireMember(id)
+        val group = chats.requireMember(id)
         response.setHeader("Cache-Control", "no-cache, no-transform")
         response.setHeader("X-Accel-Buffering", "no")
         val reader = chats.currentUser()
+        val asker = SecurityContextHolder.getContext()
         return StreamingResponseBody { _ ->
             val stream = ServerSentEvents(response, mapper)
             // Listening before the state is read, so nothing falls between the two; a frame in both is numbered, and drawn once.
@@ -66,8 +69,23 @@ class GroupChatStreamAPI(
                 )
                 if (runCatching { stream.send("state", state) }.isFailure) return@StreamingResponseBody
                 val gone = AtomicBoolean(false)
+                var checked = System.nanoTime()
                 readers.whileReading(stream, gone = { gone.set(true) }) {
                     while (!gone.get() && hub.registered(id, queue)) {
+                        /*
+                         * Somebody a role no longer lets into the workspace
+                         * loses its group chats with it - every read asks again,
+                         * and a page left open must too, or it goes on hearing
+                         * what it could no longer open. Asked now and then
+                         * rather than per frame: two lookups by key.
+                         */
+                        if (System.nanoTime() - checked >= ACCESS_CHECK_NANOS) {
+                            checked = System.nanoTime()
+                            if (!stillMember(group, reader, asker)) {
+                                runCatching { stream.send("removed", mapOf<String, Any>()) }
+                                break
+                            }
+                        }
                         val next = try {
                             queue.poll(POLL_MILLIS, TimeUnit.MILLISECONDS)
                         } catch (_: InterruptedException) {
@@ -88,8 +106,23 @@ class GroupChatStreamAPI(
         }
     }
 
+    /** [GroupChats.isMember], asked as the person who opened the stream - this thread is the container's, not theirs. */
+    private fun stillMember(group: GroupChat, reader: String, asker: SecurityContext): Boolean {
+        val before = SecurityContextHolder.getContext()
+        SecurityContextHolder.setContext(asker)
+        return try {
+            // A lookup that failed is not an answer: the next check asks again, rather than a database hiccup closing every page.
+            runCatching { chats.isMember(group, reader) }.getOrDefault(true)
+        } finally {
+            SecurityContextHolder.setContext(before)
+        }
+    }
+
     private companion object {
         /** How often a quiet stream looks whether its reader has gone. */
         const val POLL_MILLIS = 1_000L
+
+        /** How often a stream asks again whether its reader may still read the group chat. */
+        val ACCESS_CHECK_NANOS = TimeUnit.SECONDS.toNanos(10)
     }
 }

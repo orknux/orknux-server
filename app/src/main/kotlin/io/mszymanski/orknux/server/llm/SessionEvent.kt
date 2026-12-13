@@ -291,6 +291,15 @@ class SessionInbox(
     fun due(sessionId: Long, kind: SessionEventKind): Boolean =
         events.existsBySessionIdAndKindAndDeliveredAtIsNullAndDueAtLessThanEqual(sessionId, kind, OffsetDateTime.now())
 
+    /**
+     * Whether something is unread and due here that arrived, or came due, at
+     * [since] or later: what a turn that began then may have missed, as against
+     * something it was handed and could not read, which waking it again for
+     * would only repeat.
+     */
+    fun dueSince(sessionId: Long, since: OffsetDateTime): Boolean =
+        events.due(sessionId, OffsetDateTime.now()).any { !it.createdAt.isBefore(since) || !it.dueAt.isBefore(since) }
+
     /** When the next thing is due, or null where nothing is waiting. */
     fun nextDue(sessionId: Long): OffsetDateTime? =
         events.findFirstBySessionIdAndDeliveredAtIsNullOrderByDueAtAsc(sessionId)?.dueAt

@@ -479,6 +479,9 @@ interface LlmSessionRepository : JpaRepository<LlmSession, Long> {
     /** The one this key names here, which is what "the same session" means. */
     fun findByWorkspaceIdAndSessionKey(workspaceId: Long, sessionKey: String): LlmSession?
 
+    /** Every session here whose key starts so: a group chat's agents' sessions, and those they asked, when it is deleted. */
+    fun findByWorkspaceIdAndSessionKeyStartingWith(workspaceId: Long, prefix: String): List<LlmSession>
+
     /** The sessions started from this one, oldest first. Issue #379. */
     fun findByParentSessionIdOrderByCreatedAtAscIdAsc(parentSessionId: Long): List<LlmSession>
 
