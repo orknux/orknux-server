@@ -1,14 +1,19 @@
 package io.mszymanski.orknux.server.ui
 
 import jakarta.servlet.http.HttpServletRequest
+import jakarta.servlet.http.HttpServletRequestWrapper
 import org.springframework.context.annotation.Configuration
 import org.springframework.core.io.Resource
 import org.springframework.http.CacheControl
 import org.springframework.security.web.util.matcher.RequestMatcher
 import org.springframework.web.servlet.config.annotation.ResourceHandlerRegistry
 import org.springframework.web.servlet.config.annotation.WebMvcConfigurer
+import org.springframework.web.servlet.resource.EncodedResourceResolver
 import org.springframework.web.servlet.resource.PathResourceResolver
+import org.springframework.web.servlet.resource.ResourceResolverChain
 import java.time.Duration
+import java.util.Collections
+import java.util.Enumeration
 
 /**
  * The interface, served by the server from its own jar. Issue #585.
@@ -31,6 +36,17 @@ class InterfaceResources : WebMvcConfigurer {
         registry.addResourceHandler("/assets/**")
             .addResourceLocations(BUNDLE + "assets/")
             .setCacheControl(CacheControl.maxAge(Duration.ofDays(365)).cachePublic().immutable())
+            .resourceChain(true)
+            /*
+             * Compressed by the build, not on every request: the build writes a
+             * `.br` and a `.gz` beside each script and stylesheet, and this sends
+             * whichever the browser accepts, with `Content-Encoding` and `Vary:
+             * Accept-Encoding`. The scripts are megabytes and shrink to a quarter;
+             * served as they were, a phone on a mobile network spent most of
+             * the first load downloading text.
+             */
+            .addResolver(BrotliFirst())
+            .addResolver(PathResourceResolver())
 
         // Everything else: a file of the bundle, or the page that draws the route.
         // Never cached, or a deployment would go on serving the previous bundle.
@@ -39,6 +55,43 @@ class InterfaceResources : WebMvcConfigurer {
             .setCacheControl(CacheControl.noCache())
             .resourceChain(true)
             .addResolver(PageResolver())
+    }
+
+    /**
+     * Brotli where the browser takes it, gzip where it takes only that.
+     *
+     * Spring picks the first coding in the browser's own list that it has a
+     * file for, and every browser lists gzip first - `gzip, deflate, br, zstd` -
+     * so the brotli file, a quarter smaller again, was never sent to anybody.
+     * The list is read with `br` moved to the front; nothing else about it
+     * changes.
+     */
+    private class BrotliFirst : EncodedResourceResolver() {
+        override fun resolveResourceInternal(
+            request: HttpServletRequest?,
+            requestPath: String,
+            locations: List<Resource>,
+            chain: ResourceResolverChain,
+        ): Resource? = super.resolveResourceInternal(request?.let(::brotliFirst), requestPath, locations, chain)
+
+        private fun brotliFirst(request: HttpServletRequest): HttpServletRequest {
+            val accepted = request.getHeader(ACCEPT_ENCODING) ?: return request
+            val codings = accepted.split(',').map { it.trim() }.filter { it.isNotEmpty() }
+            val brotli = codings.filter { it.substringBefore(';').trim().equals("br", ignoreCase = true) }
+            if (brotli.isEmpty() || codings.first() in brotli) return request
+            val reordered = (brotli + (codings - brotli.toSet())).joinToString(", ")
+            return object : HttpServletRequestWrapper(request) {
+                override fun getHeader(name: String): String? =
+                    if (name.equals(ACCEPT_ENCODING, ignoreCase = true)) reordered else super.getHeader(name)
+
+                override fun getHeaders(name: String): Enumeration<String> =
+                    if (name.equals(ACCEPT_ENCODING, ignoreCase = true)) Collections.enumeration(listOf(reordered)) else super.getHeaders(name)
+            }
+        }
+
+        private companion object {
+            const val ACCEPT_ENCODING = "Accept-Encoding"
+        }
     }
 
     /**

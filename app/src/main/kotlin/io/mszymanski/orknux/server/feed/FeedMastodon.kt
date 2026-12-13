@@ -74,7 +74,7 @@ class FeedMastodon(
             }
         }
         if (!statuses.isArray) throw FediverseRefusedException(base, "${FediverseApi.hostOf(base)} answered something that is not a list of posts")
-        return statuses.values().mapNotNull(::entryOf)
+        return statuses.values().mapNotNull { postOf(it, photos = false) }
     }
 
     /**
@@ -92,62 +92,91 @@ class FeedMastodon(
         throw refused
     }
 
-    private fun entryOf(status: JsonNode): FeedEntry? {
-        // A boost is the post boosted: the same item as the post itself, wherever it was seen.
-        val post = status.path("reblog").takeIf { it.isObject } ?: status
-        val uri = post.path("uri").stringValue(null) ?: return null
-        val link = post.path("url").stringValue(null)?.takeIf { isWeb(it) } ?: uri.takeIf { isWeb(it) } ?: return null
-        val html = post.path("content").stringValue(null).orEmpty()
-        val text = FeedText.plain(html)
-        val warning = post.path("spoiler_text").stringValue(null)?.trim()?.ifEmpty { null }
-        val media = post.path("media_attachments").values().toList()
-        val account = post.path("account")
-        val acct = account.path("acct").stringValue(null)
-        val name = account.path("display_name").stringValue(null)?.trim()?.ifEmpty { null }
-        val handle = acct?.let { "@$it" }
-        val pictures = media.mapNotNull { one ->
-            val preview = one.path("preview_url").stringValue(null)?.takeIf { isWeb(it) } ?: return@mapNotNull null
-            val full = one.path("url").stringValue(null)?.takeIf { isWeb(it) } ?: preview
-            val alt = Entities.escape(one.path("description").stringValue(null).orEmpty())
-            """<p><a href="${Entities.escape(full)}"><img src="${Entities.escape(preview)}" alt="$alt"></a></p>"""
-        }
-        val card = post.path("card").takeIf { it.isObject }
-        val cardLink = card?.path("url")?.stringValue(null)?.takeIf { isWeb(it) }?.let { url ->
-            val title = card.path("title").stringValue(null)?.ifBlank { null } ?: url
-            """<p><a href="${Entities.escape(url)}">${Entities.escape(title)}</a></p>"""
-        }
-        val content = (html + pictures.joinToString("") + (cardLink ?: "")).takeIf { it.isNotBlank() }
-            ?.let { FeedText.sanitize(it, link) }?.ifBlank { null }
-        val title = warning?.let { "CW: $it" }
-            ?: text.ifBlank { null }?.let { FeedText.clip(it, FeedText.TITLE_FROM_SUMMARY) }
-            ?: media.firstNotNullOfOrNull { it.path("description").stringValue(null)?.ifBlank { null } }?.let { FeedText.clip(it, FeedText.TITLE_FROM_SUMMARY) }
-            ?: "A post by ${handle ?: "somebody"}"
-        val counted = { field: String -> post.path(field).takeIf { it.isNumber }?.asInt() }
-        val boosts = counted("reblogs_count")
-        val favourites = counted("favourites_count")
-        return FeedEntry(
-            guid = FeedText.guidOf("mastodon:$uri", null, title),
-            title = title.take(FeedItem.TITLE_LENGTH),
-            link = link,
-            // Behind its warning, a post says nothing in the list; opening it is choosing to read it.
-            summary = if (warning != null) null else text.ifBlank { null }?.let { FeedText.clip(it, FeedText.SUMMARY_LENGTH) },
-            content = content,
-            author = listOfNotNull(name, handle).joinToString(" ").ifBlank { null }?.take(FeedItem.AUTHOR_LENGTH),
-            imageUrl = media.firstNotNullOfOrNull { it.path("preview_url").stringValue(null)?.takeIf(::isWeb) }
-                ?: card?.path("image")?.stringValue(null)?.takeIf(::isWeb),
-            publishedAt = post.path("created_at").stringValue(null)?.let { runCatching { OffsetDateTime.parse(it) }.getOrNull() },
-            // The post is its own page: the pane reads its text, and Open original goes to it.
-            discussionUrl = link,
-            points = if (boosts == null && favourites == null) null else (boosts ?: 0) + (favourites ?: 0),
-            comments = counted("replies_count"),
-        )
-    }
-
-    private fun isWeb(url: String): Boolean = url.startsWith("https://") || url.startsWith("http://")
-
     private fun encode(text: String): String = URLEncoder.encode(text, Charsets.UTF_8).replace("+", "%20")
 
     companion object {
+        /**
+         * A Mastodon-shaped status as an entry: a Mastodon post, or - with
+         * [photos] - a Pixelfed one, which is the same shape with the pictures
+         * as the point of it. Null where it has no address to be known by.
+         *
+         * With [photos], every picture is shown whole in the pane, photos
+         * first and the caption under them as Pixelfed shows a post, each
+         * linked to its full size and carrying its description as its alt
+         * text; the entry's image is the first; the score is its likes alone,
+         * as Pixelfed counts it; and a post marked sensitive with no warning of
+         * its own is given one ("sensitive media"), so it is treated as a
+         * Mastodon post behind a warning is - nothing of it in the list, its
+         * picture least of all, until it is opened.
+         */
+        internal fun postOf(status: JsonNode, photos: Boolean): FeedEntry? {
+            // A boost is the post boosted: the same item as the post itself, wherever it was seen.
+            val post = status.path("reblog").takeIf { it.isObject } ?: status
+            val uri = post.path("uri").stringValue(null) ?: return null
+            val link = post.path("url").stringValue(null)?.takeIf { isWeb(it) } ?: uri.takeIf { isWeb(it) } ?: return null
+            val html = post.path("content").stringValue(null).orEmpty()
+            val text = FeedText.plain(html)
+            val sensitive = photos && post.path("sensitive").asBoolean(false)
+            val warning = post.path("spoiler_text").stringValue(null)?.trim()?.ifEmpty { null } ?: if (sensitive) "sensitive media" else null
+            val media = post.path("media_attachments").values().toList()
+            val account = post.path("account")
+            val acct = account.path("acct").stringValue(null)
+            val name = account.path("display_name").stringValue(null)?.trim()?.ifEmpty { null }
+            val handle = acct?.let { "@$it" }
+            val pictures = media.mapNotNull { one ->
+                val preview = one.path("preview_url").stringValue(null)?.takeIf { isWeb(it) }
+                val full = one.path("url").stringValue(null)?.takeIf { isWeb(it) }
+                // A photo post's pane is its photos, so each is shown at the size it is meant to be seen at.
+                val shown = (if (photos) full ?: preview else preview ?: full) ?: return@mapNotNull null
+                val alt = Entities.escape(one.path("description").stringValue(null).orEmpty())
+                """<p><a href="${Entities.escape(full ?: shown)}"><img src="${Entities.escape(shown)}" alt="$alt"></a></p>"""
+            }
+            val card = post.path("card").takeIf { it.isObject }
+            val cardLink = card?.path("url")?.stringValue(null)?.takeIf { isWeb(it) }?.let { url ->
+                val title = card.path("title").stringValue(null)?.ifBlank { null } ?: url
+                """<p><a href="${Entities.escape(url)}">${Entities.escape(title)}</a></p>"""
+            }
+            val shown = if (photos) pictures.joinToString("") + html else html + pictures.joinToString("")
+            val content = (shown + (cardLink ?: "")).takeIf { it.isNotBlank() }
+                ?.let { FeedText.sanitize(it, link) }?.ifBlank { null }
+            val title = warning?.let { "CW: $it" }
+                ?: text.ifBlank { null }?.let { FeedText.clip(it, FeedText.TITLE_FROM_SUMMARY) }
+                ?: media.firstNotNullOfOrNull { it.path("description").stringValue(null)?.ifBlank { null } }?.let { FeedText.clip(it, FeedText.TITLE_FROM_SUMMARY) }
+                ?: if (photos) "A photo by ${handle ?: "somebody"}" else "A post by ${handle ?: "somebody"}"
+            val counted = { field: String -> post.path(field).takeIf { it.isNumber }?.asInt() }
+            val boosts = counted("reblogs_count")
+            val favourites = counted("favourites_count")
+            return FeedEntry(
+                guid = FeedText.guidOf((if (photos) "pixelfed:" else "mastodon:") + uri, null, title),
+                title = title.take(FeedItem.TITLE_LENGTH),
+                link = link,
+                // Behind its warning, a post says nothing in the list; opening it is choosing to read it.
+                summary = if (warning != null) null else text.ifBlank { null }?.let { FeedText.clip(it, FeedText.SUMMARY_LENGTH) },
+                content = content,
+                author = listOfNotNull(name, handle).joinToString(" ").ifBlank { null }?.take(FeedItem.AUTHOR_LENGTH),
+                imageUrl = when {
+                    photos && warning != null -> null
+                    photos -> media.firstNotNullOfOrNull {
+                        it.path("preview_url").stringValue(null)?.takeIf(::isWeb) ?: it.path("url").stringValue(null)?.takeIf(::isWeb)
+                    }
+                    else -> media.firstNotNullOfOrNull { it.path("preview_url").stringValue(null)?.takeIf(::isWeb) }
+                        ?: card?.path("image")?.stringValue(null)?.takeIf(::isWeb)
+                },
+                publishedAt = post.path("created_at").stringValue(null)?.let { runCatching { OffsetDateTime.parse(it) }.getOrNull() },
+                // The post is its own page: the pane reads its text, and Open original goes to it.
+                discussionUrl = link,
+                points = when {
+                    photos -> favourites
+                    boosts == null && favourites == null -> null
+                    else -> (boosts ?: 0) + (favourites ?: 0)
+                },
+                // Pixelfed says reply_count where Mastodon says replies_count.
+                comments = counted("replies_count") ?: counted("reply_count"),
+            )
+        }
+
+        private fun isWeb(url: String): Boolean = url.startsWith("https://") || url.startsWith("http://")
+
         /** The most posts Mastodon gives in one page. */
         private const val MOST_POSTS = 40
 

@@ -38,12 +38,14 @@ data class FeedRecommendationView(
 class FeedRecommendations(
     private val catalog: FeedCatalog,
     private val sources: FeedSourceRepository,
+    private val visibility: FeedVisibility,
 ) {
 
     private val log = LoggerFactory.getLogger(javaClass)
 
     fun recommend(workspaceId: Long, limit: Int = DEFAULT_LIMIT): List<FeedRecommendationView> {
-        val held = sources.findByWorkspaceIdOrderByNameAsc(workspaceId).filter { it.kind == FeedSourceKind.RSS }
+        // What the person asking reads: never one of their own already, never led to by somebody else's private one.
+        val held = visibility.readable(workspaceId).filter { it.kind == FeedSourceKind.RSS }
         if (held.isEmpty()) return emptyList()
         val directory = try {
             catalog.catalog()

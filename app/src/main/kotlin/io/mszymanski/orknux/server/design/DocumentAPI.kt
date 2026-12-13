@@ -45,6 +45,7 @@ import java.time.OffsetDateTime
  * the state before the turn. [DesignDocument.revision] still refuses a save
  * over a change somebody else made.
  */
+@io.mszymanski.orknux.server.modules.ModuleDoor(io.mszymanski.orknux.server.modules.OrknuxModule.DOCUMENTS)
 @Controller
 class DocumentAPI(
     private val documents: DesignDocumentRepository,

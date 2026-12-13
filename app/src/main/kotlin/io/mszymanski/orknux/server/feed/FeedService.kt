@@ -28,8 +28,8 @@ import java.time.format.DateTimeFormatter
 class FeedOutputInvalidException(reason: String) : RuntimeException(reason)
 
 /**
- * Reading sources into items: an RSS source by fetching it, a search, Mastodon
- * or Lemmy source by asking for what it lists now, a workflow source by reading
+ * Reading sources into items: an RSS source by fetching it, a search, Mastodon,
+ * Lemmy, Pixelfed or PeerTube source by asking for what it lists now, a workflow source by reading
  * what a run of its workflow returned.
  *
  * Both end in [merge], which is the one rule for what arriving twice means: an
@@ -50,10 +50,14 @@ class FeedService(
     private val searches: FeedSearches,
     private val mastodon: FeedMastodon,
     private val lemmy: FeedLemmy,
+    private val pixelfed: FeedPixelfed,
+    private val peertube: FeedPeertube,
     private val executions: WorkflowExecutionRepository,
     private val mapper: ObjectMapper,
     transactions: PlatformTransactionManager,
     private val tuning: Tuning = Tuning.DEFAULTS,
+    /** The installation's feed policy: a source it stops is not read, by the clock or by anybody. */
+    private val policy: FeedPolicy? = null,
 ) {
 
     private val log = LoggerFactory.getLogger(javaClass)
@@ -71,9 +75,17 @@ class FeedService(
      */
     fun fetch(sourceId: Long): FeedSource? {
         val source = sources.findByIdOrNull(sourceId) ?: return null
+        /*
+         * Stopped by the installation's feed policy: not asked, and nothing
+         * written on it - its row says why from the policy itself
+         * ([FeedSourceBlockView]), so lifting the rule needs nothing undone.
+         */
+        if (policy?.verdict(FeedPolicySubject.of(source))?.allowed == false) return source
         if (source.kind == FeedSourceKind.SEARCH) return search(source)
         if (source.kind == FeedSourceKind.MASTODON) return posts(source) { mastodon.entries(FeedMastodon.listingOf(source)) }
-        if (source.kind == FeedSourceKind.LEMMY) return posts(source) { lemmy.entries(FeedLemmy.listingOf(source)) }
+        if (source.kind == FeedSourceKind.LEMMY || source.kind == FeedSourceKind.PIEFED) return posts(source) { lemmy.entries(FeedLemmy.listingOf(source)) }
+        if (source.kind == FeedSourceKind.PIXELFED) return posts(source) { pixelfed.entries(FeedPixelfed.listingOf(source)) }
+        if (source.kind == FeedSourceKind.PEERTUBE) return posts(source) { peertube.entries(FeedPeertube.listingOf(source)) }
         // Reddit is no longer read; the source keeps what it read and says why (REDDIT_RETIRED).
         if (source.kind == FeedSourceKind.REDDIT) return source
         if (source.kind != FeedSourceKind.RSS) return source
@@ -118,7 +130,7 @@ class FeedService(
     }
 
     /**
-     * Reads a MASTODON or LEMMY source with [read], as [search] runs a search
+     * Reads a MASTODON, LEMMY, PIXELFED or PEERTUBE source with [read], as [search] runs a search
      * one: the server asked outside any transaction, a refusal - a server that
      * said no, or asked to wait - written on the source.
      */
@@ -139,7 +151,7 @@ class FeedService(
         }
     }
 
-    /** Every RSS, search, Mastodon and Lemmy source whose interval has passed; what the clock calls. */
+    /** Every RSS, search, Mastodon, Lemmy, Pixelfed and PeerTube source whose interval has passed; what the clock calls. */
     fun tick() {
         val now = OffsetDateTime.now()
         CLOCKED.flatMap { sources.findByKind(it) }
@@ -275,7 +287,8 @@ class FeedService(
                         discussionUrl = entry.discussionUrl?.take(FeedSource.URL_LENGTH),
                         points = entry.points,
                         commentCount = entry.comments,
-                    ),
+                        sensitive = entry.sensitive,
+                    ).also { episodeOf(it, entry.media) },
                 )
                 added++
             } else {
@@ -297,12 +310,28 @@ class FeedService(
                 entry.discussionUrl?.let { item.discussionUrl = it.take(FeedSource.URL_LENGTH) }
                 entry.points?.let { item.points = it }
                 entry.comments?.let { item.commentCount = it }
+                // A moderator may mark a post NSFW after it was first read.
+                item.sensitive = entry.sensitive
+                // A show that re-encodes or moves its audio says so on its next read; an episode is never taken away.
+                entry.media?.let { episodeOf(item, it) }
                 if (changed) item.fetchedAt = now
                 items.save(item)
             }
         }
         prune(sourceId)
         return added
+    }
+
+    /** What [media] says of a podcast episode, written on [item]; nothing where the entry carries no audio. */
+    private fun episodeOf(item: FeedItem, media: FeedMedia?) {
+        if (media == null) return
+        item.mediaUrl = media.url
+        item.mediaType = media.type
+        item.mediaBytes = media.bytes
+        item.durationSeconds = media.durationSeconds ?: item.durationSeconds
+        item.episode = media.episode
+        item.season = media.season
+        item.explicitContent = media.explicit
     }
 
     /** The oldest of a source's items past the cap, and everything kept about them. */
@@ -355,7 +384,9 @@ class FeedService(
      * words, in any case, in the title, the summary, the author or the article
      * as it was read - the same newest-first pages, so the list scrolls the same.
      * [since] and [until] keep the items published in that time, [since]
-     * included and [until] not, either end open when null.
+     * included and [until] not, either end open when null. [among], where it
+     * is given, keeps the items of those sources only - what the person asking
+     * may read, or the sources of one of their lists - and none where it is empty.
      */
     fun page(
         workspaceId: Long,
@@ -365,11 +396,13 @@ class FeedService(
         query: String? = null,
         since: OffsetDateTime? = null,
         until: OffsetDateTime? = null,
+        among: Collection<Long>? = null,
     ): List<FeedItem> {
+        if (among != null && among.isEmpty()) return emptyList()
         val words = wordsOf(query)
-        if (words.isNotEmpty() || since != null || until != null) {
+        if (words.isNotEmpty() || since != null || until != null || among != null) {
             val order = Sort.by(Sort.Order.desc("publishedAt"), Sort.Order.desc("id"))
-            return items.findAll(narrowed(workspaceId, sourceId, words, since, until), PageRequest.of(page, size, order)).content
+            return items.findAll(narrowed(workspaceId, sourceId, words, since, until, among), PageRequest.of(page, size, order)).content
         }
         val request = PageRequest.of(page, size)
         return if (sourceId == null) {
@@ -385,10 +418,12 @@ class FeedService(
         words: List<String>,
         since: OffsetDateTime?,
         until: OffsetDateTime?,
+        among: Collection<Long>?,
     ): Specification<FeedItem> =
         Specification { root, _, cb ->
             val where = mutableListOf(cb.equal(root.get<Long>("workspaceId"), workspaceId))
             sourceId?.let { where += cb.equal(root.get<Long>("sourceId"), it) }
+            among?.let { where += root.get<Long>("sourceId").`in`(it) }
             since?.let { where += cb.greaterThanOrEqualTo(root.get("publishedAt"), it) }
             until?.let { where += cb.lessThan(root.get("publishedAt"), it) }
             for (word in words) {
@@ -402,7 +437,7 @@ class FeedService(
 
     private companion object {
         /** The kinds the clock reads: those somebody else publishes, and a search. */
-        val CLOCKED = listOf(FeedSourceKind.RSS, FeedSourceKind.SEARCH, FeedSourceKind.MASTODON, FeedSourceKind.LEMMY)
+        val CLOCKED = listOf(FeedSourceKind.RSS, FeedSourceKind.SEARCH, FeedSourceKind.MASTODON, FeedSourceKind.LEMMY, FeedSourceKind.PIXELFED, FeedSourceKind.PEERTUBE, FeedSourceKind.PIEFED)
 
         /** What a search looks in: what the list shows of an item, and the article once it was read. */
         val SEARCHED = listOf("title", "summary", "author", "articleText")

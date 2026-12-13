@@ -85,6 +85,8 @@ class DocumentOdt {
         private val paragraphStyles = mutableMapOf<String, String>()
         private var bullets: String? = null
         private var numbers: String? = null
+        private var emptyBoxes: String? = null
+        private var tickedBoxes: String? = null
         private var tables = 0
         private var pictures = 0
 
@@ -103,7 +105,7 @@ class DocumentOdt {
                     parent.appendChild(h)
                     inline(node.path("content"), h)
                 }
-                "bulletList", "orderedList" -> list(node, parent, style)
+                "bulletList", "orderedList", "taskList" -> list(node, parent, style)
                 "blockquote" -> blocks(node.path("content"), parent, quote())
                 "codeBlock" -> {
                     val inner = node.path("content")
@@ -137,13 +139,24 @@ class DocumentOdt {
 
         private fun list(node: JsonNode, parent: OdfElement, style: String?) {
             val list = dom.newOdfElement(TextListElement::class.java)
-            list.setTextStyleNameAttribute(if (node.path("type").asText("") == "orderedList") numbered() else bulleted())
+            val kind = node.path("type").asText("")
+            list.setTextStyleNameAttribute(
+                when (kind) {
+                    "orderedList" -> numbered()
+                    "taskList" -> boxes(ticked = false)
+                    else -> bulleted()
+                },
+            )
             parent.appendChild(list)
             val items = node.path("content")
             val start = node.path("attrs").path("start").asInt(1)
             for (at in 0 until items.size()) {
                 val item = dom.newOdfElement(TextListItemElement::class.java)
                 if (at == 0 && start > 1) item.setTextStartValueAttribute(start)
+                // A ticked item is the same list with a ticked box for its bullet: a style of its own, for that item.
+                if (kind == "taskList" && items.get(at).path("attrs").path("checked").asBoolean(false)) {
+                    item.setAttributeNS(TEXT, "text:style-override", boxes(ticked = true))
+                }
                 list.appendChild(item)
                 blocks(items.get(at).path("content"), item, style)
             }
@@ -367,7 +380,11 @@ class DocumentOdt {
 
         private fun numbered(): String = numbers ?: listStyle(numbered = true).also { numbers = it }
 
-        private fun listStyle(numbered: Boolean): String {
+        /** A to-do list's bullets: a ballot box, empty or ticked. A word processor draws them in a font of its own. */
+        private fun boxes(ticked: Boolean): String = (if (ticked) tickedBoxes else emptyBoxes)
+            ?: listStyle(numbered = false, bullet = if (ticked) "☑" else "☐").also { if (ticked) tickedBoxes = it else emptyBoxes = it }
+
+        private fun listStyle(numbered: Boolean, bullet: String? = null): String {
             val style = styles.newListStyle()
             for (level in 1..LIST_LEVELS) {
                 val marker = if (numbered) {
@@ -377,7 +394,7 @@ class DocumentOdt {
                     }
                 } else {
                     style.getOrCreateListLevel(level, TextListLevelStyleBulletElement::class.java).also {
-                        it.setAttributeNS(TEXT, "text:bullet-char", if (level % 2 == 1) "•" else "◦")
+                        it.setAttributeNS(TEXT, "text:bullet-char", bullet ?: if (level % 2 == 1) "•" else "◦")
                     }
                 }
                 val properties = dom.newOdfElement(StyleListLevelPropertiesElement::class.java)

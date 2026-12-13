@@ -1336,9 +1336,10 @@ enum class Tunable(
         "A feed or an article page that has not answered in this long is given up on, and the source shows why.",
     ),
     FEED_PAGE_MB(
-        "feed.page.mb", 5, 1, null, TuningSection.FEEDS, TuningUnit.MB,
+        // 30, not 5: a podcast's feed lists every episode it ever made, and a long-running show's is 20 MB and more.
+        "feed.page.mb", 30, 1, null, TuningSection.FEEDS, TuningUnit.MB,
         "The largest feed or article page read",
-        "A feed or an article page larger than this is not read; the source or the preview says so.",
+        "A feed or an article page larger than this is not read; the source or the preview says so. A podcast's feed lists every episode it has made, so a long-running show's can be tens of MB.",
     ),
     FEED_ITEMS_KEPT(
         "feed.items.kept", 500, 10, null, TuningSection.FEEDS, TuningUnit.ITEMS,
@@ -1383,8 +1384,8 @@ enum class Tunable(
      */
     FEED_FEDIVERSE_POSTS(
         "feed.fediverse.posts", 40, 1, null, TuningSection.FEEDS, TuningUnit.ITEMS,
-        "How many posts a Mastodon or Lemmy source reads at a time",
-        "Each read of a Mastodon or Lemmy source asks its server for this many of the newest posts. Mastodon gives at most 40 at a time and Lemmy 50; more is asked as their most.",
+        "How many posts a Mastodon, Lemmy, Pixelfed or PeerTube source reads at a time",
+        "Each read of a Mastodon, Lemmy, Pixelfed or PeerTube source asks its server for this many of the newest posts or videos. Mastodon gives at most 40 at a time, Lemmy 50, a Pixelfed account 24 and PeerTube 100; more is asked as their most.",
     ),
     FEED_FEDIVERSE_WAIT_SECONDS(
         "feed.fediverse.wait.seconds", 60, 1, null, TuningSection.FEEDS, TuningUnit.SECONDS,
@@ -1401,6 +1402,40 @@ enum class Tunable(
         "feed.fediverse.suggestions", 8, 1, null, TuningSection.FEEDS, TuningUnit.ITEMS,
         "How many suggestions a Mastodon or Lemmy field offers",
         "Typing a Lemmy community, a hashtag or an account in the Add a source dialog asks the server for this many matches. Mastodon gives at most 40 at a time; more is asked as 40.",
+    ),
+    /*
+     * A Pixelfed hashtag is read through the page its own web interface reads,
+     * the only one it shows without an account, and that gives about nine
+     * posts at a time: each read of a hashtag source asks this many pages, one
+     * request each, stopping early at an empty page or at feed.fediverse.posts.
+     */
+    FEED_PIXELFED_TAG_PAGES(
+        "feed.pixelfed.tag.pages", 3, 1, null, TuningSection.FEEDS, TuningUnit.ITEMS,
+        "How many pages of a Pixelfed hashtag one read asks for",
+        "A Pixelfed server gives a hashtag's posts about nine at a time; each read of a Pixelfed hashtag source asks for this many pages, one request each.",
+    ),
+    /*
+     * Neither Pixelfed nor PeerTube lets anybody without an account search its
+     * tags, so a tag field gathers them from what the server does show - a
+     * Pixelfed server's trending posts, a PeerTube server's trending and newest
+     * videos - and keeps what it gathered this long, per server, rather than
+     * asking again at every keystroke's pause.
+     */
+    FEED_FEDIVERSE_TAGS_MINUTES(
+        "feed.fediverse.tags.minutes", 30, 1, null, TuningSection.FEEDS, TuningUnit.MINUTES,
+        "How long a Pixelfed or PeerTube server's gathered tags are kept",
+        "The tag fields of the Add a source dialog offer the tags a Pixelfed server's trending posts or a PeerTube server's videos carry; what was gathered from a server is kept this long before it is asked again.",
+    ),
+    /*
+     * PeerTube lists videos without their tags; each video's own page has
+     * them, one request a video. This is how many videos are read - half from
+     * the trending list, half from the newest - and as many again matching
+     * what was typed.
+     */
+    FEED_PEERTUBE_TAG_VIDEOS(
+        "feed.peertube.tag.videos", 40, 1, null, TuningSection.FEEDS, TuningUnit.ITEMS,
+        "How many PeerTube videos are read for the tags a tag field offers",
+        "A PeerTube server lists its videos without their tags, so a tag field reads this many videos, one request each - half trending, half newest - and counts the tags they carry. Kept for feed.fediverse.tags.minutes.",
     ),
     ;
 

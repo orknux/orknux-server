@@ -372,6 +372,7 @@ installation starts from.
 | `ORKNUX_REDDIT_TOKEN_URL` | Where a Reddit connection asks Reddit for a token, with its app's client id and secret - its Test. | `https://www.reddit.com/api/v1/access_token` |
 | `ORKNUX_REDDIT_API_URL` | Where a Reddit connection's API calls go with that token. | `https://oauth.reddit.com` |
 | `ORKNUX_SEARCH_TAVILY_URL` | Where a Tavily search is sent - its public API unless a gateway stands in front of it. The workspace's key goes with it. | `https://api.tavily.com/search` |
+| `ORKNUX_FEED_HASHTAG_SERVER` | The Mastodon server whose public hashtag search a Pixelfed hashtag field also asks, since Pixelfed searches only for its members; empty asks nowhere. | `https://mastodon.social` |
 | `ORKNUX_SEARCH_BRAVE_URL` | Where Brave's search API is asked, `/web/search`, `/news/search` and `/images/search` beneath it. | `https://api.search.brave.com/res/v1` |
 | `ORKNUX_GRAMMAR_SERVER_URL` | A LanguageTool server the document editor's grammar check sends its text to, such as `http://languagetool:8010`; empty checks with the LanguageTool library inside the server, loading a language the first time it is checked. Admin Settings can set it too. | empty |
 | `ORKNUX_CHAT_TITLE_SECONDS` | How long the workspace's companion model has to name a chat before the chat's own model is asked, in seconds. Admin -> Settings overrides it. | `30` |
@@ -397,7 +398,8 @@ installation starts from.
 | `ORKNUX_WATCHER_LOOK_MAX_SECONDS` | The longest a wait grows to. | `86400` |
 | `ORKNUX_SCHEDULE_MIN_INTERVAL_SECONDS` | The shortest a schedule an agent sets may come round, by interval or by cron; each run is a model turn. Admin -> Settings overrides it. | `300` |
 | `ORKNUX_SCHEDULE_MAX_PER_AGENT` | How many schedules one agent may have running; `0` switches them off. Admin -> Settings overrides it. | `10` |
-| `ORKNUX_CONTENT_SECURITY_POLICY` | The whole Content-Security-Policy the interface is served with; empty is the built-in one, which loads only `https:` pictures from another origin. Set `img-src 'self' data: blob:` in yours to stop a model's answer fetching an image it names. | *empty* |
+| `ORKNUX_CONTENT_SECURITY_POLICY` | The whole Content-Security-Policy the interface is served with; empty is the built-in one, which loads only `https:` pictures, and `https:` audio for podcasts, from another origin. Set `img-src 'self' data: blob:` in yours to stop a model's answer fetching an image it names. | *empty* |
+| `ORKNUX_HTTP_COMPRESSION` | Whether JSON answers and pages are sent gzip-compressed to a browser that accepts it. Server-sent events never are. `false` where a proxy in front already compresses. The interface's scripts are compressed when the image is built, either way. | `true` |
 | `ORKNUX_LOG_MAX_FILE_SIZE` | When the log file rolls; only read when a file is written. | `10MB` |
 | `ORKNUX_LOG_MAX_HISTORY` | How many rolled log files are kept. | `14` |
 | `ORKNUX_LOG_TOTAL_SIZE_CAP` | The ceiling on all of them together. | `1GB` |
@@ -543,15 +545,18 @@ allows, the variable is ignored and the default applies.
 | `ORKNUX_TUNING_DIAGRAM_VERSION_MINUTES` | How often a diagram being edited keeps a version while the visit goes on, in minutes. | `5` |
 | `ORKNUX_TUNING_FEED_FETCH_MINUTES` | How often an RSS or Atom source on the feeds page is fetched again, in minutes; Refresh reads it at once. | `30` |
 | `ORKNUX_TUNING_FEED_FETCH_SECONDS` | How long fetching a feed or an article page may take, in seconds. | `20` |
-| `ORKNUX_TUNING_FEED_PAGE_MB` | The largest feed or article page read, in MB. | `5` |
+| `ORKNUX_TUNING_FEED_PAGE_MB` | The largest feed or article page read, in MB. | `30` |
 | `ORKNUX_TUNING_FEED_ITEMS_KEPT` | How many items each feed source keeps, in items; the oldest go first. | `500` |
 | `ORKNUX_TUNING_FEED_SUMMARY_CHARACTERS` | How much of an article's readable text Summarize sends to the model or agent, in characters. | `12000` |
 | `ORKNUX_TUNING_FEED_CATALOG_HOURS` | How long the Discover list of known feeds, asked of orknux.ai, is kept before it is asked again, in hours; where orknux.ai cannot be reached nothing is kept. | `24` |
 | `ORKNUX_TUNING_FEED_OPML_FEEDS` | The most feeds one OPML file may import; a file listing more is refused whole. | `500` |
 | `ORKNUX_TUNING_FEED_OPML_MB` | The largest OPML file read, in MB. | `2` |
-| `ORKNUX_TUNING_FEED_FEDIVERSE_POSTS` | How many posts a Mastodon or Lemmy source asks its server for at a time, in items; Mastodon gives at most 40. | `40` |
+| `ORKNUX_TUNING_FEED_FEDIVERSE_POSTS` | How many posts a Mastodon, Lemmy, Pixelfed or PeerTube source asks its server for at a time, in items; Mastodon gives at most 40, a Pixelfed account 24. | `40` |
 | `ORKNUX_TUNING_FEED_FEDIVERSE_WAIT_SECONDS` | How long a Mastodon or Lemmy server that answered 429 without naming a time is left alone before any source on it is read again, in seconds. | `60` |
 | `ORKNUX_TUNING_FEED_FEDIVERSE_SUGGESTIONS` | How many communities, hashtags or accounts the Add a source dialog asks a Mastodon or Lemmy server for as somebody types, in items; Mastodon gives at most 40. | `8` |
+| `ORKNUX_TUNING_FEED_PIXELFED_TAG_PAGES` | How many pages of a Pixelfed hashtag one read of a source asks for, one request each; a page holds about nine posts. | `3` |
+| `ORKNUX_TUNING_FEED_FEDIVERSE_TAGS_MINUTES` | How long the tags gathered from a Pixelfed server's trending posts or a PeerTube server's videos are kept for the Add a source dialog's tag field, in minutes. | `30` |
+| `ORKNUX_TUNING_FEED_PEERTUBE_TAG_VIDEOS` | How many of a PeerTube server's videos the tag field reads, one request each, for the tags they carry; half trending, half newest. | `40` |
 | `ORKNUX_TUNING_ACTION_RETRY_SECONDS` | How often a waiting action asks again, in seconds. | `30` |
 | `ORKNUX_TUNING_ACTION_WAIT_SECONDS` | How long a waiting action waits when it does not say, in seconds. | `3600` |
 | `ORKNUX_TUNING_TRIGGER_REMEMBER_MINUTES` | How long a trigger remembers an event it ran on, in minutes. | `10` |

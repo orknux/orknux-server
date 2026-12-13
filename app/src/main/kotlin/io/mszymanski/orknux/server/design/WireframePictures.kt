@@ -27,6 +27,7 @@ import org.springframework.stereotype.Controller
  * is drawn from [DocumentContent.source], the address a document's pictures
  * are drawn from, which serves only the workspace's own.
  */
+@io.mszymanski.orknux.server.modules.ModuleDoor(io.mszymanski.orknux.server.modules.OrknuxModule.WIREFRAMES)
 @Controller
 class WireframePictures(
     @param:Lazy private val wireframes: WireframeAPI,

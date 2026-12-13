@@ -400,10 +400,20 @@ class SecurityConfig {
          * is fetched the moment it is drawn. An installation that would rather
          * lose the previews sets ORKNUX_CONTENT_SECURITY_POLICY with `img-src
          * 'self' data: blob:`.
+         *
+         * **Audio and video from any `https:` address**, for podcasts and
+         * videos: Feeds plays an episode in an `<audio>` element and a
+         * PeerTube video or a video enclosure in a `<video>` element straight
+         * from where it lives, as every podcast app does, and that is
+         * whichever host or CDN its publisher chose - there is no list to name. A media
+         * element only plays what it is given; it hands nothing back to a
+         * script on this page, so this opens no road that `img-src https:` did
+         * not already. Plain `http:` stays refused, as it would be as mixed
+         * content on a server reached over TLS anyway.
          */
         const val DEFAULT_CONTENT_SECURITY_POLICY =
             "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; " +
-                "img-src 'self' data: blob: https:; media-src 'self' data: blob:; font-src 'self' data:; " +
+                "img-src 'self' data: blob: https:; media-src 'self' data: blob: https:; font-src 'self' data:; " +
                 "connect-src 'self'; worker-src 'self' blob:; frame-src 'self'; " +
                 "frame-ancestors 'none'; object-src 'none'; base-uri 'self'; form-action 'self'"
 

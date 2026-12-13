@@ -133,9 +133,24 @@ class DocumentHtmlReader(mapper: ObjectMapper) {
 
         private fun list(element: Element): ObjectNode {
             val ordered = element.normalName() == "ol"
-            val items = element.children().filter { it.normalName() == "li" }.map { nodes.listItem(blocks(it)) }
+            val lis = element.children().filter { it.normalName() == "li" }
+            // A to-do list as the editor copies one (data-checked on each item) or as GitHub draws one (a checkbox in it).
+            val boxes = lis.map { boxOf(it) }
+            if (lis.isNotEmpty() && boxes.all { it != null }) {
+                return nodes.taskList(lis.mapIndexed { at, li -> nodes.taskItem(blocks(li), boxes[at]!!) })
+            }
+            val items = lis.map { nodes.listItem(blocks(it)) }
             val start = element.attr("start").toIntOrNull()
             return nodes.list(ordered, items, start)
+        }
+
+        /** Whether a list item is a to-do item, and ticked: null for an ordinary one. */
+        private fun boxOf(li: Element): Boolean? {
+            // Read as the editor reads its own: present and empty, or "true".
+            if (li.hasAttr("data-checked")) return li.attr("data-checked").let { it == "" || it == "true" }
+            if (li.attr("data-type") == "taskItem") return false
+            val box = li.select("input[type=checkbox]").firstOrNull { it.parents().firstOrNull { p -> p.normalName() == "li" } == li } ?: return null
+            return box.hasAttr("checked")
         }
 
         private fun table(element: Element): ObjectNode? {

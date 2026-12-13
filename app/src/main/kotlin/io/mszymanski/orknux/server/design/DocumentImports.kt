@@ -46,6 +46,7 @@ import javax.imageio.ImageIO
  * [DocumentFilesAPI]'s: the reading is the work here, and the document is only
  * looked up through [DocumentAPI.find], which checks who may see it.
  */
+@io.mszymanski.orknux.server.modules.ModuleDoor(io.mszymanski.orknux.server.modules.OrknuxModule.DOCUMENTS)
 @Controller
 class DocumentImports(
     @param:Lazy private val api: DocumentAPI,

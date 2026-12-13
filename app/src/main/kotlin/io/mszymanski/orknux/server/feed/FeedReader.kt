@@ -36,6 +36,10 @@ data class FeedEntry(
     val discussionUrl: String? = null,
     val points: Int? = null,
     val comments: Int? = null,
+    /** A podcast episode's audio, where the entry carries one. */
+    val media: FeedMedia? = null,
+    /** Whether the server marks it NSFW: kept only where a source asks for such posts, and its pictures hidden until asked. */
+    val sensitive: Boolean = false,
 )
 
 /** What reading a feed's address found: the feed's own address (after discovery), its title and site, and its entries. */
@@ -129,7 +133,10 @@ class FeedFetcher(
         val most = tuning[Tunable.FEED_PAGE_MB].toLong() * 1024 * 1024
         val bytes = answer.body().use { it.readNBytes((most + 1).coerceAtMost(Int.MAX_VALUE.toLong()).toInt()) }
         if (answer.statusCode() !in 200..299) throw FeedUnreadableException(url, "it answered ${answer.statusCode()}")
-        if (bytes.size > most) throw FeedUnreadableException(url, "it is larger than ${tuning[Tunable.FEED_PAGE_MB]} MB")
+        if (bytes.size > most) throw FeedUnreadableException(
+            url,
+            "it is larger than ${tuning[Tunable.FEED_PAGE_MB]} MB; an administrator can raise that under Admin Settings → Limits → Feeds",
+        )
         return Fetched(answer.uri().toString(), answer.headers().firstValue("Content-Type").orElse(""), bytes)
     }
 
@@ -159,14 +166,25 @@ class FeedReader(
     private val fetcher: FeedFetcher,
 ) {
 
-    fun read(url: String): ReadFeed {
+    /**
+     * The feed at [url], or the one the page there names. [guard] is asked
+     * about every address on the way - the one given, the one a redirect
+     * ended at, the feed a page names - and throws to stop there: what the
+     * installation's feed policy ([FeedPolicy]) refuses is not asked for, or,
+     * where a redirect took the request there, not kept.
+     */
+    fun read(url: String, guard: (String) -> Unit = {}): ReadFeed {
+        guard(url)
         val fetched = fetcher.fetch(url, ACCEPT)
+        guard(fetched.url)
         parsed(fetched)?.let { return it }
         // Not a feed: a page, perhaps, naming its feed.
         val page = runCatching { Jsoup.parse(String(fetched.bytes, Charsets.UTF_8), fetched.url) }.getOrNull()
         val named = page?.let(::alternateOf)
             ?: throw FeedUnreadableException(url, "it is neither RSS nor Atom, and names no feed of its own")
+        guard(named)
         val again = fetcher.fetch(named, ACCEPT)
+        guard(again.url)
         return parsed(again) ?: throw FeedUnreadableException(named, "it is neither RSS nor Atom")
     }
 
@@ -179,21 +197,26 @@ class FeedReader(
             url = fetched.url,
             title = feed.title?.trim()?.ifEmpty { null },
             siteUrl = feed.link?.trim()?.ifEmpty { null },
-            entries = feed.entries.mapNotNull { entryOf(it, fetched.url) },
+            entries = feed.entries.mapNotNull { entryOf(it, feed, fetched.url) },
         )
     }
 
     private fun alternateOf(page: Document): String? =
         page.select("link[rel~=(?i)alternate][type~=(?i)(rss|atom)\\+xml][href]").firstOrNull()?.absUrl("href")?.ifBlank { null }
 
-    private fun entryOf(entry: SyndEntry, base: String): FeedEntry? {
+    private fun entryOf(entry: SyndEntry, feed: SyndFeed, base: String): FeedEntry? {
         val link = entry.link?.trim()?.ifEmpty { null }?.let { absolute(it, base) }
         val title = FeedText.plain(entry.title).ifBlank { null }
-        val description = entry.description?.value
+        val media = FeedPodcast.mediaOf(entry) { absolute(it, base) }
+        // An episode with no description of its own has its notes in the iTunes tags.
+        val description = entry.description?.value ?: FeedPodcast.notesOf(entry)
         val content = entry.contents.orEmpty().mapNotNull { it.value }.maxByOrNull { it.length }
         val summary = FeedText.plain(description ?: content).ifBlank { null }
         val heading = title ?: summary?.take(FeedText.TITLE_FROM_SUMMARY) ?: return null
         val image = entry.enclosures.orEmpty().firstOrNull { it.type?.startsWith("image/") == true }?.url
+            // An episode's artwork, or its show's: what the player and the list draw beside it.
+            ?: media?.let { FeedPodcast.artworkOf(entry, feed) }
+            ?: FeedPodcast.pictureOf(entry)
             ?: entry.foreignMarkup.orEmpty()
                 .firstOrNull { it.name in setOf("thumbnail", "content") && it.getAttributeValue("url") != null }
                 ?.getAttributeValue("url")
@@ -206,6 +229,7 @@ class FeedReader(
             author = entry.author?.trim()?.ifEmpty { null }?.take(FeedItem.AUTHOR_LENGTH),
             imageUrl = image?.let { absolute(it, base) },
             publishedAt = (entry.publishedDate ?: entry.updatedDate)?.toInstant()?.atOffset(ZoneOffset.UTC),
+            media = media,
         )
     }
 

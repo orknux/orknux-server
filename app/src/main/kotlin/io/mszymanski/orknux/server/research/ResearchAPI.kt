@@ -34,6 +34,7 @@ import java.time.format.DateTimeFormatter
  * fields beside it, and keeps the row the list reads. [ResearchRuns] follows
  * the run and lays out what it wrote.
  */
+@io.mszymanski.orknux.server.modules.ModuleDoor(io.mszymanski.orknux.server.modules.OrknuxModule.RESEARCH)
 @Controller
 class ResearchAPI(
     private val researches: ResearchRepository,

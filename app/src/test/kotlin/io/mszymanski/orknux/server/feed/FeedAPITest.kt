@@ -87,7 +87,8 @@ class FeedAPITest(
         assertThat(source["name"]).isEqualTo("The Local Gazette")
         assertThat(source["itemCount"]).isEqualTo(2)
         assertThat(source["unreadCount"]).isEqualTo(2)
-        assertThat(audit.findAll().map { it.message }).contains("Feed source The Local Gazette added")
+        // Private, so the workspace's log says something private was added and not what.
+        assertThat(audit.findAll().filter { it.workspaceId == workspaceId }.map { it.message }).contains("A private feed source was added").noneMatch { it.contains("Gazette") }
 
         val listed = itemTitles()
         assertThat(listed).containsExactly("Harbour reopens after storm", "Library extends its hours")
@@ -106,7 +107,7 @@ class FeedAPITest(
             .execute().path("renameFeedSource.name").entity(String::class.java).isEqualTo("Gazette")
         graphQlTester.document("""mutation { deleteFeedSource(id: ${source["id"]}) }""").execute()
         assertThat(items.findAll().filter { it.workspaceId == workspaceId }).isEmpty()
-        assertThat(audit.findAll().map { it.message }).contains("Feed source The Local Gazette renamed to Gazette", "Feed source Gazette removed")
+        assertThat(audit.findAll().filter { it.workspaceId == workspaceId }.map { it.message }).contains("A private feed source was renamed", "A private feed source was removed").noneMatch { it.contains("Gazette") }
     }
 
     @Test
@@ -141,7 +142,7 @@ class FeedAPITest(
         changed.path("updateFeedSource.itemCount").entity(Int::class.java).isEqualTo(3)
         changed.path("updateFeedSource.unreadCount").entity(Int::class.java).isEqualTo(2)
         assertThat(itemTitles()).containsExactly("Ferry timetable changes", "Harbour reopens after storm", "Library extends its hours")
-        assertThat(audit.findAll().map { it.message }).contains("Feed source Harbour news changed")
+        assertThat(audit.findAll().filter { it.workspaceId == workspaceId }.map { it.message }).contains("A private feed source was changed")
 
         // Only the name: the address stays.
         graphQlTester.document(update).variable("id", id).variable("name", "Harbour").execute()
@@ -172,7 +173,7 @@ class FeedAPITest(
         assertThat(sources.findById(id.toLong()).get().fetchMinutes).isEqualTo(15)
         graphQlTester.document("""{ feedSources(workspaceId: $workspaceId) { updateEvery } }""").execute()
             .path("feedSources[0].updateEvery").entity(String::class.java).isEqualTo("MINUTES_15")
-        assertThat(audit.findAll().filter { it.workspaceId == workspaceId }.map { it.message }).contains("Feed source The Local Gazette changed")
+        assertThat(audit.findAll().filter { it.workspaceId == workspaceId }.map { it.message }).contains("A private feed source was changed")
 
         // Read twenty minutes ago: due every fifteen, not by the installation's thirty, never when Off.
         val now = java.time.OffsetDateTime.now()
@@ -267,6 +268,19 @@ class FeedAPITest(
         // The extractor on its own, from a fixture: the menu and the footer are not the article.
         val extracted = articles.extract("https://example.invalid/a", ARTICLE_PAGE)!!
         assertThat(extracted.text).contains(ARTICLE_LINE).doesNotContain("Subscribe to our newsletter")
+    }
+
+    /** xkcd: the feed carries the comic; the comic's page reduced by Readability gave its footer's joke instead. */
+    @Test
+    fun `a picture the feed carries is the article, not the page's footer`() {
+        addRss("$base/comics.xml")
+        val comic = items.findAll().single { it.workspaceId == workspaceId && it.title == "Bank Exchange" }
+        val article = graphQlTester.document("""{ feedArticle(itemId: ${comic.id}) { html text fromFeed } }""").execute()
+        article.path("feedArticle.html").entity(String::class.java).satisfies({
+            assertThat(it).contains("bank_exchange.png").doesNotContain("Netscape")
+        })
+        // Its words are the picture's: the alt and the title, so a summary or a listen has something to read.
+        article.path("feedArticle.text").entity(String::class.java).satisfies({ assertThat(it).contains("The rate is fair.") })
     }
 
     @Test
@@ -486,6 +500,8 @@ class FeedAPITest(
         }
         answer("/feed.xml", "application/rss+xml") { feed.replace("BASE", base) }
         answer("/article/harbour", "text/html; charset=utf-8") { ARTICLE_PAGE }
+        answer("/comics.xml", "application/rss+xml") { COMICS.replace("BASE", base) }
+        answer("/comic/3170", "text/html; charset=utf-8") { COMIC_PAGE }
         answer("/moved.xml", "application/rss+xml") { MOVED.replace("BASE", base) }
         answer("/plain", "text/html") { "<html><body><p>Nothing to see.</p></body></html>" }
         answer("/", "text/html") { """<html><head><link rel="alternate" type="application/rss+xml" href="/feed.xml"></head><body>Home</body></html>""" }
@@ -503,6 +519,23 @@ class FeedAPITest(
 
     private companion object {
         const val ARTICLE_LINE = "The harbour master said the quay would be open to ferries again from Monday morning."
+
+        val COMICS = """<?xml version="1.0" encoding="utf-8"?>
+            <rss version="2.0"><channel><title>xkcd.com</title><link>BASE/</link><description>Comics</description>
+              <item><title>Bank Exchange</title><link>BASE/comic/3170</link><guid>BASE/comic/3170</guid>
+                <description>&lt;img src="BASE/comics/bank_exchange.png" title="The rate is fair." alt="Bank Exchange" /&gt;</description>
+                <pubDate>Fri, 11 Dec 2026 05:00:00 -0000</pubDate></item>
+            </channel></rss>"""
+
+        /** The comic's page, as xkcd draws it: the comic in a div of its own, and the site's paragraphs around it. */
+        val COMIC_PAGE = """<html><head><title>xkcd: Bank Exchange</title></head><body>
+            <div id="topContainer"><ul><li><a href="/archive">Archive</a></li><li><a href="/about">About</a></li></ul></div>
+            <div id="middleContainer"><div id="ctitle">Bank Exchange</div><div id="comic"><img src="/comics/bank_exchange.png" title="The rate is fair." alt="Bank Exchange"></div></div>
+            <div id="bottom"><p>xkcd.com is best viewed with Netscape Navigator 4.0 or below on a Pentium 3±1 emulated in Javascript on an Apple IIGS
+            at a screen resolution of 1024x1. Please enable your ad blockers, disable high-heat drying, and remove your device
+            from Airplane Mode and set it to Boat Mode. For security reasons, please leave caps lock on while browsing.</p>
+            <p>This work is licensed under a Creative Commons Attribution-NonCommercial 2.5 License. This means you're free to copy and share these comics.</p></div>
+            </body></html>"""
 
         val FIRST_EDITION = """<?xml version="1.0" encoding="UTF-8"?>
             <rss version="2.0"><channel>

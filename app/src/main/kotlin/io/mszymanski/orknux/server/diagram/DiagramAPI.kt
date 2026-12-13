@@ -42,6 +42,7 @@ import java.time.OffsetDateTime
  * the saves one turn of the chat makes keep one: the state before the turn.
  * Kept by count, `Tunable.DIAGRAM_VERSIONS_KEPT`.
  */
+@io.mszymanski.orknux.server.modules.ModuleDoor(io.mszymanski.orknux.server.modules.OrknuxModule.DIAGRAMS)
 @Controller
 class DiagramAPI(
     private val catalogs: DiagramCatalogRepository,

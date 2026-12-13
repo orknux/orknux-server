@@ -603,7 +603,8 @@ class DocumentTools(
 
         private const val MARKDOWN_SAID =
             "Markdown as usual - headings, lists, tables, **bold**, *italic*, ~~struck~~, <u>underlined</u>, `code`, links " +
-                "and fenced code; ${DocumentMarkdown.MARKS_SAID}; a line holding only <!-- pagebreak --> starts a new page; " +
+                "and fenced code; a to-do list is - [ ] for an item to do and - [x] for one done, so an item is ticked by " +
+                "writing its block back with [x]; ${DocumentMarkdown.MARKS_SAID}; a line holding only <!-- pagebreak --> starts a new page; " +
                 "a picture already in the document is ![alt](artifact:DESIGN-12 \"caption\"), and a new one goes in through " +
                 "$ADD_IMAGE. Rewriting words keeps the colours and highlights on the words that stay the same; a highlight whose " +
                 "words all go is named in the answer."

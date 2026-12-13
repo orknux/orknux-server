@@ -1,17 +1,28 @@
 # Feeds, in Explore: news from RSS and Atom addresses and from workflows that
 # return a list of items, read one entry at a time with a reading pane. Sources
-# are the workspace's; what each person has read and bookmarked is their own.
-# Anybody who can see the workspace.
+# are private to the person who added them unless shared with the workspace;
+# what each person has read and bookmarked, and the lists they group their
+# sources into, are their own. Anybody who can see the workspace.
 
 extend type Query {
-    "A workspace's feed sources, by name, each with how many items it holds and how many of them the person has not read."
+    """
+    The files the reading pane can play an entry's video from, largest first:
+    a PeerTube video's own files, asked of its server when it is opened, or an
+    RSS entry's video enclosure. Empty where there is nothing to play here.
+    """
+    feedVideo(itemId: ID!): [FeedVideoFile!]!
+    "The feed sources of a workspace the person asking sees - those shared with the workspace and their own private ones - by name, each with how many items it holds and how many of them the person has not read."
     feedSources(workspaceId: ID!): [FeedSource!]!
+    "The person's own lists of feed sources in a workspace: the default one first - made the first time it is asked for, named after them - then the rest by name; then the lists other people share with the workspace, by owner."
+    feedLists(workspaceId: ID!): [FeedList!]!
     """
-    A page of items, newest first: every source of the workspace, or one with
-    sourceId. query keeps the items holding every one of its words, in any
-    case, in the title, the summary, the author or the article as it was read.
+    A page of items, newest first: every source of the workspace the person
+    sees, or one with sourceId, or those of sourceIds - a list's. query keeps
+    the items holding every one of its words, in any case, in the title, the
+    summary, the author or the article as it was read. A source the person does
+    not see - somebody else's private one - is refused as FeedSourceNotFound.
     """
-    feedItems(workspaceId: ID!, sourceId: ID, page: Int = 0, size: Int = 50, query: String): FeedItemPage!
+    feedItems(workspaceId: ID!, sourceId: ID, page: Int = 0, size: Int = 50, query: String, sourceIds: [ID!]): FeedItemPage!
     "What the reading pane shows for one item: the article as the feed carried it, or its page reduced to the article. Fetches the page the first time; read again from what was kept after that."
     feedArticle(itemId: ID!): FeedArticle!
     "What an address holds as a feed, without keeping anything: its title and its first few items, for the Add source dialog. A site's address is followed to the feed it names."
@@ -33,6 +44,12 @@ extend type Query {
     feedMastodonPreview(workspaceId: ID!, mastodon: MastodonSourceInput!): [FeedSearchResult!]!
     "What a Lemmy community lists now, as a Lemmy source would start; nothing is kept. Refused as feedMastodonPreview is."
     feedLemmyPreview(workspaceId: ID!, lemmy: LemmySourceInput!): [FeedSearchResult!]!
+    "What a Pixelfed hashtag or account finds now, as a Pixelfed source would start; nothing is kept. Refused as feedMastodonPreview is, and with FediverseHashtagMembersOnly where the server shows its hashtags only to its members."
+    feedPixelfedPreview(workspaceId: ID!, pixelfed: PixelfedSourceInput!): [FeedSearchResult!]!
+    "What a PeerTube listing finds now, as a PeerTube source would start; nothing is kept. Refused as feedMastodonPreview is."
+    feedPeertubePreview(workspaceId: ID!, peertube: PeertubeSourceInput!): [FeedSearchResult!]!
+    "What a PieFed community lists now, as a PieFed source would start; nothing is kept. Refused as feedMastodonPreview is."
+    feedPiefedPreview(workspaceId: ID!, piefed: LemmySourceInput!): [FeedSearchResult!]!
     """
     What a Lemmy or Mastodon server suggests for a field of the Add a source
     dialog, for what has been typed into it so far: communities on a Lemmy
@@ -41,9 +58,20 @@ extend type Query {
     hashtags - and nothing for an account. At most feed.fediverse.suggestions
     rows. Never refused for the server's sake: one that cannot be reached,
     says no or asks to wait, or an instance that is not a server yet, answers
-    an empty list, since this is asked as somebody types.
+    an empty list, since this is asked as somebody types. kind says which
+    kind of server is asked - PIXELFED, PEERTUBE or PIEFED - where the same
+    field is asked differently; left out, a community is Lemmy's and a hashtag
+    or an account Mastodon's. A PieFed community is asked as a Lemmy one is,
+    and a PieFed server also suggests its FEEDs and TOPICs, matched on name
+    and title. Communities and feeds the server marks NSFW are offered only
+    where sensitive is true, as a source that reads such posts would ask.
+    Pixelfed suggests an account once it is typed whole, and a hashtag as it is
+    typed - from its own hashtag pages and trending posts, and past those from
+    the hashtags feed.hashtag-server knows, each such row naming that server in
+    elsewhere; PeerTube suggests channels, accounts as the owners of channels,
+    and tags gathered from the videos it shows, with how many carry each.
     """
-    feedFediverseSuggestions(workspaceId: ID!, what: FeedFediverseSuggestionWhat!, instance: String!, prefix: String): [FeedFediverseSuggestion!]!
+    feedFediverseSuggestions(workspaceId: ID!, what: FeedFediverseSuggestionWhat!, instance: String!, prefix: String, kind: FeedSourceKind, sensitive: Boolean): [FeedFediverseSuggestion!]!
     "The workspace's workflows a source could read, the ones marking a node as their output first."
     feedWorkflows(workspaceId: ID!): [FeedWorkflow!]!
     "The summary kept for an item, written by answeredBy (`model:<id>` or `agent:<id>`) in language; null where none was asked for."
@@ -80,10 +108,14 @@ extend type Mutation {
     change a web search source; a changed query keeps what the old one found.
     Refused with a url or an updateEvery on a workflow source, which its
     workflow's schedule reads, and with a query on anything but a search.
-    mastodon and lemmy change what a Mastodon or a Lemmy source reads, whole;
+    mastodon, lemmy, pixelfed, peertube and piefed change what a source of that kind reads, whole;
     what it read before stays. A Reddit source can only be renamed or removed.
+    Who sees it is its list's to say, not the source's: see moveFeedSource.
+    Refused with FeedSourceReadOnly for anybody but its adder or, on a shared
+    source, an administrator of the workspace; renameFeedSource and
+    deleteFeedSource are refused alike.
     """
-    updateFeedSource(id: ID!, name: String, url: String, updateEvery: FeedUpdateEvery, query: String, news: Boolean, mastodon: MastodonSourceInput, lemmy: LemmySourceInput): FeedSource!
+    updateFeedSource(id: ID!, name: String, url: String, updateEvery: FeedUpdateEvery, query: String, news: Boolean, mastodon: MastodonSourceInput, lemmy: LemmySourceInput, pixelfed: PixelfedSourceInput, peertube: PeertubeSourceInput, piefed: LemmySourceInput): FeedSource!
     "Removes a source, its items and what anybody kept of them."
     deleteFeedSource(id: ID!): Boolean!
     "Reads a source now: fetches an RSS one, runs a workflow one (its items arrive when the run finishes)."
@@ -92,9 +124,35 @@ extend type Mutation {
     refreshFeeds(workspaceId: ID!): [FeedSource!]!
     "Marks an item read or unread, for the person asking."
     markFeedItemRead(id: ID!, read: Boolean!): FeedItem!
-    "Marks every item of the workspace, or of one source, read for the person asking; how many were marked."
-    markFeedRead(workspaceId: ID!, sourceId: ID): Int!
+    "Marks every item the person asking sees in the workspace, or of one source, or of sourceIds - a list's - read for them; how many were marked."
+    markFeedRead(workspaceId: ID!, sourceId: ID, sourceIds: [ID!]): Int!
+    "Makes a list of the person's own."
+    createFeedList(workspaceId: ID!, name: String!): FeedList!
+    """
+    Renames a list, folds or unfolds it, shares it with the workspace or makes
+    it private; what is left out stays. Its owner's sources in it are shared
+    or made private with it, since a source is as visible as its list.
+    Refused with FeedListReadOnly for a shared list of somebody else's, unless
+    the person administers the workspace; folding is only ever the owner's.
+    """
+    updateFeedList(id: ID!, name: String, collapsed: Boolean, shared: Boolean): FeedList!
+    "Removes one of the person's lists; its sources go back to their default list, or to Shared in this workspace. Refused with FeedListDefault on the default list."
+    deleteFeedList(id: ID!): Boolean!
+    """
+    Puts a source the person sees in one of their lists, or - listId left out -
+    back where it sits unplaced: their default list for their own, Shared in
+    this workspace for somebody else's. A source they added takes the new
+    list's visibility: seen by the workspace in a shared list, theirs alone in
+    a private one. Filing somebody else's source changes only their own view.
+    """
+    moveFeedSource(sourceId: ID!, listId: ID): FeedSource!
     bookmarkFeedItem(id: ID!, bookmarked: Boolean!): FeedItem!
+    """
+    Where the person asking stopped in a podcast episode, in seconds, so the
+    player resumes there wherever they open it next; finished, it is marked
+    read and the place forgotten. Refused on an entry that carries no audio.
+    """
+    saveFeedEpisodePosition(id: ID!, seconds: Int!, finished: Boolean): FeedItem!
     """
     Draws a new workflow from the feed template - a schedule, an agent asked for
     the items as JSON, its answer marked as the workflow's output - and a source
@@ -133,6 +191,26 @@ enum FeedSourceKind {
     MASTODON
     "A Lemmy community's posts, read through a server's public API without an account."
     LEMMY
+    "A Pixelfed server's photo posts - a hashtag's or an account's - read through its public API without an account."
+    PIXELFED
+    "A PeerTube server's videos - a channel's, an account's, a tag's, or its own or trending ones - read through its public API without an account."
+    PEERTUBE
+    "A PieFed community's posts, read through a server's public API - Lemmy's, under /api/alpha - without an account."
+    PIEFED
+}
+
+"What a PeerTube source lists."
+enum FeedPeertubeListing {
+    "One channel's videos, newest first."
+    CHANNEL
+    "One account's videos, from every channel it has, newest first."
+    ACCOUNT
+    "The videos carrying a tag, newest first."
+    TAG
+    "The server's own videos, newest first."
+    LOCAL
+    "What the server shows as trending, its own and those it federates."
+    TRENDING
 }
 
 "What a Mastodon source lists."
@@ -149,15 +227,21 @@ enum FeedMastodonTimeline {
 
 "What a field of the Add a source dialog asks a Mastodon or Lemmy server to suggest."
 enum FeedFediverseSuggestionWhat {
-    "A Lemmy community."
+    "A Lemmy or PieFed community."
     COMMUNITY
-    "A Mastodon hashtag."
+    "A Mastodon or Pixelfed hashtag, or a PeerTube tag."
     HASHTAG
-    "A Mastodon account."
+    "A Mastodon, Pixelfed or PeerTube account."
     ACCOUNT
+    "A PeerTube channel."
+    CHANNEL
+    "A PieFed feed, which gathers communities."
+    FEED
+    "A PieFed topic."
+    TOPIC
 }
 
-"One row a Mastodon or Lemmy field offers."
+"One row a Mastodon, Lemmy, Pixelfed or PeerTube field offers."
 type FeedFediverseSuggestion {
     "Exactly what picking it puts in the field: technology, linux@lemmy.ml, rust, Gargron, name@server."
     value: String!
@@ -167,10 +251,30 @@ type FeedFediverseSuggestion {
     followers: Int
     "How many posts carried a hashtag over the past week, as the server counts them."
     uses: Int
+    "How many videos carry a PeerTube tag, as the server counts them."
+    videos: Int
+    "The server this row was found on where it is not the one asked - a hashtag Pixelfed did not show but feed.hashtag-server knows; null where it is the server's own."
+    elsewhere: String
 }
 
-"How a Lemmy source orders a community's posts."
-enum FeedLemmySort { HOT NEW TOP_DAY }
+"How a Lemmy or PieFed source orders its posts: words both servers' post/list takes."
+enum FeedLemmySort { HOT NEW TOP_DAY ACTIVE SCALED TOP_HOUR TOP_SIX_HOUR TOP_TWELVE_HOUR TOP_WEEK TOP_MONTH TOP_YEAR TOP_ALL }
+
+"What on its server a Lemmy or PieFed source reads."
+enum FeedLemmyReads {
+    "One community, named in community."
+    COMMUNITY
+    "Everything posted on the server."
+    LOCAL
+    "Everything the server knows of."
+    ALL
+    "PieFed only: the server's Popular listing."
+    POPULAR
+    "PieFed only: one of its feeds, which gathers communities, named in community."
+    FEED
+    "PieFed only: one of its topics, named in community."
+    TOPIC
+}
 
 "What a Mastodon source reads."
 type FeedMastodonListing {
@@ -181,13 +285,25 @@ type FeedMastodonListing {
     target: String
 }
 
+"What a PeerTube source reads."
+type FeedPeertubeSource {
+    "The server's base address: https://framatube.org."
+    instance: String!
+    listing: FeedPeertubeListing!
+    "The channel or account as name or name@server, or the tag without its #; null on LOCAL and TRENDING."
+    target: String
+}
+
 "What a Lemmy source reads."
 type FeedLemmyListing {
     "The server's base address: https://lemmy.world."
     instance: String!
-    "The community as name, or name@server for one another server holds."
+    "The community as name, or name@server for one another server holds; a PieFed feed's or topic's name; empty where reads takes none."
     community: String!
     sort: FeedLemmySort!
+    reads: FeedLemmyReads!
+    "Whether posts the server marks NSFW are read too."
+    sensitive: Boolean!
 }
 
 "What a Mastodon source is to read: a server as typed or pasted (mastodon.social), a timeline, and the hashtag (#rust) or account (@name@server) it needs."
@@ -197,11 +313,30 @@ input MastodonSourceInput {
     target: String
 }
 
+"What a Pixelfed source is to read: a server as typed or pasted (pixelfed.social), TAG or ACCOUNT - a Pixelfed server shows its timelines only to signed-in accounts, so LOCAL and PUBLIC are refused - and the hashtag (#photography) or account (@name@server)."
+input PixelfedSourceInput {
+    instance: String!
+    timeline: FeedMastodonTimeline!
+    target: String
+}
+
+"What a PeerTube source is to read: a server as typed or pasted (framatube.org), what on it, and the channel (name@server), account (@name@server) or tag (#linux) where that needs one."
+input PeertubeSourceInput {
+    instance: String!
+    listing: FeedPeertubeListing!
+    target: String
+}
+
 "What a Lemmy source is to read: a server as typed or pasted (lemmy.world), a community (technology, technology@lemmy.ml or its address), the order - HOT where left out."
 input LemmySourceInput {
     instance: String!
-    community: String!
+    "Left out, or ignored, where reads is LOCAL, ALL or POPULAR."
+    community: String
     sort: FeedLemmySort
+    "COMMUNITY where left out; POPULAR, FEED and TOPIC are refused on a Lemmy source."
+    reads: FeedLemmyReads
+    "Whether posts the server marks NSFW are read too; false where left out."
+    sensitive: Boolean
 }
 
 type FeedSource {
@@ -233,8 +368,45 @@ type FeedSource {
     mastodon: FeedMastodonListing
     "What a LEMMY source reads; null on any other kind."
     lemmy: FeedLemmyListing
+    "What a PIXELFED source reads - TAG or ACCOUNT; null on any other kind."
+    pixelfed: FeedMastodonListing
+    "What a PEERTUBE source reads; null on any other kind."
+    peertube: FeedPeertubeSource
+    "What a PIEFED source reads - a community, as a Lemmy source's; null on any other kind."
+    piefed: FeedLemmyListing
     "The installation's feed.fetch.minutes: what DEFAULT means."
     defaultUpdateMinutes: Int!
+    "Whether everybody in the workspace sees it - because it sits in a shared list of the person who added it; false, only they do."
+    shared: Boolean!
+    "Who added it, as they sign in: whose it is."
+    owner: String!
+    "Whether the person asking may change or remove it: its adder, or an administrator of the workspace on a shared source."
+    canEdit: Boolean!
+    "Which of the asking person's lists it sits in; null for somebody else's shared source they have not placed, which the sidebar shows under Shared in this workspace."
+    listId: ID
+    "Whether it reads as a podcast: half or more of its items carry audio. Read off its items, not kept."
+    podcast: Boolean!
+}
+
+"One of a person's own lists of feed sources: a folder in the sidebar."
+type FeedList {
+    id: ID!
+    name: String!
+    "The list named after the person, holding every source of theirs not placed in another; it can be renamed, not removed."
+    isDefault: Boolean!
+    "Whether the person folded it in the sidebar."
+    collapsed: Boolean!
+    "Whether everybody in the workspace sees it and reads its sources' entries; its owner's sources in it are as visible as it is."
+    shared: Boolean!
+    "Whose it is, as they sign in, and as they are called."
+    owner: String!
+    ownerName: String!
+    "Whether it is the asking person's own."
+    mine: Boolean!
+    "Whether the person asking may rename, share or remove it: its owner, or an administrator of the workspace on a shared list. Only its owner fills it."
+    canEdit: Boolean!
+    "The sources in it the person asking may read."
+    sourceIds: [ID!]!
 }
 
 "How often the clock reads an RSS source again. Refresh reads it at once whatever this says."
@@ -270,6 +442,35 @@ type FeedItem {
     "A post's score - a Lemmy post's votes, a Mastodon post's boosts and favourites - and how many replies it has, as last read."
     points: Int
     commentCount: Int
+    "A podcast episode's audio; null on every entry that carries none."
+    media: FeedMedia
+    "Where the person asking stopped in the episode, in seconds; null where they never played it or finished it."
+    position: Int
+    "Whether its server marks it NSFW - kept only by a Lemmy or PieFed source that asks for such posts; the pane hides its pictures until asked."
+    sensitive: Boolean!
+}
+
+"One file a video plays from in the reading pane: its address, its height in pixels (0 where unknown), PeerTube's name for it (720p) and its type."
+type FeedVideoFile {
+    url: String!
+    height: Int!
+    label: String!
+    type: String!
+}
+
+"A podcast episode's audio, played by the browser straight from the show's address, and what its iTunes tags say."
+type FeedMedia {
+    url: String!
+    "What the enclosure says it is: audio/mpeg."
+    type: String
+    "How many bytes the enclosure says it is."
+    bytes: Float
+    "itunes:duration, in seconds."
+    durationSeconds: Int
+    episode: Int
+    season: Int
+    "itunes:explicit; null where the feed says nothing."
+    explicit: Boolean
 }
 
 type FeedItemPage {
@@ -323,6 +524,14 @@ input AddFeedSourceInput {
     mastodon: MastodonSourceInput
     "What a LEMMY source reads."
     lemmy: LemmySourceInput
+    "What a PIXELFED source reads."
+    pixelfed: PixelfedSourceInput
+    "What a PEERTUBE source reads."
+    peertube: PeertubeSourceInput
+    "What a PIEFED source reads."
+    piefed: LemmySourceInput
+    "One of the person's lists to put it in; left out, their default list. The source is as visible as that list: seen by the workspace where it is shared, the person's alone where not."
+    listId: ID
 }
 
 type FeedSearchResult {
@@ -392,6 +601,8 @@ enum FeedOpmlSkipReason {
     DUPLICATE
     "Not an http or https address the reader could fetch."
     INVALID_ADDRESS
+    "The installation's feed policy does not let it be read (Admin Settings -> Feed sources)."
+    BLOCKED
 }
 
 type FeedOpmlEntry {

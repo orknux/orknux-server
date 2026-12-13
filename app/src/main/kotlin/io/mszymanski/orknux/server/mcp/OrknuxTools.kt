@@ -281,6 +281,8 @@ class OrknuxTools(
     private val scripts: io.mszymanski.orknux.workflow.script.ScriptRunner,
     /** Everything that will happen later in the workspace, for orknux_schedules and /schedules. */
     private val coming: io.mszymanski.orknux.server.schedule.WorkspaceSchedules,
+    /** Which pages an administrator switched off; their tools are neither offered nor run. */
+    private val moduleSwitches: io.mszymanski.orknux.server.modules.ModuleSwitches,
 ) {
 
     /**
@@ -330,8 +332,42 @@ class OrknuxTools(
     private fun issueLink(workspaceId: Long, number: Int) = link("/workspace/$workspaceId/issues/$number")
 
     /** What to offer, which depends on whether this caller may start anything. */
-    fun specs(scope: OrknuxScope): List<ToolSpec> =
-        ownSpecs(scope) + buildTools.specs(scope) + wireframeTools.specs(scope) + diagramTools.specs(scope) + skillTools.specs(scope) + documentTools.specs(scope) + sheetTools.specs(scope) + fileTools.specs(scope) + manualTools.specs() + feedTools.specs()
+    fun specs(scope: OrknuxScope): List<ToolSpec> = everySpec(scope).filter { spec -> switchedOff(spec.name) == null }
+
+    /**
+     * The orknux_* tools that serve each module, whether it is on or off: what
+     * the module registry reports under `tools` (see ModuleAPI). Asked with a
+     * writing scope, so the writes are counted as well as the reads.
+     */
+    fun toolsByModule(): Map<io.mszymanski.orknux.server.modules.OrknuxModule, List<String>> =
+        everySpec(OrknuxScope(workspaceId = 0, mayWrite = true)).mapNotNull { spec -> moduleOf(spec.name)?.let { it to spec.name } }
+            .groupBy({ it.first }, { it.second })
+
+    private fun everySpec(scope: OrknuxScope): List<ToolSpec> =
+        (ownSpecs(scope) + buildTools.specs(scope) + wireframeTools.specs(scope) + diagramTools.specs(scope) + skillTools.specs(scope) + documentTools.specs(scope) + sheetTools.specs(scope) + fileTools.specs(scope) + manualTools.specs() + feedTools.specs())
+
+    /**
+     * The module a tool serves, where that module is switched off in Admin ->
+     * Settings -> Modules: a model is offered only tools that will run, so a
+     * switched-off module's tools leave the list, and one already in a frozen
+     * tool array is refused in words when called. Whoever the caller acts for -
+     * an administrator's agent included - since what is offered is the
+     * installation's decision, not the asker's.
+     */
+    private fun switchedOff(name: String): io.mszymanski.orknux.server.modules.OrknuxModule? =
+        moduleOf(name)?.takeUnless { moduleSwitches.enabled(it) }
+
+    /** The module a tool serves, by its family; null for a tool that belongs to no switchable module. */
+    fun moduleOf(name: String): io.mszymanski.orknux.server.modules.OrknuxModule? =
+        when {
+            name == START_RESEARCH || name == RESEARCH || name == RESTART_RESEARCH -> io.mszymanski.orknux.server.modules.OrknuxModule.RESEARCH
+            wireframeTools.handles(name) -> io.mszymanski.orknux.server.modules.OrknuxModule.WIREFRAMES
+            documentTools.handles(name) -> io.mszymanski.orknux.server.modules.OrknuxModule.DOCUMENTS
+            sheetTools.handles(name) -> io.mszymanski.orknux.server.modules.OrknuxModule.SHEETS
+            diagramTools.handles(name) -> io.mszymanski.orknux.server.modules.OrknuxModule.DIAGRAMS
+            feedTools.handles(name) -> io.mszymanski.orknux.server.modules.OrknuxModule.FEEDS
+            else -> null
+        }
 
     /**
      * The orknux_* tools an agent starts with hidden, which its owner turns on
@@ -1092,7 +1128,7 @@ class OrknuxTools(
     }
 
     private fun answered(scope: OrknuxScope, name: String, arguments: String): String = try {
-        when (name) {
+        switchedOff(name)?.let { off -> refuse("${off.label} is switched off by the administrator, so $name cannot be used") } ?: when (name) {
             "orknux_workflows" -> workflows(scope)
             "orknux_executions" -> executions(scope, arguments)
             SCHEDULES -> schedulesComing(scope)
@@ -1818,7 +1854,7 @@ class OrknuxTools(
             }
 
     /** The orknux_* names as `BuiltInTools.orknuxNames` reads them: every one, the writing ones included. */
-    private fun orknuxNames(): Set<String> = specs(OrknuxScope(workspaceId = 0, mayWrite = true)).map { it.name }.toSet()
+    private fun orknuxNames(): Set<String> = everySpec(OrknuxScope(workspaceId = 0, mayWrite = true)).map { it.name }.toSet()
 
     private fun agentAsked(arguments: String): AgentAsked? {
         val node = runCatching { mapper.readTree(arguments) }.getOrNull()?.takeIf { it.isObject } ?: return null

@@ -20,8 +20,9 @@ import java.time.format.DateTimeFormatter
 import java.util.concurrent.ConcurrentHashMap
 
 /**
- * A Mastodon or Lemmy server asked a GET of its public API, as JSON, with no
- * account: what [FeedMastodon] and [FeedLemmy] read a source with.
+ * A Mastodon, Lemmy, Pixelfed or PeerTube server asked a GET of its public
+ * API, as JSON, with no account: what [FeedMastodon], [FeedLemmy],
+ * [FeedPixelfed] and [FeedPeertube] read a source with.
  *
  * Hand-written, on purpose and against the rule that a vendor's SDK is used
  * where there is one. Neither project publishes a Java or Kotlin client - the
@@ -31,7 +32,10 @@ import java.util.concurrent.ConcurrentHashMap
  * a dependency for four GETs. What is asked is the versioned, documented,
  * public part of each API - `/api/v1/timelines/...` and `/api/v1/accounts/...`
  * on Mastodon, `/api/v3/post/list` on Lemmy - read down to a handful of fields,
- * so a change elsewhere in either does not reach here.
+ * so a change elsewhere in either does not reach here. Pixelfed and PeerTube
+ * came later and the same holds: neither publishes a JVM client (PeerTube's
+ * official one is a generated TypeScript/Python package, Pixelfed has none),
+ * and what is read is a few public GETs of each.
  *
  * Every server is somebody else's, and both kinds say how much they will take:
  * Mastodon in `X-RateLimit-Remaining` and `X-RateLimit-Reset`, and either with a
@@ -118,8 +122,9 @@ class FediverseApi(
         if (bytes.size > most) throw FediverseRefusedException(base, "$host answered more than ${tuning[Tunable.FEED_PAGE_MB]} MB")
         val read = runCatching { mapper.readTree(bytes) }.getOrNull()
         if (status !in 200..299) {
-            // Both say why in an `error` field: Mastodon in words, Lemmy as a code such as couldnt_find_community.
-            val said = read?.path("error")?.stringValue(null)?.takeIf { it.isNotBlank() }
+            // Mastodon and Pixelfed say why in an `error` field in words, Lemmy as a code such as couldnt_find_community;
+            // Pixelfed's validation says it in `message`, and PeerTube in a problem document's `detail`.
+            val said = listOf("error", "message", "detail").firstNotNullOfOrNull { field -> read?.path(field)?.stringValue(null)?.takeIf { it.isNotBlank() } }
             throw FediverseRefusedException(base, "$host answered $status" + (said?.let { ": ${it.take(SAID_LENGTH)}" } ?: ""))
         }
         return read ?: throw FediverseRefusedException(base, "$host answered something that is not JSON")
@@ -236,9 +241,24 @@ open class FediverseRefusedException(val server: String, reason: String) : Runti
  * because the server's own words are about a method and an authentication
  * nobody here chose; they are kept as [detail], for a tooltip and a log.
  */
-class FediverseMembersOnlyException(server: String, val detail: String) : FediverseRefusedException(
-    server,
-    "${FediverseApi.hostOf(server)} shows this timeline only to accounts signed in to it. A hashtag or an account's posts can be read there instead.",
-) {
+open class FediverseMembersOnlyException protected constructor(server: String, val detail: String, sentence: String) : FediverseRefusedException(server, sentence) {
+    constructor(server: String, detail: String) : this(
+        server,
+        detail,
+        "${FediverseApi.hostOf(server)} shows this timeline only to accounts signed in to it. A hashtag or an account's posts can be read there instead.",
+    )
+
     override val arguments: Map<String, Any?> get() = mapOf("server" to FediverseApi.hostOf(server), "detail" to detail)
 }
+
+/**
+ * A Pixelfed server that shows its hashtags only to its own members - pxlmo.com
+ * answers `/api/v2/discover/tag` 403 - said as [FediverseMembersOnlyException]
+ * says a timeline, with what can be read there instead: an account's posts,
+ * which every Pixelfed server asked so far shows to anybody.
+ */
+class FediverseHashtagMembersOnlyException(server: String, detail: String) : FediverseMembersOnlyException(
+    server,
+    detail,
+    "${FediverseApi.hostOf(server)} shows its hashtags only to accounts signed in to it. An account's posts can be read there instead.",
+)

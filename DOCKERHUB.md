@@ -300,9 +300,9 @@ Networking** match the request URL and carry every outbound HTTP call; an
 
 | Variable | What it does | Default | Required |
 | --- | --- | --- | --- |
-| `ORKNUX_CHAT_ENABLED` | Whether this installation has a chat. `false` is final: the screen cannot turn it back on. | `true` | No |
+| `ORKNUX_CHAT_ENABLED` | Whether this installation has a chat. `false` is final: no screen turns it on. | `true` | No |
 | `ORKNUX_CHAT_RUN_COMMANDS` | Offers Run on chat shell blocks, run here for an admin. Admin -> Settings overrides. | `false` | No |
-| `ORKNUX_ATTACHMENTS_ENABLED` | Whether files may be attached to a message, an issue or a comment. `false` is final too. | `true` | No |
+| `ORKNUX_ATTACHMENTS_ENABLED` | Whether messages, issues and comments take files. `false` is final too. | `true` | No |
 | `ORKNUX_ATTACHMENTS_LOCATION` | Attachments, a directory per workspace. **An absolute path on a volume.** | `data/attachments` | **Yes** if attachments are on |
 | `ORKNUX_ATTACHMENTS_MAX_FILE_SIZE_MB` | The largest upload, in MB. Admin -> Settings overrides. | `25` | No |
 | `ORKNUX_UPLOAD_MAX_FILE_SIZE` | The servlet's cap on one file. | `-1` (none) | No |
@@ -311,7 +311,7 @@ Networking** match the request URL and carry every outbound HTTP call; an
 ORKNUX_CHAT_MAX_ROUNDS, ORKNUX_CHAT_RETITLE_EVERY, ORKNUX_CHAT_TITLE_SECONDS, ORKNUX_CHAT_MAX_SUBAGENTS, ORKNUX_CHAT_TOOLS_NAMED_IN_SEARCH, ORKNUX_OBJECT_MAX_DEPTH,
 ORKNUX_CHAT_COMPLETION_CONTEXT_TURNS, ORKNUX_CHAT_COMPLETION_MAX_TOKENS, ORKNUX_CHAT_COMPLETION_TIMEOUT_MILLIS, ORKNUX_CHAT_COMPLETION_PAUSE_MILLIS, ORKNUX_CHAT_REPLY_SUGGESTIONS, ORKNUX_CHAT_REPLY_SUGGESTIONS_MAX_TOKENS,
 ORKNUX_CHAT_REPLY_SUGGESTIONS_TIMEOUT_MILLIS, ORKNUX_CHAT_VIDEO_MAX_MB, ORKNUX_GRAMMAR_SERVER_URL,
-ORKNUX_SEARCH_TAVILY_URL, ORKNUX_SEARCH_BRAVE_URL, ORKNUX_REDDIT_TOKEN_URL, ORKNUX_REDDIT_API_URL,
+ORKNUX_SEARCH_TAVILY_URL, ORKNUX_SEARCH_BRAVE_URL, ORKNUX_FEED_HASHTAG_SERVER, ORKNUX_REDDIT_TOKEN_URL, ORKNUX_REDDIT_API_URL,
 ORKNUX_IMAGE_MAX_PROMPT, ORKNUX_IMAGE_DRAWS_AT_ONCE, ORKNUX_IMAGE_HARMONIZE_STRENGTH, ORKNUX_IMAGE_HARMONIZE_SIZE, ORKNUX_MUSIC_SOUNDFONT, ORKNUX_COMMAND_MARKER, ORKNUX_LDAP_GROUP_SEARCH_SUBTREE, ORKNUX_MODEL_CHECK_INITIAL_DELAY,
 ORKNUX_CONNECTION_CHECK_INITIAL_DELAY, ORKNUX_SCHEDULER_THREADS, ORKNUX_SCHEDULER_POLLING_INTERVAL,
 ORKNUX_REVISION_SWEEP_ENABLED, ORKNUX_REVISION_SWEEP_INTERVAL, ORKNUX_DIAGRAM_PICTURES_INTERNAL,
@@ -320,10 +320,10 @@ ORKNUX_TASK_SWEEP_INITIAL_DELAY, ORKNUX_WATCHER_MAX_SECONDS, ORKNUX_WATCHER_MIN_
 ORKNUX_WATCHER_MAX_PER_AGENT, ORKNUX_WATCHER_MIN_AGENT_CHECK_SECONDS,
 ORKNUX_WATCHER_LOOK_INITIAL_SECONDS, ORKNUX_WATCHER_LOOK_MULTIPLIER,
 ORKNUX_WATCHER_LOOK_MAX_SECONDS, ORKNUX_SCHEDULE_MIN_INTERVAL_SECONDS,
-ORKNUX_SCHEDULE_MAX_PER_AGENT, ORKNUX_CONTENT_SECURITY_POLICY and the log file's
+ORKNUX_SCHEDULE_MAX_PER_AGENT, ORKNUX_CONTENT_SECURITY_POLICY, ORKNUX_HTTP_COMPRESSION, the log file's
 ORKNUX_LOG_MAX_FILE_SIZE, ORKNUX_LOG_MAX_HISTORY and ORKNUX_LOG_TOTAL_SIZE_CAP are in
 [the reference](https://github.com/orknux/orknux-server/blob/main/docs/reference.md#more-settings).
-So is every `ORKNUX_TUNING_*`: where each limit in Admin -> Settings starts.
+So is every `ORKNUX_TUNING_*`, where each Admin -> Settings limit starts.
 
 ## Sessions, HTTP and logging
 
@@ -333,7 +333,7 @@ So is every `ORKNUX_TUNING_*`: where each limit in Admin -> Settings starts.
 | `ORKNUX_ALLOWED_ORIGINS` | Where the interface is served from, if not here. Comma separated. | `http://localhost:5173` | **Yes** where the interface is elsewhere |
 | `ORKNUX_BASE_URL` | Where a browser reaches the interface, for links sent out. Admin -> Settings wins. | `http://localhost:5173` | **Yes** for password resets |
 | `ORKNUX_WEBHOOK_MAX_BODY_SIZE` | The most a webhook caller may post to `/api/webhooks/…`. More is refused with 413. | `1MB` | No |
-| `ORKNUX_ASYNC_REQUEST_TIMEOUT` | How long a request answered with a promise may stay open. | `330s` | No |
+| `ORKNUX_ASYNC_REQUEST_TIMEOUT` | How long an asynchronous request may stay open. | `330s` | No |
 | `ORKNUX_SESSION_TIMEOUT` | How long an unused session survives. | `14d` | No |
 | `ORKNUX_SESSION_COOKIE_SAME_SITE` | `lax` lets a link from elsewhere arrive signed in; `strict` where nothing links in. | `lax` | No |
 | `ORKNUX_SESSION_COOKIE_HTTP_ONLY` | Keeps the session cookie out of reach of scripts. | `true` | No |

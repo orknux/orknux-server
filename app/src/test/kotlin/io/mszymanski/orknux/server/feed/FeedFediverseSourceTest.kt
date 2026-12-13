@@ -110,7 +110,7 @@ class FeedFediverseSourceTest(
             .path("addFeedSource.mastodon.instance").entity(String::class.java).isEqualTo(server)
             // The boost is the post it boosted: two entries, not three.
             .path("addFeedSource.itemCount").entity(Int::class.java).isEqualTo(2)
-        assertThat(audit.findAll().filter { it.workspaceId == workspaceId }.map { it.message }).contains("Feed source #rust on $host added")
+        assertThat(audit.findAll().filter { it.workspaceId == workspaceId }.map { it.message }).contains("A private feed source was added")
 
         val byTitle = held().associateBy { it.title }
         val post = byTitle.getValue("Rust 2.0 is out, with a picture of the crab")

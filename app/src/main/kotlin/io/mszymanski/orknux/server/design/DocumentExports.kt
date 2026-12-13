@@ -186,6 +186,13 @@ class DocumentHtml {
         append("td, th { border: 0.75pt solid #c8c8c8; padding: 3pt 6pt; vertical-align: top; text-align: left; }")
         append("th { background: #f2f2f2; font-weight: bold; }")
         append("td > p, th > p { margin: 0; }")
+        // A to-do item's box drawn where the bullet would be, an x in it when it is ticked: the bundled font has no
+        // ballot box, and a glyph it lacks would print as a hash. A ticked item's words muted and struck, as on screen.
+        append("ul.todo { list-style: none; padding-left: 0; margin: 0 0 8pt; }")
+        append("ul.todo ul.todo { padding-left: 16pt; margin: 0; }")
+        append("ul.todo > li { position: relative; padding-left: 16pt; }")
+        append(".box { position: absolute; left: 0; top: 2pt; width: 8pt; height: 8pt; border: 0.9pt solid #555555; font-size: 8pt; line-height: 8pt; text-align: center; font-weight: bold; }")
+        append("li.done > p { color: #777777; text-decoration: line-through; }")
         append("</style></head><body>")
         blocks(doc.path("content"), this)
         append("</body></html>")
@@ -204,6 +211,17 @@ class DocumentHtml {
             }
             "bulletList" -> list("ul", node, out, null)
             "orderedList" -> list("ol", node, out, node.path("attrs").path("start").asInt(1))
+            "taskList" -> {
+                out.append("<ul class=\"todo\">")
+                val items = node.path("content")
+                for (at in 0 until items.size()) {
+                    val done = items.get(at).path("attrs").path("checked").asBoolean(false)
+                    out.append(if (done) "<li class=\"done\"><span class=\"box\">x</span>" else "<li><span class=\"box\"></span>")
+                    blocks(items.get(at).path("content"), out)
+                    out.append("</li>")
+                }
+                out.append("</ul>")
+            }
             "blockquote" -> {
                 out.append("<blockquote>")
                 blocks(node.path("content"), out)

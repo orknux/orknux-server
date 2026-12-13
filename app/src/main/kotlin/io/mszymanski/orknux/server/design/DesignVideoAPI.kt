@@ -49,6 +49,7 @@ import java.nio.file.StandardCopyOption
  * with exactly the settings that model said it takes - a setting it does not
  * take is refused here rather than sent and silently dropped.
  */
+@io.mszymanski.orknux.server.modules.ModuleDoor(io.mszymanski.orknux.server.modules.OrknuxModule.VIDEOS)
 @Controller
 class DesignVideoAPI(
     private val videos: DesignVideoRepository,

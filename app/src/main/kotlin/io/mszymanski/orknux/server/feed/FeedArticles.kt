@@ -37,9 +37,19 @@ class FeedArticles(
 
     private val log = LoggerFactory.getLogger(javaClass)
 
-    /** The article for [item], from what it holds where that is enough, else from its page. */
-    fun of(item: FeedItem): FeedArticle {
-        item.article?.let { held -> return FeedArticle(held, item.articleText.orEmpty(), fromFeed = false) }
+    /** The article for [item], from what it holds where that is enough, else from its page - unless [fetch] is false, when it is what the feed carried. */
+    fun of(item: FeedItem, fetch: Boolean = true): FeedArticle {
+        /*
+         * A picture with a line under it - a comic, a photo - is the whole entry, and its page is the site
+         * around it: Readability finds no article there and takes whatever paragraph it can, which on xkcd was
+         * the footer's joke about Netscape. So where the feed carries a picture and little text, and what the
+         * page gave has no picture, the feed's own entry is what is shown.
+         */
+        val picture = item.content?.takeIf { pictureWithCaption(it) }
+        item.article?.let { held ->
+            if (picture != null && !held.contains("<img", ignoreCase = true)) return FeedArticle(picture, pictureText(picture), fromFeed = true)
+            return FeedArticle(held, item.articleText.orEmpty(), fromFeed = false)
+        }
         /*
          * A post that is its own page - a Mastodon post, a Lemmy text post - is
          * the whole of itself, however short: its link is the post, whose page
@@ -48,11 +58,20 @@ class FeedArticles(
         val whole = item.discussionUrl != null && item.link == item.discussionUrl
         val carried = item.content?.takeIf { whole || FeedText.plain(it).length >= CARRIED_ENOUGH }
         if (carried != null) return FeedArticle(carried, FeedText.plain(carried), fromFeed = true)
+        /*
+         * A podcast episode's notes are what the show wrote to go with it,
+         * however short; its link is the episode's page on the show's site,
+         * where Readability finds a player and a menu rather than anything
+         * better to read.
+         */
+        if (item.mediaUrl != null && item.mediaType?.startsWith("video/") != true) return fallback(item, null)
         val link = item.link ?: return fallback(item, null)
+        if (!fetch) return fallback(item, null)
         return try {
             val page = fetcher.fetch(link, "text/html, application/xhtml+xml;q=0.9, */*;q=0.1")
             val extracted = extract(page.url, String(page.bytes, Charsets.UTF_8))
                 ?: return fallback(item, "The page holds no article Readability could find.")
+            if (picture != null && !extracted.html.contains("<img", ignoreCase = true)) return FeedArticle(picture, pictureText(picture), fromFeed = true)
             item.article = extracted.html
             item.articleText = extracted.text
             extracted
@@ -75,6 +94,23 @@ class FeedArticles(
         return FeedArticle(safe, text, fromFeed = false)
     }
 
+    /** A picture and at most a caption: an entry whose picture is the point, not a teaser for an article. */
+    private fun pictureWithCaption(html: String): Boolean =
+        html.contains("<img", ignoreCase = true) && FeedText.plain(html).length <= CAPTION_MOST
+
+    /**
+     * A picture's words: its caption, and what its alt and title say - xkcd's joke is in the title. Without
+     * them the text is empty, and a summary or a listen has nothing to go on.
+     */
+    private fun pictureText(html: String): String {
+        val described = org.jsoup.Jsoup.parseBodyFragment(html).select("img")
+            .flatMap { listOf(it.attr("alt"), it.attr("title")) }
+            .map { it.trim() }
+            .filter { it.isNotEmpty() }
+            .distinct()
+        return (listOf(FeedText.plain(html)) + described).filter { it.isNotBlank() }.joinToString("\n\n")
+    }
+
     /** What the feed itself said, where nothing better could be had. */
     private fun fallback(item: FeedItem, problem: String?): FeedArticle {
         val html = item.content ?: item.summary?.let { "<p>${org.jsoup.nodes.Entities.escape(it)}</p>" } ?: ""
@@ -88,5 +124,8 @@ class FeedArticles(
          * a feed is giving a teaser, above it the article.
          */
         const val CARRIED_ENOUGH = 600
+
+        /** The most text a picture's entry carries and still counts as a caption: a format, as above. */
+        const val CAPTION_MOST = 300
     }
 }

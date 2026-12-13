@@ -44,6 +44,7 @@ import org.springframework.web.bind.annotation.ResponseBody
  * is the interface - the prompt, the model and its parameters - and an agent in
  * between would decide some of that for them.
  */
+@io.mszymanski.orknux.server.modules.ModuleDoor(io.mszymanski.orknux.server.modules.OrknuxModule.IMAGES)
 @Controller
 class DesignImageAPI(
     private val images: DesignImageRepository,

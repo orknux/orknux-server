@@ -8,6 +8,10 @@ import org.springframework.http.HttpHeaders
 import org.springframework.http.HttpStatus
 import org.springframework.http.ResponseEntity
 import org.springframework.web.client.RestClient
+import java.net.URI
+import java.net.http.HttpClient
+import java.net.http.HttpRequest
+import java.net.http.HttpResponse
 
 /**
  * The interface served by the server, nobody signed in. Issue #585.
@@ -55,6 +59,49 @@ class InterfaceResourcesTest(@LocalServerPort private val port: Int) {
         assertThat(asset.headers.getFirst(HttpHeaders.CACHE_CONTROL)).contains("max-age=31536000").contains("immutable")
         // Starts with, because a Windows checkout ends the line differently.
         assertThat(icon.body).startsWith("icon")
+    }
+
+    /**
+     * The build writes a `.br` and a `.gz` beside each script, and a browser that
+     * accepts one is sent it - the same bytes the build wrote, labelled - while
+     * one that accepts neither still gets the file itself. `Vary` is what keeps
+     * a cache between the two from handing one browser's answer to the other.
+     */
+    @Test
+    fun `an asset is sent compressed as the build wrote it, to a browser that accepts it`() {
+        /*
+         * The JDK's client, because it decodes nothing by itself: the RestClient
+         * here unpacks a gzip answer and drops its Content-Encoding on the way,
+         * which hides exactly what this is about.
+         */
+        val http = HttpClient.newHttpClient()
+        fun fetch(encoding: String): HttpResponse<ByteArray> =
+            http.send(
+                HttpRequest.newBuilder(URI.create("http://localhost:$port/assets/app-3f2a.js")).header(HttpHeaders.ACCEPT_ENCODING, encoding).build(),
+                HttpResponse.BodyHandlers.ofByteArray(),
+            )
+
+        fun file(name: String): ByteArray = javaClass.getResourceAsStream("/static/assets/$name")!!.use { it.readAllBytes() }
+        fun HttpResponse<ByteArray>.header(name: String): String? = headers().firstValue(name).orElse(null)
+
+        // gzip first, as every browser lists them: brotli is still chosen.
+        val brotli = fetch("gzip, deflate, br, zstd")
+        val gzip = fetch("gzip, deflate")
+        val plain = fetch("identity")
+
+        assertThat(brotli.header(HttpHeaders.CONTENT_ENCODING)).isEqualTo("br")
+        assertThat(brotli.body()).isEqualTo(file("app-3f2a.js.br"))
+        assertThat(gzip.header(HttpHeaders.CONTENT_ENCODING)).isEqualTo("gzip")
+        assertThat(gzip.body()).isEqualTo(file("app-3f2a.js.gz"))
+        assertThat(plain.header(HttpHeaders.CONTENT_ENCODING)).isNull()
+        assertThat(String(plain.body())).contains("bundle")
+
+        listOf(brotli, gzip).forEach {
+            assertThat(it.headers().allValues(HttpHeaders.VARY).joinToString(",")).containsIgnoringCase("Accept-Encoding")
+            // Still a script, not a download of something called .br.
+            assertThat(it.header(HttpHeaders.CONTENT_TYPE)).startsWith("text/javascript")
+            assertThat(it.header(HttpHeaders.CACHE_CONTROL)).contains("immutable")
+        }
     }
 
     @Test

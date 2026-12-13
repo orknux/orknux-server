@@ -289,12 +289,14 @@ class WorkspaceExportTest(
             io.mszymanski.orknux.server.feed.FeedItem(
                 sourceId = feed.id!!, workspaceId = source, guid = "g-1", title = "Harbour reopens", link = "https://news.invalid/1",
                 publishedAt = java.time.OffsetDateTime.parse("2026-11-01T08:00:00Z"),
+                mediaUrl = "https://cdn.invalid/harbour.mp3", mediaType = "audio/mpeg", mediaBytes = 5_000_000_000L,
+                durationSeconds = 1800, episode = 4, season = 2, explicitContent = false,
             ),
         )
         feedStates.save(
             io.mszymanski.orknux.server.feed.FeedItemState(
                 io.mszymanski.orknux.server.feed.FeedItemStateId(item.id!!, "everyone"),
-                readAt = java.time.OffsetDateTime.parse("2026-11-01T09:00:00Z"), bookmarked = true,
+                readAt = java.time.OffsetDateTime.parse("2026-11-01T09:00:00Z"), bookmarked = true, positionSeconds = 420,
             ),
         )
         val said = java.time.OffsetDateTime.parse("2026-11-04T09:00:00+01:00")
@@ -315,9 +317,13 @@ class WorkspaceExportTest(
         assertThat(copied.fetchMinutes).isEqualTo(60)
         val entry = feedItems.findBySourceIdOrderByPublishedAtDescIdDesc(copied.id!!).single()
         assertThat(entry.title).isEqualTo("Harbour reopens")
+        // A podcast episode arrives as one, and where somebody stopped in it with it.
+        assertThat(listOf(entry.mediaUrl, entry.mediaType, entry.mediaBytes, entry.durationSeconds, entry.episode, entry.season, entry.explicitContent))
+            .containsExactly("https://cdn.invalid/harbour.mp3", "audio/mpeg", 5_000_000_000L, 1800, 4, 2, false)
         // Read and bookmarked by nobody-signed-in there: by the person importing it here.
         val mark = feedStates.findByIdUserNameAndIdItemIdIn("alice", listOf(entry.id!!)).single()
         assertThat(mark.bookmarked).isTrue()
+        assertThat(mark.positionSeconds).isEqualTo(420)
         assertThat(mark.readAt?.toInstant()).isEqualTo(java.time.Instant.parse("2026-11-01T09:00:00Z"))
         assertThat(chats.findByWorkspaceIdOrderByIdDesc(copyId, org.springframework.data.domain.Pageable.unpaged()).content.single().userId).isEqualTo("alice")
     }

@@ -436,6 +436,19 @@
             <artifactId>rome</artifactId>
             <version>2.1.0</version>
         </dependency>
+        <!--
+          Rome's modules, for podcasts: the iTunes namespace (an episode's
+          duration, artwork, number and explicit mark, a show's artwork) and
+          Media RSS, read into Rome's own model rather than out of the XML by
+          hand. Registering them also takes media:* elements out of an entry's
+          foreign markup, which is why FeedReader reads a thumbnail through the
+          Media RSS module first. Same project, version and licence as rome.
+        -->
+        <dependency>
+            <groupId>com.rometools</groupId>
+            <artifactId>rome-modules</artifactId>
+            <version>2.1.0</version>
+        </dependency>
         <dependency>
             <groupId>net.dankito.readability4j</groupId>
             <artifactId>readability4j</artifactId>
@@ -590,6 +603,16 @@
         <dependency>
             <groupId>org.commonmark</groupId>
             <artifactId>commonmark-ext-gfm-strikethrough</artifactId>
+            <version>0.29.0</version>
+        </dependency>
+        <!--
+          To-do items, "- [ ]" and "- [x]", for the Markdown a model reads a
+          document as and writes one in: the editor has a to-do list, and core
+          commonmark reads the box as words. The same project and licence again.
+        -->
+        <dependency>
+            <groupId>org.commonmark</groupId>
+            <artifactId>commonmark-ext-task-list-items</artifactId>
             <version>0.29.0</version>
         </dependency>
 

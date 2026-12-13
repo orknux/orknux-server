@@ -116,6 +116,8 @@ class DocumentContent(private val mapper: ObjectMapper) {
             }
             "heading" -> made.putObject("attrs").put("level", (int(attrs.path("level")) ?: 1).coerceIn(1, 6))
             "orderedList" -> int(attrs.path("start"))?.takeIf { it > 1 }?.let { made.putObject("attrs").put("start", it) }
+            // Ticked or not, said either way: what an agent reads a to-do item for.
+            "taskItem" -> made.putObject("attrs").put("checked", checked(attrs.path("checked")))
             "codeBlock" -> text(attrs.path("language"))?.trim()?.takeIf { it.isNotEmpty() && it.length <= 40 }?.let { DocumentCode.named(it) ?: it }
                 ?.let { made.putObject("attrs").put("language", it) }
             "tableCell", "tableHeader" -> {
@@ -219,6 +221,13 @@ class DocumentContent(private val mapper: ObjectMapper) {
         else -> null
     }
 
+    /** A tick: true, or "true" from a model that quoted it; anything else is a box not ticked. */
+    private fun checked(node: JsonNode): Boolean = when {
+        node.isBoolean -> node.booleanValue()
+        node.isString -> node.stringValue()?.trim()?.lowercase() == "true"
+        else -> false
+    }
+
     private fun int(node: JsonNode): Int? = when {
         node.isNumber -> node.asDouble().takeIf { it.isFinite() }?.let { Math.round(it).toInt() }
         node.isString -> node.stringValue()?.trim()?.toDoubleOrNull()?.takeIf { it.isFinite() }?.let { Math.round(it).toInt() }
@@ -230,7 +239,7 @@ class DocumentContent(private val mapper: ObjectMapper) {
         val KINDS = listOf(
             "paragraph", "heading", "text", "bulletList", "orderedList", "listItem", "blockquote", "codeBlock",
             "horizontalRule", "hardBreak", "pageBreak", "image", "table", "tableRow", "tableHeader", "tableCell",
-            "documentLink",
+            "documentLink", "taskList", "taskItem",
         )
 
         /**
@@ -262,7 +271,7 @@ class DocumentContent(private val mapper: ObjectMapper) {
         private val LEAVES = setOf("horizontalRule", "hardBreak", "pageBreak")
 
         /** Nodes that end a line in the plain text. */
-        private val LINE_ENDED = setOf("paragraph", "heading", "codeBlock", "tableCell", "tableHeader", "listItem")
+        private val LINE_ENDED = setOf("paragraph", "heading", "codeBlock", "tableCell", "tableHeader", "listItem", "taskItem")
 
         /** An id the Artifacts page gives: its kind, and the row in that kind's table. */
         val ARTIFACT = Regex("^(IMAGE|TASK|SAVED|DESIGN)-[0-9]{1,18}$")

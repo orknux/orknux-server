@@ -24,9 +24,12 @@ import java.time.Duration
 class FeedSchedulerConfig {
 
     @Bean
-    fun feedFetchTask(feeds: FeedService): RecurringTask<Void> = Tasks
+    fun feedFetchTask(feeds: FeedService, pages: io.mszymanski.orknux.server.modules.ModuleSwitches): RecurringTask<Void> = Tasks
         .recurring(TASK_NAME, Schedules.fixedDelay(TICK))
         .execute { _, _ ->
+            // Feeds switched off in Admin -> Settings -> Modules are read for nobody, so not read at all;
+            // switched back on, the next tick finds every source due and catches up.
+            if (!pages.enabled(io.mszymanski.orknux.server.modules.OrknuxModule.FEEDS)) return@execute
             runCatching { feeds.tick() }.onFailure { log.error("The feeds could not be read", it) }
         }
 

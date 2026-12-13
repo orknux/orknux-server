@@ -15,7 +15,9 @@ class FeedExceptionResolver : DataFetcherExceptionResolverAdapter() {
             is FeedSourceNotFoundException,
             is FeedItemNotFoundException,
             is FeedWorkflowNotFoundException,
+            is FeedListNotFoundException,
             -> ErrorType.NOT_FOUND
+            is FeedSourceReadOnlyException, is FeedListReadOnlyException -> ErrorType.FORBIDDEN
             is FeedSourceInvalidException,
             is FeedSourceTakenException,
             is FeedUnreadableException,
@@ -29,6 +31,9 @@ class FeedExceptionResolver : DataFetcherExceptionResolverAdapter() {
             is FeedSearchUnavailableException,
             is FediverseRefusedException,
             is FeedRedditRetiredException,
+            is FeedListDefaultException,
+            is FeedListInvalidException,
+            is FeedNotAnEpisodeException,
             -> ErrorType.BAD_REQUEST
             else -> return null
         }

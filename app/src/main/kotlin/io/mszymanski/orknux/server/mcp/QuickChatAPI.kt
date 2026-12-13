@@ -117,10 +117,10 @@ class QuickChat(
         val conversation = mutableListOf(
             ChatTurn(
                 role = "system",
-                content = briefing(page, mayWrite, pythonOn(page, workspaceId), subjects.describe(page?.subject, workspaceId)),
+                content = briefing(page, mayWrite, pythonOn(page, workspaceId), subjects.describe(page?.subject, workspaceId, asker)),
             ),
         )
-        conversation += said
+        conversation += placed(said, page)
 
         /*
          * One session per person per workspace, so what somebody's panel has
@@ -495,10 +495,28 @@ class QuickChat(
                 page.path?.takeIf { it.isNotBlank() }?.let { append(" ($it)") }
                 append(
                     ". Take \"this\", \"here\" and \"it\" to mean whatever that page is showing, " +
-                        "and use the ids in the path when they help.",
+                        "and use the ids in the path when they help. " +
+                        // One conversation follows the person from page to page, so what was asked before was
+                        // often asked somewhere else; answered from the history, a question on a document was
+                        // answered about the feeds the last one was asked on.
+                        "Earlier questions in this conversation may have been asked on other pages: the page named " +
+                        "here is where the newest question was asked, and it decides what \"this\" means now.",
                 )
                 subject?.let { append("\n\n").append(it) }
             }
+        }
+
+        /**
+         * The conversation with its newest question marked with the page it was asked on. The system turn says
+         * the same, but a model reading a history all about one page answered the next question about that page
+         * too; the mark beside the question itself is what it weighs.
+         */
+        fun placed(said: List<ChatTurn>, page: PageContext?): List<ChatTurn> {
+            val where = page?.let { listOfNotNull(it.label?.takeIf(String::isNotBlank), it.path?.takeIf(String::isNotBlank)?.let { path -> "($path)" }).joinToString(" ") }
+                ?.takeIf { it.isNotBlank() } ?: return said
+            val last = said.indexOfLast { it.role == "user" }
+            if (last < 0) return said
+            return said.mapIndexed { at, turn -> if (at == last) turn.copy(content = "${turn.content}\n\n[Asked on $where]") else turn }
         }
 
         /** A function's own page; group 1 is the function's id. */

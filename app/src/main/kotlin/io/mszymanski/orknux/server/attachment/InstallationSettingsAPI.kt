@@ -30,6 +30,8 @@ class InstallationSettingsAPI(
     private val tuning: io.mszymanski.orknux.server.tuning.Tuning,
     /** Asked to look again at once when Slack is switched, rather than at its next pass. */
     private val slackListener: org.springframework.beans.factory.ObjectProvider<io.mszymanski.orknux.connector.connection.SlackListener>,
+    /** The chat switch is the Chat perspective's in Admin -> Settings -> Modules; see setChatEnabled. */
+    private val pages: io.mszymanski.orknux.server.modules.ModuleSwitches,
 ) {
 
     @QueryMapping
@@ -616,11 +618,12 @@ class InstallationSettingsAPI(
         access.requireAdmin()
         if (!settings.chatConfigurable()) throw ChatDisabledException()
 
-        settings.setChatEnabled(enabled, currentUser())
+        // Kept for the clients that still send it: it presses the Chat perspective's switch, the one switch chat has.
+        pages.set(io.mszymanski.orknux.server.modules.Perspective.CHAT.id, enabled, currentUser())
         auditRecorder.record(
             null,
             WorkspaceAuditCategory.WORKSPACE,
-            if (enabled) "Chat turned on" else "Chat turned off",
+            "Perspective Chat switched ${if (enabled) "on" else "off"} for users",
         )
         return installationSettings()
     }

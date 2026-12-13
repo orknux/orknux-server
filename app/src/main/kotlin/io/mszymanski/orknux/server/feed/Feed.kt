@@ -53,6 +53,15 @@ enum class FeedSourceKind {
 
     /** A Lemmy community's posts, read through its server's public API. */
     LEMMY,
+
+    /** A Pixelfed server's photo posts - a hashtag or an account's - read through its public API, which is Mastodon's. */
+    PIXELFED,
+
+    /** A PeerTube server's videos - a channel's, an account's, a tag's, or its own or trending ones - read through its public API. */
+    PEERTUBE,
+
+    /** A PieFed community's posts, read through its server's public API, which is Lemmy's; kept in the LEMMY columns. */
+    PIEFED,
 }
 
 @Entity
@@ -109,7 +118,7 @@ class FeedSource(
     var searchNews: Boolean = false,
 
     /**
-     * The Mastodon or Lemmy server a MASTODON or LEMMY source reads, as its
+     * The server a MASTODON, LEMMY, PIXELFED, PEERTUBE or PIEFED source reads, as its
      * base address: `https://mastodon.social`.
      */
     @Column(name = "fediverse_instance", length = TARGET_LENGTH)
@@ -117,22 +126,55 @@ class FeedSource(
 
     /**
      * What on [fediverseInstance]: a hashtag without its `#` or an account as
-     * `name` or `name@server` on a MASTODON source (null for a timeline), and a
-     * community as `name` or `name@server` on a LEMMY one.
+     * `name` or `name@server` on a MASTODON or PIXELFED source (null for a
+     * Mastodon timeline), a community as `name` or `name@server` on a LEMMY
+     * or PIEFED one - or a PieFed feed's or topic's name, and null where it
+     * reads a whole listing of the server ([lemmyReads]) - and a channel, an
+     * account or a tag on a PEERTUBE one.
      */
     @Column(name = "fediverse_target", length = TARGET_LENGTH)
     var fediverseTarget: String? = null,
 
+    /** What a MASTODON source lists; on a PIXELFED one, TAG or ACCOUNT, since Pixelfed keeps its timelines to signed-in accounts. */
     @Enumerated(EnumType.STRING)
     @Column(name = "mastodon_timeline", length = 16)
     var mastodonTimeline: FeedMastodonTimeline? = null,
 
+    /** How a LEMMY or PIEFED source orders a community's posts. */
     @Enumerated(EnumType.STRING)
     @Column(name = "lemmy_sort", length = 16)
     var lemmySort: FeedLemmySort? = null,
 
+    /** What on its server a LEMMY or PIEFED source reads; null is a community, as every source read before there was a choice. */
+    @Enumerated(EnumType.STRING)
+    @Column(name = "lemmy_reads", length = 16)
+    var lemmyReads: FeedLemmyReads? = null,
+
+    /** Whether a LEMMY or PIEFED source asks for the posts its server marks NSFW too, which are left out otherwise. */
+    @Column(name = "fediverse_sensitive", nullable = false)
+    var fediverseSensitive: Boolean = false,
+
+    /** What a PEERTUBE source lists; [fediverseTarget] holds the channel, account or tag where that needs one. */
+    @Enumerated(EnumType.STRING)
+    @Column(name = "peertube_listing", length = 16)
+    var peertubeListing: FeedPeertubeListing? = null,
+
+    /**
+     * Who added it, and so whose it is: a source that is not [shared] is
+     * theirs alone, and only they or an administrator of the workspace change
+     * or remove one that is ([FeedVisibility]).
+     */
     @Column(name = "created_by", nullable = false, length = 255)
     val createdBy: String,
+
+    /**
+     * Whether everybody who sees the workspace sees it and reads its items;
+     * false, its adder's alone. New sources are private unless the person
+     * adding one says otherwise; every source from before there was a choice
+     * was the whole workspace's and is kept shared.
+     */
+    @Column(nullable = false)
+    var shared: Boolean = false,
 
     @Column(name = "created_at", nullable = false)
     val createdAt: OffsetDateTime = OffsetDateTime.now(),
@@ -223,8 +265,44 @@ class FeedItem(
     /** The same as plain text: what a summary is asked about. */
     @Column(name = "article_text", columnDefinition = "text")
     var articleText: String? = null,
+
+    /**
+     * A podcast episode's audio, where the item carries one: its own address,
+     * played by the reader's browser straight from the publisher. Null on
+     * everything that is not an episode; see [FeedMedia].
+     */
+    @Column(name = "media_url", length = FeedSource.URL_LENGTH)
+    var mediaUrl: String? = null,
+
+    /** What the enclosure says the audio is: `audio/mpeg`. */
+    @Column(name = "media_type", length = MEDIA_TYPE_LENGTH)
+    var mediaType: String? = null,
+
+    /** How many bytes the enclosure says the audio is; often 0 or wrong, so only ever shown. */
+    @Column(name = "media_bytes")
+    var mediaBytes: Long? = null,
+
+    /** How long the episode is, as its `itunes:duration` says. */
+    @Column(name = "duration_seconds")
+    var durationSeconds: Int? = null,
+
+    /** Its `itunes:episode` and `itunes:season`. */
+    @Column(name = "episode")
+    var episode: Int? = null,
+
+    @Column(name = "season")
+    var season: Int? = null,
+
+    /** Its `itunes:explicit`; null where it says nothing. */
+    @Column(name = "explicit_content")
+    var explicitContent: Boolean? = null,
+
+    /** Whether its server marks it NSFW; only a source that asks for such posts keeps one, and the pane hides its pictures until asked. */
+    @Column(name = "sensitive", nullable = false)
+    var sensitive: Boolean = false,
 ) {
     companion object {
+        const val MEDIA_TYPE_LENGTH = 100
         const val GUID_LENGTH = 1000
         const val TITLE_LENGTH = 1000
         const val AUTHOR_LENGTH = 300
@@ -256,6 +334,14 @@ class FeedItemState(
 
     @Column(nullable = false)
     var bookmarked: Boolean = false,
+
+    /**
+     * Where they stopped in a podcast episode, in seconds from its start, so
+     * the player resumes there on any device; null where they never played it
+     * or played it to the end - which marks it read instead.
+     */
+    @Column(name = "position_seconds")
+    var positionSeconds: Int? = null,
 )
 
 /**
@@ -297,8 +383,9 @@ interface FeedSourceRepository : JpaRepository<FeedSource, Long> {
     fun findByWorkspaceIdOrderByNameAsc(workspaceId: Long): List<FeedSource>
     fun findByWorkflowId(workflowId: Long): List<FeedSource>
     fun findByKind(kind: FeedSourceKind): List<FeedSource>
-    fun findByWorkspaceIdAndUrl(workspaceId: Long, url: String): FeedSource?
-    fun findByWorkspaceIdAndWorkflowId(workspaceId: Long, workflowId: Long): FeedSource?
+    /** Every source reading [url]: one per person who keeps it private, besides any shared one. */
+    fun findByWorkspaceIdAndUrl(workspaceId: Long, url: String): List<FeedSource>
+    fun findByWorkspaceIdAndWorkflowId(workspaceId: Long, workflowId: Long): List<FeedSource>
 }
 
 interface FeedItemRepository : JpaRepository<FeedItem, Long>, JpaSpecificationExecutor<FeedItem> {
@@ -310,6 +397,16 @@ interface FeedItemRepository : JpaRepository<FeedItem, Long>, JpaSpecificationEx
 
     @Query("SELECT i.sourceId, COUNT(i.id) FROM FeedItem i WHERE i.workspaceId = :workspaceId GROUP BY i.sourceId")
     fun countPerSource(@Param("workspaceId") workspaceId: Long): List<Array<Any>>
+
+    /**
+     * How many of each source's items are podcast episodes - carry audio, not video -
+     * per source: what says a source is a podcast ([FeedPodcast.isPodcast]).
+     */
+    @Query(
+        "SELECT i.sourceId, COUNT(i.id) FROM FeedItem i WHERE i.workspaceId = :workspaceId AND i.mediaUrl IS NOT NULL " +
+            "AND (i.mediaType IS NULL OR i.mediaType NOT LIKE 'video/%') GROUP BY i.sourceId",
+    )
+    fun episodesPerSource(@Param("workspaceId") workspaceId: Long): List<Array<Any>>
 
     @Query("SELECT i.id FROM FeedItem i WHERE i.sourceId = :sourceId")
     fun idsOf(@Param("sourceId") sourceId: Long): List<Long>

@@ -72,6 +72,19 @@ class DocumentNodes(private val mapper: ObjectMapper) {
         return container("listItem", inner)
     }
 
+    /** A to-do item: a list item with a box, ticked or not. */
+    fun taskItem(blocks: List<ObjectNode>, checked: Boolean): ObjectNode =
+        listItem(blocks).put("type", "taskItem").also { it.putObject("attrs").put("checked", checked) }
+
+    /** A to-do list of [taskItem]s. */
+    fun taskList(items: List<ObjectNode>): ObjectNode {
+        val made = node("taskList")
+        val content = made.putArray("content")
+        items.forEach { content.add(it) }
+        if (content.isEmpty) content.add(taskItem(emptyList(), false))
+        return made
+    }
+
     fun list(ordered: Boolean, items: List<ObjectNode>, start: Int? = null): ObjectNode {
         val made = node(if (ordered) "orderedList" else "bulletList")
         if (ordered && start != null && start > 1) made.putObject("attrs").put("start", start)

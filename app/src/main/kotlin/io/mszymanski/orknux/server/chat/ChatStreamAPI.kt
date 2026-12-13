@@ -97,6 +97,8 @@ class ChatStreamAPI(
     private val deviceLinks: io.mszymanski.orknux.server.device.DeviceLinks,
     /** Whether this server is stopping, which makes a turn that ends now one to answer again rather than a failure. */
     private val ledger: ChatTurnLedger,
+    /** Whether this door is switched off in Admin -> Settings -> Modules. */
+    private val pages: io.mszymanski.orknux.server.modules.ModuleSwitches,
 ) {
 
     /**
@@ -126,7 +128,7 @@ class ChatStreamAPI(
         /** The Orknux Shell writing this message, by its id for its process: the chat is that Shell's from now on. */
         @org.springframework.web.bind.annotation.RequestHeader(SHELL_HEADER, required = false) shell: String? = null,
     ): StreamingResponseBody {
-        if (!settings.chatEnabled()) throw ChatDisabledException()
+        pages.require(io.mszymanski.orknux.server.modules.OrknuxModule.CHATS)
         val session = chats.session(id) ?: throw ChatSessionNotFoundException(id)
         requireOwn(session)
         shell?.takeIf { it.isNotBlank() }?.let { deviceLinks.claim(session.userId, io.mszymanski.orknux.server.device.DeviceKind.SHELL, id.toString(), it) }
@@ -237,7 +239,7 @@ class ChatStreamAPI(
         @RequestParam(defaultValue = "false") voice: Boolean,
         response: HttpServletResponse,
     ): StreamingResponseBody {
-        if (!settings.chatEnabled()) throw ChatDisabledException()
+        pages.require(io.mszymanski.orknux.server.modules.OrknuxModule.CHATS)
         val session = chats.session(id) ?: throw ChatSessionNotFoundException(id)
         requireOwn(session)
         // A question still being answered is not one to answer twice at once.
@@ -683,7 +685,7 @@ class ChatStreamAPI(
         response: HttpServletResponse,
         @RequestParam(defaultValue = "false") wait: Boolean = false,
     ): StreamingResponseBody {
-        if (!settings.chatEnabled()) throw ChatDisabledException()
+        pages.require(io.mszymanski.orknux.server.modules.OrknuxModule.CHATS)
         val session = chats.session(id) ?: throw ChatSessionNotFoundException(id)
         requireOwn(session)
         response.setHeader("Cache-Control", "no-cache, no-transform")

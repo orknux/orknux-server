@@ -93,7 +93,7 @@ class FeedSearchSourceTest(
         made.path("addFeedSource.itemCount").entity(Int::class.java).isEqualTo(2)
         assertThat(items.findAll().filter { it.workspaceId == workspaceId }.map { it.link })
             .containsExactlyInAnyOrder("$base/a/1", "$base/a/2")
-        assertThat(audit.findAll().filter { it.workspaceId == workspaceId }.map { it.message }).contains("Feed source harbour news added")
+        assertThat(audit.findAll().filter { it.workspaceId == workspaceId }.map { it.message }).contains("A private feed source was added")
     }
 
     @Test
@@ -145,7 +145,7 @@ class FeedSearchSourceTest(
             .path("updateFeedSource.query").entity(String::class.java).isEqualTo("ferries")
             .path("updateFeedSource.news").entity(Boolean::class.java).isEqualTo(true)
             .path("updateFeedSource.itemCount").entity(Int::class.java).isEqualTo(2)
-        assertThat(audit.findAll().filter { it.workspaceId == workspaceId }.map { it.message }).contains("Feed source harbour changed")
+        assertThat(audit.findAll().filter { it.workspaceId == workspaceId }.map { it.message }).contains("A private feed source was changed")
 
         val held = sources.findById(id.toLong()).get()
         val now = OffsetDateTime.now()

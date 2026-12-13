@@ -44,6 +44,8 @@ class ChatAPI(
     private val replies: ChatReplies,
     /** The sessions a chat's turns and the agents it asked were recorded in, for what they cost. */
     private val llmSessions: io.mszymanski.orknux.server.llm.LlmSessionRepository,
+    /** Whether this door is switched off in Admin -> Settings -> Modules. */
+    private val pages: io.mszymanski.orknux.server.modules.ModuleSwitches,
 ) {
 
     /**
@@ -157,7 +159,7 @@ class ChatAPI(
     fun chatCompletion(@Argument chatId: Long, @Argument text: String): String? {
         val session = chats.session(chatId) ?: throw ChatSessionNotFoundException(chatId)
         requireOwn(session)
-        if (!settings.chatEnabled()) return null
+        if (!pages.allows(io.mszymanski.orknux.server.modules.OrknuxModule.CHATS)) return null
         return sentences.continuation(session, text)
     }
 
@@ -172,7 +174,7 @@ class ChatAPI(
     fun chatReplySuggestions(@Argument chatId: Long): List<String> {
         val session = chats.session(chatId) ?: throw ChatSessionNotFoundException(chatId)
         requireOwn(session)
-        if (!settings.chatEnabled()) return emptyList()
+        if (!pages.allows(io.mszymanski.orknux.server.modules.OrknuxModule.CHATS)) return emptyList()
         return replies.suggestions(session)
     }
 
@@ -491,7 +493,7 @@ class ChatAPI(
      * switching it back on should find them where they were.
      */
     private fun requireChat() {
-        if (!settings.chatEnabled()) throw ChatDisabledException()
+        pages.require(io.mszymanski.orknux.server.modules.OrknuxModule.CHATS)
     }
 
     private fun currentUser(): String =

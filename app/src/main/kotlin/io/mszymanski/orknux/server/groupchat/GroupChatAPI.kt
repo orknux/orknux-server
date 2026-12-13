@@ -1,8 +1,6 @@
 package io.mszymanski.orknux.server.groupchat
 
 import io.mszymanski.orknux.server.agent.AgentRepository
-import io.mszymanski.orknux.server.attachment.InstallationSettings
-import io.mszymanski.orknux.server.chat.ChatDisabledException
 import io.mszymanski.orknux.server.security.WorkspaceAccess
 import io.mszymanski.orknux.server.workspace.WorkspaceAuditCategory
 import io.mszymanski.orknux.server.workspace.WorkspaceAuditRecorder
@@ -32,7 +30,8 @@ class GroupChatAPI(
     private val access: WorkspaceAccess,
     private val agents: AgentRepository,
     private val audit: WorkspaceAuditRecorder,
-    private val settings: InstallationSettings,
+    /** Whether this door is switched off in Admin -> Settings -> Modules. */
+    private val pages: io.mszymanski.orknux.server.modules.ModuleSwitches,
 ) {
 
     @QueryMapping
@@ -70,7 +69,7 @@ class GroupChatAPI(
     @MutationMapping
     @Transactional
     fun createGroupChat(@Argument input: CreateGroupChatInput): GroupChatView {
-        if (!settings.chatEnabled()) throw ChatDisabledException()
+        pages.require(io.mszymanski.orknux.server.modules.OrknuxModule.GROUP_CHATS)
         val workspace = access.requireVisible(input.workspaceId)
         // Everything refused before anything is written, so a bad name leaves no half-made group chat behind.
         val people = input.people.orEmpty().filter { !it.equals(chats.currentUser(), ignoreCase = true) }
@@ -172,7 +171,7 @@ class GroupChatAPI(
      */
     @MutationMapping
     fun sendGroupChatMessage(@Argument id: Long, @Argument text: String): GroupChatMessageView {
-        if (!settings.chatEnabled()) throw ChatDisabledException()
+        pages.require(io.mszymanski.orknux.server.modules.OrknuxModule.GROUP_CHATS)
         chats.requireMember(id)
         val said = chats.sayAsPerson(id, chats.currentUser(), text)
         val view = GroupChatMessageView.of(said)

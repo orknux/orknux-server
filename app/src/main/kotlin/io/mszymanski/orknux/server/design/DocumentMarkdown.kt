@@ -6,6 +6,8 @@ import org.commonmark.ext.gfm.tables.TableBlock
 import org.commonmark.ext.gfm.tables.TableCell
 import org.commonmark.ext.gfm.tables.TableRow
 import org.commonmark.ext.gfm.tables.TablesExtension
+import org.commonmark.ext.task.list.items.TaskListItemMarker
+import org.commonmark.ext.task.list.items.TaskListItemsExtension
 import org.commonmark.node.BlockQuote
 import org.commonmark.node.BulletList
 import org.commonmark.node.Code
@@ -72,7 +74,7 @@ class DocumentMarkdown(
 ) {
 
     private val parser: Parser = Parser.builder()
-        .extensions(listOf(TablesExtension.create(), StrikethroughExtension.create()))
+        .extensions(listOf(TablesExtension.create(), StrikethroughExtension.create(), TaskListItemsExtension.create()))
         .build()
 
     // -- Writing -------------------------------------------------------------
@@ -98,6 +100,10 @@ class DocumentMarkdown(
         "heading" -> "#".repeat(node.path("attrs").path("level").asInt(1).coerceIn(1, 6)) + " " + inline(node.path("content"))
         "blockquote" -> blocks(node.path("content"), picture).joinToString("\n\n").lines().joinToString("\n") { if (it.isEmpty()) ">" else "> $it" }
         "bulletList" -> items(node, picture) { "- " }
+        // A to-do item is GitHub's: a bullet with its box after it, ticked with an x.
+        "taskList" -> items(node, picture, indent = 2) { at ->
+            if (node.path("content").get(at).path("attrs").path("checked").asBoolean(false)) "- [x] " else "- [ ] "
+        }
         "orderedList" -> {
             val start = node.path("attrs").path("start").asInt(1)
             items(node, picture) { at -> "${start + at}. " }
@@ -114,18 +120,32 @@ class DocumentMarkdown(
         else -> inline(node.path("content"))
     }
 
-    private fun items(list: JsonNode, picture: (String) -> String, marker: (Int) -> String): String {
+    /**
+     * A list's items, each opening with its marker. What an item holds past its
+     * first line is indented by [indent], or by the marker's width - which for a
+     * to-do item is the bullet's alone, since its box is part of the words and
+     * an indent past the bullet's by four would make the rest a block of code.
+     */
+    private fun items(list: JsonNode, picture: (String) -> String, indent: Int? = null, marker: (Int) -> String): String {
         val items = list.path("content")
         return (0 until items.size()).joinToString("\n") { at ->
             val lead = marker(at)
-            val inner = blocks(items.get(at).path("content"), picture).joinToString("\n\n").ifEmpty { "" }
+            val under = " ".repeat(indent ?: lead.length)
+            val held = items.get(at).path("content")
+            // A list nested in an item follows its words on the next line, so the list stays as tight as it was drawn.
+            val inner = (0 until held.size()).map { held.get(it) }
+                .map { type(it) to block(it, picture) }.filter { it.second.isNotEmpty() }
+                .foldIndexed(StringBuilder()) { n, out, (kind, text) ->
+                    if (n > 0) out.append(if (kind in LISTS) "\n" else "\n\n")
+                    out.append(text)
+                }.toString()
             inner.lines().mapIndexed { line, text ->
                 when {
                     line == 0 -> lead + text
                     text.isEmpty() -> ""
-                    else -> " ".repeat(lead.length) + text
+                    else -> under + text
                 }
-            }.joinToString("\n")
+            }.joinToString("\n").trimEnd()
         }
     }
 
@@ -227,7 +247,8 @@ class DocumentMarkdown(
         val out = mutableListOf<ObjectNode>()
         var child = parent.firstChild
         while (child != null) {
-            out += readBlock(child)
+            // A to-do item's box is read by the list it stands in, and is not a block of the item's.
+            if (child !is TaskListItemMarker) out += readBlock(child)
             child = child.next
         }
         return out
@@ -237,8 +258,8 @@ class DocumentMarkdown(
         is Heading -> listOf(withInline(mapper.createObjectNode().put("type", "heading").also { it.putObject("attrs").put("level", node.level.coerceIn(1, 6)) }, node))
         is Paragraph -> paragraphs(node)
         is BlockQuote -> listOf(container("blockquote", blockChildren(node)))
-        is BulletList -> listOf(list("bulletList", node, null))
-        is OrderedList -> listOf(list("orderedList", node, node.markerStartNumber ?: 1))
+        is BulletList -> lists("bulletList", node, null)
+        is OrderedList -> lists("orderedList", node, node.markerStartNumber ?: 1)
         is FencedCodeBlock -> listOf(code(node.literal, node.info?.trim()?.substringBefore(' ')))
         is IndentedCodeBlock -> listOf(code(node.literal, null))
         is ThematicBreak -> listOf(mapper.createObjectNode().put("type", "horizontalRule"))
@@ -259,21 +280,54 @@ class DocumentMarkdown(
         return made
     }
 
-    private fun list(type: String, node: Node, start: Int?): ObjectNode {
-        val made = mapper.createObjectNode().put("type", type)
-        if (start != null && start > 1) made.putObject("attrs").put("start", start)
-        val items = made.putArray("content")
+    /**
+     * A Markdown list as the editor's: a run of items with boxes a to-do list,
+     * and a run without them a list of [type] - so a list that mixes the two,
+     * which GitHub allows, is read as the lists it would be drawn as.
+     */
+    private fun lists(type: String, node: Node, start: Int?): List<ObjectNode> {
+        val runs = mutableListOf<Pair<Boolean, MutableList<ObjectNode>>>()
         var item = node.firstChild
         while (item != null) {
             if (item is ListItem) {
+                val box = boxOf(item)
                 val inner = blockChildren(item).toMutableList()
                 // An item opens with a paragraph, as the editor's list item does.
                 if (inner.firstOrNull()?.path("type")?.asText() != "paragraph") inner.add(0, mapper.createObjectNode().put("type", "paragraph"))
-                items.add(container("listItem", inner))
+                if (box != null && bareBox(item) != null) inner[0] = mapper.createObjectNode().put("type", "paragraph")
+                val made = if (box == null) {
+                    container("listItem", inner)
+                } else {
+                    container("taskItem", inner).also { it.putObject("attrs").put("checked", box) }
+                }
+                if (runs.lastOrNull()?.first != (box != null)) runs += (box != null) to mutableListOf()
+                runs.last().second += made
             }
             item = item.next
         }
-        return made
+        if (runs.isEmpty()) runs += false to mutableListOf()
+        var next = start
+        return runs.map { (todo, items) ->
+            val made = mapper.createObjectNode().put("type", if (todo) "taskList" else type)
+            if (!todo && next != null && next > 1) made.putObject("attrs").put("start", next)
+            val content = made.putArray("content")
+            items.forEach { content.add(it) }
+            if (next != null) next += items.size
+            made
+        }
+    }
+
+    /** Whether an item is a to-do item, and ticked: null for an ordinary one. */
+    private fun boxOf(item: ListItem): Boolean? = (item.firstChild as? TaskListItemMarker)?.isChecked ?: bareBox(item)
+
+    /**
+     * A box with nothing after it, `- [ ]`, which the extension does not read as
+     * one because it wants words after the box - and which is exactly what an
+     * empty to-do item is written as.
+     */
+    private fun bareBox(item: ListItem): Boolean? {
+        val words = ((item.firstChild as? Paragraph)?.firstChild as? Text)?.takeIf { it.next == null }?.literal?.trim() ?: return null
+        return BARE_BOX.matchEntire(words)?.let { it.groupValues[1].isNotBlank() }
     }
 
     private fun code(literal: String, language: String?): ObjectNode {
@@ -495,6 +549,10 @@ class DocumentMarkdown(
         }
 
         const val PAGE_BREAK = "<!-- pagebreak -->"
+
+        private val LISTS = setOf("bulletList", "orderedList", "taskList")
+
+        private val BARE_BOX = Regex("^\\[([ xX])]$")
 
         private val PAGE_BREAK_HTML = Regex("<!--\\s*page[ -]?break\\s*-->", RegexOption.IGNORE_CASE)
 

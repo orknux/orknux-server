@@ -63,13 +63,15 @@ data class PageSubject @JsonCreator constructor(
 class PageSubjects(
     private val items: FeedItemRepository,
     private val sources: FeedSourceRepository,
+    private val visibility: io.mszymanski.orknux.server.feed.FeedVisibility,
     private val tuning: Tuning,
 ) {
 
     /** The paragraph for the briefing; null where there is nothing to say. */
-    fun describe(subject: PageSubject?, workspaceId: Long): String? {
+    /** [viewer] is who asked - a turn may be answered off the request's thread, where nobody is signed in to ask. */
+    fun describe(subject: PageSubject?, workspaceId: Long, viewer: String? = visibility.viewer()): String? {
         subject ?: return null
-        if (subject.kind == FEED_ITEM) feedItem(subject, workspaceId)?.let { return it }
+        if (subject.kind == FEED_ITEM) feedItem(subject, workspaceId, viewer)?.let { return it }
         val named = subject.title?.takeIf { it.isNotBlank() } ?: subject.id?.takeIf { it.isNotBlank() } ?: return null
         return buildString {
             append("On that page they have open ")
@@ -97,10 +99,12 @@ class PageSubjects(
         }
     }
 
-    private fun feedItem(subject: PageSubject, workspaceId: Long): String? {
+    private fun feedItem(subject: PageSubject, workspaceId: Long, viewer: String?): String? {
         val id = subject.id?.trim()?.toLongOrNull() ?: return null
         val item = items.findById(id).orElse(null)?.takeIf { it.workspaceId == workspaceId } ?: return null
-        val source = sources.findById(item.sourceId).orElse(null)?.name
+        // Somebody else's private source is not described: the page cannot have it open for the person asking.
+        val held = sources.findById(item.sourceId).orElse(null)?.takeIf { visibility.canRead(it, viewer) } ?: return null
+        val source = held.name
         // The text the reading pane shows: the article read from its page, else what the feed carried.
         val text = item.articleText?.takeIf { it.isNotBlank() }
             ?: FeedText.plain(item.content).takeIf { it.isNotBlank() }
@@ -108,7 +112,7 @@ class PageSubjects(
         val most = tuning[Tunable.QUICK_CHAT_SUBJECT_CHARACTERS]
         return buildString {
             append("On that page they have the article \"").append(item.title).append('"')
-            source?.let { append(" from ").append(it) }
+            append(" from ").append(source)
             append(" open in the reading pane (feed item ").append(item.id).append(')')
             item.link?.let { append(", published at ").append(it) }
             append(". \"This\", \"it\" and \"the article\" mean that article; answer about it, from its text below, ")

@@ -17,7 +17,8 @@ import java.time.format.DateTimeFormatter
 
 /**
  * The feeds page, for an agent: which sources the workspace reads, and their
- * latest items - enough to answer "what is new" or to summarise the morning's
+ * latest items - those the person behind the call sees, which for an agent
+ * working with nobody signed in is the sources shared with the workspace - enough to answer "what is new" or to summarise the morning's
  * news. Reading only, and offered to a scope that may not write: adding a
  * source is a person's decision about what the workspace reads, and what a
  * person has read is theirs, not an agent's to mark.
@@ -27,9 +28,11 @@ class FeedTools(
     private val sources: FeedSourceRepository,
     private val items: FeedItemRepository,
     private val feeds: io.mszymanski.orknux.server.feed.FeedService,
+    private val visibility: io.mszymanski.orknux.server.feed.FeedVisibility,
     private val web: WebProperties,
     private val address: InstallationAddress,
     private val mapper: ObjectMapper,
+    private val policy: io.mszymanski.orknux.server.feed.FeedPolicy,
 ) {
 
     fun specs(): List<ToolSpec> = listOf(
@@ -59,18 +62,28 @@ class FeedTools(
         else -> refuse("There is no tool called $name")
     }
 
-    private fun list(scope: OrknuxScope): String = mapper.writeValueAsString(
+    private fun list(scope: OrknuxScope): String {
+        val judge = policy.judge()
+        return list(scope, judge)
+    }
+
+    private fun list(scope: OrknuxScope, judge: (io.mszymanski.orknux.server.feed.FeedPolicySubject) -> io.mszymanski.orknux.server.feed.FeedPolicyVerdict): String = mapper.writeValueAsString(
         mapOf(
-            "sources" to sources.findByWorkspaceIdOrderByNameAsc(scope.workspaceId).map { source ->
+            "sources" to visibility.readable(scope.workspaceId).map { source ->
                 mapOf(
+                    // Why the installation's feed policy stops it being read; absent where it does not. Its items stay.
+                    "blocked" to judge(io.mszymanski.orknux.server.feed.FeedPolicySubject.of(source)).message,
                     "id" to source.id,
                     "name" to source.name,
                     "kind" to source.kind.name,
+                    // Whether everybody in the workspace reads it, or only the person who added it.
+                    "shared" to source.shared,
                     "url" to source.url,
                     "query" to source.searchQuery,
-                    // A Mastodon or Lemmy source's server, and the hashtag, account or community it reads there.
+                    // A Mastodon, Lemmy, Pixelfed, PeerTube or PieFed source's server, and the hashtag, account, community or channel it reads there.
                     "server" to source.fediverseInstance,
-                    "reads" to source.fediverseTarget,
+                    // A Lemmy or PieFed source reading a whole listing of its server names that listing instead: local, all or popular.
+                    "reads" to (source.fediverseTarget ?: source.lemmyReads?.name?.lowercase()),
                     "items" to items.countBySourceId(requireNotNull(source.id)),
                     "lastRead" to source.lastFetchedAt?.format(DateTimeFormatter.ISO_OFFSET_DATE_TIME),
                     "lastError" to if (source.kind == io.mszymanski.orknux.server.feed.FeedSourceKind.REDDIT) {
@@ -85,7 +98,8 @@ class FeedTools(
     )
 
     private fun latest(scope: OrknuxScope, asked: JsonNode): String {
-        val held = sources.findByWorkspaceIdOrderByNameAsc(scope.workspaceId)
+        // What the person behind the call sees - an agent with nobody signed in, the shared sources alone.
+        val held = visibility.readable(scope.workspaceId)
         val named = asked.path("source").let { if (it.isNumber) it.asLong().toString() else if (it.isString) it.stringValue().trim() else null }
             ?.ifEmpty { null }
         val source = named?.let { wanted ->
@@ -104,7 +118,7 @@ class FeedTools(
         if (since != null && until != null && !since.isBefore(until)) {
             return refuse("since (${since.format(DateTimeFormatter.ISO_OFFSET_DATE_TIME)}) is not before until (${until.format(DateTimeFormatter.ISO_OFFSET_DATE_TIME)}), so no item can be between them")
         }
-        val listed = feeds.page(scope.workspaceId, source?.id, 0, limit.coerceIn(1, MOST), query, since, until)
+        val listed = feeds.page(scope.workspaceId, source?.id, 0, limit.coerceIn(1, MOST), query, since, until, among = held.mapNotNull { it.id })
         val names = held.associate { it.id to it.name }
         return mapper.writeValueAsString(
             mapOf(

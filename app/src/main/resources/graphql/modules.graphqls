@@ -1,0 +1,42 @@
+# Orknux Modular: the module registry, and Admin -> Settings -> Modules.
+# Every perspective of the interface is a module and so is every page under
+# one. Off hides it from everybody's navigation; the server refuses the doors
+# of an enforced module to anybody but an administrator, offers no agent or MCP
+# client its tools, and runs none of its background jobs.
+
+"One module: a perspective (perspective is null) or a page under one, with what it owns."
+type OrknuxModule {
+    "Its id, stored and asked by: a perspective's (design) or a page's (explore.feeds)."
+    id: String!
+    "The perspective a page is under; null for a perspective itself."
+    perspective: String
+    "Its name in English."
+    label: String!
+    enabled: Boolean!
+    "False under Chat where the configuration file turned chat off."
+    configurable: Boolean!
+    "Whether the server refuses the module's own doors while it is off, rather than the interface only hiding it."
+    enforced: Boolean!
+    "The GraphQL fields it owns, as Type.field."
+    doors: [String!]!
+    "The orknux_* tools that serve it."
+    tools: [String!]!
+    "The background work it runs, which does not run while it is off."
+    jobs: [String!]!
+    "The installation setting its switch is held under."
+    setting: String!
+}
+
+extend type Query {
+    "The ids switched off - perspectives and pages - for anyone signed in."
+    modulesSwitchedOff: [String!]!
+    "The module registry: every perspective followed by its pages. Administrators only."
+    modules: [OrknuxModule!]!
+}
+
+extend type Mutation {
+    "Switches one perspective or page on or off for the installation's users. Administrators only."
+    setModuleEnabled(id: String!, enabled: Boolean!): [OrknuxModule!]!
+    "Switches every module back on. Administrators only."
+    resetModules: [OrknuxModule!]!
+}

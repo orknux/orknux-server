@@ -169,6 +169,29 @@ class DocumentMarkdownTest {
         assertThat(mapper.writeValueAsString(doc)).doesNotContain("onclick", "onmouseover", "javascript")
     }
 
+    /**
+     * GitHub's boxes: read as a to-do list with each item's tick, written back as
+     * they were - an empty item, a nested one under its own bullet's indent and
+     * not deeper, where it would be code - and a list that mixes boxed items with
+     * plain ones read as the two lists it is drawn as.
+     */
+    @Test
+    fun `a to-do list is read from boxes and written back as them`() {
+        val written = "- [ ] Bread\n- [x] **Eggs**\n  - [ ] Free range\n- [ ]"
+        val doc = content.checked(markdown.document(written), 1)
+        val list = doc.path("content").get(0)
+        assertThat(list.path("type").asText()).isEqualTo("taskList")
+        assertThat((0 until list.path("content").size()).map { list.path("content").get(it).path("attrs").path("checked").asBoolean() })
+            .containsExactly(false, true, false)
+        assertThat(list.path("content").get(1).path("content").get(1).path("type").asText()).isEqualTo("taskList")
+        assertThat(list.path("content").get(2).path("content").get(0).has("content")).isFalse()
+        assertThat(markdown.write(doc)).isEqualTo("$written\n")
+
+        val mixed = content.checked(markdown.document("1. One\n2. [x] Two\n3. Three"), 1).path("content")
+        assertThat((0 until mixed.size()).map { mixed.get(it).path("type").asText() }).containsExactly("orderedList", "taskList", "orderedList")
+        assertThat(mixed.get(2).path("attrs").path("start").asInt()).isEqualTo(3)
+    }
+
     @Test
     fun `a picture at a web address is not fetched, and stays a link to it`() {
         val doc = content.checked(markdown.document("![logo](https://example.invalid/logo.png)"), 1)

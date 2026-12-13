@@ -1,0 +1,138 @@
+# Admin -> Settings -> Feed sources.
+#
+# An installation-wide block list or allow list of where the Feeds page may
+# read from: RSS and Atom addresses and fediverse servers. Workflow and web
+# search sources name no server and are never affected. Every door that adds,
+# previews, suggests or reads a source asks the same matcher; the proxy rules
+# still apply on top of it.
+
+extend type Query {
+    "The mode, its rules and the existing sources it stops. Administrators only."
+    feedPolicy: FeedPolicy!
+    """
+    What a source would meet: allowed or refused, and which rule decided. An
+    RSS address, or for a fediverse kind its server (or `name@server`). With
+    `draft`, the policy as a screen holds it before saving; without, the stored
+    one. `kind` is RSS where left out. Administrators only.
+    """
+    feedPolicyCheck(address: String!, kind: FeedSourceKind, draft: FeedPolicyInput): FeedPolicyCheck!
+    "The existing sources `draft` - or the stored policy - stops being read. Administrators only."
+    feedPolicyImpact(draft: FeedPolicyInput): FeedPolicyImpact!
+}
+
+extend type Mutation {
+    """
+    The mode and its rules, replacing what was there. Refused whole, naming the
+    rule, where one is not a host, a server or an address. Administrators only.
+    """
+    saveFeedPolicy(input: FeedPolicyInput!): FeedPolicy!
+}
+
+type FeedPolicy {
+    mode: FeedPolicyMode!
+    "In the order they were written; the first that matches is the one named. Kept while the mode is OFF."
+    rules: [FeedPolicyRule!]!
+    "The existing sources this policy stops being read."
+    impact: FeedPolicyImpact!
+}
+
+enum FeedPolicyMode {
+    "Every source may be read."
+    OFF
+    "Every source but those a rule matches."
+    BLOCK
+    "Only the sources a rule matches."
+    ALLOW
+}
+
+enum FeedPolicyMatch {
+    "A domain and every name under it: example.com is news.example.com too; * is every host."
+    HOST
+    "A fediverse server exactly: the one a source reads, or where an account or community it names lives."
+    SERVER
+    "Every address that starts so, scheme and www. aside."
+    ADDRESS
+}
+
+type FeedPolicyRule {
+    match: FeedPolicyMatch!
+    value: String!
+    "Only sources of this kind; every RSS and fediverse kind where null."
+    kind: FeedSourceKind
+    "Why, in the administrator's words; shown to whoever is refused."
+    note: String
+}
+
+input FeedPolicyInput {
+    mode: FeedPolicyMode!
+    rules: [FeedPolicyRuleInput!]!
+}
+
+input FeedPolicyRuleInput {
+    match: FeedPolicyMatch!
+    value: String!
+    kind: FeedSourceKind
+    note: String
+}
+
+type FeedPolicyCheck {
+    allowed: Boolean!
+    outcome: FeedPolicyOutcome!
+    "The rule that decided, by its place in the list from 1; null where none matched."
+    matchedRule: Int
+    "What a refusal names: the rule's host or address, or the source's own server."
+    what: String!
+    "What somebody adding it would be told, in English; null where it is allowed."
+    message: String
+}
+
+enum FeedPolicyOutcome {
+    "The policy is off."
+    OFF
+    "A workflow or web search source, which reads no server somebody names."
+    NOT_GOVERNED
+    "Block list, and no rule matches."
+    NOT_BLOCKED
+    "Allow list, and a rule matches."
+    ALLOWED
+    "Block list, and a rule matches."
+    BLOCKED
+    "Allow list, and no rule matches."
+    NOT_LISTED
+}
+
+type FeedPolicyImpact {
+    "How many existing sources it stops being read, and in how many workspaces."
+    sources: Int!
+    workspaces: Int!
+    "The first hundred of them, by workspace."
+    affected: [FeedPolicyAffected!]!
+}
+
+type FeedPolicyAffected {
+    workspaceId: ID!
+    workspaceName: String!
+    kind: FeedSourceKind!
+    "Its name where the workspace shares it; null on a private one."
+    name: String
+    "Its address, or its server and what it reads there."
+    address: String!
+    "The rule that blocks it, by place from 1; null where an allow list does not name it."
+    rule: Int
+}
+
+"Why a source is not read any more: the installation's feed policy stops it."
+type FeedSourceBlock {
+    outcome: FeedPolicyOutcome!
+    "What the rule names, or the source's own server under an allow list."
+    what: String!
+    "The administrator's reason, where the rule gives one."
+    note: String
+    "The sentence, in English."
+    message: String!
+}
+
+extend type FeedSource {
+    "Set where the installation's feed policy stops this source being read; its entries stay readable."
+    blocked: FeedSourceBlock
+}

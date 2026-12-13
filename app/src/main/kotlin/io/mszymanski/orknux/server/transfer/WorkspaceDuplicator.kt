@@ -1026,7 +1026,15 @@ class WorkspaceDuplicator(
         put("fediverseTarget", source.fediverseTarget)
         put("mastodonTimeline", source.mastodonTimeline?.name)
         put("lemmySort", source.lemmySort?.name)
+        put("peertubeListing", source.peertubeListing?.name)
+        put("lemmyReads", source.lemmyReads?.name)
+        row.put("fediverseSensitive", source.fediverseSensitive)
         row.put("createdBy", source.createdBy)
+        row.put("shared", source.shared)
+        val lists = row.putArray("lists")
+        source.placements.forEach { at ->
+            lists.addObject().put("user", at.user).put("list", at.list).put("isDefault", at.isDefault).put("collapsed", at.collapsed).put("shared", at.shared)
+        }
         val entries = row.putArray("items")
         source.items.forEach { item ->
             val one = entries.addObject()
@@ -1042,10 +1050,21 @@ class WorkspaceDuplicator(
             at("discussionUrl", item.discussionUrl)
             if (item.points == null) one.putNull("points") else one.put("points", item.points)
             if (item.commentCount == null) one.putNull("commentCount") else one.put("commentCount", item.commentCount)
+            one.put("sensitive", item.sensitive)
+            item.media?.let { media ->
+                val audio = one.putObject("media").put("url", media.url)
+                if (media.type == null) audio.putNull("type") else audio.put("type", media.type)
+                if (media.bytes == null) audio.putNull("bytes") else audio.put("bytes", media.bytes)
+                if (media.durationSeconds == null) audio.putNull("durationSeconds") else audio.put("durationSeconds", media.durationSeconds)
+                if (media.episode == null) audio.putNull("episode") else audio.put("episode", media.episode)
+                if (media.season == null) audio.putNull("season") else audio.put("season", media.season)
+                if (media.explicit == null) audio.putNull("explicit") else audio.put("explicit", media.explicit)
+            }
             val marks = one.putArray("states")
             item.states.forEach { state ->
                 val mark = marks.addObject().put("user", state.user).put("bookmarked", state.bookmarked)
                 if (state.readAt == null) mark.putNull("readAt") else mark.put("readAt", state.readAt.format(DateTimeFormatter.ISO_OFFSET_DATE_TIME))
+                if (state.position != null) mark.put("position", state.position)
             }
         }
     }

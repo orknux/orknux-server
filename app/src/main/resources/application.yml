@@ -127,6 +127,20 @@ logging:
 
 server:
   port: ${ORKNUX_PORT:8080}
+  # Answers compressed for a browser that accepts it. A chat opened on a phone
+  # read a quarter of a megabyte of JSON before it drew; gzip makes that a
+  # fraction. The interface's scripts are not compressed here but by the build
+  # (InterfaceResources sends the .br or .gz written beside each).
+  #
+  # The types are named rather than left to Boot's list, so that what is not
+  # named is never compressed - above all `text/event-stream`: a chat's answer
+  # and every live view are server-sent events, pushed a frame at a time, and a
+  # compressor between a frame and the socket holds it back until it has enough
+  # to be worth sending. Off where a proxy in front already compresses.
+  compression:
+    enabled: ${ORKNUX_HTTP_COMPRESSION:true}
+    mime-types: application/json,application/graphql-response+json,text/html,text/css,text/javascript,application/javascript,image/svg+xml
+    min-response-size: 2KB
   servlet:
     session:
       # How long a session survives without being used. Boot's default is 30
@@ -264,6 +278,13 @@ orknux:
     # something trusted with it.
     tavily-url: ${ORKNUX_SEARCH_TAVILY_URL:https://api.tavily.com/search}
     brave-url: ${ORKNUX_SEARCH_BRAVE_URL:https://api.search.brave.com/res/v1}
+  feed:
+    # Where a Pixelfed hashtag field looks for hashtags past what the Pixelfed
+    # server shows without an account - Pixelfed keeps its own search to its
+    # members, and a hashtag is the same word on every server. A Mastodon
+    # server's public hashtag search; each row found there says so, and is
+    # checked against the Pixelfed server where it can be. Empty asks nowhere.
+    hashtag-server: ${ORKNUX_FEED_HASHTAG_SERVER:https://mastodon.social}
   marketplace:
     # Where the plugin catalog is read from. This server holds no catalog of
     # its own: it asks, and installs from the URL the answer carries. Blank
@@ -1101,7 +1122,7 @@ orknux:
     # How often an RSS feed on the feeds page is read again, in minutes; Refresh reads it at once.
     feed.fetch.minutes: ${ORKNUX_TUNING_FEED_FETCH_MINUTES:30}
     feed.fetch.seconds: ${ORKNUX_TUNING_FEED_FETCH_SECONDS:20}
-    feed.page.mb: ${ORKNUX_TUNING_FEED_PAGE_MB:5}
+    feed.page.mb: ${ORKNUX_TUNING_FEED_PAGE_MB:30}
     # How many items each feed source keeps; the oldest go first.
     feed.items.kept: ${ORKNUX_TUNING_FEED_ITEMS_KEPT:500}
     # How much of an article's text Summarize sends to the model or agent, in characters.
@@ -1111,12 +1132,18 @@ orknux:
     # The most feeds one OPML import may add, and the largest OPML file read, in MB.
     feed.opml.feeds: ${ORKNUX_TUNING_FEED_OPML_FEEDS:500}
     feed.opml.mb: ${ORKNUX_TUNING_FEED_OPML_MB:2}
-    # How many posts a Mastodon or Lemmy source asks its server for at a time (Mastodon gives at most 40).
+    # How many posts a Mastodon, Lemmy, Pixelfed or PeerTube source asks its server for at a time (Mastodon gives at most 40).
     feed.fediverse.posts: ${ORKNUX_TUNING_FEED_FEDIVERSE_POSTS:40}
     # How long a Mastodon or Lemmy server that answered 429 without saying how long is left alone, in seconds.
     feed.fediverse.wait.seconds: ${ORKNUX_TUNING_FEED_FEDIVERSE_WAIT_SECONDS:60}
     # How many communities, hashtags or accounts the Add a source dialog asks a Mastodon or Lemmy server for as somebody types.
     feed.fediverse.suggestions: ${ORKNUX_TUNING_FEED_FEDIVERSE_SUGGESTIONS:8}
+    # How many pages of a Pixelfed hashtag one read asks for (about nine posts a page, one request each).
+    feed.pixelfed.tag.pages: ${ORKNUX_TUNING_FEED_PIXELFED_TAG_PAGES:3}
+    # How long the hashtags a Pixelfed or PeerTube server's trending posts and videos carry are kept for its tag field, in minutes.
+    feed.fediverse.tags.minutes: ${ORKNUX_TUNING_FEED_FEDIVERSE_TAGS_MINUTES:30}
+    # How many of a PeerTube server's videos are read, one request each, for the tags its tag field offers.
+    feed.peertube.tag.videos: ${ORKNUX_TUNING_FEED_PEERTUBE_TAG_VIDEOS:40}
     action.retry.seconds: ${ORKNUX_TUNING_ACTION_RETRY_SECONDS:30}
     action.wait.seconds: ${ORKNUX_TUNING_ACTION_WAIT_SECONDS:3600}
     trigger.remember.minutes: ${ORKNUX_TUNING_TRIGGER_REMEMBER_MINUTES:10}

@@ -608,7 +608,17 @@ private fun feedFrom(feed: JsonNode, at: Int): FeedTransfer.Source {
         fediverseTarget = text(feed, "fediverseTarget"),
         mastodonTimeline = io.mszymanski.orknux.server.feed.FeedMastodonTimeline.entries.firstOrNull { it.name == text(feed, "mastodonTimeline") },
         lemmySort = io.mszymanski.orknux.server.feed.FeedLemmySort.entries.firstOrNull { it.name == text(feed, "lemmySort") },
+        peertubeListing = io.mszymanski.orknux.server.feed.FeedPeertubeListing.entries.firstOrNull { it.name == text(feed, "peertubeListing") },
+        lemmyReads = io.mszymanski.orknux.server.feed.FeedLemmyReads.entries.firstOrNull { it.name == text(feed, "lemmyReads") },
+        fediverseSensitive = feed.path("fediverseSensitive").asBoolean(false),
         createdBy = text(feed, "createdBy") ?: OPEN_ACCESS_OWNER,
+        // A file from before sources could be private carries none: every source there was the whole workspace's.
+        shared = feed.path("shared").asBoolean(true),
+        placements = feed.path("lists").values().mapNotNull { at ->
+            val user = text(at, "user") ?: return@mapNotNull null
+            val list = text(at, "list")?.trim()?.ifEmpty { null } ?: return@mapNotNull null
+            FeedTransfer.Placement(user, list.take(io.mszymanski.orknux.server.feed.FeedList.NAME_LENGTH), at.path("isDefault").asBoolean(false), at.path("collapsed").asBoolean(false), at.path("shared").asBoolean(false))
+        },
         items = feed.path("items").values().mapIndexed { index, item ->
             FeedTransfer.Item(
                 guid = item.required("guid", "Entry ${index + 1} of the feed $name"),
@@ -622,8 +632,28 @@ private fun feedFrom(feed: JsonNode, at: Int): FeedTransfer.Source {
                 discussionUrl = text(item, "discussionUrl"),
                 points = item.path("points").takeIf { it.isIntegralNumber }?.asInt(),
                 commentCount = item.path("commentCount").takeIf { it.isIntegralNumber }?.asInt(),
+                sensitive = item.path("sensitive").asBoolean(false),
                 states = item.path("states").values().mapNotNull { state ->
-                    text(state, "user")?.let { FeedTransfer.State(it, fileTime(state.path("readAt")), state.path("bookmarked").asBoolean(false)) }
+                    text(state, "user")?.let {
+                        FeedTransfer.State(
+                            it, fileTime(state.path("readAt")), state.path("bookmarked").asBoolean(false),
+                            state.path("position").takeIf { at -> at.isIntegralNumber }?.asInt(),
+                        )
+                    }
+                },
+                // A file from before podcasts carries no media, and its entries arrive as the articles they were.
+                media = item.path("media").takeIf { it.isObject }?.let { media ->
+                    text(media, "url")?.takeIf { it.startsWith("https://") || it.startsWith("http://") }?.let { url ->
+                        io.mszymanski.orknux.server.feed.FeedMedia(
+                            url = url.take(io.mszymanski.orknux.server.feed.FeedSource.URL_LENGTH),
+                            type = text(media, "type")?.take(io.mszymanski.orknux.server.feed.FeedItem.MEDIA_TYPE_LENGTH),
+                            bytes = media.path("bytes").takeIf { it.isIntegralNumber }?.asLong(),
+                            durationSeconds = media.path("durationSeconds").takeIf { it.isIntegralNumber }?.asInt(),
+                            episode = media.path("episode").takeIf { it.isIntegralNumber }?.asInt(),
+                            season = media.path("season").takeIf { it.isIntegralNumber }?.asInt(),
+                            explicit = media.path("explicit").takeIf { it.isBoolean }?.asBoolean(),
+                        )
+                    }
                 },
             )
         },

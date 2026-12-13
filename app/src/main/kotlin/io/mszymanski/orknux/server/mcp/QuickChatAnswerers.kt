@@ -93,7 +93,7 @@ class QuickChatAnswerers(
         val mayWrite = workspace.quickChatMayWrite
         return when (answerer) {
             is QuickChatAnswerer.Asked ->
-                answerAs(answerer.agent, workspaceId, mayWrite, page, subjects.describe(page?.subject, workspaceId), said, asker)
+                answerAs(answerer.agent, workspaceId, mayWrite, page, subjects.describe(page?.subject, workspaceId, asker), said, asker)
             is QuickChatAnswerer.Model -> quickChat.answer(answerer.id, workspaceId, mayWrite, page, said, asker)
             QuickChatAnswerer.WorkspaceModel -> quickChatModels.of(workspace)
                 ?.let { quickChat.answer(it, workspaceId, mayWrite, page, said, asker) }
@@ -167,7 +167,7 @@ class QuickChatAnswerers(
                 },
             QuickChat.pageParagraph(page, subject),
         ).joinToString("\n\n")
-        val turns = listOf(ChatTurn("system", system)) + said
+        val turns = listOf(ChatTurn("system", system)) + QuickChat.placed(said, page)
         val completion = conversation.answer(modelId, agent, turns, into = into, readOnly = !mayWrite)
         return QuickChat.Answer(completion)
     }

@@ -23,6 +23,7 @@ import org.springframework.transaction.annotation.Transactional
  * and a line per shape per visit would bury the log. Choosing the connection
  * is, as the workspace's other choices are.
  */
+@io.mszymanski.orknux.server.modules.ModuleDoor(io.mszymanski.orknux.server.modules.OrknuxModule.DIAGRAMS)
 @Controller
 class DiagramSourcesAPI(
     @param:org.springframework.context.annotation.Lazy private val sharing: io.mszymanski.orknux.server.sharing.WorkspaceSharing,

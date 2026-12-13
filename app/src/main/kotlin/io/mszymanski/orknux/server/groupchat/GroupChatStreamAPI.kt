@@ -1,7 +1,5 @@
 package io.mszymanski.orknux.server.groupchat
 
-import io.mszymanski.orknux.server.attachment.InstallationSettings
-import io.mszymanski.orknux.server.chat.ChatDisabledException
 import io.mszymanski.orknux.server.stream.ReaderWatch
 import io.mszymanski.orknux.server.stream.ServerSentEvents
 import io.mszymanski.orknux.server.stream.Untimed
@@ -44,15 +42,16 @@ class GroupChatStreamAPI(
     private val chats: GroupChats,
     private val answering: GroupChatAgents,
     private val hub: GroupChatHub,
-    private val settings: InstallationSettings,
     private val readers: ReaderWatch,
     private val mapper: ObjectMapper,
+    /** Whether this door is switched off in Admin -> Settings -> Modules. */
+    private val pages: io.mszymanski.orknux.server.modules.ModuleSwitches,
 ) {
 
     @Untimed
     @GetMapping("/api/group-chats/{id}/follow", produces = [MediaType.TEXT_EVENT_STREAM_VALUE])
     fun follow(@PathVariable id: Long, response: HttpServletResponse): StreamingResponseBody {
-        if (!settings.chatEnabled()) throw ChatDisabledException()
+        pages.require(io.mszymanski.orknux.server.modules.OrknuxModule.GROUP_CHATS)
         val group = chats.requireMember(id)
         response.setHeader("Cache-Control", "no-cache, no-transform")
         response.setHeader("X-Accel-Buffering", "no")

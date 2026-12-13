@@ -39,6 +39,7 @@ import java.util.Base64
  * checked by the same [SheetWorkbook], held to the same Tunable and written in
  * the audit log in the same words, under the name of whoever asked.
  */
+@io.mszymanski.orknux.server.modules.ModuleDoor(io.mszymanski.orknux.server.modules.OrknuxModule.SHEETS)
 @Controller
 class SheetAPI(
     private val sheets: SheetRepository,

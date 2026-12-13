@@ -57,7 +57,11 @@ interface InstallationSettingRepository : JpaRepository<InstallationSetting, Str
 /** Where a name that is typed twice would be a bug. */
 object SettingNames {
     const val ATTACHMENTS_ENABLED = "attachments.enabled"
-    const val CHAT_ENABLED = "chat.enabled"
+    /** The Chat perspective's switch in Admin -> Settings -> Modules; `chat.enabled` until V741 moved it. */
+    const val CHAT_ENABLED = "modules.chat.enabled"
+
+    /** The Chats page's switch under it; see ModuleSwitches. */
+    const val CHAT_CHATS_ENABLED = "modules.chat.chats.enabled"
 
     /** Whether a chat answer's shell blocks carry a Run button. */
     const val CHAT_RUN_COMMANDS = "chat.run.commands"
@@ -320,8 +324,9 @@ class InstallationSettings(
      */
     fun chatEnabled(): Boolean {
         if (!chat.enabled) return false
-        val held = settings.findByIdOrNull(SettingNames.CHAT_ENABLED) ?: return true
-        return held.value.toBooleanStrictOrNull() ?: true
+        // The perspective and its Chats page, both switched in Admin -> Settings -> Modules.
+        return listOf(SettingNames.CHAT_ENABLED, SettingNames.CHAT_CHATS_ENABLED)
+            .all { settings.findByIdOrNull(it)?.value?.toBooleanStrictOrNull() ?: true }
     }
 
     /** Whether the screen may offer the switch at all. */

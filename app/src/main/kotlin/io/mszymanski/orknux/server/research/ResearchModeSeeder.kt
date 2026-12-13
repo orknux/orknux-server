@@ -22,12 +22,19 @@ class ResearchModeSeeder(
     private val modes: ResearchModes,
     /** The research agents an earlier version made, taken away where untouched. */
     private val seededAgents: SeededResearchAgents,
+    /**
+     * Research switched off in Admin -> Settings -> Modules seeds nothing: its
+     * modes are made for a workspace the first time it opens research
+     * (ResearchAPI ensures them), so one switched back on loses nothing.
+     */
+    private val pages: io.mszymanski.orknux.server.modules.ModuleSwitches,
 ) {
 
     private val log = LoggerFactory.getLogger(javaClass)
 
     @EventListener(ApplicationReadyEvent::class)
     fun seed() {
+        if (!pages.enabled(io.mszymanski.orknux.server.modules.OrknuxModule.RESEARCH)) return
         workspaces.findAll().forEach { workspace ->
             val id = workspace.id ?: return@forEach
             runCatching { modes.ensure(id) }
