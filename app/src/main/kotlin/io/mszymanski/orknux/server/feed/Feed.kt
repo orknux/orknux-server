@@ -300,6 +300,18 @@ class FeedItem(
     /** Whether its server marks it NSFW; only a source that asks for such posts keeps one, and the pane hides its pictures until asked. */
     @Column(name = "sensitive", nullable = false)
     var sensitive: Boolean = false,
+
+    /**
+     * What it is to look at - news, audio, video or pictures - as
+     * [FeedItemTypes] decides it whenever the item is written; what the list's
+     * type filter, its mark-all-read and the type icon on a row go by. Null
+     * only on a row from before there was a type that the migration could not
+     * decide in SQL and [FeedItemTypeSweep] has not reached yet, which reads as
+     * NEWS meanwhile.
+     */
+    @Enumerated(EnumType.STRING)
+    @Column(name = "item_type", length = 8)
+    var type: FeedItemType? = null,
 ) {
     companion object {
         const val MEDIA_TYPE_LENGTH = 100
@@ -413,6 +425,17 @@ interface FeedItemRepository : JpaRepository<FeedItem, Long>, JpaSpecificationEx
 
     @Query("SELECT i.id FROM FeedItem i WHERE i.workspaceId = :workspaceId")
     fun idsIn(@Param("workspaceId") workspaceId: Long): List<Long>
+
+    /** A source's items of one type. */
+    @Query("SELECT i.id FROM FeedItem i WHERE i.sourceId = :sourceId AND i.type = :type")
+    fun idsOf(@Param("sourceId") sourceId: Long, @Param("type") type: FeedItemType): List<Long>
+
+    /** A source's items no type was written on yet: NEWS until [FeedItemTypeSweep] reaches them. */
+    @Query("SELECT i.id FROM FeedItem i WHERE i.sourceId = :sourceId AND i.type IS NULL")
+    fun untypedIdsOf(@Param("sourceId") sourceId: Long): List<Long>
+
+    /** Items no type was written on yet, a batch at a time: what [FeedItemTypeSweep] works through. */
+    fun findByTypeIsNull(page: Pageable): List<FeedItem>
 }
 
 interface FeedItemStateRepository : JpaRepository<FeedItemState, FeedItemStateId> {

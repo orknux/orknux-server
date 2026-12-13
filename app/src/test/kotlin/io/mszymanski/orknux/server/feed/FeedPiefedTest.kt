@@ -111,6 +111,15 @@ class FeedPiefedTest(
         assertThat(picture.link).isEqualTo("$server/post/14")
         assertThat(picture.content).contains("<img src=\"https://pics.invalid/image?id=7\" alt=\"A tabby asleep\"")
         assertThat(held.values.map { it.sensitive }).containsOnly(false)
+        // Each listed under the type the Feeds filter chooses by: the gallery and the picture as pictures, the clip as a video, the note as news.
+        assertThat(held.mapValues { it.value.type }).containsExactlyInAnyOrderEntriesOf(
+            mapOf(
+                "Two by the sea" to FeedItemType.IMAGE,
+                "A short clip" to FeedItemType.VIDEO,
+                "Morning light over the harbour" to FeedItemType.NEWS,
+                "A cat" to FeedItemType.IMAGE,
+            ),
+        )
 
         // Lemmy has the server's listings too, but not PieFed's Popular, feeds or topics.
         addPiefed(null, reads = "POPULAR", kind = "LEMMY").errors().satisfy {
@@ -314,8 +323,10 @@ class FeedPiefedTest(
                         uri.path == "/api/alpha/search" -> reply(
                             200,
                             """{"comments":[],"communities":[${community("technology", "Technology", "http://$here/c/technology", true, 900)},""" +
-                                """${community("technology", "Technology news", "https://lemmy.invalid/c/technology", false, 69000)},""" +
-                                """{"community":{"name":"nsfwtech","actor_id":"https://lemmy.invalid/c/nsfwtech","nsfw":true},"counts":{}}],"posts":[]}""",
+                                """${community("technology", "Technology news", "https://lemmy.invalid/c/technology", false, 69000)}""" +
+                                // As PieFed: its search returns communities marked NSFW only when asked with nsfw=Include.
+                                (if (query.contains("nsfw=Include")) """,{"community":{"name":"nsfwtech","actor_id":"https://lemmy.invalid/c/nsfwtech","nsfw":true},"counts":{}}""" else "") +
+                                """],"posts":[]}""",
                         )
                         uri.path == "/api/alpha/community/list" -> reply(200, """{"communities":[${community("world", "World", "https://quokk.invalid/c/world", false, 1278)}]}""")
                         else -> reply(404, """{"error":"Not found"}""")

@@ -288,7 +288,10 @@ class FeedService(
                         points = entry.points,
                         commentCount = entry.comments,
                         sensitive = entry.sensitive,
-                    ).also { episodeOf(it, entry.media) },
+                    ).also {
+                        episodeOf(it, entry.media)
+                        it.type = FeedItemTypes.of(it, source.kind)
+                    },
                 )
                 added++
             } else {
@@ -314,6 +317,8 @@ class FeedService(
                 item.sensitive = entry.sensitive
                 // A show that re-encodes or moves its audio says so on its next read; an episode is never taken away.
                 entry.media?.let { episodeOf(item, it) }
+                // A post edited into a picture post, or given its video, is listed as what it is now.
+                item.type = FeedItemTypes.of(item, source.kind)
                 if (changed) item.fetchedAt = now
                 items.save(item)
             }
@@ -387,6 +392,7 @@ class FeedService(
      * included and [until] not, either end open when null. [among], where it
      * is given, keeps the items of those sources only - what the person asking
      * may read, or the sources of one of their lists - and none where it is empty.
+     * [type] keeps the items of that [FeedItemType] only.
      */
     fun page(
         workspaceId: Long,
@@ -397,12 +403,13 @@ class FeedService(
         since: OffsetDateTime? = null,
         until: OffsetDateTime? = null,
         among: Collection<Long>? = null,
+        type: FeedItemType? = null,
     ): List<FeedItem> {
         if (among != null && among.isEmpty()) return emptyList()
         val words = wordsOf(query)
-        if (words.isNotEmpty() || since != null || until != null || among != null) {
+        if (words.isNotEmpty() || since != null || until != null || among != null || type != null) {
             val order = Sort.by(Sort.Order.desc("publishedAt"), Sort.Order.desc("id"))
-            return items.findAll(narrowed(workspaceId, sourceId, words, since, until, among), PageRequest.of(page, size, order)).content
+            return items.findAll(narrowed(workspaceId, sourceId, words, since, until, among, type), PageRequest.of(page, size, order)).content
         }
         val request = PageRequest.of(page, size)
         return if (sourceId == null) {
@@ -419,11 +426,17 @@ class FeedService(
         since: OffsetDateTime?,
         until: OffsetDateTime?,
         among: Collection<Long>?,
+        type: FeedItemType?,
     ): Specification<FeedItem> =
         Specification { root, _, cb ->
             val where = mutableListOf(cb.equal(root.get<Long>("workspaceId"), workspaceId))
             sourceId?.let { where += cb.equal(root.get<Long>("sourceId"), it) }
             among?.let { where += root.get<Long>("sourceId").`in`(it) }
+            type?.let {
+                val typed = cb.equal(root.get<FeedItemType>("type"), it)
+                // An entry not typed yet reads as news until FeedItemTypeSweep reaches it.
+                where += if (it == FeedItemType.NEWS) cb.or(typed, cb.isNull(root.get<FeedItemType>("type"))) else typed
+            }
             since?.let { where += cb.greaterThanOrEqualTo(root.get("publishedAt"), it) }
             until?.let { where += cb.lessThan(root.get("publishedAt"), it) }
             for (word in words) {

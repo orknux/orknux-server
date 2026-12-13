@@ -24,6 +24,9 @@ import java.util.concurrent.atomic.AtomicBoolean
  * happens, as it happens:
  *
  * - `message` - something said, by a person or an agent, as `GroupChatMessage`;
+ * - `notice` - something that happened - somebody added, removed or leaving,
+ *   a rename - as `GroupChatNotice`; it comes before the `members` that says
+ *   to read who is in it again;
  * - `working` / `idle` - an agent began a turn, and ended it;
  * - `work` - a frame of that turn's round, under the agent's id and numbered
  *   from nought: `thinking`, `thought`, `said`, `call` and `called`, in the

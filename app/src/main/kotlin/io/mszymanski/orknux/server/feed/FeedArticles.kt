@@ -94,9 +94,6 @@ class FeedArticles(
         return FeedArticle(safe, text, fromFeed = false)
     }
 
-    /** A picture and at most a caption: an entry whose picture is the point, not a teaser for an article. */
-    private fun pictureWithCaption(html: String): Boolean =
-        html.contains("<img", ignoreCase = true) && FeedText.plain(html).length <= CAPTION_MOST
 
     /**
      * A picture's words: its caption, and what its alt and title say - xkcd's joke is in the title. Without
@@ -117,15 +114,23 @@ class FeedArticles(
         return FeedArticle(html, FeedText.plain(html), fromFeed = true, problem = problem)
     }
 
-    private companion object {
+    companion object {
+        /**
+         * A picture and at most a caption: an entry whose picture is the point, not a teaser for an
+         * article. The pane shows such an entry as the feed carried it, and [FeedItemTypes] counts it
+         * among the pictures - one rule, so what is listed under Images is what reads as one.
+         */
+        fun pictureWithCaption(html: String): Boolean =
+            html.contains("<img", ignoreCase = true) && FeedText.plain(html).length <= CAPTION_MOST
+
         /**
          * How much text an entry has to carry to be read as it is rather than
          * fetched: a format of what a summary line is, not a behaviour. Below it
          * a feed is giving a teaser, above it the article.
          */
-        const val CARRIED_ENOUGH = 600
+        private const val CARRIED_ENOUGH = 600
 
         /** The most text a picture's entry carries and still counts as a caption: a format, as above. */
-        const val CAPTION_MOST = 300
+        private const val CAPTION_MOST = 300
     }
 }

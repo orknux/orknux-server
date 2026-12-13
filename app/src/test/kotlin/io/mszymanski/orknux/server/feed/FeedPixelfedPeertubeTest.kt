@@ -140,6 +140,8 @@ class FeedPixelfedPeertubeTest(
         assertThat(sensitive.content).contains("https://files.invalid/night.jpg")
         // No caption: its photo's description is no title either, and none is invented beyond who posted it.
         assertThat(byTitle.getValue("A photo by @carol@far.invalid").imageUrl).isEqualTo("https://files.invalid/fern.jpg")
+        // A photo post is a picture whatever its caption says, behind a warning or not.
+        assertThat(byTitle.values.map { it.type }).containsOnly(FeedItemType.IMAGE)
         graphQlTester.document("""{ feedArticle(itemId: ${lake.id}) { fromFeed problem } }""").execute()
             .path("feedArticle.fromFeed").entity(Boolean::class.java).isEqualTo(true)
             .path("feedArticle.problem").valueIsNull()
@@ -198,6 +200,8 @@ class FeedPixelfedPeertubeTest(
         assertThat(video.points).isEqualTo(9)
         assertThat(video.commentCount).isEqualTo(2)
         assertThat(video.author).isEqualTo("Free Software @fsf_channel@tube.invalid")
+        // A PeerTube entry carries no enclosure, and is a video all the same.
+        assertThat(video.type).isEqualTo(FeedItemType.VIDEO)
         assertThat(video.content).contains("src=\"https://tube.invalid/thumb-1280.jpg\"", "▶ Watch on tube.invalid (1:02:03)", "<strong>step</strong>")
             .doesNotContain("<iframe", "<script")
 

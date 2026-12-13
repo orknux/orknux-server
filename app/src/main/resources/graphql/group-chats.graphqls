@@ -15,6 +15,9 @@ extend type Query {
     "Everything said in a group chat, in order, with who said each."
     groupChatMessages(id: ID!): [GroupChatMessage!]!
 
+    "What happened in a group chat - who was added, removed or left, what it was renamed to - in order, each placed among the messages by its index."
+    groupChatNotices(id: ID!): [GroupChatNotice!]!
+
     "The people and agents that may be put in a group chat of this workspace."
     groupChatCandidates(workspaceId: ID!): GroupChatCandidates!
 }
@@ -110,6 +113,42 @@ type GroupChatMessage {
     agentId: ID
     authorName: String!
     at: String
+}
+
+"What a group chat notice says happened."
+enum GroupChatNoticeKind {
+    "The channel was started."
+    STARTED
+    "People, agents or both were put in."
+    ADDED
+    "Somebody was taken out by somebody else."
+    REMOVED
+    "Somebody left."
+    LEFT
+    "The channel was renamed; detail is the new name."
+    RENAMED
+    "An agent was told to reply differently; detail is the new GroupChatReplies."
+    REPLIES
+}
+
+"Something that happened in a group chat, said in its conversation. Not a message: it is never unread and wakes no agent."
+type GroupChatNotice {
+    id: ID!
+    "Where it falls: the thread's length when it happened, so it is drawn before the message of this index."
+    index: Int!
+    kind: GroupChatNoticeKind!
+    "Who did it."
+    actorUsername: String!
+    actorName: String!
+    "The people it is about, by the names they had then."
+    people: [String!]!
+    "The agents it is about, by the names they had then."
+    agents: [String!]!
+    "The new name for RENAMED, the new reply setting for REPLIES."
+    detail: String
+    at: String!
+    "The notice as an English sentence: what the channel's agents read."
+    text: String!
 }
 
 type GroupChatCandidates {

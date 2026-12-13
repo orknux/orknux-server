@@ -294,7 +294,7 @@ class FeedTransfer(
                         season = item.media?.season,
                         explicitContent = item.media?.explicit,
                         sensitive = item.sensitive,
-                    ),
+                    ).also { it.type = io.mszymanski.orknux.server.feed.FeedItemTypes.of(it, made.kind) },
                 )
                 item.states.distinctBy { ownerOf(it.user, by) }.forEach { state ->
                     states.save(

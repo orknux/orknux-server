@@ -150,7 +150,9 @@ class FeedFediverseSuggestions(
         val name = said.substringBefore('@').trim()
         val far = said.substringAfter('@', "").trim().lowercase()
         // A source that reads posts marked NSFW is offered the communities marked so too, asked for by name as the posts are.
-        val shown = if (sensitive) "&show_nsfw=true" else ""
+        // Both spellings: PieFed's community list reads show_nsfw (as Lemmy does) but its search reads nsfw=Include,
+        // and answered by name a sensitive community was left out of what was searched for.
+        val shown = if (sensitive) "&show_nsfw=true&nsfw=Include" else ""
         val answer = if (name.isEmpty()) {
             api.get(server, "$base/community/list?type_=All&sort=TopAll&limit=$most$shown")
         } else {

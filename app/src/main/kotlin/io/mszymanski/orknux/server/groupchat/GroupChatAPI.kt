@@ -88,6 +88,16 @@ class GroupChatAPI(
         return chats.thread(group).map(GroupChatMessageView::of)
     }
 
+    /**
+     * What happened in a group chat - who was added, who left, what it is
+     * called now - in order, each placed among the messages by `index`.
+     */
+    @QueryMapping
+    fun groupChatNotices(@Argument id: Long): List<GroupChatNoticeView> {
+        val group = chats.requireMember(id)
+        return chats.notices(group).map(GroupChatNoticeView::of)
+    }
+
     @QueryMapping
     @Transactional(readOnly = true)
     fun groupChatCandidates(@Argument workspaceId: Long): GroupChatCandidatesView {
@@ -110,6 +120,7 @@ class GroupChatAPI(
         val theAgents = input.agents.orEmpty().map { chats.usableAgent(input.workspaceId, it.agentId) to it.replies }
         val group = chats.create(input.workspaceId, input.title)
         audit.record(input.workspaceId, WorkspaceAuditCategory.CHAT, "Group chat ${group.title} started")
+        chats.notice(group, GroupChatNoticeKind.STARTED)
         people.forEach { person ->
             chats.addPerson(group, person.username)
             audit.record(input.workspaceId, WorkspaceAuditCategory.CHAT, "${person.username} added to group chat ${group.title}")
@@ -117,6 +128,15 @@ class GroupChatAPI(
         theAgents.forEach { (agent, replies) ->
             chats.addAgent(group, requireNotNull(agent.id), replies)
             audit.record(input.workspaceId, WorkspaceAuditCategory.CHAT, agentAdded(agent.name, group.title, replies))
+        }
+        // Everybody it was started with, as one line: one act, one notice.
+        if (people.isNotEmpty() || theAgents.isNotEmpty()) {
+            chats.notice(
+                group,
+                GroupChatNoticeKind.ADDED,
+                people = people.map { chats.nameOf(it.username) },
+                agents = theAgents.map { it.first.name },
+            )
         }
         return describe(group)
     }
@@ -130,6 +150,7 @@ class GroupChatAPI(
         val renamed = chats.rename(group, title)
         if (before != renamed.title) {
             audit.record(group.workspaceId, WorkspaceAuditCategory.CHAT, "Group chat $before renamed to ${renamed.title}")
+            told(chats.notice(renamed, GroupChatNoticeKind.RENAMED, detail = renamed.title))
         }
         hub.post(id, "members", mapOf<String, Any>())
         return describe(renamed)
@@ -154,8 +175,12 @@ class GroupChatAPI(
         val group = chats.requireMember(id)
         if (group.direct) throw DirectChatPeopleFixedException()
         val person = chats.requirePerson(chats.workspaceOf(group), username)
+        val already = chats.membersOf(id).any { it.userId == person.username }
         chats.addPerson(group, person.username)
-        audit.record(group.workspaceId, WorkspaceAuditCategory.CHAT, "${person.username} added to group chat ${group.title}")
+        if (!already) {
+            audit.record(group.workspaceId, WorkspaceAuditCategory.CHAT, "${person.username} added to group chat ${group.title}")
+            told(chats.notice(group, GroupChatNoticeKind.ADDED, people = listOf(chats.nameOf(person.username))))
+        }
         hub.post(id, "members", mapOf<String, Any>())
         return describe(group)
     }
@@ -166,12 +191,17 @@ class GroupChatAPI(
         val group = chats.requireMember(id)
         val agent = chats.usableAgent(group.workspaceId, agentId)
         val held = chats.membersOf(id).firstOrNull { it.agentId == agentId }
+        val before = held?.replies
         chats.addAgent(group, agentId, replies)
         audit.record(
             group.workspaceId,
             WorkspaceAuditCategory.CHAT,
             if (held == null) agentAdded(agent.name, group.title, replies) else "Agent ${agent.name} in group chat ${group.title} now ${said(replies)}",
         )
+        when {
+            held == null -> told(chats.notice(group, GroupChatNoticeKind.ADDED, agents = listOf(agent.name)))
+            before != replies -> told(chats.notice(group, GroupChatNoticeKind.REPLIES, agents = listOf(agent.name), detail = replies.name))
+        }
         hub.post(id, "members", mapOf<String, Any>())
         return describe(group)
     }
@@ -184,6 +214,15 @@ class GroupChatAPI(
         chats.remove(group, member)
         member.agentId?.let { answering.stop(id, it) }
         audit.record(group.workspaceId, WorkspaceAuditCategory.CHAT, "${nameOf(member)} removed from group chat ${group.title}")
+        val person = member.userId
+        val agentName = member.agentId?.let { agents.findByIdOrNull(it)?.name } ?: "an agent"
+        told(
+            if (person != null) {
+                chats.notice(group, GroupChatNoticeKind.REMOVED, people = listOf(chats.nameOf(person)))
+            } else {
+                chats.notice(group, GroupChatNoticeKind.REMOVED, agents = listOf(agentName))
+            },
+        )
         hub.post(id, "members", mapOf<String, Any>())
         return describe(group)
     }
@@ -205,6 +244,7 @@ class GroupChatAPI(
         val me = chats.membersOf(id).first { it.userId == chats.currentUser() }
         chats.remove(group, me)
         audit.record(group.workspaceId, WorkspaceAuditCategory.CHAT, "${chats.currentUser()} left group chat ${group.title}")
+        told(chats.notice(group, GroupChatNoticeKind.LEFT))
         hub.post(id, "members", mapOf<String, Any>())
         return true
     }
@@ -238,6 +278,11 @@ class GroupChatAPI(
     fun stopGroupChatAgent(@Argument id: Long, @Argument agentId: Long): Boolean {
         chats.requireMember(id)
         return answering.stop(id, agentId)
+    }
+
+    /** A notice, told to every page following the group chat once the change it reports has committed. */
+    private fun told(notice: GroupChatNotice) {
+        hub.post(notice.groupChatId, "notice", GroupChatNoticeView.of(notice))
     }
 
     private fun mayDelete(group: GroupChat): Boolean =
@@ -328,6 +373,39 @@ data class GroupChatMessageView(
             agentId = said.agentId?.toString(),
             authorName = said.authorName,
             at = said.at?.format(DateTimeFormatter.ISO_OFFSET_DATE_TIME),
+        )
+    }
+}
+
+/**
+ * One notice as the page draws it, and what the `notice` frame carries. The
+ * page builds its own sentence from [kind] and the names, so it can be said in
+ * the reader's language; [text] is the English an agent reads.
+ */
+data class GroupChatNoticeView(
+    val id: String,
+    val index: Int,
+    val kind: GroupChatNoticeKind,
+    val actorUsername: String,
+    val actorName: String,
+    val people: List<String>,
+    val agents: List<String>,
+    val detail: String?,
+    val at: String,
+    val text: String,
+) {
+    companion object {
+        fun of(notice: GroupChatNotice) = GroupChatNoticeView(
+            id = requireNotNull(notice.id).toString(),
+            index = notice.messageIndex,
+            kind = notice.kind,
+            actorUsername = notice.actorId,
+            actorName = notice.actorName,
+            people = notice.peopleNamed,
+            agents = notice.agentsNamed,
+            detail = notice.detail,
+            at = notice.saidAt.format(DateTimeFormatter.ISO_OFFSET_DATE_TIME),
+            text = notice.text,
         )
     }
 }

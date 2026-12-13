@@ -374,17 +374,26 @@ class GroupChatAgents(
      * Consecutive lines by others are one turn, because a chat template that
      * expects user and assistant to take turns is what most local models are
      * served with, and two user turns in a row is refused by some of them.
+     *
+     * The channel's notices - who was added, who left, a rename - that fall
+     * inside the window are written in among the lines where they happened,
+     * in square brackets, so the agent knows who is there and since when.
+     * They are context only: none of them is something to answer.
      */
     private fun turns(group: GroupChat, agent: Agent, thread: List<GroupSaid>, ask: Ask, session: Long): List<ChatTurn> {
         val system = listOfNotNull(briefing.of(agent, session = session), rules(agent)).joinToString("\n\n")
         val window = thread.takeLast(tuning[Tunable.GROUP_CHAT_CONTEXT_MESSAGES]).dropWhile { it.agentId == agent.id }
+        val from = window.firstOrNull()?.index ?: thread.size
+        val happened = chats.notices(group).filter { it.messageIndex >= from }.groupBy { it.messageIndex }
         val turns = mutableListOf(ChatTurn("system", system))
         val others = StringBuilder()
         fun flush() {
             if (others.isNotEmpty()) turns += ChatTurn("user", others.toString().trimEnd())
             others.clear()
         }
+        fun noticesAt(index: Int) = happened[index].orEmpty().forEach { others.append("[").append(it.text).append(".]\n\n") }
         window.forEach { line ->
+            noticesAt(line.index)
             if (line.agentId == agent.id) {
                 flush()
                 turns += ChatTurn("assistant", line.content)
@@ -392,6 +401,7 @@ class GroupChatAgents(
                 others.append(line.authorName).append(if (line.agentId != null) " (agent)" else "").append(": ").append(line.content).append("\n\n")
             }
         }
+        happened.keys.filter { it > (window.lastOrNull()?.index ?: -1) }.sorted().forEach(::noticesAt)
         val people = chats.membersOf(requireNotNull(group.id)).mapNotNull { member ->
             member.userId?.let { "${chats.nameOf(it)} (@$it)" }
                 ?: member.agentId?.let { id -> agents.findByIdOrNull(id)?.name?.let { if (id == agent.id) "$it (agent - you)" else "$it (agent, @$it)" } }
@@ -416,6 +426,7 @@ class GroupChatAgents(
     private fun rules(agent: Agent): String =
         "You are ${agent.name}, taking part in a group chat with people and other agents. " +
             "Each message somebody else wrote reaches you as `Name: what they said`; your own earlier replies are yours. " +
+            "What happened in the chat - somebody added, somebody leaving, a new name - reaches you in [square brackets]; it is not something to answer. " +
             "Write only your own reply, with no name in front of it. To address somebody, write @ and their name. " +
             "Answer only what is yours to answer, and keep it short: several people are reading. " +
             "When you have nothing to add, answer with exactly $PASS and nothing else - it is not shown to anybody."

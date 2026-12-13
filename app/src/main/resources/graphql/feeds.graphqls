@@ -19,10 +19,11 @@ extend type Query {
     A page of items, newest first: every source of the workspace the person
     sees, or one with sourceId, or those of sourceIds - a list's. query keeps
     the items holding every one of its words, in any case, in the title, the
-    summary, the author or the article as it was read. A source the person does
+    summary, the author or the article as it was read; type those of one
+    FeedItemType. A source the person does
     not see - somebody else's private one - is refused as FeedSourceNotFound.
     """
-    feedItems(workspaceId: ID!, sourceId: ID, page: Int = 0, size: Int = 50, query: String, sourceIds: [ID!]): FeedItemPage!
+    feedItems(workspaceId: ID!, sourceId: ID, page: Int = 0, size: Int = 50, query: String, sourceIds: [ID!], type: FeedItemType): FeedItemPage!
     "What the reading pane shows for one item: the article as the feed carried it, or its page reduced to the article. Fetches the page the first time; read again from what was kept after that."
     feedArticle(itemId: ID!): FeedArticle!
     "What an address holds as a feed, without keeping anything: its title and its first few items, for the Add source dialog. A site's address is followed to the feed it names."
@@ -124,8 +125,8 @@ extend type Mutation {
     refreshFeeds(workspaceId: ID!): [FeedSource!]!
     "Marks an item read or unread, for the person asking."
     markFeedItemRead(id: ID!, read: Boolean!): FeedItem!
-    "Marks every item the person asking sees in the workspace, or of one source, or of sourceIds - a list's - read for them; how many were marked."
-    markFeedRead(workspaceId: ID!, sourceId: ID, sourceIds: [ID!]): Int!
+    "Marks every item the person asking sees in the workspace, or of one source, or of sourceIds - a list's - and of type where it is given, read for them; how many were marked."
+    markFeedRead(workspaceId: ID!, sourceId: ID, sourceIds: [ID!], type: FeedItemType): Int!
     "Makes a list of the person's own."
     createFeedList(workspaceId: ID!, name: String!): FeedList!
     """
@@ -448,6 +449,22 @@ type FeedItem {
     position: Int
     "Whether its server marks it NSFW - kept only by a Lemmy or PieFed source that asks for such posts; the pane hides its pictures until asked."
     sensitive: Boolean!
+    "What it is to look at - the list's type filter and the icon on its row."
+    type: FeedItemType!
+}
+
+"""
+What an entry is to look at, decided once on the server when it is read: an
+audio enclosure is AUDIO; a video enclosure, a PeerTube video or a fediverse
+video post is VIDEO; a Pixelfed post, a Lemmy or PieFed picture or gallery
+post, or a picture with only a caption (a comic) is IMAGE; everything else is
+NEWS. Having a thumbnail is not a picture - most news has one.
+"""
+enum FeedItemType {
+    NEWS
+    AUDIO
+    VIDEO
+    IMAGE
 }
 
 "One file a video plays from in the reading pane: its address, its height in pixels (0 where unknown), PeerTube's name for it (720p) and its type."

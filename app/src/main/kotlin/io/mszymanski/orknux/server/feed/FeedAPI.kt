@@ -668,12 +668,13 @@ class FeedAPI(
         @Argument size: Int?,
         @Argument query: String?,
         @Argument sourceIds: List<Long>?,
+        @Argument type: FeedItemType?,
     ): FeedItemPageView {
         access.requireVisible(workspaceId)
         val among = among(workspaceId, sourceId, sourceIds)
         val at = (page ?: 0).coerceAtLeast(0)
         val wanted = (size ?: DEFAULT_PAGE).coerceIn(1, MOST_PAGE)
-        val shown = pageOf(workspaceId, among, at, wanted, query)
+        val shown = pageOf(workspaceId, among, at, wanted, query, type)
         return FeedItemPageView(itemViews(workspaceId, shown.take(wanted)), at, wanted, hasMore = shown.size > wanted)
     }
 
@@ -707,11 +708,18 @@ class FeedAPI(
     }
 
     @MutationMapping
-    fun markFeedRead(@Argument workspaceId: Long, @Argument sourceId: Long?, @Argument sourceIds: List<Long>?): Int {
+    fun markFeedRead(@Argument workspaceId: Long, @Argument sourceId: Long?, @Argument sourceIds: List<Long>?, @Argument type: FeedItemType?): Int {
         access.requireVisible(workspaceId)
         val among = among(workspaceId, sourceId, sourceIds)
         return writing.execute {
-            val ids = among.flatMap { items.idsOf(it) }
+            val ids = among.flatMap { source ->
+                when (type) {
+                    null -> items.idsOf(source)
+                    // An entry not typed yet is listed as news, so it is marked with the news.
+                    FeedItemType.NEWS -> items.idsOf(source, type) + items.untypedIdsOf(source)
+                    else -> items.idsOf(source, type)
+                }
+            }
             val user = who()
             val held = ids.chunked(CHUNK).flatMap { states.findByIdUserNameAndIdItemIdIn(user, it) }.associateBy { it.id.itemId }
             val now = OffsetDateTime.now()
@@ -848,10 +856,10 @@ class FeedAPI(
 
     // ---- Reading ----
 
-    private fun pageOf(workspaceId: Long, among: Collection<Long>, page: Int, size: Int, query: String? = null): List<FeedItem> {
+    private fun pageOf(workspaceId: Long, among: Collection<Long>, page: Int, size: Int, query: String? = null, type: FeedItemType? = null): List<FeedItem> {
         // Pages of the asked size, and the first row of the next page to know there is one.
-        val rows = service.page(workspaceId, null, page, size, query, among = among)
-        val next = service.page(workspaceId, null, page + 1, size, query, among = among).take(1)
+        val rows = service.page(workspaceId, null, page, size, query, among = among, type = type)
+        val next = service.page(workspaceId, null, page + 1, size, query, among = among, type = type).take(1)
         return rows + next
     }
 
@@ -929,6 +937,7 @@ class FeedAPI(
                 },
                 position = state?.positionSeconds,
                 sensitive = item.sensitive,
+                type = item.type ?: FeedItemType.NEWS,
             )
         }
     }
@@ -1156,6 +1165,8 @@ data class FeedItemView(
     val position: Int? = null,
     /** Whether its server marks it NSFW; the pane hides its pictures until asked. */
     val sensitive: Boolean = false,
+    /** What it is to look at; see [FeedItemTypes]. */
+    val type: FeedItemType = FeedItemType.NEWS,
 )
 
 /** A podcast episode's audio and what its iTunes tags say. */

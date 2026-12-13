@@ -54,6 +54,7 @@ class GroupChats(
     private val groups: GroupChatRepository,
     private val members: GroupChatMemberRepository,
     private val lines: GroupChatLineRepository,
+    private val notices: GroupChatNoticeRepository,
     private val history: ChatMemoryRepository,
     private val workspaces: WorkspaceRepository,
     private val access: WorkspaceAccess,
@@ -282,6 +283,42 @@ class GroupChats(
                 agentId = line?.agentId,
                 authorName = line?.authorName ?: if (message.messageType == MessageType.USER) "somebody" else "an agent",
                 at = line?.saidAt,
+            )
+        }
+    }
+
+    /** What happened in [group], in the order it happened, each placed by the thread's length at the time. */
+    fun notices(group: GroupChat): List<GroupChatNotice> = notices.findByGroupChatIdOrderByMessageIndexAscIdAsc(requireNotNull(group.id))
+
+    /**
+     * Says in [group]'s conversation that the caller did something - added
+     * [people] or [agents], took them out, left, renamed it. Placed after
+     * everything said so far, under the thread's lock so a line being written
+     * at the same instant cannot take the same place. Written inside the
+     * caller's transaction, beside the change it reports; it is not a message,
+     * so it wakes nobody and makes nothing unread.
+     */
+    fun notice(
+        group: GroupChat,
+        kind: GroupChatNoticeKind,
+        people: List<String> = emptyList(),
+        agents: List<String> = emptyList(),
+        detail: String? = null,
+    ): GroupChatNotice {
+        val groupId = requireNotNull(group.id)
+        val me = currentUser()
+        return synchronized(locks.computeIfAbsent(groupId) { Any() }) {
+            notices.save(
+                GroupChatNotice(
+                    groupChatId = groupId,
+                    messageIndex = history.findByConversationId(group.conversationId).size,
+                    kind = kind,
+                    actorId = me,
+                    actorName = nameOf(me).take(TITLE_LENGTH),
+                    people = people.joinToString("\n").ifEmpty { null },
+                    agents = agents.joinToString("\n").ifEmpty { null },
+                    detail = detail?.take(TITLE_LENGTH),
+                ),
             )
         }
     }

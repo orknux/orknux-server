@@ -170,6 +170,110 @@ class GroupChatLine(
     val saidAt: OffsetDateTime = OffsetDateTime.now(),
 )
 
+/** What a [GroupChatNotice] says happened. */
+enum class GroupChatNoticeKind {
+    /** The channel was started; never written for a direct conversation, which is started by opening it. */
+    STARTED,
+
+    /** People, agents or both were put in, in one go. */
+    ADDED,
+
+    /** Somebody was taken out by somebody else. */
+    REMOVED,
+
+    /** Somebody took themselves out. Hiding a direct conversation is not leaving it, and says nothing. */
+    LEFT,
+
+    /** The channel was given a new name, held in `detail`. */
+    RENAMED,
+
+    /** An agent already in it was told to reply differently; the setting is in `detail`. */
+    REPLIES,
+}
+
+/**
+ * Something that happened in a group chat, said in the conversation: who was
+ * added, who left, what it is called now. V744.
+ *
+ * Kept beside the thread and not in it. A line in Spring AI's store would be
+ * handed to an agent as somebody's words, counted as unread, and read by the
+ * wake logic as the last thing said - and a notice is none of those: it never
+ * makes a channel unread, never wakes an agent, and spends nothing of the
+ * allowance agents answer each other with. What it is to an agent is context,
+ * written into its turn plainly ([text]) between the lines it falls between.
+ *
+ * [messageIndex] is where it falls: the thread's length when it happened, so
+ * it is drawn before the message of that index. The names are kept as they
+ * were said, as a line's author is - one per line in [people] and [agents].
+ */
+@Entity
+@Table(name = "group_chat_notice")
+class GroupChatNotice(
+    @Id
+    @GeneratedValue(strategy = GenerationType.IDENTITY)
+    val id: Long? = null,
+
+    @Column(name = "group_chat_id", nullable = false)
+    val groupChatId: Long,
+
+    @Column(name = "message_index", nullable = false)
+    val messageIndex: Int,
+
+    @Enumerated(EnumType.STRING)
+    @Column(nullable = false, length = 16)
+    val kind: GroupChatNoticeKind,
+
+    /** The username of whoever did it. */
+    @Column(name = "actor_id", nullable = false, length = 120)
+    val actorId: String,
+
+    @Column(name = "actor_name", nullable = false, length = 200)
+    val actorName: String,
+
+    @Column(columnDefinition = "TEXT")
+    val people: String? = null,
+
+    @Column(columnDefinition = "TEXT")
+    val agents: String? = null,
+
+    @Column(length = 200)
+    val detail: String? = null,
+
+    @Column(name = "said_at", nullable = false)
+    val saidAt: OffsetDateTime = OffsetDateTime.now(),
+) {
+    val peopleNamed: List<String> get() = people?.split('\n')?.filter { it.isNotEmpty() }.orEmpty()
+
+    val agentsNamed: List<String> get() = agents?.split('\n')?.filter { it.isNotEmpty() }.orEmpty()
+
+    /**
+     * The notice in plain English: what an agent reads, and what the interface
+     * falls back to. The interface draws its own sentence from the parts, so
+     * it can be translated; this one stays English, as everything an agent and
+     * a log read does.
+     */
+    val text: String get() {
+        val who = englishList(peopleNamed + agentsNamed.map { "the agent $it" })
+        return when (kind) {
+            GroupChatNoticeKind.STARTED -> "$actorName started the channel"
+            GroupChatNoticeKind.ADDED -> "$actorName added $who"
+            GroupChatNoticeKind.REMOVED -> "$actorName removed $who"
+            GroupChatNoticeKind.LEFT -> "$actorName left"
+            GroupChatNoticeKind.RENAMED -> "$actorName renamed the channel to $detail"
+            GroupChatNoticeKind.REPLIES -> "$actorName set the agent ${agentsNamed.firstOrNull().orEmpty()} to " +
+                if (detail == GroupChatReplies.JUDGES.name) "reply when it judges it should" else "reply only when named"
+        }
+    }
+
+    private companion object {
+        fun englishList(names: List<String>): String = when (names.size) {
+            0 -> "nobody"
+            1 -> names.single()
+            else -> names.dropLast(1).joinToString(", ") + " and " + names.last()
+        }
+    }
+}
+
 interface GroupChatRepository : JpaRepository<GroupChat, Long> {
 
     /** The channels [userId] is in, in one workspace, most recently spoken in first; direct conversations are not channels. */
@@ -196,6 +300,10 @@ interface GroupChatMemberRepository : JpaRepository<GroupChatMember, Long> {
     fun findByGroupChatIdAndUserId(groupChatId: Long, userId: String): GroupChatMember?
     fun findByGroupChatIdAndAgentId(groupChatId: Long, agentId: Long): GroupChatMember?
     fun findByGroupChatIdInAndUserId(groupChatIds: Collection<Long>, userId: String): List<GroupChatMember>
+}
+
+interface GroupChatNoticeRepository : JpaRepository<GroupChatNotice, Long> {
+    fun findByGroupChatIdOrderByMessageIndexAscIdAsc(groupChatId: Long): List<GroupChatNotice>
 }
 
 interface GroupChatLineRepository : JpaRepository<GroupChatLine, Long> {
