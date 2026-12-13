@@ -93,14 +93,12 @@ class ModelTranscriptionClient(
         return try {
             when (val heard = media.transcribe(provider, model, audio, filename, contentType)) {
                 is OpenAiMedia.Heard.Failed -> Transcription.Failed(heard.reason)
-                is OpenAiMedia.Heard.Words -> {
-                    val said = heard.text.trim()
-                    if (said.isEmpty()) {
-                        Transcription.Failed("${model.name} answered something that was not a transcript")
-                    } else {
-                        Transcription.Heard(said, System.currentTimeMillis() - started)
-                    }
-                }
+                // An empty transcript is silence, not a failure: a recording
+                // with nobody speaking in it answers nothing, and saying so in
+                // red told a person something had broken when nothing had.
+                // The microphone and voice mode both leave an empty one alone.
+                is OpenAiMedia.Heard.Words ->
+                    Transcription.Heard(heard.text.trim(), System.currentTimeMillis() - started)
             }
         } catch (refused: OpenAIServiceException) {
             log.warn("Transcription by {} at {} answered {}", model.name, endpoint, refused.statusCode())

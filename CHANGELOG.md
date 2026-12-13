@@ -57,6 +57,7 @@ have failed.
 
 ### 🐛 Fixed
 
+- **Dictating silence is no longer an error.** A recording with nobody speaking in it used to show "answered something that was not a transcript" in red; now nothing is added and nothing is said.
 - **Ask AI answers about the page you are on now**, not the one the conversation started on: each question is marked with the page it was asked on, and a document open in the editor is named as what "this" means. Asked "what do I see here?" on a document after questions about the feeds, it answered about the feeds.
 - **A feed entry that is a picture - a comic, a photo - opens on the picture.** Its page was read for an article instead, and on xkcd that was the footer's joke about Netscape; an entry whose feed carries a picture and only a caption now shows what the feed carries when the page gives no picture.
 - A plugin's skill keeps the id its plugin declares; it was always given one made from its name, so a graph or command naming the declared id found nothing.
