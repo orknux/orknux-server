@@ -53,6 +53,18 @@
             <version>${db-scheduler.version}</version>
         </dependency>
 
+        <!--
+            HashiCorp Vault, read for the secrets a variable catalog syncs from
+            it: Spring's own client, which knows KV v1 and v2, namespaces and
+            the token, AppRole and Kubernetes logins, so none of that protocol
+            is written here. 4.0 is the line built on Spring Framework 7.0.
+        -->
+        <dependency>
+            <groupId>org.springframework.vault</groupId>
+            <artifactId>spring-vault-core</artifactId>
+            <version>4.0.3</version>
+        </dependency>
+
         <!-- Reads a zip and writes the tar a box unpacks: orkbox_import takes either. -->
         <dependency>
             <groupId>org.apache.commons</groupId>

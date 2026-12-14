@@ -311,6 +311,10 @@ class VariableAPI(
     fun updateVariable(@Argument id: Long, @Argument input: UpdateVariableInput): VariableView {
         val variable = variables.findByIdOrNull(id)?.takeIf { access.canSee(it.workspaceId) }
             ?: throw VariableNotFoundException(id)
+        // Its description is the workspace's own; anything else is Vault's, and the next sync would put it back.
+        variable.syncedFrom?.let { source ->
+            if (input.copy(description = null) != UpdateVariableInput()) throw VariableSyncedException(variable.name, source)
+        }
 
         /*
          * The name is checked against the catalog it is going to, and before
@@ -408,6 +412,7 @@ class VariableAPI(
     @Transactional
     fun deleteVariable(@Argument id: Long): Boolean {
         val variable = variables.findByIdOrNull(id)?.takeIf { access.canSee(it.workspaceId) } ?: return false
+        variable.syncedFrom?.let { throw VariableSyncedException(variable.name, it) }
 
         /*
          * An action's header reads a variable the same way a function's external
@@ -524,6 +529,15 @@ class VariableAPI(
      * lists as links.
      */
     /** The agents whose recipe slots read [variable], said as the credential holders are. */
+    /**
+     * Everything that would stop [variable] being removed, in the words the
+     * refusal uses; empty where it may go. What a Vault sync asks before
+     * removing a variable Vault no longer holds, so it is held in place by the
+     * same things a person's delete is.
+     */
+    fun holdersOf(variable: WorkspaceVariable): List<String> =
+        dependants.signatureOfVariable(requireNotNull(variable.id)).phrases() + credentialOf(variable) + recipeReaders(variable)
+
     private fun recipeReaders(variable: WorkspaceVariable): List<String> {
         val catalog = catalogName(variable.catalogId)
         return agents.findReadingRecipeCatalog(variable.workspaceId, catalog)
@@ -639,6 +653,7 @@ class VariableAPI(
         createdBy = variable.createdBy,
         lastModifiedAt = variable.lastModifiedAt.format(DateTimeFormatter.ISO_OFFSET_DATE_TIME),
         lastModifiedBy = variable.lastModifiedBy,
+        syncedFrom = variable.syncedFrom,
     )
 
     /** The catalog, and that it is this workspace's rather than another's. */
@@ -739,6 +754,8 @@ data class VariableView(
     val lastModifiedBy: String,
     /** The workspace that lends it, for a variable of a catalog lent to this one; null for the workspace's own. */
     val lentFrom: String? = null,
+    /** The sync that keeps it - Vault, or the mounted files - and so where it is changed; null for the workspace's own. */
+    val syncedFrom: SecretSource? = null,
 )
 
 data class VariablePage(

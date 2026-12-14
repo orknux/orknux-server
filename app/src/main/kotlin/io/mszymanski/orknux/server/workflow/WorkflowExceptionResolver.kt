@@ -110,6 +110,9 @@ import io.mszymanski.orknux.server.variable.VariableNameInvalidException
 import io.mszymanski.orknux.server.variable.VariableTypeUnknownException
 import io.mszymanski.orknux.server.variable.VariableValueInvalidException
 import io.mszymanski.orknux.server.variable.VariableNameTakenException
+import io.mszymanski.orknux.server.variable.VariableSyncedException
+import io.mszymanski.orknux.server.variable.FileSecretRuleInvalidException
+import io.mszymanski.orknux.server.variable.VariableVaultInvalidException
 import io.mszymanski.orknux.server.variable.VariableNotFoundException
 import io.mszymanski.orknux.server.trigger.TriggerWebhookPathInvalidException
 import io.mszymanski.orknux.server.trigger.TriggerWebhookPathRequiredException
@@ -174,6 +177,9 @@ class WorkflowExceptionResolver : DataFetcherExceptionResolverAdapter() {
             is AttachmentsDisabledException,
             is AttachmentTooLargeException,
             is VariableNameTakenException,
+            is VariableSyncedException,
+            is FileSecretRuleInvalidException,
+            is VariableVaultInvalidException,
             is VariableNameInvalidException,
             is VariableValueInvalidException,
             is VariableTypeUnknownException,

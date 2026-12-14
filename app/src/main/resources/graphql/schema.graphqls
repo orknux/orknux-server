@@ -1,4 +1,6 @@
 type Query {
+    "Admin -> Secrets from files: the directory, the rules and the last sync. Administrators only."
+    fileSecrets: FileSecrets!
     """
     The desktop app's network switch: this computer only, or the network with
     everybody signing in. Null on a server that is not the desktop app's, where
@@ -2028,6 +2030,26 @@ type Mutation {
     renameVariableCatalog(id: ID!, name: String!): VariableCatalog!
     "Removes an empty catalog; what is in it is removed one variable at a time."
     deleteVariableCatalog(id: ID!): Boolean!
+    """
+    Links a catalog to a HashiCorp Vault KV secret, or changes the link, and
+    syncs it at once: each key of the secret becomes one of the catalog's
+    secrets, and is changed and removed as Vault's is. A null secret keeps the
+    one stored. Needs the right to read the workspace's secrets.
+    """
+    setVariableCatalogVault(catalogId: ID!, input: VariableVaultInput!): VariableVault!
+    "Reads the catalog's Vault secret now, rather than at the next sync."
+    syncVariableCatalogVault(catalogId: ID!): VariableVault!
+    "Takes the catalog off Vault. What the sync made stays, as the catalog's own."
+    removeVariableCatalogVault(catalogId: ID!): Boolean!
+    """
+    Where every file in the secrets directory would go under these rules,
+    unsaved. Never a value. Administrators only.
+    """
+    previewFileSecretRules(rules: [FileSecretRuleInput!]!): [FileSecretPlacement!]!
+    "Replaces the rules, in the order given, and syncs at once. Administrators only."
+    saveFileSecretRules(rules: [FileSecretRuleInput!]!): FileSecrets!
+    "Reads the secrets directory now. Administrators only."
+    syncFileSecrets: FileSecrets!
     "Creates a variable. The value is stored encrypted and never read back."
     createVariable(input: CreateVariableInput!): Variable!
     "Saves the variable form. A null value leaves what is stored alone."
@@ -6893,6 +6915,61 @@ type VariableCatalog {
     variableCount: Int!
     createdAt: String!
     createdBy: String!
+    "The Vault secret it is kept in step with; null where its variables are the workspace's own."
+    vault: VariableVault
+}
+
+"How a catalog's sync signs in to Vault."
+enum VaultAuthMethod {
+    "A Vault token."
+    TOKEN
+    "An AppRole: its role id, and a secret id where the role asks for one."
+    APPROLE
+    "The Kubernetes service account this server runs as, signing in as a Vault role."
+    KUBERNETES
+}
+
+"A catalog's HashiCorp Vault source. The token or secret id is never sent back; secretSet says whether one is stored."
+type VariableVault {
+    "Vault's address, such as https://vault.example.com:8200."
+    address: String!
+    "The Vault Enterprise namespace, or null."
+    namespace: String
+    "Where the KV engine is mounted."
+    mount: String!
+    "The secret inside the mount whose keys are synced."
+    path: String!
+    "1 or 2: an unversioned or a versioned KV engine."
+    kvVersion: Int!
+    authMethod: VaultAuthMethod!
+    "The AppRole's role id, or the Kubernetes role."
+    role: String
+    "Where the AppRole or Kubernetes sign-in is mounted; null for its default."
+    authMount: String
+    secretSet: Boolean!
+    "ISO-8601 offset date-time of the last sync, whatever it found."
+    lastTriedAt: String
+    "ISO-8601 offset date-time of the last sync that read Vault."
+    lastSyncedAt: String
+    "Why the last sync failed, or what it could not do; null when it did all of it."
+    lastError: String
+    "How many of the catalog's variables the sync keeps."
+    syncedCount: Int!
+}
+
+input VariableVaultInput {
+    address: String!
+    namespace: String
+    "Where the KV engine is mounted; secret when left out."
+    mount: String
+    path: String!
+    "1 or 2; 2 when left out."
+    kvVersion: Int
+    authMethod: VaultAuthMethod!
+    role: String
+    authMount: String
+    "The token, or the AppRole's secret id; null keeps the one stored."
+    secret: String
 }
 
 "A named value a workspace keeps. The value itself never leaves the server."
@@ -6927,6 +7004,16 @@ type Variable {
     lastModifiedBy: String!
     "The workspace that lends it, for a variable of a catalog another workspace lends; null for the workspace's own."
     lentFrom: String
+    "The sync that keeps it - VAULT or FILES - and so where it is changed; only its description is the workspace's. Null for the workspace's own."
+    syncedFrom: SecretSource
+}
+
+"Where a synced variable comes from."
+enum SecretSource {
+    "Its catalog's HashiCorp Vault KV secret."
+    VAULT
+    "A file in the directory the operator mounted, placed by Admin -> Secrets from files."
+    FILES
 }
 
 type VariablePage {
@@ -11170,3 +11257,71 @@ extend type Query {
     recipeVariableSlots(workspaceId: ID!, boxLabels: [String!]!): [RecipeVariableSlot!]!
 }
 
+
+"How a rule says where a mounted secret file goes."
+enum FileSecretRuleKind {
+    "A regular expression the whole path matches, and replacement templates for the workspace, catalog and name."
+    REGEX
+    "A TypeScript function handed the path, answering { workspace, catalog, name } or null."
+    SCRIPT
+}
+
+input FileSecretRuleInput {
+    kind: FileSecretRuleKind!
+    "The path's pattern, for REGEX: the whole path, such as ^([^/]+)/([^/]+)/(.+)$."
+    pattern: String
+    "The workspace's id or name, for REGEX: a replacement such as $1."
+    workspace: String
+    "The catalog's name, for REGEX; made in the workspace where it is missing."
+    catalog: String
+    "The variable's name, for REGEX."
+    name: String
+    "The TypeScript, for SCRIPT."
+    script: String
+    "The JavaScript the page compiled from it, which is what runs."
+    scriptJs: String
+}
+
+type FileSecretRule {
+    kind: FileSecretRuleKind!
+    pattern: String
+    workspace: String
+    catalog: String
+    name: String
+    script: String
+}
+
+"Where one file goes, or why it does not. Never its value."
+type FileSecretPlacement {
+    "Its path under the directory, with / between the parts."
+    path: String!
+    "Which rule placed it, from 1; null where none did."
+    rule: Int
+    workspaceId: ID
+    workspaceName: String
+    catalog: String
+    name: String
+    "Why it is left out; null for a file that is placed."
+    skipped: String
+}
+
+"Admin -> Secrets from files."
+type FileSecrets {
+    "The directory ORKNUX_FILE_SECRETS_DIR names, or null where it names none."
+    directory: String
+    "Whether that directory is there to read."
+    available: Boolean!
+    rules: [FileSecretRule!]!
+    "When it was last read, since the server started; null before."
+    lastSyncedAt: String
+    "How many files the last sync read."
+    files: Int!
+    "What the last sync added, changed and removed, as catalog/name."
+    added: [String!]!
+    changed: [String!]!
+    removed: [String!]!
+    "What it could not do, each in a sentence."
+    notes: [String!]!
+    "Why it could not read the files at all; null when it could."
+    failure: String
+}

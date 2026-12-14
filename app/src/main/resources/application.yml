@@ -600,6 +600,12 @@ orknux:
     # inside, then unset both of these.
     username: ${ORKNUX_BOOTSTRAP_ADMIN_USERNAME:}
     password: ${ORKNUX_BOOTSTRAP_ADMIN_PASSWORD:}
+  # Secrets an operator mounts as files - a Kubernetes Secret volume, a Docker
+  # secret - which Admin -> Secrets from files maps into workspaces' secrets.
+  # Named here and never in the interface, so a page cannot be pointed at /etc.
+  # Empty: the feature is off.
+  file-secrets:
+    dir: ${ORKNUX_FILE_SECRETS_DIR:}
   security:
     # Sees the Admin section and every workspace.
     # LDAP, INTERNAL, OIDC or NONE. One at a time, deliberately: two would mean an LDAP
@@ -1180,6 +1186,10 @@ orknux:
     plugin.rate.limit.wait.seconds: ${ORKNUX_TUNING_PLUGIN_RATE_LIMIT_WAIT_SECONDS:90}
     kafka.timeout.seconds: ${ORKNUX_TUNING_KAFKA_TIMEOUT_SECONDS:15}
     plugin.rate.limit.attempts: ${ORKNUX_TUNING_PLUGIN_RATE_LIMIT_ATTEMPTS:2}
+    # A variable catalog linked to a Vault secret, read again this often by the scheduler.
+    vault.sync.minutes: ${ORKNUX_TUNING_VAULT_SYNC_MINUTES:15}
+    # The secrets mounted as files, read again this often.
+    file.secrets.sync.minutes: ${ORKNUX_TUNING_FILE_SECRETS_SYNC_MINUTES:1}
     library.mb: ${ORKNUX_TUNING_LIBRARY_MB:4}
     npm.archive.mb: ${ORKNUX_TUNING_NPM_ARCHIVE_MB:32}
     npm.packages.most: ${ORKNUX_TUNING_NPM_PACKAGES_MOST:60}

@@ -1240,6 +1240,16 @@ enum class Tunable(
         "How long a Kafka metadata read waits for the cluster",
         "A plugin reading a Kafka cluster's topics or consumer groups gives up on a broker that has not answered within this long, and says so. Each step of a read - finding the brokers, describing, listing offsets - has this long.",
     ),
+    VAULT_SYNC_MINUTES(
+        "vault.sync.minutes", 15, 1, null, TuningSection.CODE, TuningUnit.MINUTES,
+        "How often a catalog synced from Vault is synced again",
+        "Each catalog linked to a Vault secret reads it again this long after it last tried; Sync now on the catalog does it at once.",
+    ),
+    FILE_SECRETS_SYNC_MINUTES(
+        "file.secrets.sync.minutes", 1, 1, null, TuningSection.CODE, TuningUnit.MINUTES,
+        "How often the secrets mounted as files are read again",
+        "Kubernetes changes a mounted Secret within about a minute of it being changed; Sync now on Admin -> Secrets from files reads them at once.",
+    ),
     PLUGIN_RATE_LIMIT_ATTEMPTS(
         "plugin.rate.limit.attempts", 2, 0, null, TuningSection.PLUGINS, TuningUnit.TIMES,
         "How many times a rate-limited plugin tool is run again",

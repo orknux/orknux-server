@@ -184,6 +184,17 @@ class WorkspaceVariable(
 
     @Column(name = "last_modified_by", nullable = false, length = 120)
     var lastModifiedBy: String = "",
+
+    /**
+     * The sync that made it and keeps it - its catalog's Vault, or the
+     * secrets mounted as files - and so the only thing that changes or
+     * removes it; null for a variable somebody made, which no sync touches.
+     * See [SyncedSecrets]. Not edited here, because the next sync would put
+     * its source's value back.
+     */
+    @Enumerated(EnumType.STRING)
+    @Column(name = "synced_from", length = 16)
+    var syncedFrom: SecretSource? = null,
 )
 
 interface WorkspaceVariableRepository : JpaRepository<WorkspaceVariable, Long> {
@@ -221,6 +232,9 @@ interface WorkspaceVariableRepository : JpaRepository<WorkspaceVariable, Long> {
     fun findByCatalogIdAndName(catalogId: Long, name: String): WorkspaceVariable?
 
     fun findByWorkspaceId(workspaceId: Long): List<WorkspaceVariable>
+
+    /** Every variable one sync keeps, in every workspace. */
+    fun findBySyncedFrom(source: SecretSource): List<WorkspaceVariable>
 }
 
 class VariableNotFoundException(val id: Long) : RuntimeException("No variable with id $id"), Refusal {

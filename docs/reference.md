@@ -590,6 +590,8 @@ allows, the variable is ignored and the default applies.
 | `ORKNUX_TUNING_ASK_MODEL_RETRY_LONGEST_SECONDS` | The longest an asked agent waits before its model is tried again, in seconds. | `120` |
 | `ORKNUX_TUNING_PLUGIN_RATE_LIMIT_WAIT_SECONDS` | The longest an agent's plugin tool waits out a service's rate limit, in seconds; 0 never waits. | `90` |
 | `ORKNUX_TUNING_PLUGIN_RATE_LIMIT_ATTEMPTS` | How many times a rate-limited plugin tool is run again, in times. | `2` |
+| `ORKNUX_TUNING_VAULT_SYNC_MINUTES` | How often a catalog synced from Vault is synced again, in minutes. | `15` |
+| `ORKNUX_TUNING_FILE_SECRETS_SYNC_MINUTES` | How often the secrets mounted as files are read again, in minutes. | `1` |
 | `ORKNUX_TUNING_LIBRARY_MB` | The largest script library a workspace may add, in MB. | `4` |
 | `ORKNUX_TUNING_NPM_ARCHIVE_MB` | The largest npm package fetched for a library, in MB. | `32` |
 | `ORKNUX_TUNING_NPM_PACKAGES_MOST` | The most npm packages one library may pull in, in items. | `60` |
@@ -851,6 +853,63 @@ or a scheduled workflow has to refresh. And an outgoing webhook is a push, which
 means Microsoft has to be able to reach this installation — there is no polling
 alternative, because a poll of Graph's message delta needs somewhere to keep the
 delta link between runs and a workflow has nowhere to write one.
+
+### Secrets kept elsewhere
+
+A workspace's secrets can be kept in step with a store that holds them, rather
+than typed in. A variable a sync made says which (`syncedFrom`, a *Vault* or
+*Files* badge on the Variables page), is read here and changed at its source -
+editing or deleting one is refused, its description excepted - and is never
+the only copy. A variable somebody made is never touched by a sync, even under
+a name the source also holds; the sync keeps it and says so. A synced variable
+something still reads is kept when its source drops it, as a person's delete
+would be refused, and the sync says that too.
+
+**HashiCorp Vault**, per catalog. The key on a catalog's header links it to one
+KV secret (KV v1 or v2, a namespace where Vault Enterprise has them); each key
+becomes one of its secrets, `db-password` named `db_password`. It signs in with
+a token, an AppRole, or - on Kubernetes - the service account the server runs
+as, through Vault's Kubernetes login. Read with Spring Vault, through the proxy
+rules like every outbound call. Saving syncs at once, so a wrong address or
+token is said on the form; after that every `ORKNUX_TUNING_VAULT_SYNC_MINUTES`
+(15), and Sync now. A failed read changes nothing and is shown on the catalog.
+
+**Files**, installation-wide. `ORKNUX_FILE_SECRETS_DIR` names a directory the
+operator mounted - on Kubernetes, a Secret as a volume:
+
+```yaml
+volumes:
+  - name: orknux-secrets
+    secret:
+      secretName: orknux-workspace-secrets
+containers:
+  - name: orknux-server
+    env:
+      - name: ORKNUX_FILE_SECRETS_DIR
+        value: /var/run/secrets/orknux
+    volumeMounts:
+      - name: orknux-secrets
+        mountPath: /var/run/secrets/orknux
+        readOnly: true
+```
+
+Each file is one secret. Admin -> Secrets from files keeps the rules that say
+where: tried in order against the file's path under the directory, the first
+that places it deciding its workspace (by id or name), its catalog (made where
+missing) and its name. A rule is a regular expression matching the whole path
+with three replacements - `^([^/]+)/([^/]+)/(.+)$` to `$1`, `$2`, `$3` - or a
+TypeScript function handed the path and answering `{ workspace, catalog, name }`,
+or null to hand the file on; it runs in the functions' sandbox, never sees the
+file, and is compiled in the browser like a function. A Secret's keys cannot
+hold a slash, so a flat volume spells the place in the name -
+`engineering__DB_URL` - which either kind of rule takes apart. Preview shows
+where every file would go before anything moves; it never shows a value. The
+directory is named only by the variable, so the page cannot be pointed
+anywhere else; dot-named entries - the kubelet's `..data` - are passed over and
+links followed, so what is read is what a pod sees. Read every
+`ORKNUX_TUNING_FILE_SECRETS_SYNC_MINUTES` (1) - Kubernetes changes a mounted
+Secret within about a minute - and on Sync now. A directory that is missing is
+a failure, not an empty one: a volume that did not mount removes nothing.
 
 ### Networking
 

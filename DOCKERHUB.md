@@ -51,12 +51,12 @@ in the source repository.
 | Variable | What it does | Default | Required |
 | --- | --- | --- | --- |
 | `ORKNUX_SECRET_KEY` | Encrypts every stored credential, so the database alone is not enough to use them. 32 bytes, base64. | *none* | **Yes** |
+| `ORKNUX_FILE_SECRETS_DIR` | A mounted directory (e.g. a Kubernetes Secret) whose files Admin -> Secrets from files maps into workspace secrets. | *off* | No |
 
 A key that is set and **cannot work** - not valid base64, or the wrong length -
 stops the boot, loudly. Otherwise it surfaces as a 500 hours later, while the
 installation serves pages and every credential it holds is quietly unusable. A
-*missing* key still boots: that is a first run with nothing encrypted yet, and
-refusing would hide the screen explaining what to set.
+*missing* key still boots: a first run has nothing encrypted yet.
 
 There is deliberately **no default**: a key in an image is one every
 installation shares. Generate one with `openssl rand -base64 32` and keep it
@@ -223,10 +223,7 @@ the step runs. The reference's **Publishing** has the rest.
 
 A GraalJS sandbox with no host access, files, sockets or threads. One global,
 `orknux`, is all it reaches outside - the server makes the call, so a function's
-HTTP request obeys the proxy rules above. Memory is bounded without a variable:
-a call still allocating while the heap stays nearly full after a collection is
-stopped.
-
+HTTP request obeys the proxy rules above. Memory is bounded without a variable.
 
 | Variable | What it does | Default | Required |
 | --- | --- | --- | --- |

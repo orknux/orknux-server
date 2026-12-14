@@ -17,6 +17,11 @@ have failed.
 
 ## Unreleased
 
+### ✨ Added
+
+- A variable catalog can be kept in step with a HashiCorp Vault KV secret: each key becomes one of its secrets and follows Vault - added, changed, removed. Token, AppRole or Kubernetes sign-in, KV v1 or v2, namespaces; set from the key on the catalog's header.
+- Secrets mounted as files - a Kubernetes Secret volume - can be mapped into workspaces' secrets: set `ORKNUX_FILE_SECRETS_DIR`, then write the rules in Admin -> Secrets from files, as a regular expression over the file's path or as TypeScript, with a preview of where each file goes.
+
 ### 🔧 Changed
 
 - The line saying what a model is writing in a chat is drawn in your accent colour, with a light running along the words, instead of a grey card that stood apart from the theme.
