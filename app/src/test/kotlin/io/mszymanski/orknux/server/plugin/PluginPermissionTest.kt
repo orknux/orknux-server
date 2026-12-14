@@ -53,12 +53,14 @@ class PluginPermissionTest(
 
     @BeforeEach
     fun reset() {
+        // Workspaces first: their actions, triggers and conditions go with them, and any of those an earlier
+        // test left pointing at a function would otherwise refuse the functions' delete on SQLite.
+        workspaces.deleteAll()
         conditions.deleteAll()
         settings.deleteAll()
         plugins.deleteAll()
         functions.deleteAll()
         audit.deleteAll()
-        workspaces.deleteAll()
         workspaceId = requireNotNull(workspaces.save(Workspace(name = "backend")).id)
     }
 
