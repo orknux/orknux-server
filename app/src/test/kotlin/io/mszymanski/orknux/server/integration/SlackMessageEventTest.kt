@@ -63,6 +63,8 @@ class SlackMessageEventTest {
 
     /** What the listener published, in order. */
     private val raised = CopyOnWriteArrayList<IncomingEvent>()
+    /** The thread lines said to whoever shows the working mark. */
+    private val spoken = java.util.concurrent.CopyOnWriteArrayList<io.mszymanski.orknux.connector.connection.SlackThreadSpoken>()
 
     @BeforeEach
     fun start() {
@@ -156,6 +158,11 @@ class SlackMessageEventTest {
         assertThat(published.map { it.context["parentUserId"] }).containsOnly(OUR_BOT)
         // Where an answer goes: into the thread, not beside it.
         assertThat(published.map { it.context["threadTs"] }).containsOnly("1700000000.000100")
+        // And said to the working mark, which Slack took off with this line, whether or not a trigger watches for it.
+        assertThat(spoken).singleElement().satisfies({
+            assertThat(it.channel).isEqualTo(published.first().context["channel"])
+            assertThat(it.threadTs).isEqualTo("1700000000.000100")
+        })
     }
 
     /**
@@ -170,6 +177,7 @@ class SlackMessageEventTest {
         listener().receive(CONNECTION_ID, WORKSPACE_ID, parsed(botReplyPayload()), "T00000001")
 
         assertThat(nothingArrives()).isEmpty()
+        assertThat(spoken).describedAs("a bot's post is SlackPosted's, from where it was sent").isEmpty()
     }
 
     /** And the other half of it: our own bot user, where Slack sent no `bot_id`. */
@@ -335,7 +343,12 @@ class SlackMessageEventTest {
         val repository = connections()
         return SlackListener(
             repository,
-            ApplicationEventPublisher { published -> raised += published as IncomingEvent },
+            ApplicationEventPublisher { published ->
+                when (published) {
+                    is io.mszymanski.orknux.connector.connection.SlackThreadSpoken -> spoken += published
+                    else -> raised += published as IncomingEvent
+                }
+            },
             SlackProperties(),
             plainCredentials(),
             clients,

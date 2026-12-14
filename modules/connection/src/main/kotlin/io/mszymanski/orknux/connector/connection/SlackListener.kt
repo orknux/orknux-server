@@ -637,6 +637,10 @@ class SlackListener(
     /** One message, already off the socket thread. */
     private fun deliver(connectionId: Long, workspaceId: Long, message: Said, slackWorkspaceId: String?) {
         if (ours(connectionId, message)) return
+        // Said before any trigger is matched: a line nobody watches for still took the working mark off.
+        val channel = message.channel
+        val thread = message.threadTs
+        if (channel != null && thread != null) events.publishEvent(SlackThreadSpoken(connectionId, channel, thread))
 
         val context = buildMap {
             message.channel?.let { put("channel", it) }

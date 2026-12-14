@@ -223,3 +223,11 @@ data class SlackChoice(
  * this and puts it back while the work goes on.
  */
 data class SlackPosted(val connectionId: Long, val channel: String, val threadTs: String)
+
+/**
+ * A person wrote in [threadTs] - any message, a mention or not. Slack takes an
+ * app's "is typing…" off a thread when anybody posts in it, not only the app,
+ * so somebody adding a line while the agent works left it looking finished;
+ * whoever showed the mark hears this and puts it back, as after [SlackPosted].
+ */
+data class SlackThreadSpoken(val connectionId: Long, val channel: String, val threadTs: String)

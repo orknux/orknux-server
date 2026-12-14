@@ -128,6 +128,31 @@ class TriggerWorkingTest(
         assertThat(called).isEmpty()
     }
 
+    /*
+     * Somebody added a line in the thread without naming the bot, while it
+     * worked: Slack took "is typing…" off with that message, as it does for
+     * any post, and nothing new started to put it back - so the agent looked
+     * finished while it was still at it.
+     */
+    @Test
+    fun `a person writing in the thread mid-run puts the typing back, until the run ends`() {
+        working.around(trigger(), payload(thread = "1699999999.000012"), start = { (RUN + 46L) }, runOf = { it to false })
+        called.clear()
+
+        working.spoken(io.mszymanski.orknux.connector.connection.SlackThreadSpoken(connectionId, "C1", "1699999999.000012"))
+        assertThat(called).singleElement().satisfies({ (method, form) ->
+            assertThat(method).isEqualTo("assistant.threads.setStatus")
+            assertThat(form).containsEntry("thread_ts", "1699999999.000012").containsEntry("status", "is typing…")
+        })
+        working.spoken(io.mszymanski.orknux.connector.connection.SlackThreadSpoken(connectionId, "C1", "1699999999.000098"))
+        assertThat(called).describedAs("another thread is somebody else's").hasSize(1)
+
+        working.ended(RunEnded((RUN + 46L)))
+        called.clear()
+        working.spoken(io.mszymanski.orknux.connector.connection.SlackThreadSpoken(connectionId, "C1", "1699999999.000012"))
+        assertThat(called).describedAs("the work is over: a line after it is just a line").isEmpty()
+    }
+
     @Test
     fun `an agent gone to sleep or finished takes the typing off, and one woken puts it back`() {
         working.around(trigger(), payload(thread = "1699999999.000003"), start = { (RUN + 81L) }, runOf = { it to false })

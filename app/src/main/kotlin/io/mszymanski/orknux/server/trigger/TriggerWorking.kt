@@ -1,6 +1,7 @@
 package io.mszymanski.orknux.server.trigger
 
 import io.mszymanski.orknux.connector.connection.SlackPosted
+import io.mszymanski.orknux.connector.connection.SlackThreadSpoken
 import io.mszymanski.orknux.connector.connection.SlackWorking
 import io.mszymanski.orknux.connector.connection.Working
 import io.mszymanski.orknux.server.chat.AgentRunTools
@@ -231,9 +232,19 @@ class TriggerWorking(
      * only while the mark is on: a post after the agent finished is its answer.
      */
     @EventListener
-    fun posted(event: SlackPosted) {
+    fun posted(event: SlackPosted) = putBack(event.connectionId, event.channel, event.threadTs)
+
+    /**
+     * Somebody wrote in a thread a run is still working in - without naming
+     * the bot, so nothing new starts. Slack takes the status off for anybody's
+     * post, not only the app's, and the agent is still at it: back on.
+     */
+    @EventListener
+    fun spoken(event: SlackThreadSpoken) = putBack(event.connectionId, event.channel, event.threadTs)
+
+    private fun putBack(connectionId: Long, channel: String, threadTs: String) {
         marks.values.mapNotNull { it.shown as? Working.Status }
-            .filter { it.connectionId == event.connectionId && it.channel == event.channel && it.threadTs == event.threadTs }
+            .filter { it.connectionId == connectionId && it.channel == channel && it.threadTs == threadTs }
             .forEach(slack::again)
     }
 
