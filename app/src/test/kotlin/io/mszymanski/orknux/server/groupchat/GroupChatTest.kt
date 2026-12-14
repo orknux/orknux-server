@@ -72,8 +72,12 @@ class GroupChatTest(
         workspaces.deleteAll()
         workspaceId = requireNotNull(workspaces.save(Workspace(name = "backend")).id)
         listOf("alice" to "Alice Admin", "bob" to "Bob Builder", "carol" to "Carol").forEach { (name, shown) ->
-            if (users.findByUsername(name) == null) {
+            // Named as these tests expect even where another test made the account first, under another name.
+            val held = users.findByUsername(name)
+            if (held == null) {
                 users.save(AppUser(username = name, displayName = shown, type = UserType.INTERNAL).also { it.resolvedAdmin = true })
+            } else if (held.displayName != shown) {
+                users.save(held.also { it.displayName = shown })
             }
         }
     }
