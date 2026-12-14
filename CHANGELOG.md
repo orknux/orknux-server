@@ -15,6 +15,17 @@ released together, under one version, and a reader who has to hold two
 changelogs side by side to work out what a release contains is a reader we
 have failed.
 
+## Unreleased
+
+### 🔧 Changed
+
+- The line saying what a model is writing in a chat is drawn in your accent colour, with a light running along the words, instead of a grey card that stood apart from the theme.
+
+### 🐛 Fixed
+
+- An agent changing another agent's settings through its tools can now set every setting the agent form has, initiative among them; the tools take their settings from the API, so a setting added later is offered with it.
+- A link a model writes in Slack's spelling, `<address|words>`, is drawn in a chat as a link carrying its words rather than a broken address followed by the rest of the sentence.
+
 ## 1.5.11
 
 ### 🐛 Fixed
