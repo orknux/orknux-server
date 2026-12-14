@@ -43,6 +43,9 @@ import io.mszymanski.orknux.server.research.ResearchModeKind
 import io.mszymanski.orknux.server.research.ResearchOutputFormat
 import io.mszymanski.orknux.server.research.ResearchStage
 import io.mszymanski.orknux.server.research.StartResearchInput
+import kotlin.reflect.full.memberProperties
+import kotlin.reflect.full.primaryConstructor
+import kotlin.reflect.jvm.javaType
 
 /**
  * Who is asking, and what they are allowed to ask for.
@@ -283,6 +286,8 @@ class OrknuxTools(
     private val coming: io.mszymanski.orknux.server.schedule.WorkspaceSchedules,
     /** Which pages an administrator switched off; their tools are neither offered nor run. */
     private val moduleSwitches: io.mszymanski.orknux.server.modules.ModuleSwitches,
+    /** The schema, which is where every setting an agent's update takes is read from. Lazy: it is built from the controllers. */
+    @param:Lazy private val graphQl: org.springframework.graphql.execution.GraphQlSource,
 ) {
 
     /**
@@ -1641,7 +1646,78 @@ class OrknuxTools(
         ToolParameterSpec("mcpServers", "The MCP servers it may call, by name, as a list.", required = false),
         ToolParameterSpec("mayAsk", "Other agents it may put a question to, by name or id, as a list.", required = false),
         ToolParameterSpec("orknuxAccess", "Whether it may use the $PREFIX tools itself; true or false.", required = false),
-    )
+    ) + derivedAgentSettings()
+
+    /**
+     * Every other setting an agent's update takes, read off `UpdateAgentInput`
+     * in the schema: its name, its description and its type as the API states
+     * them. Nothing here names a setting, so one added to the API is one these
+     * tools take the same day - `initiative` was missing for exactly the want
+     * of that, a setting the form had and the tool had never been told of.
+     * The settings above are the ones the tools spell their own way, by name
+     * rather than by id; [AGENT_SETTINGS_SPELT] says which input field each
+     * stands for.
+     */
+    private fun derivedAgentSettings(): List<ToolParameterSpec> =
+        agentInputFields().map { field ->
+            ToolParameterSpec(field.name, field.description?.trim()?.replace(Regex("\\s+"), " ").orEmpty(), required = false, schema = jsonSchemaOf(field.type))
+        }
+
+    /** The input fields of `UpdateAgentInput` the tools pass on as they are: every one the tools do not spell their own way. */
+    private fun agentInputFields(): List<graphql.schema.GraphQLInputObjectField> {
+        val input = graphQl.schema().getType("UpdateAgentInput") as graphql.schema.GraphQLInputObjectType
+        return input.fields.filter { it.name !in AGENT_SETTINGS_SPELT.values }
+    }
+
+    /** A GraphQL input type as the JSON Schema a tool parameter declares, so an enum's values and a list's items reach the model. */
+    private fun jsonSchemaOf(type: graphql.schema.GraphQLInputType): Map<String, Any?> = when (type) {
+        is graphql.schema.GraphQLNonNull -> jsonSchemaOf(type.wrappedType as graphql.schema.GraphQLInputType)
+        is graphql.schema.GraphQLList -> mapOf("type" to "array", "items" to jsonSchemaOf(type.wrappedType as graphql.schema.GraphQLInputType))
+        is graphql.schema.GraphQLEnumType -> mapOf("type" to "string", "enum" to type.values.map { it.name })
+        is graphql.schema.GraphQLInputObjectType -> mapOf(
+            "type" to "object",
+            "properties" to type.fields.associate { it.name to (jsonSchemaOf(it.type) + listOfNotNull(it.description?.let { d -> "description" to d.trim() })) },
+        )
+        is graphql.schema.GraphQLScalarType -> when (type.name) {
+            "Boolean" -> mapOf("type" to "boolean")
+            "Int" -> mapOf("type" to "integer")
+            "Float" -> mapOf("type" to "number")
+            else -> mapOf("type" to "string")
+        }
+        else -> mapOf("type" to "string")
+    }
+
+    /**
+     * [base] with every passed-through setting the call gave laid over it,
+     * each bound by the binder the mutation itself binds with - so a value
+     * reaches the save converted exactly as the API would convert it, and an
+     * enum, an id or a list of input objects needs no code here.
+     */
+    private fun withDerived(base: UpdateAgentInput, asked: AgentAsked): UpdateAgentInput {
+        val given = agentInputFields().map { it.name }.filter { asked.has(it) }
+        if (given.isEmpty()) return base
+        val make = requireNotNull(UpdateAgentInput::class.primaryConstructor)
+        val held = UpdateAgentInput::class.memberProperties.associateBy { it.name }
+        val binder = org.springframework.graphql.data.GraphQlArgumentBinder()
+        return make.callBy(
+            make.parameters.associateWith { parameter ->
+                val name = requireNotNull(parameter.name)
+                if (name in given) {
+                    val raw = mapper.convertValue(asked.node.get(name), Any::class.java)
+                    try {
+                        binder.bind(raw, false, org.springframework.core.ResolvableType.forType(parameter.type.javaType))
+                    } catch (failure: Exception) {
+                        throw AgentSettingRefused("$name: ${failure.message?.lineSequence()?.firstOrNull() ?: "that value cannot be read"}")
+                    }
+                } else {
+                    held.getValue(name).get(base)
+                }
+            },
+        )
+    }
+
+    /** A passed-through setting whose value the API's binder would not take. */
+    private class AgentSettingRefused(message: String) : RuntimeException(message)
 
     private fun createAgent(scope: OrknuxScope, arguments: String): String {
         if (!scope.mayWrite) return readOnly()
@@ -1663,7 +1739,7 @@ class OrknuxTools(
                 )
                 // What the form's first save would set, through that same save.
                 // Made, it holds what every new agent starts with; a tool list given here adds to that rather than taking it away.
-                if (asked.settles()) save(scope, created.id, asked.copy(name = null), keep = BuiltInTools.STARTS_GRANTED) else created
+                if (asked.settles() || agentInputFields().any { asked.has(it.name) }) save(scope, created.id, asked.copy(name = null), keep = BuiltInTools.STARTS_GRANTED) else created
             }
         }
         return mapper.writeValueAsString(
@@ -1757,7 +1833,7 @@ class OrknuxTools(
         }
         return agentApi.updateAgent(
             id,
-            UpdateAgentInput(
+            withDerived(UpdateAgentInput(
                 name = asked.name ?: view.name,
                 description = if (asked.has("description")) asked.description else view.description,
                 systemPrompt = if (asked.has("systemPrompt")) asked.systemPrompt else view.systemPrompt,
@@ -1772,7 +1848,7 @@ class OrknuxTools(
                 maxRounds = view.maxRounds,
                 maxSubagentsAtOnce = view.maxSubagentsAtOnce,
                 reasoningEffort = view.reasoningEffort,
-            ),
+            ), asked),
         )
     }
 
@@ -2662,6 +2738,24 @@ class OrknuxTools(
     }.getOrNull()
 
     companion object {
+        /**
+         * The agent settings these tools spell their own way, and the
+         * `UpdateAgentInput` field each stands for: names where the API takes
+         * ids, and the fields the save fills from the agent as it stands.
+         * Every other field of that input is offered as it is.
+         */
+        private val AGENT_SETTINGS_SPELT = mapOf(
+            "name" to "name",
+            "description" to "description",
+            "systemPrompt" to "systemPrompt",
+            "modelId" to "modelId",
+            "tools" to "tools",
+            "connections" to "connectionIds",
+            "mcpServers" to "mcpServers",
+            "mayAsk" to "agentIds",
+            "orknuxAccess" to "orknuxAccess",
+        )
+
         const val PREFIX = "orknux_"
 
         const val AGENTS = "orknux_agents"

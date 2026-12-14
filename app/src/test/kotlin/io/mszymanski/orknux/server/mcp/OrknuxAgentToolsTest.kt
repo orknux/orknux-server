@@ -45,6 +45,7 @@ class OrknuxAgentToolsTest(
     @Autowired val audit: WorkspaceAuditRepository,
     @Autowired val revisions: ComponentRevisionRepository,
     @Autowired val mapper: ObjectMapper,
+    @Autowired val graphQl: org.springframework.graphql.execution.GraphQlSource,
 ) {
 
     private var workspaceId: Long = 0
@@ -251,6 +252,48 @@ class OrknuxAgentToolsTest(
             assertThat(it.kind).isEqualTo(ComponentRevisionKind.AGENT)
             assertThat(it.snapshot).contains("Be brief.")
         })
+    }
+
+    /*
+     * Asked from a chat: "set each agent's initiative to active", and the
+     * model answered that the update tool had no such parameter. The tool
+     * named its settings by hand and initiative had never been added. Its
+     * parameters are read off the API's input now, so this pins the rule
+     * rather than the field: every field of UpdateAgentInput is offered.
+     */
+    @Test
+    fun `every setting the API's agent update takes is a parameter of the tool`() {
+        val offered = tools.updateAgentParameters().map { it.name }.toSet()
+        val spelt = mapOf("connectionIds" to "connections", "agentIds" to "mayAsk")
+        val input = graphQl.schema().getType("UpdateAgentInput") as graphql.schema.GraphQLInputObjectType
+        val missing = input.fields.map { spelt[it.name] ?: it.name }.filter { it !in offered }
+        assertThat(missing).describedAs("fields of UpdateAgentInput orknux_update_agent does not take").isEmpty()
+        val initiative = tools.updateAgentParameters().single { it.name == "initiative" }
+        assertThat(initiative.schema?.get("enum") as List<*>).contains("ACTIVE", "DEFAULT")
+    }
+
+    @Test
+    fun `a setting the tool never names is changed like any other, and a wrong value is refused in words`() {
+        val chat = model("Sonnet")
+        call(writing(), "orknux_create_agent", mapOf("name" to "Planner", "description" to "Plans.", "modelId" to chat))
+
+        val answer = call(
+            writing(), "orknux_update_agent",
+            mapOf("agent" to "Planner", "initiative" to "ACTIVE", "chattiness" to "LOW", "maxRounds" to 7),
+        )
+
+        assertThat(answer.path("updated").asString()).isEqualTo("Planner")
+        assertThat(answer.has("ignored")).describedAs(answer.toString()).isFalse()
+        val agent = requireNotNull(agents.findByWorkspaceIdAndName(workspaceId, "Planner"))
+        assertThat(agent.initiative.name).isEqualTo("ACTIVE")
+        assertThat(agent.chattiness.name).isEqualTo("LOW")
+        assertThat(agent.maxRounds).isEqualTo(7)
+        assertThat(agent.description).describedAs("not sent, so not cleared").isEqualTo("Plans.")
+        assertThat(agent.modelId).isEqualTo(chat)
+
+        val wrong = call(writing(), "orknux_update_agent", mapOf("agent" to "Planner", "initiative" to "RECKLESS"))
+        assertThat(wrong.path("error").asString()).contains("initiative")
+        assertThat(requireNotNull(agents.findByWorkspaceIdAndName(workspaceId, "Planner")).initiative.name).isEqualTo("ACTIVE")
     }
 
     @Test
