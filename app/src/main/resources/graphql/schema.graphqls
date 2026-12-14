@@ -6923,6 +6923,8 @@ type VariableCatalog {
     createdBy: String!
     "The Vault secret it is kept in step with; null where its variables are the workspace's own."
     vault: VariableVault
+    "How many of its secrets Admin -> External Secrets keeps (a mounted file or a named environment variable); 0 where none."
+    externalCount: Int!
 }
 
 "How a catalog's sync signs in to Vault."

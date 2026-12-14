@@ -32,6 +32,15 @@ class VariableVaultAPI(
 ) {
 
     /** The catalog's Vault source, or null where it is the workspace's own. */
+    /**
+     * How many of the catalog's secrets Admin -> External Secrets keeps - a
+     * mounted file or a named environment variable - so the catalog can be
+     * marked as one whose secrets come from the server rather than from here.
+     */
+    @SchemaMapping(typeName = "VariableCatalog", field = "externalCount")
+    fun externalCount(catalog: VariableCatalogView): Int =
+        variables.countByCatalogIdAndSyncedFrom(catalog.id, SecretSource.FILES).toInt()
+
     @SchemaMapping(typeName = "VariableCatalog", field = "vault")
     fun vault(catalog: VariableCatalogView): VariableVaultView? = sources.findByIdOrNull(catalog.id)?.let(::describe)
 

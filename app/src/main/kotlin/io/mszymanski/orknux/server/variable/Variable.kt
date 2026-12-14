@@ -220,6 +220,9 @@ interface WorkspaceVariableRepository : JpaRepository<WorkspaceVariable, Long> {
     /** What the count badge on a catalog shows. */
     fun countByCatalogId(catalogId: Long): Long
 
+    /** How many of a catalog's variables a sync keeps from [source]. */
+    fun countByCatalogIdAndSyncedFrom(catalogId: Long, source: SecretSource): Long
+
     fun findByCatalogId(catalogId: Long): List<WorkspaceVariable>
 
     /** The list's search box: by name, since the value is not something to search. */

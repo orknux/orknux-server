@@ -89,6 +89,9 @@ class EnvSecretSyncTest(
         ).execute().path("saveFileSecretRules.failure").valueIsNull()
 
         assertThat(inside("files")).describedAs("a file rule never places a variable, however wide its pattern").isEmpty()
+        // The catalog says how many of its secrets the server keeps, so the list can mark it.
+        graphQlTester.document("query { variableCatalogs(workspaceId: $ops) { name externalCount } }").execute()
+            .path("variableCatalogs[?(@.name == 'env')].externalCount").entityList(Int::class.java).containsExactly(3)
         val held = inside("env")
         assertThat(held.keys).containsExactlyInAnyOrder("GITHUB_TEST_TOKEN_PLAT", "GITHUB_OTHER", "PLAIN")
         assertThat(held.getValue("GITHUB_TEST_TOKEN_PLAT").value).isEqualTo("ghp_one")

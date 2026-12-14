@@ -258,6 +258,8 @@ class SecretMigrationTest(
             "proxy_rule.password",
             // A remote box's bearer token.
             "tin.token",
+            // The token or AppRole secret id a catalog signs in to Vault with, V746.
+            "variable_catalog_vault.secret",
             "workspace_connection.app_token",
             // A client certificate's private key for mutual TLS, V697, and its passphrase, V700.
             "workspace_connection.client_key",
