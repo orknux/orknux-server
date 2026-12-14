@@ -15,6 +15,12 @@ released together, under one version, and a reader who has to hold two
 changelogs side by side to work out what a release contains is a reader we
 have failed.
 
+## 1.5.10
+
+### 🐛 Fixed
+
+- **1.5.8 and 1.5.9 were tagged but never published:** in each, a test that depended on the order the suite ran in stopped the build before any image or jar was made. 1.5.10 is 1.5.8 with those tests fixed - everything new in it is under 1.5.8 in CHANGELOG.md (https://github.com/orknux/orknux-server/blob/main/CHANGELOG.md) - so upgrade from 1.5.7 straight to it.
+
 ## 1.5.9
 
 ### 🐛 Fixed
