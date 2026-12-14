@@ -370,6 +370,7 @@ class AgentTools(
                                 name = param.name,
                                 description = meaning(param.type),
                                 required = true,
+                                schema = declaredAs(param.type),
                             )
                         },
                     ),
@@ -416,6 +417,7 @@ class AgentTools(
                              * sentence explaining which value means "unset".
                              */
                             required = param.required,
+                            schema = declaredAs(param.type),
                         )
                     },
                 ),
@@ -439,10 +441,27 @@ class AgentTools(
     }
 
     /**
-     * What to put in one argument, in a sentence.
+     * The JSON Schema type a parameter is declared with, from the type its
+     * function declared.
      *
-     * Everything in a tool schema is declared a string on the way out, so the
-     * shape a parameter wants can only be said in words. An object parameter is
+     * Every parameter used to go out as a string, whatever it wanted, so a
+     * model handed Slack's `post` saw `attachments` as text and sent it as
+     * text - a JSON array inside a string. The caller unwraps that, but the
+     * schema is what a model reads and what a provider's grammar holds it to,
+     * so a list is declared a list. Items are left open: a function declares
+     * that it takes an array, not of what.
+     */
+    private fun declaredAs(type: ValueType): Map<String, Any?> = when (type) {
+        ValueType.NUMBER -> mapOf("type" to "number")
+        ValueType.BOOLEAN -> mapOf("type" to "boolean")
+        ValueType.OBJECT, ValueType.MAP -> mapOf("type" to "object")
+        ValueType.ARRAY -> mapOf("type" to "array", "items" to emptyMap<String, Any?>())
+        ValueType.STRING, ValueType.CONNECTION, ValueType.NONE -> mapOf("type" to "string")
+    }
+
+    /**
+     * What to put in one argument, in a sentence, beside the type it is
+     * declared with. An object parameter is
      * described as a JSON object rather than by the name of the object it
      * points at: that name means something in the editor, where the shape is a
      * click away, and nothing at all to a model that has never seen it.

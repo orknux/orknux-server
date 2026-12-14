@@ -261,6 +261,28 @@ class PluginConnectionArgumentTest(
         assertThat(said).doesNotContain("Wiki").doesNotContain("Staging").doesNotContain(SECRET)
     }
 
+    /**
+     * A parameter is declared as what it is. Every plugin tool parameter went
+     * out as a string, so a model handed Slack's post saw its attachments as
+     * text and sent them as text - a JSON array inside a string - and the
+     * files never reached the message. A list is declared a list now; one a
+     * model stringifies anyway still arrives as the list.
+     */
+    @Test
+    fun `a tool's parameters are declared with their types, and a stringified list still arrives as a list`() {
+        val prod = connect("Prod Prometheus", "monitors/prometheus")
+        val agent = agent("monitors_probe", holding = listOf(prod))
+
+        val spec = agentTools.specsFor(agent).single { it.name == "monitors_probe" }
+        val declared = spec.parameters.associate { it.name to it.declared()["type"] }
+        assertThat(declared).containsEntry("files", "array").containsEntry("count", "number")
+            .containsEntry("loud", "boolean").containsEntry("prometheus", "string")
+
+        val answer = call(agent, "monitors_probe", """{"prometheus": "$prod", "files": "[\"a.pdf\", \"b.csv\"]"}""")
+        assertThat(answer.path("files").isArray).describedAs(answer.toString()).isTrue()
+        assertThat(answer.path("files").values().map { it.asString() }).containsExactly("a.pdf", "b.csv")
+    }
+
     /* ------------------------------------- a kind the server brings, like Slack ---- */
 
     /**
@@ -459,9 +481,14 @@ class PluginConnectionArgumentTest(
                   new OrknuxTool({
                     name: 'probe',
                     description: 'Whether a Prometheus answers.',
-                    params: [{ name: 'prometheus', type: 'connection' }],
+                    params: [
+                      { name: 'prometheus', type: 'connection' },
+                      { name: 'files', type: 'array', required: false },
+                      { name: 'count', type: 'number', required: false },
+                      { name: 'loud', type: 'boolean', required: false },
+                    ],
                     returnType: 'map',
-                    run: (prometheus) => ({ handed: prometheus }),
+                    run: (prometheus, files) => ({ handed: prometheus, files: files }),
                   }),
                 ];
               }

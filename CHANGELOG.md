@@ -24,6 +24,7 @@ have failed.
 ### 🐛 Fixed
 
 - An agent changing another agent's settings through its tools can now set every setting the agent form has, initiative among them; the tools take their settings from the API, so a setting added later is offered with it.
+- A plugin's or a workspace's tool now tells the model each parameter's type - a list, a number, true or false - instead of declaring every one as text; a model shown Slack's attachments as text sent them as text, and the files did not reach the message.
 - A link a model writes in Slack's spelling, `<address|words>`, is drawn in a chat as a link carrying its words rather than a broken address followed by the rest of the sentence.
 
 ## 1.5.11
