@@ -11266,6 +11266,14 @@ extend type Query {
 }
 
 
+"What an External Secrets rule places."
+enum ExternalSecretSource {
+    "Files under the mounted directory, matched by their path."
+    FILES
+    "The environment variables ORKNUX_ENV_SECRETS names, matched by their name."
+    ENVIRONMENT
+}
+
 "How a rule says where a mounted secret file goes."
 enum FileSecretRuleKind {
     "A regular expression the whole path matches, and replacement templates for the workspace, catalog and name."
@@ -11276,6 +11284,8 @@ enum FileSecretRuleKind {
 
 input FileSecretRuleInput {
     kind: FileSecretRuleKind!
+    "Whether the rule places files or environment variables; each list is tried on its own kind, numbered from 1."
+    source: ExternalSecretSource = FILES
     "What the rule is for, in the administrator's words; up to 500 characters, never read by the sync."
     description: String
     "The path's pattern, for REGEX: the whole path, such as ^([^/]+)/([^/]+)/(.+)$."
@@ -11293,6 +11303,7 @@ input FileSecretRuleInput {
 }
 
 type FileSecretRule {
+    source: ExternalSecretSource!
     kind: FileSecretRuleKind!
     "What the rule is for, in the administrator's words."
     description: String
@@ -11305,8 +11316,10 @@ type FileSecretRule {
 
 "Where one file goes, or why it does not. Never its value."
 type FileSecretPlacement {
-    "Its path under the directory, with / between the parts."
+    "Its path under the directory, with / between the parts - or the environment variable's name."
     path: String!
+    "A file or an environment variable."
+    source: ExternalSecretSource!
     "Which rule placed it, from 1; null where none did."
     rule: Int
     workspaceId: ID
@@ -11325,8 +11338,8 @@ type FileSecrets {
     environmentNamed: [String!]!
     """
     The environment variables those name that are set, by name - never a
-    value. Each is placed by the rules as the path env:NAME. The server's own
-    settings, ORKNUX_* and SPRING_*, are never among them.
+    value. Each is placed by the ENVIRONMENT rules, matched by its name. The
+    server's own settings, ORKNUX_* and SPRING_*, are never among them.
     """
     environment: [String!]!
     "Whether there is anything to read: the directory, or a named environment variable."

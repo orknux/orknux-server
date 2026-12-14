@@ -21,8 +21,8 @@ import org.springframework.security.test.context.support.WithMockUser
  *
  * Asked for as "how can I map an arbitrary env variable to a secret? If it is
  * not possible then fix it". What is pinned: a variable `ORKNUX_ENV_SECRETS`
- * names - by name or with `*` - is an entry `env:NAME` the rules place, and
- * follows its value; one it does not name is never read; and the server's own
+ * names - by name or with `*` - is placed by the variable rules, matched by
+ * its name and never by a file rule, and follows its value; one it does not name is never read; and the server's own
  * settings, `ORKNUX_*` and `SPRING_*`, stay out even when the list names them,
  * because they hold its encryption key and its database password. The page is
  * told the names and never a value.
@@ -82,11 +82,13 @@ class EnvSecretSyncTest(
     }
 
     @Test
-    fun `a named environment variable is placed by the rules as env NAME, and follows its value`() {
+    fun `a named environment variable is placed by the variable rules by its name, and follows its value`() {
         graphQlTester.document(
-            """mutation { saveFileSecretRules(rules: [{ kind: REGEX, pattern: "^env:(.+)$", workspace: "$opsName", catalog: "env", name: "$1" }]) { failure added } }""",
+            """mutation { saveFileSecretRules(rules: [{ kind: REGEX, source: ENVIRONMENT, pattern: "^(.+)$", workspace: "$opsName", catalog: "env", name: "$1" },
+                 { kind: REGEX, pattern: "^(.+)$", workspace: "$opsName", catalog: "files", name: "$1" }]) { failure added } }""",
         ).execute().path("saveFileSecretRules.failure").valueIsNull()
 
+        assertThat(inside("files")).describedAs("a file rule never places a variable, however wide its pattern").isEmpty()
         val held = inside("env")
         assertThat(held.keys).containsExactlyInAnyOrder("GITHUB_TEST_TOKEN_PLAT", "GITHUB_OTHER", "PLAIN")
         assertThat(held.getValue("GITHUB_TEST_TOKEN_PLAT").value).isEqualTo("ghp_one")

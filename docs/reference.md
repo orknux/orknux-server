@@ -914,12 +914,13 @@ a failure, not an empty one: a volume that did not mount removes nothing.
 **Environment variables** are the second source, for a secret handed to the
 server's process instead of mounted. `ORKNUX_ENV_SECRETS` names which,
 comma-separated, by name or with `*` - `GITHUB_TOKEN,STRIPE_*` - and each one
-that is set is an entry whose path is `env:NAME`, placed by the same rules:
-`^env:(.+)$` to `ops`, `env`, `$1` puts every named variable in workspace
-`ops`, catalog `env`. Only what the list names is ever read, and never
-`ORKNUX_*` or `SPRING_*`, whatever it says - those hold this server's
-encryption key and database password. The page lists the names it found and
-never a value.
+that is set is placed by the **variable rules**, a list of their own beside the
+file rules, matched against the plain name: `^(.+)$` to `ops`, `environment`,
+`$1` puts every named variable in workspace `ops`. A file rule never places a
+variable, nor a variable rule a file. Only what the list names is ever read,
+and never `ORKNUX_*` or `SPRING_*`, whatever it says - those hold this
+server's encryption key and database password. The page lists the names it
+found and never a value.
 
 **Sealed.** `ORKNUX_SEALED_SECRET_WORKSPACES` names workspaces, by id or name,
 whose secrets from Vault or the files are sealed: Orknux uses them - as a

@@ -66,35 +66,37 @@ class FileSecretsAPI(
 
     /** Each rule checked as it will run, and made into a row; a rule that could never place a file is refused, by number. */
     private fun validated(given: List<FileSecretRuleInput>): List<FileSecretRule> = given.mapIndexed { index, rule ->
-        val number = index + 1
+        // Numbered within its own list, as the page numbers it: file rules and variable rules each from 1.
+        val number = given.take(index + 1).count { it.source == rule.source }
+        fun invalid(reason: String) = FileSecretRuleInvalidException(number, reason, rule.source)
         val description = rule.description?.trim()?.takeIf { it.isNotEmpty() }
-        if (description != null && description.length > 500) throw FileSecretRuleInvalidException(number, "its description is longer than 500 characters")
+        if (description != null && description.length > 500) throw invalid("its description is longer than 500 characters")
         when (rule.kind) {
             FileSecretRuleKind.REGEX -> {
-                val pattern = rule.pattern?.takeIf { it.isNotBlank() } ?: throw FileSecretRuleInvalidException(number, "it has no pattern")
+                val pattern = rule.pattern?.takeIf { it.isNotBlank() } ?: throw invalid("it has no pattern")
                 val compiled = try {
                     Pattern.compile(pattern)
                 } catch (failure: PatternSyntaxException) {
-                    throw FileSecretRuleInvalidException(number, "its pattern does not compile: ${failure.description}")
+                    throw invalid("its pattern does not compile: ${failure.description}")
                 }
                 listOf("workspace" to rule.workspace, "catalog" to rule.catalog, "name" to rule.name).forEach { (what, template) ->
-                    if (template.isNullOrBlank()) throw FileSecretRuleInvalidException(number, "it does not say which $what")
+                    if (template.isNullOrBlank()) throw invalid("it does not say which $what")
                     GROUP.findAll(template).forEach { group ->
                         val named = group.groupValues[1].ifEmpty { group.groupValues[2] }
                         val known = named.toIntOrNull()?.let { it <= compiled.matcher("").groupCount() }
                             ?: compiled.namedGroups().containsKey(named)
-                        if (!known) throw FileSecretRuleInvalidException(number, "its $what names a group the pattern does not have, ${group.value}")
+                        if (!known) throw invalid("its $what names a group the pattern does not have, ${group.value}")
                     }
                 }
                 FileSecretRule(
-                    position = number, kind = rule.kind, description = description, pattern = pattern,
+                    position = index + 1, source = rule.source, kind = rule.kind, description = description, pattern = pattern,
                     workspace = rule.workspace, catalog = rule.catalog, name = rule.name, createdBy = currentUser(),
                 )
             }
             FileSecretRuleKind.SCRIPT -> {
-                if (rule.script.isNullOrBlank()) throw FileSecretRuleInvalidException(number, "it has no script")
-                if (rule.scriptJs.isNullOrBlank()) throw FileSecretRuleInvalidException(number, "its script was not compiled; save it from the page")
-                FileSecretRule(position = number, kind = rule.kind, description = description, script = rule.script, scriptJs = rule.scriptJs, createdBy = currentUser())
+                if (rule.script.isNullOrBlank()) throw invalid("it has no script")
+                if (rule.scriptJs.isNullOrBlank()) throw invalid("its script was not compiled; save it from the page")
+                FileSecretRule(position = index + 1, source = rule.source, kind = rule.kind, description = description, script = rule.script, scriptJs = rule.scriptJs, createdBy = currentUser())
             }
         }
     }
@@ -107,7 +109,7 @@ class FileSecretsAPI(
             environment = sync.envNames(),
             available = sync.available(),
             rules = rules.findAllByOrderByPositionAsc().map {
-                FileSecretRuleView(it.kind, it.description, it.pattern, it.workspace, it.catalog, it.name, it.script)
+                FileSecretRuleView(it.source, it.kind, it.description, it.pattern, it.workspace, it.catalog, it.name, it.script)
             },
             lastSyncedAt = last?.at?.format(DateTimeFormatter.ISO_OFFSET_DATE_TIME),
             files = last?.files ?: 0,
@@ -120,7 +122,7 @@ class FileSecretsAPI(
     }
 
     private fun describe(placed: FileSecretSync.Placement) = FileSecretPlacementView(
-        path = placed.path, rule = placed.rule, workspaceId = placed.workspaceId, workspaceName = placed.workspaceName,
+        path = placed.path, source = placed.source, rule = placed.rule, workspaceId = placed.workspaceId, workspaceName = placed.workspaceName,
         catalog = placed.catalog, name = placed.name, skipped = placed.skipped,
     )
 
@@ -134,6 +136,8 @@ class FileSecretsAPI(
 
 data class FileSecretRuleInput(
     val kind: FileSecretRuleKind,
+    /** Files or environment variables; a rule places only its own kind. */
+    val source: ExternalSecretSource = ExternalSecretSource.FILES,
     /** What the rule is for, in the administrator's words. */
     val description: String? = null,
     val pattern: String? = null,
@@ -147,6 +151,7 @@ data class FileSecretRuleInput(
 )
 
 data class FileSecretRuleView(
+    val source: ExternalSecretSource,
     val kind: FileSecretRuleKind,
     val description: String?,
     val pattern: String?,
@@ -158,6 +163,7 @@ data class FileSecretRuleView(
 
 data class FileSecretPlacementView(
     val path: String,
+    val source: ExternalSecretSource,
     val rule: Int?,
     val workspaceId: Long?,
     val workspaceName: String?,

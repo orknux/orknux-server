@@ -52,8 +52,9 @@ import kotlin.io.path.isRegularFile
  *
  * **Environment variables** are the second source, for a secret handed to the
  * server's process rather than mounted: `ORKNUX_ENV_SECRETS` names which, by
- * name or with `*` (`GITHUB_*`), and each is an entry whose path is
- * `env:NAME`, placed by the same rules. Only what the operator named is read,
+ * name or with `*` (`GITHUB_*`), and each is placed by the variable rules -
+ * a list of its own, matched against the variable's name, as the file rules
+ * are matched against a file's path. Only what the operator named is read,
  * and never the server's own settings - `ORKNUX_*`, `SPRING_*` - which hold
  * its encryption key and its database password, whatever the list says.
  *
@@ -95,19 +96,21 @@ class FileSecretSync(
             .sorted()
     }
 
-    /** One thing a rule may place: a file under the directory, or a named environment variable. */
-    private data class Entry(val path: String, val value: () -> String?, val fromEnv: Boolean)
+    /** One thing a rule may place: a file under the directory, by its path, or a named environment variable, by its name. */
+    private data class Entry(val path: String, val value: () -> String?, val source: ExternalSecretSource) {
+        val fromEnv get() = source == ExternalSecretSource.ENVIRONMENT
+    }
 
     /** Everything there is to place: the files, then the environment variables. */
     private fun entries(root: Path?): List<Entry> =
-        root?.let { filesUnder(it).map { (path, file) -> Entry(path, { read(file) }, false) } }.orEmpty() +
-            envNames().map { name -> Entry("$ENV_PREFIX$name", { processEnvironment.all()[name]?.takeIf { it.length <= SyncedSecrets.LONGEST_VALUE } }, true) }
+        root?.let { filesUnder(it).map { (path, file) -> Entry(path, { read(file) }, ExternalSecretSource.FILES) } }.orEmpty() +
+            envNames().map { name -> Entry(name, { processEnvironment.all()[name]?.takeIf { it.length <= SyncedSecrets.LONGEST_VALUE } }, ExternalSecretSource.ENVIRONMENT) }
 
     private val writing = TransactionTemplate(transactionManager)
 
     /** Where one file goes, or why it does not. Never its value. */
     data class Placement(
-        /** Its path under the directory, with `/` between the parts. */
+        /** Its path under the directory, with `/` between the parts - or the variable's name. */
         val path: String,
         /** Which rule placed it, counted from 1; null where none did. */
         val rule: Int? = null,
@@ -117,6 +120,8 @@ class FileSecretSync(
         val name: String? = null,
         /** Why it is left out; null for a file that is placed. */
         val skipped: String? = null,
+        /** A file or an environment variable. */
+        val source: ExternalSecretSource = ExternalSecretSource.FILES,
     )
 
     /** What the last sync found. */
@@ -146,7 +151,7 @@ class FileSecretSync(
 
     /** Where every file would go under [ruled] - the saved rules, or ones being written - read but not written. */
     fun preview(ruled: List<FileSecretRule> = rules.findAllByOrderByPositionAsc()): List<Placement> {
-        return entries(directory()?.takeIf { it.isDirectory() }).map { place(it.path, ruled) }
+        return entries(directory()?.takeIf { it.isDirectory() }).map { place(it.path, ruled, it.source) }
     }
 
     /** Every file read and every catalog it places into brought in line. */
@@ -178,7 +183,7 @@ class FileSecretSync(
         val fromEnv = mutableMapOf<Pair<Long, String>, MutableSet<String>>()
         found.forEach { entry ->
             val path = entry.path
-            val placed = place(path, ruled)
+            val placed = place(path, ruled, entry.source)
             if (placed.skipped != null) {
                 notes += "$path: ${placed.skipped}"
                 return@forEach
@@ -226,8 +231,15 @@ class FileSecretSync(
         return Read(found.size, outcome)
     }
 
-    /** Where [path] goes by the first of [ruled] that places it, or why it goes nowhere. */
-    fun place(path: String, ruled: List<FileSecretRule>): Placement {
+    /**
+     * Where [path] goes by the first of [ruled] for its [source] that places it,
+     * or why it goes nowhere. A file is tried against the file rules only and a
+     * variable against the variable rules only, each list numbered from 1.
+     */
+    fun place(path: String, ruled: List<FileSecretRule>, source: ExternalSecretSource = ExternalSecretSource.FILES): Placement =
+        placeIn(path, ruled.filter { it.source == source }).copy(source = source)
+
+    private fun placeIn(path: String, ruled: List<FileSecretRule>): Placement {
         ruled.forEachIndexed { index, rule ->
             val number = index + 1
             val target = when (rule.kind) {
@@ -346,9 +358,6 @@ class FileSecretSync(
     companion object {
         /** Who the log and the variables name as having done it. */
         const val ACTOR = "Files"
-
-        /** What an environment variable's path starts with, so a rule can tell it from a file. */
-        const val ENV_PREFIX = "env:"
 
         /** The server's own settings, never handed to a workspace whatever ORKNUX_ENV_SECRETS says. */
         val FORBIDDEN_ENV = listOf("ORKNUX_", "SPRING_")

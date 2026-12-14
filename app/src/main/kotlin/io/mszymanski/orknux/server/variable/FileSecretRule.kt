@@ -12,6 +12,9 @@ import jakarta.persistence.Table
 import org.springframework.data.jpa.repository.JpaRepository
 import java.time.OffsetDateTime
 
+/** What a rule places: a file under the mounted directory, by its path, or a named environment variable, by its name. */
+enum class ExternalSecretSource { FILES, ENVIRONMENT }
+
 /** How a rule says where a file goes. */
 enum class FileSecretRuleKind {
     /**
@@ -45,6 +48,11 @@ class FileSecretRule(
 
     @Column(nullable = false)
     var position: Int,
+
+    /** Whether this rule places files or environment variables; each list is tried on its own kind only. */
+    @Enumerated(EnumType.STRING)
+    @Column(nullable = false, length = 16)
+    var source: ExternalSecretSource = ExternalSecretSource.FILES,
 
     @Enumerated(EnumType.STRING)
     @Column(nullable = false, length = 16)
@@ -90,8 +98,8 @@ interface FileSecretRuleRepository : JpaRepository<FileSecretRule, Long> {
 }
 
 /** A rule that could never place a file: a pattern that does not compile, a template or a script missing. */
-class FileSecretRuleInvalidException(val rule: Int, val reason: String) :
-    RuntimeException("Rule $rule cannot be used: $reason"),
+class FileSecretRuleInvalidException(val rule: Int, val reason: String, val source: ExternalSecretSource = ExternalSecretSource.FILES) :
+    RuntimeException("${if (source == ExternalSecretSource.ENVIRONMENT) "Variable" else "File"} rule $rule cannot be used: $reason"),
     Refusal {
-    override val arguments get() = mapOf("rule" to rule, "reason" to reason)
+    override val arguments get() = mapOf("rule" to rule, "reason" to reason, "source" to source.name)
 }

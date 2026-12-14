@@ -182,7 +182,7 @@ class FileSecretSyncTest(
     fun `a rule that could never place a file is refused, by number`() {
         save("""$byPath, { kind: REGEX, pattern: "([a-z", workspace: "$1", catalog: "c", name: "n" }""").errors().satisfy {
             assertThat(it.single().extensions["code"]).isEqualTo("FileSecretRuleInvalid")
-            assertThat(it.single().message).startsWith("Rule 2 cannot be used").contains("does not compile")
+            assertThat(it.single().message).startsWith("File rule 2 cannot be used").contains("does not compile")
         }
         save("""{ kind: REGEX, pattern: "^(.+)$", workspace: "$1", catalog: "$2", name: "n" }""").errors().satisfy {
             assertThat(it.single().message).contains("catalog").contains("$2")
