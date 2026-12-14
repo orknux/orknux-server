@@ -28,7 +28,7 @@ class FileSecretSyncConfig {
         .recurring(TASK_NAME, Schedules.fixedDelay(EVERY))
         .execute { _, _ ->
             runCatching { sync.syncDue() }
-                .onFailure { log.error("Secrets from files could not be synced", it) }
+                .onFailure { log.error("External secrets could not be synced", it) }
         }
 
     companion object {

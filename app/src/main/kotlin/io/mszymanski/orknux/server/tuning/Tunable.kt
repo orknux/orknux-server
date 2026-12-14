@@ -1248,7 +1248,7 @@ enum class Tunable(
     FILE_SECRETS_SYNC_MINUTES(
         "file.secrets.sync.minutes", 1, 1, null, TuningSection.CODE, TuningUnit.MINUTES,
         "How often the secrets mounted as files are read again",
-        "Kubernetes changes a mounted Secret within about a minute of it being changed; Sync now on Admin -> Secrets from files reads them at once.",
+        "Kubernetes changes a mounted Secret within about a minute of it being changed; Sync now on Admin -> External Secrets reads them at once.",
     ),
     PLUGIN_RATE_LIMIT_ATTEMPTS(
         "plugin.rate.limit.attempts", 2, 0, null, TuningSection.PLUGINS, TuningUnit.TIMES,

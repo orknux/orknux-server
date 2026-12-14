@@ -893,7 +893,7 @@ containers:
         readOnly: true
 ```
 
-Each file is one secret. Admin -> Secrets from files keeps the rules that say
+Each file is one secret. Admin -> External Secrets keeps the rules that say
 where: tried in order against the file's path under the directory, the first
 that places it deciding its workspace (by id or name), its catalog (made where
 missing) and its name. A rule is a regular expression matching the whole path

@@ -1,5 +1,5 @@
 type Query {
-    "Admin -> Secrets from files: the directory, the rules and the last sync. Administrators only."
+    "Admin -> External Secrets: the directory, the rules and the last sync. Administrators only."
     fileSecrets: FileSecrets!
     """
     The desktop app's network switch: this computer only, or the network with
@@ -7014,7 +7014,7 @@ type Variable {
 enum SecretSource {
     "Its catalog's HashiCorp Vault KV secret."
     VAULT
-    "A file in the directory the operator mounted, placed by Admin -> Secrets from files."
+    "A file in the directory the operator mounted, placed by Admin -> External Secrets."
     FILES
 }
 
@@ -11307,7 +11307,7 @@ type FileSecretPlacement {
     skipped: String
 }
 
-"Admin -> Secrets from files."
+"Admin -> External Secrets."
 type FileSecrets {
     "The directory ORKNUX_FILE_SECRETS_DIR names, or null where it names none."
     directory: String

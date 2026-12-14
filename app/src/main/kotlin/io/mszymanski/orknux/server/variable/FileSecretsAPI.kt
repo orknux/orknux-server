@@ -14,7 +14,7 @@ import java.util.regex.Pattern
 import java.util.regex.PatternSyntaxException
 
 /**
- * Admin -> Secrets from files: the rules that map the files an operator
+ * Admin -> External Secrets: the rules that map the files an operator
  * mounted into workspaces' secrets, a preview of where each file would go, and
  * Sync now. The sync is [FileSecretSync]'s.
  *
@@ -52,7 +52,7 @@ class FileSecretsAPI(
         this.rules.deleteAllInBatch()
         this.rules.saveAll(made)
         this.rules.flush()
-        audit.record(null, WorkspaceAuditCategory.WORKSPACE, "Secrets from files: ${made.size} rule${if (made.size == 1) "" else "s"} saved")
+        audit.record(null, WorkspaceAuditCategory.WORKSPACE, "External Secrets: ${made.size} rule${if (made.size == 1) "" else "s"} saved")
         sync.sync()
         return describe()
     }

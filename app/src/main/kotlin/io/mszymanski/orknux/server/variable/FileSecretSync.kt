@@ -121,7 +121,7 @@ class FileSecretSync(
         val outcome = try {
             run()
         } catch (failure: Exception) {
-            log.warn("Secrets from files could not be synced", failure)
+            log.warn("External secrets could not be synced", failure)
             Read(0, SyncedSecrets.Outcome(failure = "The files could not be read: ${failure.message ?: failure.javaClass.simpleName}"))
         }
         return Status(OffsetDateTime.now(), outcome.count, outcome.outcome).also { last.set(it) }
@@ -293,7 +293,7 @@ class FileSecretSync(
     /** A line in each workspace's log where its secrets changed. */
     private fun recordFor(workspaceId: Long, outcome: SyncedSecrets.Outcome) {
         if (!outcome.changedAnything) return
-        val message = "Secrets from files synced: " + listOfNotNull(
+        val message = "External secrets synced: " + listOfNotNull(
             outcome.added.takeIf { it.isNotEmpty() }?.let { "added ${it.joinToString(", ")}" },
             outcome.changed.takeIf { it.isNotEmpty() }?.let { "changed ${it.joinToString(", ")}" },
             outcome.removed.takeIf { it.isNotEmpty() }?.let { "removed ${it.joinToString(", ")}" },

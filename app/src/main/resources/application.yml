@@ -601,7 +601,7 @@ orknux:
     username: ${ORKNUX_BOOTSTRAP_ADMIN_USERNAME:}
     password: ${ORKNUX_BOOTSTRAP_ADMIN_PASSWORD:}
   # Secrets an operator mounts as files - a Kubernetes Secret volume, a Docker
-  # secret - which Admin -> Secrets from files maps into workspaces' secrets.
+  # secret - which Admin -> External Secrets maps into workspaces' secrets.
   # Named here and never in the interface, so a page cannot be pointed at /etc.
   # Empty: the feature is off.
   file-secrets:

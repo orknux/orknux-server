@@ -51,7 +51,7 @@ in the source repository.
 | Variable | What it does | Default | Required |
 | --- | --- | --- | --- |
 | `ORKNUX_SECRET_KEY` | Encrypts every stored credential, so the database alone is not enough to use them. 32 bytes, base64. | *none* | **Yes** |
-| `ORKNUX_FILE_SECRETS_DIR` | A mounted directory (e.g. a Kubernetes Secret) whose files Admin -> Secrets from files maps into workspace secrets. | *off* | No |
+| `ORKNUX_FILE_SECRETS_DIR` | A mounted directory (e.g. a Kubernetes Secret) whose files Admin -> External Secrets maps into workspace secrets. | *off* | No |
 | `ORKNUX_SEALED_SECRET_WORKSPACES` | Workspaces (ids or names) whose Vault and file secrets nobody can read, admins included. | *none* | No |
 
 A key that is set and **cannot work** - not valid base64, or the wrong length -

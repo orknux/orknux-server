@@ -17,7 +17,7 @@ import java.nio.file.Path
 
 /**
  * Secrets an operator mounts as files, mapped into workspaces' secrets by the
- * rules Admin -> Secrets from files keeps.
+ * rules Admin -> External Secrets keeps.
  *
  * Asked for as "secrets from the filesystem (a volume on k8s), mapped into
  * workspace secrets by TypeScript or a simple regex replace of the path to a
@@ -114,7 +114,7 @@ class FileSecretSyncTest(
         assertThat(outcome.removed).containsExactly("stripe/api_key")
         assertThat(inside(engineering, "production").getValue("DB_PASSWORD").value).isEqualTo("rotated")
         assertThat(inside(billing, "stripe")).isEmpty()
-        assertThat(audit.findAll().map { it.message }).anySatisfy { assertThat(it).contains("Secrets from files synced").contains("changed production/DB_PASSWORD") }
+        assertThat(audit.findAll().map { it.message }).anySatisfy { assertThat(it).contains("External secrets synced").contains("changed production/DB_PASSWORD") }
         assertThat(audit.findAll().joinToString { it.message }).describedAs("no value reaches the log").doesNotContain("rotated")
     }
 
