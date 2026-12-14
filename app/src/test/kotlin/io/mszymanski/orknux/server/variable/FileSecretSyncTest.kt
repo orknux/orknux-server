@@ -193,5 +193,15 @@ class FileSecretSyncTest(
         assertThat(rules.findAll()).describedAs("nothing saved from a refused set").isEmpty()
     }
 
+    @Test
+    fun `a rule keeps what its writer said it is for`() {
+        save("""{ kind: REGEX, description: "  Team secrets, by folder  ", pattern: "^([^/]+)/([^/]+)/([^/]+)$", workspace: "$1", catalog: "$2", name: "$3" },
+                $byPath""").errors().verify()
+        graphQlTester.document("""query { fileSecrets { rules { description } } }""").execute()
+            .path("fileSecrets.rules[*].description").entityList(String::class.java).get().let { said: List<String?> ->
+                assertThat(said).describedAs("trimmed, and absent where nothing was said").containsExactly("Team secrets, by folder", null)
+            }
+    }
+
     private fun quoted(text: String) = "\"" + text.replace("\\", "\\\\").replace("\"", "\\\"") + "\""
 }

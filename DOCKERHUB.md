@@ -51,8 +51,9 @@ in the source repository.
 | Variable | What it does | Default | Required |
 | --- | --- | --- | --- |
 | `ORKNUX_SECRET_KEY` | Encrypts every stored credential, so the database alone is not enough to use them. 32 bytes, base64. | *none* | **Yes** |
-| `ORKNUX_FILE_SECRETS_DIR` | A mounted directory (e.g. a Kubernetes Secret) whose files Admin -> External Secrets maps into workspace secrets. | *off* | No |
-| `ORKNUX_SEALED_SECRET_WORKSPACES` | Workspaces (ids or names) whose Vault and file secrets nobody can read, admins included. | *none* | No |
+| `ORKNUX_FILE_SECRETS_DIR` | Directory whose files External Secrets maps to secrets. | *off* | No |
+| `ORKNUX_ENV_SECRETS` | Env names (`*` ok) it maps as `env:NAME`; not `ORKNUX_*`/`SPRING_*`. | *none* | No |
+| `ORKNUX_SEALED_SECRET_WORKSPACES` | Workspaces whose external secrets nobody reads, admins too. | *none* | No |
 
 A key that is set and **cannot work** - not valid base64, or the wrong length -
 stops the boot, loudly. Otherwise it surfaces as a 500 hours later, while the

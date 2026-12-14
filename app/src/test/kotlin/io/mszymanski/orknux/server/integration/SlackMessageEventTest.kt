@@ -142,6 +142,26 @@ class SlackMessageEventTest {
     }
 
     /**
+     * A direct message to the bot is a mention as well: Slack sends no
+     * `app_mention` in a DM, so a mention trigger never heard one. Asked for as
+     * "make sure the Slack trigger also works for direct messages".
+     */
+    @Test
+    fun `a direct message is a message and a mention`() {
+        listener().receive(
+            CONNECTION_ID, WORKSPACE_ID,
+            parsed(plainMessagePayload().replace("\"channel_type\": \"channel\"", "\"channel_type\": \"im\"").replace("\"channel_type\":\"channel\"", "\"channel_type\":\"im\"")),
+            "T00000001",
+        )
+
+        val published = await(2)
+        assertThat(published.map { it.action }).containsExactlyInAnyOrder(IncomingAction.MESSAGE, IncomingAction.MENTION)
+        val mention = published.single { it.action == IncomingAction.MENTION }
+        assertThat(mention.text).isEqualTo("the build is red again")
+        assertThat(mention.context).containsEntry("channelType", "im").containsEntry("threadTs", "1700000000.000300")
+    }
+
+    /**
      * Two events from one message, on purpose.
      *
      * A reply is a message, and a definition waiting on messages in a channel

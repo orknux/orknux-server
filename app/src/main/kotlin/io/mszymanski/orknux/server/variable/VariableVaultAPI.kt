@@ -112,6 +112,25 @@ class VariableVaultAPI(
     }
 
     /**
+     * The stored token or AppRole secret id, shown to whoever may set it - the
+     * same person could type a new one, and somebody checking a link needs to
+     * see which credential it holds. Written to the audit log. Refused in a
+     * sealed workspace: the token reads every secret the seal hides.
+     */
+    @MutationMapping
+    fun revealVariableCatalogVaultSecret(@Argument catalogId: Long): String? {
+        val catalog = requireCatalog(catalogId)
+        access.requireSecretReader(catalog.workspaceId)
+        val source = sources.findByIdOrNull(catalogId) ?: throw VariableVaultInvalidException("this catalog is not synced from Vault")
+        if (sealing.sealedWorkspace(catalog.workspaceId)) {
+            audit.record(catalog.workspaceId, WorkspaceAuditCategory.WORKFLOW, "Vault sign-in of catalog ${catalog.name} refused to be shown: sealed")
+            throw VariableSealedException("The Vault sign-in of ${catalog.name}")
+        }
+        audit.record(catalog.workspaceId, WorkspaceAuditCategory.WORKFLOW, "Vault sign-in of catalog ${catalog.name} shown")
+        return source.secret
+    }
+
+    /**
      * Takes the catalog off Vault. What the sync made stays, as the catalog's
      * own from now on - removing a workspace's secrets because a link was
      * taken off would be a surprise nobody asked for.

@@ -2039,6 +2039,12 @@ type Mutation {
     setVariableCatalogVault(catalogId: ID!, input: VariableVaultInput!): VariableVault!
     "Reads the catalog's Vault secret now, rather than at the next sync."
     syncVariableCatalogVault(catalogId: ID!): VariableVault!
+    """
+    The Vault token or AppRole secret id a catalog signs in with, shown and
+    written to the audit log. Null for a Kubernetes sign-in; refused in a
+    workspace the operator sealed.
+    """
+    revealVariableCatalogVaultSecret(catalogId: ID!): String
     "Takes the catalog off Vault. What the sync made stays, as the catalog's own."
     removeVariableCatalogVault(catalogId: ID!): Boolean!
     """
@@ -11270,6 +11276,8 @@ enum FileSecretRuleKind {
 
 input FileSecretRuleInput {
     kind: FileSecretRuleKind!
+    "What the rule is for, in the administrator's words; up to 500 characters, never read by the sync."
+    description: String
     "The path's pattern, for REGEX: the whole path, such as ^([^/]+)/([^/]+)/(.+)$."
     pattern: String
     "The workspace's id or name, for REGEX: a replacement such as $1."
@@ -11286,6 +11294,8 @@ input FileSecretRuleInput {
 
 type FileSecretRule {
     kind: FileSecretRuleKind!
+    "What the rule is for, in the administrator's words."
+    description: String
     pattern: String
     workspace: String
     catalog: String
@@ -11311,7 +11321,15 @@ type FileSecretPlacement {
 type FileSecrets {
     "The directory ORKNUX_FILE_SECRETS_DIR names, or null where it names none."
     directory: String
-    "Whether that directory is there to read."
+    "What ORKNUX_ENV_SECRETS names, as written: names and patterns with *."
+    environmentNamed: [String!]!
+    """
+    The environment variables those name that are set, by name - never a
+    value. Each is placed by the rules as the path env:NAME. The server's own
+    settings, ORKNUX_* and SPRING_*, are never among them.
+    """
+    environment: [String!]!
+    "Whether there is anything to read: the directory, or a named environment variable."
     available: Boolean!
     rules: [FileSecretRule!]!
     "When it was last read, since the server started; null before."

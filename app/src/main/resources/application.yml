@@ -606,6 +606,12 @@ orknux:
   # Empty: the feature is off.
   file-secrets:
     dir: ${ORKNUX_FILE_SECRETS_DIR:}
+  # Environment variables of this process that Admin -> External Secrets may map
+  # into workspaces' secrets, comma-separated, by name or with * (GITHUB_*);
+  # each is placed by the rules as the path env:NAME. Only what is named is
+  # read, and never ORKNUX_* or SPRING_*, which hold this server's own key and
+  # database password. Empty: none.
+  env-secrets: ${ORKNUX_ENV_SECRETS:}
   # Workspaces, by id or name, comma-separated, whose secrets from Vault or the
   # files above are sealed: Orknux uses them and nobody can read them -
   # administrators included. Here and never in the interface, because whoever

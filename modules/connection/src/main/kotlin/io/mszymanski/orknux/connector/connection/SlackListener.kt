@@ -695,6 +695,17 @@ class SlackListener(
         if (message.threadTs != null) {
             raise(connectionId, IncomingEvent(connectionId, workspaceId, IncomingAction.REPLY, message.text, context))
         }
+        /*
+         * A direct message is a mention. Somebody writing to the bot on its own
+         * is addressing it exactly as an `@` in a channel does, and Slack sends
+         * no `app_mention` in a DM - so a mention trigger, which is what every
+         * "answer whoever talks to the bot" workflow is built on, never heard
+         * one. Only a one-to-one `im`: a group DM carries its `@` as an
+         * `app_mention` like a channel, and raising it here too would answer twice.
+         */
+        if (message.channelType == "im") {
+            raise(connectionId, IncomingEvent(connectionId, workspaceId, IncomingAction.MENTION, message.text, context))
+        }
     }
 
     /**

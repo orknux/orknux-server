@@ -50,6 +50,10 @@ class FileSecretRule(
     @Column(nullable = false, length = 16)
     var kind: FileSecretRuleKind,
 
+    /** What the rule is for, in the words of whoever wrote it; never read by the sync. */
+    @Column(length = 500)
+    var description: String? = null,
+
     /** The path's pattern, for a REGEX rule. */
     @Column(length = 1000)
     var pattern: String? = null,

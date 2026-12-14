@@ -67,6 +67,8 @@ class FileSecretsAPI(
     /** Each rule checked as it will run, and made into a row; a rule that could never place a file is refused, by number. */
     private fun validated(given: List<FileSecretRuleInput>): List<FileSecretRule> = given.mapIndexed { index, rule ->
         val number = index + 1
+        val description = rule.description?.trim()?.takeIf { it.isNotEmpty() }
+        if (description != null && description.length > 500) throw FileSecretRuleInvalidException(number, "its description is longer than 500 characters")
         when (rule.kind) {
             FileSecretRuleKind.REGEX -> {
                 val pattern = rule.pattern?.takeIf { it.isNotBlank() } ?: throw FileSecretRuleInvalidException(number, "it has no pattern")
@@ -85,14 +87,14 @@ class FileSecretsAPI(
                     }
                 }
                 FileSecretRule(
-                    position = number, kind = rule.kind, pattern = pattern,
+                    position = number, kind = rule.kind, description = description, pattern = pattern,
                     workspace = rule.workspace, catalog = rule.catalog, name = rule.name, createdBy = currentUser(),
                 )
             }
             FileSecretRuleKind.SCRIPT -> {
                 if (rule.script.isNullOrBlank()) throw FileSecretRuleInvalidException(number, "it has no script")
                 if (rule.scriptJs.isNullOrBlank()) throw FileSecretRuleInvalidException(number, "its script was not compiled; save it from the page")
-                FileSecretRule(position = number, kind = rule.kind, script = rule.script, scriptJs = rule.scriptJs, createdBy = currentUser())
+                FileSecretRule(position = number, kind = rule.kind, description = description, script = rule.script, scriptJs = rule.scriptJs, createdBy = currentUser())
             }
         }
     }
@@ -101,9 +103,11 @@ class FileSecretsAPI(
         val last = sync.last.get()
         return FileSecretsView(
             directory = sync.directory()?.toString(),
+            environmentNamed = sync.envNamed,
+            environment = sync.envNames(),
             available = sync.available(),
             rules = rules.findAllByOrderByPositionAsc().map {
-                FileSecretRuleView(it.kind, it.pattern, it.workspace, it.catalog, it.name, it.script)
+                FileSecretRuleView(it.kind, it.description, it.pattern, it.workspace, it.catalog, it.name, it.script)
             },
             lastSyncedAt = last?.at?.format(DateTimeFormatter.ISO_OFFSET_DATE_TIME),
             files = last?.files ?: 0,
@@ -130,6 +134,8 @@ class FileSecretsAPI(
 
 data class FileSecretRuleInput(
     val kind: FileSecretRuleKind,
+    /** What the rule is for, in the administrator's words. */
+    val description: String? = null,
     val pattern: String? = null,
     val workspace: String? = null,
     val catalog: String? = null,
@@ -142,6 +148,7 @@ data class FileSecretRuleInput(
 
 data class FileSecretRuleView(
     val kind: FileSecretRuleKind,
+    val description: String?,
     val pattern: String?,
     val workspace: String?,
     val catalog: String?,
@@ -162,6 +169,10 @@ data class FileSecretPlacementView(
 data class FileSecretsView(
     /** The directory the operator named, or null where none is. */
     val directory: String?,
+    /** What ORKNUX_ENV_SECRETS names, as written: names and patterns. */
+    val environmentNamed: List<String>,
+    /** The environment variables it names that are set, by name; never a value. */
+    val environment: List<String>,
     /** Whether that directory is there to read now. */
     val available: Boolean,
     val rules: List<FileSecretRuleView>,

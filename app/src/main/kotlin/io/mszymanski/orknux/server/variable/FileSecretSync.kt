@@ -50,6 +50,13 @@ import kotlin.io.path.isRegularFile
  * script does, [ScriptRunner]'s sandbox, handed the path and nothing else -
  * never the file, which it has no need of.
  *
+ * **Environment variables** are the second source, for a secret handed to the
+ * server's process rather than mounted: `ORKNUX_ENV_SECRETS` names which, by
+ * name or with `*` (`GITHUB_*`), and each is an entry whose path is
+ * `env:NAME`, placed by the same rules. Only what the operator named is read,
+ * and never the server's own settings - `ORKNUX_*`, `SPRING_*` - which hold
+ * its encryption key and its database password, whatever the list says.
+ *
  * Run by [FileSecretSyncConfig] on a timer, and by `syncFileSecrets`. Never
  * throws; what happened is kept for Admin's page in [last].
  */
@@ -66,8 +73,35 @@ class FileSecretSync(
     private val mapper: ObjectMapper,
     private val sealing: SealedSecrets,
     @param:Value("\${orknux.file-secrets.dir:}") private val configured: String,
+    @param:Value("\${orknux.env-secrets:}") envConfigured: String,
+    private val processEnvironment: SecretEnvironment,
     transactionManager: PlatformTransactionManager,
 ) {
+
+    /** What `ORKNUX_ENV_SECRETS` names, each a name or a pattern with `*`. */
+    val envNamed: List<String> = envConfigured.split(',').map { it.trim() }.filter { it.isNotEmpty() }
+
+    private val envPatterns: List<Regex> = envNamed.map { named ->
+        Regex(named.split('*').joinToString("[A-Za-z0-9_]*") { Regex.escape(it) })
+    }
+
+    /** The environment variables the operator named and that are set, by name; never the server's own settings. */
+    fun envNames(): List<String> = if (envPatterns.isEmpty()) {
+        emptyList()
+    } else {
+        processEnvironment.all().keys
+            .filter { name -> envPatterns.any { it.matches(name) } }
+            .filter { name -> FORBIDDEN_ENV.none { name.startsWith(it) } }
+            .sorted()
+    }
+
+    /** One thing a rule may place: a file under the directory, or a named environment variable. */
+    private data class Entry(val path: String, val value: () -> String?, val fromEnv: Boolean)
+
+    /** Everything there is to place: the files, then the environment variables. */
+    private fun entries(root: Path?): List<Entry> =
+        root?.let { filesUnder(it).map { (path, file) -> Entry(path, { read(file) }, false) } }.orEmpty() +
+            envNames().map { name -> Entry("$ENV_PREFIX$name", { processEnvironment.all()[name]?.takeIf { it.length <= SyncedSecrets.LONGEST_VALUE } }, true) }
 
     private val writing = TransactionTemplate(transactionManager)
 
@@ -98,12 +132,12 @@ class FileSecretSync(
     /** The directory, where the operator named one. */
     fun directory(): Path? = configured.trim().takeIf { it.isNotEmpty() }?.let { Path.of(it) }
 
-    /** Whether there is a directory to read now. */
-    fun available(): Boolean = directory()?.isDirectory() == true
+    /** Whether there is anything to read now: the directory, or a named environment variable. */
+    fun available(): Boolean = directory()?.isDirectory() == true || envNamed.isNotEmpty()
 
     /** Syncs when the setting's interval has passed since the last. */
     fun syncDue() {
-        if (directory() == null) return
+        if (directory() == null && envNamed.isEmpty()) return
         val every = Duration.ofMinutes(tuning[Tunable.FILE_SECRETS_SYNC_MINUTES].toLong())
         val before = last.get()?.at
         if (before != null && before.plus(every).isAfter(OffsetDateTime.now())) return
@@ -112,8 +146,7 @@ class FileSecretSync(
 
     /** Where every file would go under [ruled] - the saved rules, or ones being written - read but not written. */
     fun preview(ruled: List<FileSecretRule> = rules.findAllByOrderByPositionAsc()): List<Placement> {
-        val root = directory()?.takeIf { it.isDirectory() } ?: return emptyList()
-        return filesUnder(root).map { (path, _) -> place(path, ruled) }
+        return entries(directory()?.takeIf { it.isDirectory() }).map { place(it.path, ruled) }
     }
 
     /** Every file read and every catalog it places into brought in line. */
@@ -130,29 +163,38 @@ class FileSecretSync(
     private data class Read(val count: Int, val outcome: SyncedSecrets.Outcome)
 
     private fun run(): Read {
-        val root = directory() ?: return Read(0, SyncedSecrets.Outcome(failure = "No directory is set: an operator sets ORKNUX_FILE_SECRETS_DIR and mounts the secrets there."))
+        val root = directory()
+        if (root == null && envNamed.isEmpty()) {
+            return Read(0, SyncedSecrets.Outcome(failure = "Nothing is set to read: an operator sets ORKNUX_FILE_SECRETS_DIR and mounts the secrets there, or names environment variables in ORKNUX_ENV_SECRETS."))
+        }
         // Missing is not empty: a volume that failed to mount must not read as every secret removed.
-        if (!root.isDirectory()) return Read(0, SyncedSecrets.Outcome(failure = "$root is not there, or is not a directory, so nothing was changed."))
+        if (root != null && !root.isDirectory()) return Read(0, SyncedSecrets.Outcome(failure = "$root is not there, or is not a directory, so nothing was changed."))
         val ruled = rules.findAllByOrderByPositionAsc()
-        val found = filesUnder(root)
+        val found = entries(root)
         val notes = mutableListOf<String>()
 
         // Where each file goes, and what it holds, by workspace and catalog.
         val wanted = linkedMapOf<Pair<Long, String>, LinkedHashMap<String, String>>()
-        found.forEach { (path, file) ->
+        val fromEnv = mutableMapOf<Pair<Long, String>, MutableSet<String>>()
+        found.forEach { entry ->
+            val path = entry.path
             val placed = place(path, ruled)
             if (placed.skipped != null) {
                 notes += "$path: ${placed.skipped}"
                 return@forEach
             }
-            val value = read(file) ?: run {
+            val value = entry.value() ?: run {
                 notes += "$path is not text, or is longer than the ${SyncedSecrets.LONGEST_VALUE} characters a secret here holds, so it was left out."
                 return@forEach
             }
             val into = wanted.getOrPut(requireNotNull(placed.workspaceId) to requireNotNull(placed.catalog)) { linkedMapOf() }
             val name = requireNotNull(placed.name)
-            if (name in into) notes += "$path names ${placed.catalog}/$name, which another file already did, so it was left out."
-            else into[name] = value
+            if (name in into) {
+                notes += "$path names ${placed.catalog}/$name, which another entry already did, so it was left out."
+            } else {
+                into[name] = value
+                if (entry.fromEnv) fromEnv.getOrPut(placed.workspaceId to placed.catalog) { mutableSetOf() } += name
+            }
         }
 
         val outcome = writing.execute {
@@ -166,7 +208,7 @@ class FileSecretSync(
                 touched += catalogId
                 val done = synced.apply(
                     SecretSource.FILES, workspaceId, catalogId, held,
-                    described = { "From a secret file on the server" },
+                    described = { name -> if (fromEnv[workspaceId to catalogName]?.contains(name) == true) "From an environment variable of the server" else "From a secret file on the server" },
                     labelled = { "$catalogName/$it" },
                 )
                 recordFor(workspaceId, done)
@@ -305,6 +347,12 @@ class FileSecretSync(
         /** Who the log and the variables name as having done it. */
         const val ACTOR = "Files"
 
+        /** What an environment variable's path starts with, so a rule can tell it from a file. */
+        const val ENV_PREFIX = "env:"
+
+        /** The server's own settings, never handed to a workspace whatever ORKNUX_ENV_SECRETS says. */
+        val FORBIDDEN_ENV = listOf("ORKNUX_", "SPRING_")
+
         /** How deep the directory is read: a Secret volume is flat, a projected one a level or two. */
         private const val DEEPEST = 8
 
@@ -315,4 +363,15 @@ class FileSecretSync(
 
         private val log = LoggerFactory.getLogger(FileSecretSync::class.java)
     }
+}
+
+/** The server process's environment, behind an interface so a test can stand one in. */
+fun interface SecretEnvironment {
+    fun all(): Map<String, String>
+}
+
+@org.springframework.context.annotation.Configuration
+class SecretEnvironmentConfig {
+    @org.springframework.context.annotation.Bean
+    fun secretEnvironment(): SecretEnvironment = SecretEnvironment { System.getenv() }
 }

@@ -110,11 +110,17 @@ class SealedSecretsTest(
             .execute().path("workspaceVariables.content[0].sealed").entity(Boolean::class.java).isEqualTo(true)
         assertThat(forUse.find(sealed, requireNotNull(secret.id))?.value).describedAs("what a connection or a provider reads it through").isEqualTo("s3cret")
 
-        // The same secret in a workspace nobody sealed is a secret like any other.
+        graphQlTester.document("""mutation { revealVariableCatalogVaultSecret(catalogId: $inSealed) }""").execute().errors().satisfy {
+            assertThat(it.single().extensions["code"]).describedAs("nor the token that reads them").isEqualTo("VariableSealed")
+        }
+
+        // The same secret in a workspace nobody sealed is a secret like any other, and so is its token.
         val inOpen = catalog(open, "Production")
         link(inOpen).errors().verify()
         graphQlTester.document("""mutation { revealVariable(id: ${only(inOpen).id}) }""")
             .execute().path("revealVariable").entity(String::class.java).isEqualTo("s3cret")
+        graphQlTester.document("""mutation { revealVariableCatalogVaultSecret(catalogId: $inOpen) }""")
+            .execute().path("revealVariableCatalogVaultSecret").entity(String::class.java).isEqualTo("s.token")
     }
 
     @Test
