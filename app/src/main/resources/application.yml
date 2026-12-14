@@ -606,6 +606,13 @@ orknux:
   # Empty: the feature is off.
   file-secrets:
     dir: ${ORKNUX_FILE_SECRETS_DIR:}
+  # Workspaces, by id or name, comma-separated, whose secrets from Vault or the
+  # files above are sealed: Orknux uses them and nobody can read them -
+  # administrators included. Here and never in the interface, because whoever
+  # could switch it off could read what it hides. With any set, the server's
+  # own Kubernetes identity at Vault and its mounted files reach sealed
+  # workspaces only.
+  sealed-secret-workspaces: ${ORKNUX_SEALED_SECRET_WORKSPACES:}
   security:
     # Sees the Admin section and every workspace.
     # LDAP, INTERNAL, OIDC or NONE. One at a time, deliberately: two would mean an LDAP

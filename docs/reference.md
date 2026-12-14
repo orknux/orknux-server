@@ -911,6 +911,22 @@ links followed, so what is read is what a pod sees. Read every
 Secret within about a minute - and on Sync now. A directory that is missing is
 a failure, not an empty one: a volume that did not mount removes nothing.
 
+**Sealed.** `ORKNUX_SEALED_SECRET_WORKSPACES` names workspaces, by id or name,
+whose secrets from Vault or the files are sealed: Orknux uses them - as a
+credential, a function's external parameter, a header, a box command's secret,
+each under the usual rules - and nobody reads them, administrators and the
+workspace's own people included. Show is refused and audited; a copy or an
+export carries the name and not the value; taking a catalog off Vault removes
+what it made rather than handing it back as an ordinary secret. Only the
+operator decides it, because whoever could switch it off could read what it
+hides. With any workspace sealed, what the server holds on its own behalf - its
+Kubernetes identity at Vault, the mounted files - reaches sealed workspaces
+only: a catalog elsewhere could read the same paths and show them. A Vault
+link with a token of its own is its holder's, and is not held to that; a
+changed address or namespace drops the stored token, so it is never sent where
+it was not given for. An administrator still writes the file rules, so which
+sealed workspace a file lands in is theirs to decide.
+
 ### Networking
 
 Where this installation has to go out through a proxy is one list of **rules**,

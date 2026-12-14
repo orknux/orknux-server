@@ -121,6 +121,8 @@ class WorkspaceDuplicator(
     private val headerVariables: HeaderVariableNames,
     private val chatHistory: ChatHistoryTransfer,
     private val feedTransfer: FeedTransfer,
+    /** Which secrets nobody may carry away: a sealed one is copied as its name, and its value stays where it is. */
+    private val sealing: io.mszymanski.orknux.server.variable.SealedSecrets,
     /**
      * One transaction per piece rather than one for the whole copy. Issue #570:
      * a component that failed in the database left the one shared session
@@ -959,7 +961,8 @@ class WorkspaceDuplicator(
                     variable.customType?.let { one.put("customType", it) }
                     variable.typeArguments?.let { one.put("typeArguments", it) }
                     if (variable.kind == io.mszymanski.orknux.server.variable.VariableKind.SECRET) {
-                        if (password != null) sealed(sealedUp.withObjectProperty("variables"), catalog.name, variable.name, "value" to variable.value)
+                        // A sealed secret leaves as its name only, password or not.
+                        if (password != null && !sealing.sealed(variable)) sealed(sealedUp.withObjectProperty("variables"), catalog.name, variable.name, "value" to variable.value)
                     } else {
                         variable.value?.let { one.put("value", it) }
                     }
@@ -1382,6 +1385,8 @@ class WorkspaceDuplicator(
         variables.findByWorkspaceId(from).forEach { held ->
             val catalog = catalogIds[held.catalogId] ?: return@forEach
             val secret = held.kind == io.mszymanski.orknux.server.variable.VariableKind.SECRET
+            val sealed = sealing.sealed(held)
+            if (sealed) secrets += held.name
             variables.save(
                 io.mszymanski.orknux.server.variable.WorkspaceVariable(
                     workspaceId = into,
@@ -1399,7 +1404,7 @@ class WorkspaceDuplicator(
                      * copy whose secrets arrive empty does not run until each
                      * is typed in again. A file never holds one; see FileOrigin.
                      */
-                    value = held.value,
+                    value = if (sealed) null else held.value,
                     createdBy = by,
                 ),
             )

@@ -71,6 +71,8 @@ class VariableAPI(
      * clear.
      */
     private val cipher: SecretCipher? = null,
+    /** Which synced secrets nobody may read; null where a test builds this by hand. */
+    private val sealing: SealedSecrets? = null,
 ) {
 
     /**
@@ -392,6 +394,11 @@ class VariableAPI(
             ?: throw VariableNotFoundException(id)
         // A value is read with the list already; a secret takes a role that reads secrets.
         if (variable.kind == VariableKind.SECRET) access.requireSecretReader(variable.workspaceId)
+        // Sealed is nobody's to read, whatever their roles: Orknux uses it, and that is all.
+        if (sealing?.sealed(variable) == true) {
+            auditRecorder.record(variable.workspaceId, WorkspaceAuditCategory.WORKFLOW, "Variable ${variable.name} asked to be revealed, and is sealed")
+            throw VariableSealedException(variable.name)
+        }
 
         auditRecorder.record(
             variable.workspaceId,
@@ -654,6 +661,7 @@ class VariableAPI(
         lastModifiedAt = variable.lastModifiedAt.format(DateTimeFormatter.ISO_OFFSET_DATE_TIME),
         lastModifiedBy = variable.lastModifiedBy,
         syncedFrom = variable.syncedFrom,
+        sealed = sealing?.sealed(variable) == true,
     )
 
     /** The catalog, and that it is this workspace's rather than another's. */
@@ -756,6 +764,8 @@ data class VariableView(
     val lentFrom: String? = null,
     /** The sync that keeps it - Vault, or the mounted files - and so where it is changed; null for the workspace's own. */
     val syncedFrom: SecretSource? = null,
+    /** Readable by nobody - a synced secret in a workspace the operator sealed; Orknux uses it. */
+    val sealed: Boolean = false,
 )
 
 data class VariablePage(

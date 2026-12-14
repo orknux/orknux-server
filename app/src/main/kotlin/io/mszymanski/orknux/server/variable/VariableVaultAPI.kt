@@ -27,6 +27,8 @@ class VariableVaultAPI(
     private val sync: VariableVaultSync,
     private val access: WorkspaceAccess,
     private val audit: WorkspaceAuditRecorder,
+    private val sealing: SealedSecrets,
+    private val synced: SyncedSecrets,
 ) {
 
     /** The catalog's Vault source, or null where it is the workspace's own. */
@@ -61,7 +63,15 @@ class VariableVaultAPI(
             path = path,
             createdBy = currentUser(),
         )
+        // The server's own identity reads into sealed workspaces only, once any is sealed: see SealedSecrets.
+        if (input.authMethod == VaultAuthMethod.KUBERNETES && sealing.active && !sealing.sealedWorkspace(catalog.workspaceId)) {
+            throw VariableVaultInvalidException(
+                "this server's own Kubernetes identity signs in to Vault for sealed workspaces only; sign in with a token or an AppRole here",
+            )
+        }
         val methodChanged = held != null && held.authMethod != input.authMethod
+        // A stored token goes only where it was given for: a new address or namespace takes a new one.
+        val movedAway = held != null && (held.address != address || held.namespace != input.namespace?.trim()?.ifEmpty { null })
         source.address = address
         source.namespace = input.namespace?.trim()?.ifEmpty { null }
         source.mount = input.mount?.trim()?.trim('/')?.ifEmpty { null } ?: "secret"
@@ -74,7 +84,7 @@ class VariableVaultAPI(
         when {
             input.authMethod == VaultAuthMethod.KUBERNETES -> source.secret = null
             input.secret != null -> source.secret = input.secret.trim().ifEmpty { null }
-            methodChanged -> source.secret = null
+            methodChanged || movedAway -> source.secret = null
         }
         when (source.authMethod) {
             VaultAuthMethod.TOKEN -> if (source.secret == null) throw VariableVaultInvalidException("a token is needed to sign in with one")
@@ -112,9 +122,15 @@ class VariableVaultAPI(
         val catalog = requireCatalog(catalogId)
         access.requireSecretReader(catalog.workspaceId)
         val source = sources.findByIdOrNull(catalogId) ?: return false
-        variables.findByCatalogId(catalogId).filter { it.syncedFrom == SecretSource.VAULT }.forEach {
-            it.syncedFrom = null
-            variables.save(it)
+        val made = variables.findByCatalogId(catalogId).filter { it.syncedFrom == SecretSource.VAULT }
+        if (sealing.sealedWorkspace(catalog.workspaceId)) {
+            // Handed back, a sealed secret would be an ordinary one anybody with the role could show: it goes instead.
+            synced.removing(made)
+        } else {
+            made.forEach {
+                it.syncedFrom = null
+                variables.save(it)
+            }
         }
         sources.delete(source)
         audit.record(catalog.workspaceId, WorkspaceAuditCategory.WORKFLOW, "Catalog ${catalog.name} no longer synced from Vault")

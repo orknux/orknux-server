@@ -64,6 +64,7 @@ class FileSecretSync(
     private val audit: WorkspaceAuditRecorder,
     private val tuning: Tuning,
     private val mapper: ObjectMapper,
+    private val sealing: SealedSecrets,
     @param:Value("\${orknux.file-secrets.dir:}") private val configured: String,
     transactionManager: PlatformTransactionManager,
 ) {
@@ -255,6 +256,10 @@ class FileSecretSync(
         val catalog = target.catalog.trim().take(CATALOG_LENGTH)
         if (catalog.isEmpty()) return Placement(path, rule, skipped = "rule $rule gave no catalog")
         val name = SyncedSecrets.nameFor(target.name) ?: return Placement(path, rule, skipped = "rule $rule gave no name with a letter or digit in it")
+        // The mounted files are the server's own: with any workspace sealed, they reach sealed ones only.
+        if (sealing.active && !sealing.sealedWorkspace(requireNotNull(workspace.id))) {
+            return Placement(path, rule, skipped = "${workspace.name} is not sealed, and this server's secret files go only into sealed workspaces")
+        }
         return Placement(path, rule, requireNotNull(workspace.id), workspace.name, catalog, name)
     }
 

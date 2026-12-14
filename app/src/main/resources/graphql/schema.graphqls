@@ -7006,6 +7006,8 @@ type Variable {
     lentFrom: String
     "The sync that keeps it - VAULT or FILES - and so where it is changed; only its description is the workspace's. Null for the workspace's own."
     syncedFrom: SecretSource
+    "Readable by nobody: a synced secret in a workspace the operator sealed (ORKNUX_SEALED_SECRET_WORKSPACES). Orknux uses it."
+    sealed: Boolean!
 }
 
 "Where a synced variable comes from."

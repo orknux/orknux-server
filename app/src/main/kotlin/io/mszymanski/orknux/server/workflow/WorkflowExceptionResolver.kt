@@ -111,6 +111,7 @@ import io.mszymanski.orknux.server.variable.VariableTypeUnknownException
 import io.mszymanski.orknux.server.variable.VariableValueInvalidException
 import io.mszymanski.orknux.server.variable.VariableNameTakenException
 import io.mszymanski.orknux.server.variable.VariableSyncedException
+import io.mszymanski.orknux.server.variable.VariableSealedException
 import io.mszymanski.orknux.server.variable.FileSecretRuleInvalidException
 import io.mszymanski.orknux.server.variable.VariableVaultInvalidException
 import io.mszymanski.orknux.server.variable.VariableNotFoundException
@@ -178,6 +179,7 @@ class WorkflowExceptionResolver : DataFetcherExceptionResolverAdapter() {
             is AttachmentTooLargeException,
             is VariableNameTakenException,
             is VariableSyncedException,
+            is VariableSealedException,
             is FileSecretRuleInvalidException,
             is VariableVaultInvalidException,
             is VariableNameInvalidException,

@@ -52,6 +52,7 @@ in the source repository.
 | --- | --- | --- | --- |
 | `ORKNUX_SECRET_KEY` | Encrypts every stored credential, so the database alone is not enough to use them. 32 bytes, base64. | *none* | **Yes** |
 | `ORKNUX_FILE_SECRETS_DIR` | A mounted directory (e.g. a Kubernetes Secret) whose files Admin -> Secrets from files maps into workspace secrets. | *off* | No |
+| `ORKNUX_SEALED_SECRET_WORKSPACES` | Workspaces (ids or names) whose Vault and file secrets nobody can read, admins included. | *none* | No |
 
 A key that is set and **cannot work** - not valid base64, or the wrong length -
 stops the boot, loudly. Otherwise it surfaces as a 500 hours later, while the
@@ -108,15 +109,12 @@ in
 [the reference's **Rate limits**](https://github.com/orknux/orknux-server/blob/main/docs/reference.md#rate-limits),
 and their defaults suit almost every installation.
 
-**INTERNAL** - nothing to configure, which is the point. Username and password
-against this installation's own accounts, no directory or provider contacted. It
-is what `orknux/orknux-one` runs on, and what to set when the bootstrap
-administrator below is the way in.
+**INTERNAL** - nothing to configure: this installation's own accounts. What
+`orknux/orknux-one` runs on, and what the bootstrap administrator below needs.
 
-**NONE** - authentication off. Every request acts as one identity that
-administers, so anyone reaching the port administers this installation: run it
-only behind a gate of your own. Never a fallback - an unrecognised value stops
-the server - and said at startup, on Doctor and across every page.
+**NONE** - authentication off: anyone reaching the port administers, so run it
+only behind a gate of your own. Never a fallback - an unknown value stops the
+server - and said at startup, on Doctor and on every page.
 
 **LDAP** - read only when `ORKNUX_AUTH_METHOD=LDAP`.
 
