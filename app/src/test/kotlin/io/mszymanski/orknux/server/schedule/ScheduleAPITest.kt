@@ -92,11 +92,13 @@ class ScheduleAPITest(
     @Test
     fun `slash schedules lists agents' schedules, their reminders and scheduled triggers, soonest first`() {
         schedule("Post the morning report")
+        // Half a day away whatever the time the suite runs: a fixed 03:00 came before the hourly schedule when it ran at ten to three.
+        val later = "0 0 ${(java.time.ZonedDateTime.now(java.time.ZoneOffset.UTC).hour + 12) % 24} * * *"
         inbox.post(session, io.mszymanski.orknux.server.llm.SessionEventKind.TIMER, "Check the deploy", OffsetDateTime.now().plusMinutes(10))
         triggers.save(
             io.mszymanski.orknux.server.trigger.WorkflowTrigger(
                 workspaceId = workspaceId, name = "Nightly backup", type = io.mszymanski.orknux.server.trigger.TriggerType.SCHEDULED,
-            ).also { it.cron = "0 0 3 * * *" },
+            ).also { it.cron = later },
         )
         val elsewhere = requireNotNull(workspaces.save(Workspace(name = "elsewhere")).id)
         inbox.post(recorder.open(elsewhere, "chat", "theirs"), io.mszymanski.orknux.server.llm.SessionEventKind.TIMER, "Not ours", OffsetDateTime.now().plusMinutes(5))
@@ -111,7 +113,7 @@ class ScheduleAPITest(
             "workflow trigger" to "Nightly backup",
         )
         assertThat(coming.first().path("who").stringValue()).isEqualTo("in \"Morning report\"")
-        assertThat(coming.last().path("when").stringValue()).isEqualTo("cron 0 0 3 * * *")
+        assertThat(coming.last().path("when").stringValue()).isEqualTo("cron $later")
         assertThat(coming.last().path("next").isString).isTrue()
         triggers.deleteAll(triggers.findAll().filter { it.workspaceId == workspaceId })
     }
