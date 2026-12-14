@@ -15,22 +15,21 @@ released together, under one version, and a reader who has to hold two
 changelogs side by side to work out what a release contains is a reader we
 have failed.
 
-## Unreleased
+## 1.6.0
 
 ### ✨ Added
 
-- A variable catalog can be kept in step with a HashiCorp Vault KV secret: each key becomes one of its secrets and follows Vault - added, changed, removed. Token, AppRole or Kubernetes sign-in, KV v1 or v2, namespaces; set from the key on the catalog's header.
-- Sealed secrets: `ORKNUX_SEALED_SECRET_WORKSPACES` names workspaces whose Vault and file secrets Orknux uses and nobody can read - administrators included; with any set, the server's own Kubernetes identity and mounted files reach only those workspaces.
-- Secrets mounted as files - a Kubernetes Secret volume - can be mapped into workspaces' secrets: set `ORKNUX_FILE_SECRETS_DIR`, then write the rules in Admin -> External Secrets, as a regular expression over the file's path or as TypeScript, with a preview of where each file goes.
-- Environment variables of the server can be mapped into workspaces' secrets: name them in `ORKNUX_ENV_SECRETS` (`*` allowed) and write variable rules for them in Admin -> External Secrets, beside the file rules and matched against the plain name. The server's own settings, `ORKNUX_*` and `SPRING_*`, are never read.
+- A variable catalog can be kept in step with a HashiCorp Vault KV secret: each key becomes one of its secrets and follows Vault - added, changed, removed. Token, AppRole or Kubernetes sign-in, KV v1 or v2, namespaces; set from the key on the catalog's header, where every field explains itself and a stored token can be shown (the audit log records it).
+- Admin -> External Secrets maps secrets the server holds into workspaces' secrets, from two sources with rules of their own: files in a mounted directory (`ORKNUX_FILE_SECRETS_DIR`, such as a Kubernetes Secret volume), matched by path, and environment variables the operator names (`ORKNUX_ENV_SECRETS`, `*` allowed), matched by name. A rule is a regular expression - coloured and checked as it is typed - or TypeScript; each shows how many it places and where each one goes, before anything is saved. The server's own settings, `ORKNUX_*` and `SPRING_*`, are never read.
+- Sealed secrets: `ORKNUX_SEALED_SECRET_WORKSPACES` names workspaces whose Vault and External Secrets Orknux uses and nobody can read - administrators included. With any set, the server's own Kubernetes identity at Vault, its mounted files and its environment variables reach only those workspaces.
 
 ### 🔧 Changed
 
 - The line saying what a model is writing in a chat is drawn in your accent colour, with a light running along the words, instead of a grey card that stood apart from the theme.
 
 ### 🐛 Fixed
-- A Slack mention trigger now also answers direct messages to the bot. Slack sends no mention event in a DM, so writing to the bot directly started nothing; the Slack app needs `message.im` (and `im:history`) for it, as a Message trigger already did.
 
+- A Slack mention trigger now also answers direct messages to the bot. Slack sends no mention event in a DM, so writing to the bot directly started nothing; the Slack app needs the `message.im` event and the `im:history` scope for it (reinstall the app after adding them).
 - An agent changing another agent's settings through its tools can now set every setting the agent form has, initiative among them; the tools take their settings from the API, so a setting added later is offered with it.
 - A plugin's or a workspace's tool now tells the model each parameter's type - a list, a number, true or false - instead of declaring every one as text; a model shown Slack's attachments as text sent them as text, and the files did not reach the message.
 - In Slack, somebody writing in a thread without naming the bot while it works no longer takes its "is typing…" away; the mark goes back on until the agent is done.
