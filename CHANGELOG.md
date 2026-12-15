@@ -15,6 +15,12 @@ released together, under one version, and a reader who has to hold two
 changelogs side by side to work out what a release contains is a reader we
 have failed.
 
+## 1.6.1
+
+### 🐛 Fixed
+
+- **1.6.0 was tagged but never published:** the new tests for External Secrets each started a server of their own inside the test run, and on SQLite those pushed it past its memory before any image or jar was made. 1.6.1 is 1.6.0 with those tests sharing one - everything new in it is under 1.6.0 in CHANGELOG.md (https://github.com/orknux/orknux-server/blob/main/CHANGELOG.md) - so upgrade from 1.5.11 straight to it.
+
 ## 1.6.0
 
 ### ✨ Added
