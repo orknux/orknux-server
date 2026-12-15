@@ -980,6 +980,25 @@
                         <orknux.security.secret-key>b3JrbnV4LXRlc3Qta2V5LTMyLWJ5dGVzLWV4YWN0bHk=</orknux.security.secret-key>
                         <!-- No websockets out to Slack from a test run. -->
                         <orknux.slack.enabled>false</orknux.slack.enabled>
+                        <!--
+                            External Secrets' two sources, named for the whole suite rather than by
+                            the two test classes that read them: properties of a class's own are a
+                            Spring context of its own, held for the rest of the run, and the 1.6.0
+                            build's SQLite leg ran out of its 6 GB on the contexts those added. The
+                            directory is empty unless FileSecretSyncTest fills it, and the
+                            environment is TestSecretEnvironment's stand-in, empty unless
+                            EnvSecretSyncTest fills it, so no other test sees either.
+                        -->
+                        <!--
+                            How many Spring contexts the run keeps alive at once (Spring's default is
+                            32). Each holds a whole server; at ninety-odd contexts a run, the 32 kept
+                            left the 6 GB heap so little room that 1.6.0's build ran out on one engine
+                            or the other by the order it happened to run in. A context pushed out is
+                            closed and built again if asked for - seconds, against a build stopped.
+                        -->
+                        <spring.test.context.cache.maxSize>16</spring.test.context.cache.maxSize>
+                        <orknux.file-secrets.dir>target/file-secrets-test</orknux.file-secrets.dir>
+                        <orknux.env-secrets>GITHUB_*, PLAIN, ORKNUX_SECRET_KEY, SPRING_*</orknux.env-secrets>
                         <!-- One JVM full of cached contexts reads high for nothing a turn did; BulkheadsTest feeds its own readings. -->
                         <orknux.bulkheads.read-heap>false</orknux.bulkheads.read-heap>
                         <!--

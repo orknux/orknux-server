@@ -9,9 +9,6 @@ import org.junit.jupiter.api.Test
 import org.springframework.beans.factory.annotation.Autowired
 import org.springframework.boot.graphql.test.autoconfigure.tester.AutoConfigureGraphQlTester
 import org.springframework.boot.test.context.SpringBootTest
-import org.springframework.boot.test.context.TestConfiguration
-import org.springframework.context.annotation.Bean
-import org.springframework.context.annotation.Primary
 import org.springframework.graphql.test.tester.ExecutionGraphQlServiceTester
 import org.springframework.security.test.context.support.WithMockUser
 
@@ -28,10 +25,11 @@ import org.springframework.security.test.context.support.WithMockUser
  * told the names and never a value.
  *
  * The process environment cannot be set from a test, so the one the sync reads
- * is stood in for by [SecretEnvironment]; no directory is set, so the
- * variables are the whole of what there is to read.
+ * is [TestSecretEnvironment]'s stand-in, and the names it may read are set for
+ * the whole suite in app/pom.xml - both so this class shares the suite's
+ * context rather than holding one of its own.
  */
-@SpringBootTest(properties = ["orknux.env-secrets=GITHUB_*, PLAIN, ORKNUX_SECRET_KEY, SPRING_*"])
+@SpringBootTest
 @AutoConfigureGraphQlTester
 @WithMockUser(username = "alice", roles = ["ADMINS"])
 class EnvSecretSyncTest(
@@ -42,18 +40,14 @@ class EnvSecretSyncTest(
     @Autowired val rules: FileSecretRuleRepository,
 ) {
 
-    @TestConfiguration
-    class Environment {
-        @Bean
-        @Primary
-        fun standIn(): SecretEnvironment = SecretEnvironment { HELD }
-    }
-
     private var ops = 0L
     private lateinit var opsName: String
 
     @BeforeEach
     fun prepare() {
+        // The suite names a directory too (app/pom.xml); here it is there and empty, so the variables are all there is.
+        java.nio.file.Path.of("target/file-secrets-test").toFile().deleteRecursively()
+        java.nio.file.Files.createDirectories(java.nio.file.Path.of("target/file-secrets-test"))
         rules.deleteAll()
         variables.findBySyncedFrom(SecretSource.FILES).forEach { variables.delete(it) }
         HELD.clear()
@@ -74,6 +68,7 @@ class EnvSecretSyncTest(
     @AfterEach
     fun clean() {
         rules.deleteAll()
+        HELD.clear()
     }
 
     private fun inside(catalog: String): Map<String, WorkspaceVariable> {
@@ -115,7 +110,7 @@ class EnvSecretSyncTest(
             .containsExactly("GITHUB_OTHER", "GITHUB_TEST_TOKEN_PLAT", "PLAIN")
     }
 
-    companion object {
-        val HELD: MutableMap<String, String> = java.util.concurrent.ConcurrentHashMap()
+    private companion object {
+        val HELD get() = TestSecretEnvironment.HELD
     }
 }

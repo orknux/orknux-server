@@ -30,9 +30,10 @@ import java.nio.file.Path
  * nothing; and a rule that could never place a file is refused by number.
  *
  * The directory is a real one under target, named the way an operator names
- * it, through the property ORKNUX_FILE_SECRETS_DIR sets.
+ * it, through the property ORKNUX_FILE_SECRETS_DIR sets - set for the whole
+ * suite in app/pom.xml, so this class shares the suite's context.
  */
-@SpringBootTest(properties = ["orknux.file-secrets.dir=target/file-secrets-test"])
+@SpringBootTest
 @AutoConfigureGraphQlTester
 @WithMockUser(username = "alice", roles = ["ADMINS"])
 class FileSecretSyncTest(
