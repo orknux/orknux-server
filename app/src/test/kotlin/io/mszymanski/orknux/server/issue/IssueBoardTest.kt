@@ -96,4 +96,36 @@ class IssueBoardTest(
         graphQlTester.document("""mutation { createIssueBoard(workspaceId: $workspaceId, name: "Broken", query: "status = Nowhere") { id } }""")
             .execute().errors().satisfy { assertThat(it.single().message).contains("There is no status") }
     }
+
+    @Test
+    fun `creating an issue with a column status or moving an existing issue puts it in that column`() {
+        val boardId = graphQlTester.document(
+            """mutation { createIssueBoard(workspaceId: $workspaceId, name: "Sprint", query: "labels = sprint") { id } }""",
+        ).execute().errors().verify().path("createIssueBoard.id").entity(Long::class.java).get()
+
+        val created = graphQlTester.document(
+            """mutation { createIssue(input: { workspaceId: $workspaceId, title: "Filed in progress", status: "IN_PROGRESS", labels: ["sprint"] }) { id number status } }""",
+        ).execute().errors().verify()
+        val createdId = created.path("createIssue.id").entity(Long::class.java).get()
+        created.path("createIssue.status").entity(String::class.java).isEqualTo("IN_PROGRESS")
+
+        val drawnAfterCreate = graphQlTester.document(
+            """{ issueBoard(id: $boardId) { total columns { status total issues { number title } } } }""",
+        ).execute().errors().verify()
+        drawnAfterCreate.path("issueBoard.total").entity(Int::class.java).isEqualTo(1)
+        drawnAfterCreate.path("issueBoard.columns[?(@.status == 'IN_PROGRESS')].issues[*].title").entityList(String::class.java)
+            .containsExactly("Filed in progress")
+
+        // Moving an existing issue into another column updates its status on the board.
+        graphQlTester.document("""mutation { updateIssue(id: $createdId, input: { status: "CLOSED" }) { status } }""")
+            .execute().errors().verify()
+            .path("updateIssue.status").entity(String::class.java).isEqualTo("CLOSED")
+
+        val drawnAfterMove = graphQlTester.document(
+            """{ issueBoard(id: $boardId) { columns { status issues { title } } } }""",
+        ).execute().errors().verify()
+        drawnAfterMove.path("issueBoard.columns[?(@.status == 'IN_PROGRESS')].issues[*].title").entityList(String::class.java).hasSize(0)
+        drawnAfterMove.path("issueBoard.columns[?(@.status == 'CLOSED')].issues[*].title").entityList(String::class.java)
+            .containsExactly("Filed in progress")
+    }
 }
