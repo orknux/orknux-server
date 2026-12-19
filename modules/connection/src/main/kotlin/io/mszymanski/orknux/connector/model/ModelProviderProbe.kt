@@ -14,6 +14,7 @@ import com.openai.credential.Credential as OpenAiCredential
 import com.openai.errors.OpenAIServiceException
 import org.slf4j.LoggerFactory
 import org.springframework.stereotype.Service
+import tools.jackson.databind.JsonNode
 import tools.jackson.databind.ObjectMapper
 import java.net.URLEncoder
 import java.net.URI
@@ -431,12 +432,19 @@ class ModelProviderProbe(
     private fun offered(body: String): Map<String, OfferedModel> {
         val tree = runCatching { mapper.readTree(body) }.getOrNull() ?: return emptyMap()
         return tree.path("data").mapNotNull { entry ->
-            val id = entry.path("id").stringValue() ?: return@mapNotNull null
+            val id = entry.path("id").text() ?: return@mapNotNull null
             val context = entry.path("meta").path("n_ctx").takeIf { it.isNumber }?.asInt()
-            val selfHosted = entry.path("owned_by").stringValue() == LLAMA_CPP_OWNER
+            val selfHosted = entry.path("owned_by").text() == LLAMA_CPP_OWNER
             if (context == null && !selfHosted) null else id to OfferedModel(context, selfHosted)
         }.toMap()
     }
+
+    /**
+     * The field's text, or null where it is absent or not text. Jackson 3's
+     * stringValue() throws on a missing node rather than answering null, and
+     * Anthropic's model list has no owned_by: every Anthropic check failed there.
+     */
+    private fun JsonNode.text(): String? = stringValueOpt().orElse(null)
 
     private fun names(body: String): List<String> {
         val tree = try {
@@ -445,11 +453,11 @@ class ModelProviderProbe(
             return emptyList()
         }
 
-        val openAi = tree.path("data").mapNotNull { it.path("id").stringValue() }
+        val openAi = tree.path("data").mapNotNull { it.path("id").text() }
         if (openAi.isNotEmpty()) return openAi.distinct()
 
         return tree.path("models")
-            .mapNotNull { entry -> entry.path("name").stringValue() ?: entry.path("model").stringValue() }
+            .mapNotNull { entry -> entry.path("name").text() ?: entry.path("model").text() }
             .distinct()
     }
 

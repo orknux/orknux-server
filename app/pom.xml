@@ -7,7 +7,7 @@
     <parent>
         <groupId>io.mszymanski</groupId>
         <artifactId>orknux-server</artifactId>
-        <version>1.6.2</version>
+        <version>1.6.3</version>
         <relativePath>../pom.xml</relativePath>
     </parent>
 
@@ -980,6 +980,14 @@
                         <orknux.security.secret-key>b3JrbnV4LXRlc3Qta2V5LTMyLWJ5dGVzLWV4YWN0bHk=</orknux.security.secret-key>
                         <!-- No websockets out to Slack from a test run. -->
                         <orknux.slack.enabled>false</orknux.slack.enabled>
+                        <!--
+                            No marketplace: a test asks orknux.ai nothing (`.invalid` never resolves). 1.6.2's tag build went
+                            red on both engines the day orknux.ai began answering clientInstall -
+                            a test expecting the offline install link was handed the Web Store's,
+                            from the network. A test that needs a marketplace stands one up and
+                            names it with @DynamicPropertySource, which wins over this.
+                        -->
+                        <orknux.marketplace.url>http://marketplace.invalid/graphql</orknux.marketplace.url>
                         <!--
                             External Secrets' two sources, named for the whole suite rather than by
                             the two test classes that read them: properties of a class's own are a
