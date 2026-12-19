@@ -52,7 +52,10 @@ class McpToolCaller(
         return servers.findByWorkspaceId(agent.workspaceId, Sort.by("name")).filter { it.name in held }
     }
 
-    fun specsFor(agent: Agent): List<ToolSpec> = granted(agent).flatMap { server ->
+    fun specsFor(agent: Agent): List<ToolSpec> = specsOf(granted(agent))
+
+    /** The tools [servers] offer, each under its name: the agent's own, or a person's own (Orknux Personal). */
+    fun specsOf(servers: List<McpServer>): List<ToolSpec> = servers.flatMap { server ->
         when (val listing = client.tools(server)) {
             is McpListing.Failed -> {
                 log.warn("MCP server {} could not be listed: {}", server.name, listing.reason)
@@ -80,7 +83,10 @@ class McpToolCaller(
     }
 
     /** Whether this name belongs to one of the agent's servers, and which. */
-    fun resolve(agent: Agent, name: String): Pair<McpServer, String>? = granted(agent)
+    fun resolve(agent: Agent, name: String): Pair<McpServer, String>? = resolveIn(granted(agent), name)
+
+    /** Whether this name belongs to one of [servers], and which. */
+    fun resolveIn(servers: List<McpServer>, name: String): Pair<McpServer, String>? = servers
         .firstOrNull { name.startsWith(prefix(it)) }
         ?.let { server -> server to name.removePrefix(prefix(server)) }
 

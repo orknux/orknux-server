@@ -83,6 +83,7 @@ class PluginConnectionCheck(
             on = workspaceId,
             surface = "connectionTypes:check",
             libraries = sources.librariesOf(plugin),
+            owner = plugin.key,
             timeoutMillis = timeouts.forFunction(null, workspaceId),
         )
 }

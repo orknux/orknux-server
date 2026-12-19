@@ -243,6 +243,7 @@ class FunctionCaller(
             surface = "tools",
             sessionId = sessionId,
             libraries = pluginSources.librariesOf(plugin),
+            owner = plugin.key,
             /*
              * The workspace's tool bound, the same one a tool it wrote itself
              * runs under. A plugin's call used to be bounded by the number
@@ -321,6 +322,7 @@ class FunctionCaller(
             on = workspaceId,
             surface = "actions",
             libraries = pluginSources.librariesOf(plugin),
+            owner = plugin.key,
             // The function bound, which is what a workflow's step waits on; a
             // plugin's action has no row of its own to carry one.
             timeoutMillis = timeouts.forFunction(null, workspaceId),
@@ -432,6 +434,7 @@ class FunctionCaller(
             on = workspaceId,
             sessionId = sessionId,
             libraries = pluginSources.librariesOf(plugin),
+            owner = plugin.key,
             // The function bound, which is what a workflow's step waits on; see
             // the note on the tool call above.
             timeoutMillis = timeouts.forFunction(function.timeoutSeconds, workspaceId),

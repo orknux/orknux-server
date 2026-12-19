@@ -54,6 +54,9 @@ class SessionPrivacyTest(
     @Autowired val mapper: ObjectMapper,
     @Autowired val groups: io.mszymanski.orknux.server.groupchat.GroupChatRepository,
     @Autowired val groupMembers: io.mszymanski.orknux.server.groupchat.GroupChatMemberRepository,
+    @Autowired val requesters: io.mszymanski.orknux.server.device.SlackRequesters,
+    @Autowired val slackLinks: io.mszymanski.orknux.server.slack.SlackLinks,
+    @Autowired val linkRows: io.mszymanski.orknux.server.slack.SlackLinkRepository,
 ) {
 
     private var workspaceId = 0L
@@ -317,6 +320,69 @@ class SessionPrivacyTest(
         // The agent working in the room reads its own session and what it asked, and no chat.
         val inRoom = SessionReader(everyone = false, person = "", chat = "group:${group.id}:agent-7")
         assertThat(everyone.filter { visibility.mayRead(it, inRoom) }.map { it.id }).containsExactlyInAnyOrder(room, askedInRoom, lookalike, ticket)
+    }
+
+    /** A Slack-started conversation, recorded as a step records it. */
+    private fun slackThread(channel: String, channelType: String?, slackUser: String, said: String): Long {
+        val session = recorder.open(workspaceId, "slack_", "${System.nanoTime() / 1000}.${System.nanoTime() % 1000}")
+        val payload = mapper.createObjectNode().put("connection", "42").put("channel", channel).put("user", slackUser).put("slackWorkspaceId", "T0PRIVACY")
+        channelType?.let { payload.put("channelType", it) }
+        requesters.heard(session, payload)
+        recorder.userSaid(session, slackUser, said)
+        return session
+    }
+
+    /**
+     * Orknux Personal: a Slack direct message with the bot is the sender's, as
+     * a chat is its owner's - read by the Orknux user their Slack account is
+     * linked to and by an administrator, and not there for anybody else; with
+     * nobody linked, an administrator's alone. A thread in a channel stays the
+     * workspace's. By every door, and by the query and the rule alike.
+     */
+    @Test
+    fun `a Slack direct message is its linked sender's and an administrator's, and a channel thread stays the workspace's`() {
+        try {
+            slackLinks.link(alice, "T0PRIVACY", "U0ALICE", "Alice", 42)
+            val direct = slackThread("D0ALICE01", "im", "U0ALICE", "what alice told the bot")
+            val askedFromDirect = recorder.openUnder(direct, "look it up")
+            val unlinked = slackThread("D0STRANGE", "im", "U0STRANGER", "what a stranger told the bot")
+            val inChannel = slackThread("C0GENERAL", "channel", "U0ALICE", "what alice said in a channel")
+
+            signIn(bob)
+            assertThat(listed(subagents = true).second).doesNotContain(direct, askedFromDirect, unlinked).contains(inChannel)
+            notFound("query(${'$'}id: ID!) { llmSessionEvents(sessionId: ${'$'}id) { totalElements } }", direct)
+
+            signIn(alice)
+            assertThat(listed(subagents = true).second).contains(direct, askedFromDirect, inChannel).doesNotContain(unlinked)
+            assertThat(events(direct)).isEqualTo(1)
+
+            signIn("privacy-admin", admin = true)
+            assertThat(listed(subagents = true).second).contains(direct, askedFromDirect, unlinked, inChannel)
+
+            // The agent answering the direct message reads it and what it asked from there; one in a workflow does not.
+            SecurityContextHolder.clearContext()
+            assertThat(tools.run(OrknuxScope(workspaceId = workspaceId, session = askedFromDirect), "orknux_session", """{"id":$direct}"""))
+                .contains("what alice told the bot")
+            assertThat(tools.run(OrknuxScope(workspaceId = workspaceId, session = ticket), "orknux_session", """{"id":$direct}"""))
+                .contains("There is no conversation $direct here")
+
+            val everyone = listOf(direct, askedFromDirect, unlinked, inChannel, chat, ticket).map { requireNotNull(sessions.findById(it).orElse(null)) }
+            val readers = listOf(
+                SessionReader(everyone = false, person = alice, chat = ""),
+                SessionReader(everyone = false, person = bob, chat = ""),
+                SessionReader(everyone = false, person = "", chat = ""),
+                SessionReader(everyone = false, person = "", chat = sessions.findById(direct).get().sessionKey),
+                SessionReader(everyone = true, person = "", chat = ""),
+            )
+            readers.forEach { reader ->
+                val queried = sessions.search(workspaceId, "", true, reader.everyone, reader.person, reader.chat, PageRequest.of(0, 50, Sort.by("id")))
+                    .content.mapNotNull { it.id }.filter { it in everyone.map { s -> s.id } }
+                val ruled = everyone.filter { visibility.mayRead(it, reader) }.mapNotNull { it.id }
+                assertThat(queried).describedAs("as %s", reader).containsExactlyInAnyOrderElementsOf(ruled)
+            }
+        } finally {
+            linkRows.deleteAll()
+        }
     }
 
     @Test

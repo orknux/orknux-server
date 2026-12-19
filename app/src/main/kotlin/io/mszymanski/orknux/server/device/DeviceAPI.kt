@@ -67,6 +67,21 @@ class DeviceAPI(
     }
 
     /**
+     * The client is going - its Disconnect, its panel closing - and says so,
+     * so it shows as gone at once rather than when its wait would have run
+     * out. Its own credential; nothing about anybody else's client.
+     */
+    @PostMapping("/api/{device:browser|desktop|claude|terminal}/bye")
+    fun bye(
+        @PathVariable device: String,
+        @RequestParam(required = false) client: String?,
+        @RequestParam(required = false) instance: String?,
+    ): ResponseEntity<Void> {
+        links.bye(currentUser(), kindOf(device), client, instance)
+        return ResponseEntity.noContent().build()
+    }
+
+    /**
      * What the device made of one command: `{"result": ...}` or
      * `{"error": "why"}`. 410 where the call has stopped waiting, so the
      * client can say the agent gave up on it.

@@ -183,11 +183,11 @@ class RecipeVariables(
      * with the recipes using it, by name: what an agent's settings offer to
      * fill. By label, so the form can show a box ticked and not yet saved.
      */
-    fun slotsOn(labels: Collection<String>): List<Slot> {
+    fun slotsOn(labels: Collection<String>, workspaceId: Long? = null): List<Slot> {
         val wanted = labels.map { it.trim() }.filter { it.isNotEmpty() }.toSet()
         if (wanted.isEmpty()) return emptyList()
         val shown = boxes.all().filter { it.label != null && it.label in wanted }
-            .flatMap { recipes.shownOn(it.id) }
+            .flatMap { recipes.shownInWorkspace(it.id, workspaceId) }
             .distinctBy { it.recipe.id }
         val using = linkedMapOf<String, MutableList<String>>()
         val inRecipe = mutableSetOf<String>()

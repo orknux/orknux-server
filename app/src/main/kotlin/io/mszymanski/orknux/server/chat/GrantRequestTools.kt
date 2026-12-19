@@ -90,6 +90,18 @@ class GrantRequestTools(
      * says which: a provider, because the agent's tools are built on this.
      */
     private val offerings: ObjectProvider<AgentTools>,
+    /** Whose own conversation a session is: a Slack direct message's sender, for asking them there. */
+    private val privates: io.mszymanski.orknux.server.personal.PrivateConversations,
+    private val personalAccess: io.mszymanski.orknux.server.personal.PersonalAccess,
+    /** Providers: Slack's half is built late, and only a direct message needs it. */
+    private val outgoing: ObjectProvider<io.mszymanski.orknux.connector.connection.OutgoingMessages>,
+    private val llmSessions: ObjectProvider<io.mszymanski.orknux.server.llm.LlmSessionRepository>,
+    /** Who wrote the Slack message a conversation answers, and in which thread. */
+    private val slackRequesters: io.mszymanski.orknux.server.device.SessionSlackRequesterRepository,
+    /** The workspace's administrators' bells, which a request for one rings. */
+    private val desk: ObjectProvider<io.mszymanski.orknux.server.issue.IssueNewsDesk>,
+    private val users: io.mszymanski.orknux.server.user.AppUserRepository,
+    private val slackLinks: io.mszymanski.orknux.server.slack.SlackLinkRepository,
 ) {
 
     /** What sort of grant a [Grantable] is, which is also how it is granted. */
@@ -126,7 +138,7 @@ class GrantRequestTools(
     fun offered(agent: Agent, session: Long? = null): Boolean =
         agent.mayAskForTools && (session == null || tasks.findFirstBySessionId(session) == null)
 
-    fun handles(name: String): Boolean = name == LIST || name == ASK
+    fun handles(name: String): Boolean = name == LIST || name == ASK || name == ESCALATE
 
     /**
      * Everything this agent could be granted and is not, read fresh: the row it
@@ -200,6 +212,7 @@ class GrantRequestTools(
         } else when (name) {
             LIST -> listed(fresh)
             ASK -> asked(fresh, arguments, sessionId)
+            ESCALATE -> escalated(fresh, arguments, sessionId)
             else -> refuse("There is no tool called $name")
         }
     } catch (refused: Refused) {
@@ -233,6 +246,20 @@ class GrantRequestTools(
         val why = args.path(WHY).takeIf { it.isString }?.stringValue()?.trim()?.ifEmpty { null }
             ?: throw Refused("Say in $WHY what you need them for - the person decides on that")
         val load = args.path(LOAD).let { it.isBoolean && it.asBoolean() }
+        /*
+         * In a Slack conversation the question is only seen where it can be
+         * answered: a direct message from somebody who administers the
+         * workspace gets buttons. Anywhere else in Slack nobody present can
+         * grant it, and a question asked into Orknux would wait unseen - so
+         * the agent is sent to ask an administrator instead.
+         */
+        if (slackRequesters.findById(conversation).isPresent && !canGrantInSlack(agent, conversation)) {
+            throw Refused(
+                "Nobody in this Slack conversation can give you tools: only a workspace administrator can, and the " +
+                    "person who wrote is not one here (or has not linked their Slack account). Offer to ask an " +
+                    "administrator with $ESCALATE - the person says yes or no, and the administrators are asked.",
+            )
+        }
 
         val grantable = grantables(agent).associateBy { it.name }
         val unknown = wanted.filter { it !in grantable }
@@ -245,8 +272,9 @@ class GrantRequestTools(
                 InteractionOptions.ids(request.options).contains(acceptOption(load)) &&
                 InteractionItems.decode(request.items).map { it.name }.toSet() == wanted.toSet()
         }
+        var postedToSlack = false
         if (open == null) {
-            interactions.getObject().ask(
+            val made = interactions.getObject().ask(
                 workspaceId = agent.workspaceId,
                 llmSessionId = conversation,
                 kind = KIND,
@@ -268,6 +296,19 @@ class GrantRequestTools(
                 "${agent.name} asked for tools ${wanted.joinToString(", ")}",
                 agent.name,
             )
+            postedToSlack = askInSlack(agent, conversation, requireNotNull(made.id), made.question, asking, load)
+        }
+        if (postedToSlack) {
+            return mapper.writeValueAsString(
+                mapOf(
+                    "asked" to wanted,
+                    AwaitingPerson.STATUS to AwaitingPerson.PENDING,
+                    "note" to "The request is posted in this Slack direct message with Accept and Refuse buttons, for the " +
+                        "person - who administers this workspace - to press. You will be told the answer; until then you " +
+                        "do not hold these tools. End your turn now without writing anything: what you write would be " +
+                        "posted under the request.",
+                ),
+            )
         }
         return mapper.writeValueAsString(
             mapOf(
@@ -279,6 +320,180 @@ class GrantRequestTools(
                     "asked for and why, then carry on without them or end your turn.",
             ),
         )
+    }
+
+    /** Whether the Slack direct message this conversation answers is from somebody who administers the workspace. */
+    private fun canGrantInSlack(agent: Agent, conversation: Long): Boolean = runCatching {
+        val session = llmSessions.getObject().findById(conversation).orElse(null) ?: return false
+        privates.directMessageOf(session) ?: return false
+        val person = privates.personOf(conversation) ?: return false
+        personalAccess.administers(person, agent.workspaceId)
+    }.getOrDefault(false)
+
+    /**
+     * [ESCALATE]: the agent proposes to ask the workspace's administrators for
+     * tools, and the person it is talking to says yes or no - in Slack with a
+     * button in their thread, in Orknux on the conversation's card. Yes is what
+     * asks the administrators ([escalate]); nothing is granted by either.
+     */
+    private fun escalated(agent: Agent, arguments: String, sessionId: Long?): String {
+        val conversation = sessionId ?: throw Refused("There is no conversation to ask in, so there is nobody to ask")
+        val args = runCatching { mapper.readTree(arguments.ifBlank { "{}" }) }.getOrNull()
+            ?: throw Refused("The arguments were not a JSON object")
+        val wanted = args.path(TOOLS).let { node ->
+            if (node.isArray) node.values().mapNotNull { if (it.isString) it.stringValue().trim() else null } else emptyList()
+        }.filter { it.isNotEmpty() }.distinct()
+        if (wanted.isEmpty()) throw Refused("Name the tools you want in $TOOLS - $LIST says which you could be given")
+        if (wanted.size > MOST_AT_ONCE) throw Refused("Ask for at most $MOST_AT_ONCE tools at once")
+        val why = args.path(WHY).takeIf { it.isString }?.stringValue()?.trim()?.ifEmpty { null }
+            ?: throw Refused("Say in $WHY what you need them for - the administrator decides on that")
+        val grantable = grantables(agent).associateBy { it.name }
+        val unknown = wanted.filter { it !in grantable }
+        if (unknown.isNotEmpty()) throw Refused(notGrantable(agent, unknown, conversation))
+        val asking = wanted.map { grantable.getValue(it) }
+        if (admins(agent.workspaceId).isEmpty()) {
+            throw Refused("This workspace has nobody named to administer it but the installation's administrators, and none of them can be told here")
+        }
+
+        val question = "Ask an administrator to give ${agent.name} " +
+            (if (asking.size == 1) "this tool" else "these ${asking.size} tools") + "? $why"
+        val made = interactions.getObject().ask(
+            workspaceId = agent.workspaceId,
+            llmSessionId = conversation,
+            kind = ESCALATE_KIND,
+            subjectId = agent.id,
+            askedBy = agent.name,
+            question = question,
+            options = listOf(InteractionOption(YES, "Yes, ask", "primary"), InteractionOption(NO, "No")),
+            items = asking.map { InteractionItem(it.name, it.kind.label, it.description) },
+        )
+        // A Slack conversation: the question goes into its thread, as buttons for the person who wrote.
+        val thread = slackRequesters.findById(conversation).orElse(null)
+        val inSlack = thread?.connectionId?.let { connection ->
+            runCatching {
+                outgoing.getObject().sendBlocks(
+                    connection, thread.channel, question,
+                    SlackQuestion.namedBlocks(
+                        requireNotNull(made.id), question,
+                        asking.map { "${it.name} (${it.kind.label})" + (it.description?.let { said -> ": $said" } ?: "") },
+                        listOf(Triple(YES, "Yes, ask an administrator", "primary"), Triple(NO, "No", null)),
+                    ),
+                    thread.threadTs, agent.workspaceId,
+                ) is io.mszymanski.orknux.connector.connection.Delivery.Sent
+            }.getOrDefault(false)
+        } == true
+        return mapper.writeValueAsString(
+            mapOf(
+                "asked" to wanted,
+                AwaitingPerson.STATUS to AwaitingPerson.PENDING,
+                "note" to (
+                    if (inSlack) {
+                        "The person is asked in the Slack thread, with a Yes and a No button, whether to ask an administrator. "
+                    } else {
+                        "The person is asked in the conversation whether to ask an administrator. "
+                    }
+                    ) + "On yes the workspace's administrators are asked; you will be told what they decide. End your " +
+                    "turn now without writing anything - what you write would be posted under the question.",
+            ),
+        )
+    }
+
+    /**
+     * The person said yes: the grant request itself, put to the workspace's
+     * administrators - on their bell (with mail and push where they chose
+     * those), linking to the conversation, where its card answers it; and as
+     * Accept and Refuse buttons in a direct message from the bot, to each who
+     * linked a Slack account. The first to answer decides, as with any request.
+     */
+    @Transactional
+    fun escalate(request: InteractionRequest, by: String): String {
+        val agent = request.subjectId?.let { agents.findByIdOrNull(it) } ?: return "the agent is gone"
+        val items = InteractionItems.decode(request.items)
+        val reason = request.question.substringAfter("? ", "").ifEmpty { request.question }
+        val grant = interactions.getObject().ask(
+            workspaceId = agent.workspaceId,
+            llmSessionId = request.llmSessionId,
+            kind = KIND,
+            subjectId = agent.id,
+            askedBy = agent.name,
+            question = "${agent.name} asks to be given " + (if (items.size == 1) "this tool" else "these ${items.size} tools") +
+                " for good, for $by: $reason",
+            options = listOf(InteractionOption(ACCEPT, "Accept", "primary"), InteractionOption(REFUSE, "Refuse", "danger")),
+            items = items,
+        )
+        val tools = items.joinToString(", ") { it.name }
+        val link = "/workspace/${agent.workspaceId}/sessions/${request.llmSessionId}"
+        val told = admins(agent.workspaceId)
+        told.forEach { admin ->
+            runCatching {
+                desk.getObject().note(
+                    agent.workspaceId, agent.name,
+                    "${agent.name} asks you, for $by, to give it $tools: $reason",
+                    link,
+                    io.mszymanski.orknux.server.issue.NewsReader(io.mszymanski.orknux.server.issue.AssigneeKind.USER, admin),
+                )
+            }
+            slackLinks.findAll().filter { it.userId == admin && it.connectionId != null }.forEach { slack ->
+                runCatching {
+                    outgoing.getObject().sendBlocks(
+                        requireNotNull(slack.connectionId), slack.slackUserId, grant.question,
+                        SlackQuestion.namedBlocks(
+                            requireNotNull(grant.id), grant.question,
+                            items.map { "${it.name} (${it.kind})" + (it.description?.let { said -> ": $said" } ?: "") },
+                            listOf(Triple(ACCEPT, "Accept", "primary"), Triple(REFUSE, "Refuse", "danger")),
+                        ),
+                        null, agent.workspaceId,
+                    )
+                }
+            }
+        }
+        auditRecorder.recordAutomated(agent.workspaceId, WorkspaceAuditCategory.AGENT, "${agent.name} asked the administrators for tools $tools, for $by", agent.name)
+        inbox.post(
+            request.llmSessionId,
+            io.mszymanski.orknux.server.llm.SessionEventKind.ANSWER,
+            "$by agreed to ask an administrator. ${told.size} " + (if (told.size == 1) "administrator was" else "administrators were") +
+                " asked to give you $tools; you will be told what they decide. Tell $by it is with the administrators.",
+        )
+        return "asked ${told.size} " + (if (told.size == 1) "administrator" else "administrators")
+    }
+
+    /** The person said no: the agent is told, and nobody is asked. */
+    fun notEscalated(request: InteractionRequest, by: String): String {
+        inbox.post(
+            request.llmSessionId,
+            io.mszymanski.orknux.server.llm.SessionEventKind.ANSWER,
+            "$by did not want an administrator asked for those tools. Do not ask again; carry on without them.",
+        )
+        return "not asked"
+    }
+
+    /** Who administers [workspaceId] by name or role - not the installation's administrators, who administer every one. */
+    private fun admins(workspaceId: Long): List<String> =
+        users.findAll().map { it.username }.filter { personalAccess.administers(it, workspaceId) }
+
+    /**
+     * Puts the request into the Slack direct message this conversation
+     * answers, as Accept and Refuse buttons - only where the person who wrote
+     * administers the workspace, since a grant is an administrator's to give
+     * and a direct message is that person and the bot. False where it was not
+     * posted, and the request waits in Orknux as it always did.
+     */
+    private fun askInSlack(agent: Agent, conversation: Long, requestId: Long, question: String, asking: List<Grantable>, load: Boolean): Boolean {
+        return runCatching {
+            val session = llmSessions.getObject().findById(conversation).orElse(null) ?: return false
+            val direct = privates.directMessageOf(session) ?: return false
+            val person = privates.personOf(conversation) ?: return false
+            if (!personalAccess.administers(person, agent.workspaceId)) return false
+            val connection = direct.connectionId ?: return false
+            val blocks = SlackQuestion.namedBlocks(
+                requestId,
+                question,
+                asking.map { "${it.name} (${it.kind.label})" + (it.description?.let { said -> ": $said" } ?: "") },
+                listOf(Triple(acceptOption(load), "Accept", "primary"), Triple(REFUSE, "Refuse", "danger")),
+            )
+            outgoing.getObject().sendBlocks(connection, direct.channel, question, blocks, direct.threadTs, agent.workspaceId) is
+                io.mszymanski.orknux.connector.connection.Delivery.Sent
+        }.getOrDefault(false)
     }
 
     /**
@@ -485,6 +700,13 @@ class GrantRequestTools(
     companion object {
         const val LIST = "tools_ungranted"
         const val ASK = "tools_request"
+        /** Asking the person whether to ask the workspace's administrators for tools; see [escalated]. */
+        const val ESCALATE = "tools_request_admin"
+
+        /** The person's yes or no to [ESCALATE], answered by [AdminToolEscalations]. */
+        const val ESCALATE_KIND = "agent.tools.admin"
+        const val YES = "yes"
+        const val NO = "no"
 
         /** The kind of [InteractionRequest] these ask, answered by [ToolGrantRequests]. */
         const val KIND = "agent.tools"
@@ -555,7 +777,41 @@ class GrantRequestTools(
                 ),
                 summary = "ask the person to give you tools you do not hold",
             ),
+            ToolSpec(
+                name = ESCALATE,
+                description = "Offers the person to ask this workspace's administrators to give you tools - for when " +
+                    "the person cannot give them, as $ASK says in a Slack conversation. The person is shown a Yes and a No " +
+                    "(in Slack, as buttons in the thread); on Yes the administrators are asked - on their bell, and in a " +
+                    "Slack direct message where they linked one - and the first of them to answer decides. You are told " +
+                    "the person's answer and later the administrators'. Use it when a task needs something you do not " +
+                    "hold, instead of saying you cannot do it.",
+                parameters = listOf(
+                    ToolParameterSpec(
+                        name = TOOLS,
+                        description = "The names to ask for, exactly as $LIST gives them.",
+                        required = true,
+                        schema = mapOf("type" to "array", "items" to mapOf("type" to "string")),
+                    ),
+                    ToolParameterSpec(
+                        name = WHY,
+                        description = "One sentence on what you need them for, which the person and then the administrator read.",
+                        required = true,
+                    ),
+                ),
+                summary = "offer to ask an administrator for tools you do not hold",
+            ),
         )
+    }
+}
+
+/** The person's yes or no to asking an administrator, [GrantRequestTools.ESCALATE]. */
+@Component
+class AdminToolEscalations(private val grants: GrantRequestTools) : InteractionHandler {
+    override val kind = GrantRequestTools.ESCALATE_KIND
+
+    override fun answered(request: InteractionRequest, option: String, by: String): String = when (option) {
+        GrantRequestTools.YES -> grants.escalate(request, by)
+        else -> grants.notEscalated(request, by)
     }
 }
 

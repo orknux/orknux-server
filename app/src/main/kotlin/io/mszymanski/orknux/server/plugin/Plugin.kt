@@ -147,6 +147,14 @@ class Plugin(
     var declaredDecorators: String = "[]",
 
     /**
+     * The pages it adds to the interface - where each is listed and what it is
+     * called. A row, so drawing a menu need not load every plugin; what a page
+     * shows is asked of the plugin when it is opened. See [PluginPagesAPI].
+     */
+    @Column(name = "declared_pages", nullable = false, columnDefinition = "text")
+    var declaredPages: String = "[]",
+
+    /**
      * The shapes the plugin exports, as JSON.
      *
      * The declaration, not the registration — the same split the functions

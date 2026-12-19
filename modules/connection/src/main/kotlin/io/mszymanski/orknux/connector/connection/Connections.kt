@@ -40,6 +40,9 @@ const val SLACK_API_URL = "https://slack.com/api"
  */
 const val REDDIT_API_URL = "https://oauth.reddit.com"
 
+/** A Teams bot's row holds the Bot Framework's address; where a reply goes is the address each message names. */
+const val TEAMS_API_URL = "https://api.botframework.com"
+
 /** The methods an agent's call through a connection may use, in the order they are listed and stored. */
 val AGENT_HTTP_METHODS: List<String> = listOf("GET", "HEAD", "POST", "PUT", "PATCH", "DELETE")
 
@@ -126,6 +129,22 @@ enum class ConnectionType {
      * phone shows: a number, or a name of up to eleven letters.
      */
     SMPP,
+
+    /**
+     * A Microsoft Teams bot: an Azure Bot - or a custom engine agent, which is
+     * one underneath - that Teams delivers messages to at
+     * `/api/teams/{connection}/messages`, and that answers back. Its app id is
+     * [WorkspaceConnection.clientId], its client secret [WorkspaceConnection.secret]
+     * like every credential, and its directory [WorkspaceConnection.tenantId],
+     * since a bot is single-tenant and its tokens come from its own tenant.
+     *
+     * The listening half is the server's and not a plugin's, as Slack's is: a
+     * message is proven to be from Microsoft by a signed token checked against
+     * Microsoft's published keys, and a reply needs a token of its own, both of
+     * which want a network a plugin does not have. What arrives is [TeamsActivities]'s,
+     * what goes back [TeamsReplies]'.
+     */
+    TEAMS,
 }
 
 /**
@@ -480,6 +499,13 @@ class WorkspaceConnection(
     @Column(name = "client_id", length = 200)
     var clientId: String? = null,
 
+    /**
+     * The directory a [ConnectionType.TEAMS] bot belongs to, as Azure shows it:
+     * its tokens are asked of this tenant. Not a secret.
+     */
+    @Column(name = "tenant_id", length = 64)
+    var tenantId: String? = null,
+
     @ElementCollection(fetch = FetchType.EAGER)
     @CollectionTable(
         name = "workspace_connection_header",
@@ -563,6 +589,9 @@ class WorkspaceConnection(
 
             // An app is its id and its secret; either alone asks Reddit for nothing.
             ConnectionType.REDDIT -> !clientId.isNullOrBlank() && credentialSet
+
+            // A bot is its app id, its directory and its secret: a token is asked for with all three.
+            ConnectionType.TEAMS -> !clientId.isNullOrBlank() && !tenantId.isNullOrBlank() && credentialSet
 
             else -> authType == AuthType.NONE || credentialSet
         }

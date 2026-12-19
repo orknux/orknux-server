@@ -40,17 +40,21 @@ class MemoryAPI(
     /** The agents granted a catalog, which follow it when it is renamed. */
     private val agentRows: io.mszymanski.orknux.server.agent.AgentRepository,
     private val recycleBin: io.mszymanski.orknux.server.recyclebin.RecycleBin? = null,
+    /** The caller's own catalog (Orknux Personal). */
+    private val personal: io.mszymanski.orknux.server.personal.PersonalMemories? = null,
 ) {
 
+    /** The workspace's catalogs, and the caller's own private one last (Orknux Personal) - made the first time it is listed. */
     @QueryMapping
     fun memoryCatalogs(@Argument workspaceId: Long): List<MemoryCatalogView> {
         requireWorkspaceAccess(workspaceId)
-        return catalogs.findByWorkspaceIdOrderByNameAsc(workspaceId).map(::describe)
+        val own = me()?.let { personal?.catalogOf(workspaceId, it) }
+        return (catalogs.findByWorkspaceIdOrderByNameAsc(workspaceId) + listOfNotNull(own)).map(::describe)
     }
 
     @QueryMapping
     fun memoryCatalog(@Argument id: Long): MemoryCatalogView? {
-        val catalog = catalogs.findByIdOrNull(id)?.takeIf { access.canSee(it.workspaceId) } ?: return null
+        val catalog = catalogs.findByIdOrNull(id)?.takeIf { opens(it) } ?: return null
         return describe(catalog)
     }
 
@@ -62,7 +66,7 @@ class MemoryAPI(
     @QueryMapping
     fun memory(@Argument id: Long): MemoryView? {
         val memory = memories.findByIdOrNull(id) ?: return null
-        catalogs.findByIdOrNull(memory.catalogId)?.takeIf { access.canSee(it.workspaceId) } ?: return null
+        catalogs.findByIdOrNull(memory.catalogId)?.takeIf { opens(it) } ?: return null
         return describe(memory)
     }
 
@@ -84,7 +88,7 @@ class MemoryAPI(
         // A page is not something the schema lets us answer null for, so a
         // catalog in a workspace the caller cannot see is refused exactly as one
         // that is not there rather than with a different error.
-        catalogs.findByIdOrNull(catalogId)?.takeIf { access.canSee(it.workspaceId) }
+        catalogs.findByIdOrNull(catalogId)?.takeIf { opens(it) }
             ?: throw MemoryCatalogNotFoundException(catalogId)
 
         val order = when (sort ?: MemorySort.LAST_MODIFIED) {
@@ -106,7 +110,7 @@ class MemoryAPI(
     /** The names the author filter offers, which are the ones actually present. */
     @QueryMapping
     fun memoryAuthors(@Argument catalogId: Long): List<String> {
-        catalogs.findByIdOrNull(catalogId)?.takeIf { access.canSee(it.workspaceId) }
+        catalogs.findByIdOrNull(catalogId)?.takeIf { opens(it) }
             ?: throw MemoryCatalogNotFoundException(catalogId)
         return memories.authors(catalogId)
     }
@@ -133,8 +137,10 @@ class MemoryAPI(
     @MutationMapping
     @Transactional
     fun renameMemoryCatalog(@Argument id: Long, @Argument name: String): MemoryCatalogView {
-        val catalog = catalogs.findByIdOrNull(id)?.takeIf { access.canSee(it.workspaceId) }
+        val catalog = catalogs.findByIdOrNull(id)?.takeIf { opens(it) }
             ?: throw MemoryCatalogNotFoundException(id)
+        // A private catalog keeps the name agents know it by.
+        if (catalog.ownerUserId != null) throw MemoryCatalogNotRemovableException(catalog.name)
 
         val trimmed = name.trim()
         if (trimmed.isEmpty()) throw MemoryCatalogNameInvalidException()
@@ -181,7 +187,7 @@ class MemoryAPI(
     @MutationMapping
     @Transactional
     fun deleteMemoryCatalog(@Argument id: Long): Boolean {
-        val catalog = catalogs.findByIdOrNull(id)?.takeIf { access.canSee(it.workspaceId) } ?: return false
+        val catalog = catalogs.findByIdOrNull(id)?.takeIf { opens(it) } ?: return false
 
         /*
          * The one the workspace always has. Refused rather than hidden on the
@@ -189,7 +195,7 @@ class MemoryAPI(
          * mutation: a form is not a boundary, and this one is reachable from the
          * API. Renaming it is the way out of a name nobody likes.
          */
-        if (catalog.isDefault) throw MemoryCatalogNotRemovableException(catalog.name)
+        if (catalog.isDefault || catalog.ownerUserId != null) throw MemoryCatalogNotRemovableException(catalog.name)
 
         val held = memories.countByCatalogId(id)
         /*
@@ -244,7 +250,7 @@ class MemoryAPI(
     @MutationMapping
     @Transactional
     fun createMemory(@Argument input: CreateMemoryInput): MemoryView {
-        val catalog = catalogs.findByIdOrNull(input.catalogId)?.takeIf { access.canSee(it.workspaceId) }
+        val catalog = catalogs.findByIdOrNull(input.catalogId)?.takeIf { opens(it) }
             ?: throw MemoryCatalogNotFoundException(input.catalogId)
 
         val title = input.title.trim()
@@ -284,7 +290,7 @@ class MemoryAPI(
         // The number being walked here is the memory's, so a memory in a catalog
         // the caller cannot see has to be refused the way an invented memory id
         // already is, rather than by naming its catalog.
-        val catalog = catalogs.findByIdOrNull(memory.catalogId)?.takeIf { access.canSee(it.workspaceId) }
+        val catalog = catalogs.findByIdOrNull(memory.catalogId)?.takeIf { opens(it) }
             ?: throw MemoryNotFoundException(id)
 
         val title = input.title.trim()
@@ -302,7 +308,7 @@ class MemoryAPI(
         val moved = input.catalogId != null && input.catalogId != memory.catalogId
         if (moved) {
             val destination = catalogs.findByIdOrNull(input.catalogId)
-                ?.takeIf { access.canSee(it.workspaceId) }
+                ?.takeIf { opens(it) }
                 ?: throw MemoryCatalogNotFoundException(requireNotNull(input.catalogId))
             memory.catalogId = requireNotNull(destination.id)
             auditRecorder.record(
@@ -329,7 +335,7 @@ class MemoryAPI(
     @Transactional
     fun duplicateMemory(@Argument id: Long): MemoryView {
         val memory = memories.findByIdOrNull(id) ?: throw MemoryNotFoundException(id)
-        val catalog = catalogs.findByIdOrNull(memory.catalogId)?.takeIf { access.canSee(it.workspaceId) }
+        val catalog = catalogs.findByIdOrNull(memory.catalogId)?.takeIf { opens(it) }
             ?: throw MemoryNotFoundException(id)
         val title = generateSequence(1) { it + 1 }
             .map { n -> if (n == 1) "${memory.title} (copy)" else "${memory.title} (copy $n)" }
@@ -357,10 +363,11 @@ class MemoryAPI(
         val memory = memories.findByIdOrNull(id) ?: return false
         // False for a memory that is not there, and so false for one the caller
         // cannot see: an error here would say the id was real.
-        val catalog = catalogs.findByIdOrNull(memory.catalogId)?.takeIf { access.canSee(it.workspaceId) }
+        val catalog = catalogs.findByIdOrNull(memory.catalogId)?.takeIf { opens(it) }
             ?: return false
 
-        recycleBin?.bin(memory, catalog.workspaceId)
+        // A private memory stays out of the workspace's recycle bin, where everybody in it would read its title.
+        if (catalog.ownerUserId == null) recycleBin?.bin(memory, catalog.workspaceId)
         memories.delete(memory)
         auditRecorder.record(
             catalog.workspaceId,
@@ -379,7 +386,18 @@ class MemoryAPI(
         createdAt = catalog.createdAt.format(DateTimeFormatter.ISO_OFFSET_DATE_TIME),
         createdBy = catalog.createdBy,
         isDefault = catalog.isDefault,
+        personal = catalog.ownerUserId != null,
     )
+
+    /**
+     * Whether the caller may open [catalog]: in a workspace they can see, and -
+     * for a person's private catalog - theirs. Somebody else's is answered as
+     * not there, by every door, an administrator's included.
+     */
+    private fun opens(catalog: MemoryCatalog): Boolean =
+        access.canSee(catalog.workspaceId) && (catalog.ownerUserId == null || catalog.ownerUserId == me())
+
+    private fun me(): String? = if (access.signedIn()) SecurityContextHolder.getContext().authentication?.name else null
 
     private fun describe(memory: Memory) = MemoryView(
         id = requireNotNull(memory.id),
@@ -429,6 +447,8 @@ data class MemoryCatalogView(
     val createdBy: String,
     /** The one this workspace always has: renameable, and not removable. */
     val isDefault: Boolean,
+    /** The caller's own private catalog (Orknux Personal): seen by them alone, neither renamed nor removed. */
+    val personal: Boolean = false,
 )
 
 data class MemoryView(

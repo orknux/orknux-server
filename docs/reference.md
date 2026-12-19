@@ -371,6 +371,8 @@ installation starts from.
 | `ORKNUX_UPLOAD_MAX_REQUEST_SIZE` | Spring's cap on one whole upload request; the interface sends one file per request. | `-1` |
 | `ORKNUX_REDDIT_TOKEN_URL` | Where a Reddit connection asks Reddit for a token, with its app's client id and secret - its Test. | `https://www.reddit.com/api/v1/access_token` |
 | `ORKNUX_REDDIT_API_URL` | Where a Reddit connection's API calls go with that token. | `https://oauth.reddit.com` |
+| `ORKNUX_TEAMS_LOGIN_URL` | Where a Microsoft Teams bot connection asks its tenant for a token, with its app id and client secret - for its Test and for every answer it posts. | `https://login.microsoftonline.com` |
+| `ORKNUX_CHROME_INSTALL_URL` | The link a person is given to install the Orknux extension for Chrome - in the corner and by an agent that finds no browser connected. Empty asks orknux.ai for its current link (the Chrome Web Store listing) at most hourly, falling back to `https://orknux.ai/install/chrome`; set, it is used as it is and nothing is asked - an internal store, a managed Chrome policy. | *empty* |
 | `ORKNUX_SEARCH_TAVILY_URL` | Where a Tavily search is sent - its public API unless a gateway stands in front of it. The workspace's key goes with it. | `https://api.tavily.com/search` |
 | `ORKNUX_FEED_HASHTAG_SERVER` | The Mastodon server whose public hashtag search a Pixelfed hashtag field also asks, since Pixelfed searches only for its members; empty asks nowhere. | `https://mastodon.social` |
 | `ORKNUX_SEARCH_BRAVE_URL` | Where Brave's search API is asked, `/web/search`, `/news/search` and `/images/search` beneath it. | `https://api.search.brave.com/res/v1` |
@@ -449,6 +451,7 @@ allows, the variable is ignored and the default applies.
 | `ORKNUX_TUNING_PLUGIN_STATEMENT_LIMIT` | How many statements a plugin call may execute. Starts from `ORKNUX_PLUGIN_STATEMENT_LIMIT`. | `10000000` |
 | `ORKNUX_TUNING_LARGE_FILES_WAIT_SECONDS` | How long a large file waits for room in memory, in seconds. | `30` |
 | `ORKNUX_TUNING_ZIP_MB` | ZIP archives: the most their files may come to, in MB. | `25` |
+| `ORKNUX_TUNING_MEMORY_IMPORT_MB` | Memory imports: the most a file may hold, in MB. | `25` |
 | `ORKNUX_TUNING_ZIP_FILES_MOST` | ZIP archives: how many files one may hold, in items. | `50` |
 | `ORKNUX_TUNING_SQLITE_ROWS_MOST` | How many rows one SQLite query answers, in items. | `100` |
 | `ORKNUX_TUNING_SQLITE_ANSWER_CHARACTERS` | How much of a SQLite query's result one answer hands a model, in characters. | `60000` |

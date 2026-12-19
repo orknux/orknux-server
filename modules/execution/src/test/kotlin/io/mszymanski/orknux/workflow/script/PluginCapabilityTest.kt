@@ -363,7 +363,6 @@ class PluginCapabilityTest {
         })
     }
 
-    /** No filter, or an empty one, asks for everything - and a filter that is not an object is refused in the guest. */
     @Test
     fun `an absent filter asks for every connection, and a wrong one is refused before the server`() {
         val seen = mutableListOf<String>()

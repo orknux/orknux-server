@@ -73,6 +73,8 @@ class AdminWorkspaceTools(
     @param:Lazy private val monitoringApi: io.mszymanski.orknux.server.monitoring.MonitoringAPI,
     @param:Lazy private val templateApi: io.mszymanski.orknux.server.transfer.ComponentTemplateAPI,
     @param:Lazy private val pluginApi: io.mszymanski.orknux.server.plugin.PluginAPI,
+    /** Which workspaces leave a plugin's required parameters unset, for admin_plugins. */
+    @param:Lazy private val pluginGaps: io.mszymanski.orknux.server.plugin.PluginParameterGaps,
     @param:Lazy private val auditApi: WorkspaceAuditAPI,
     @param:Lazy private val userApi: io.mszymanski.orknux.server.user.UserAPI,
     /** Where a workspace is made, the way Admin -> Workspaces makes one. Lazy, as the other controllers here are. */
@@ -142,6 +144,14 @@ class AdminWorkspaceTools(
                         workspace,
                         kind,
                         ToolParameterSpec("search", "For sessions: only those whose key contains this.", required = false),
+                        ToolParameterSpec(
+                            "since",
+                            "For sessions: only those last spoken in from this day or moment on - 2026-12-18, from the " +
+                                "start of that day in the server's time zone, or 2026-12-18T09:00:00+01:00.",
+                            required = false,
+                        ),
+                        ToolParameterSpec("until", "For sessions: only those last spoken in up to this day (to its end) or before this moment.", required = false),
+                        ToolParameterSpec("page", "For sessions: which page, from 1; the answer says how many pages there are.", required = false),
                         ToolParameterSpec("status", "For runs: RUNNING, COMPLETED, FAILED or STOPPED.", required = false),
                         ToolParameterSpec(
                             "limit",
@@ -343,7 +353,7 @@ class AdminWorkspaceTools(
         val limit = (number(arguments, "limit")?.toInt() ?: tuning[Tunable.ADMIN_WORKSPACE_ROWS_DEFAULT]).coerceIn(1, tuning[Tunable.ADMIN_WORKSPACE_ROWS_MOST])
         return reading(target, agent) {
             when (scope) {
-                AdminWorkspaceScope.SESSIONS -> orknux.run(scopeOf(target, agent), "orknux_sessions", only(arguments, limit, "search"))
+                AdminWorkspaceScope.SESSIONS -> orknux.run(scopeOf(target, agent), "orknux_sessions", only(arguments, limit, "search", "since", "until", "page"))
                 AdminWorkspaceScope.AGENTS -> orknux.run(scopeOf(target, agent), "orknux_agents", "{}")
                 AdminWorkspaceScope.WORKFLOWS -> orknux.run(scopeOf(target, agent), "orknux_workflows", "{}")
                 AdminWorkspaceScope.RUNS -> orknux.run(scopeOf(target, agent), "orknux_executions", only(arguments, limit, "status"))
@@ -487,7 +497,11 @@ class AdminWorkspaceTools(
                 AdminWorkspaceTool.ROLES -> mapOf("roles" to roleApi.roles())
                 AdminWorkspaceTool.MONITORING -> mapOf("components" to monitoringApi.components())
                 AdminWorkspaceTool.TEMPLATES -> mapOf("templates" to templateApi.componentTemplates(null))
-                AdminWorkspaceTool.PLUGINS -> mapOf("plugins" to pluginApi.plugins())
+                AdminWorkspaceTool.PLUGINS -> mapOf(
+                    "plugins" to pluginApi.plugins(),
+                    // Which workspaces leave a required parameter unset - by name, never by value.
+                    "missingParameters" to pluginGaps.all(),
+                )
                 AdminWorkspaceTool.USERS -> mapOf("users" to userApi.users(text(arguments, "search")).take(limit))
                 // Never read here: it writes, and run() sends it to updateAgent before it could arrive.
                 AdminWorkspaceTool.AGENT_SETTINGS -> error("admin_agent_update is not an admin page")
@@ -647,7 +661,9 @@ class AdminWorkspaceTools(
             ),
             AdminWorkspaceTool.PLUGINS to admin(
                 AdminWorkspaceTool.PLUGINS,
-                "The plugins installed on this installation, with what each declares and the permissions it was granted.",
+                "The plugins installed on this installation, with what each declares and the permissions it was granted - " +
+                    "and missingParameters: each workspace that leaves an enabled plugin's required parameters unset, with " +
+                    "their names (never their values).",
                 "Reads the installation's plugins.",
             ),
             AdminWorkspaceTool.AUDIT to admin(

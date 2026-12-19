@@ -1,0 +1,54 @@
+# A person's Slack accounts, linked to their Orknux account so an agent answering
+# them in a Slack direct message can use their Chrome extension; see SlackLinks.kt.
+
+extend type Query {
+    "The signed-in person's linked Slack accounts, newest first."
+    mySlackLinks: [SlackLink!]!
+    "What a Link button's one-time link would link, for the page to ask first; null where it is unknown, spent or run out."
+    slackLinkOffer(token: String!): SlackLinkOffer
+}
+
+extend type Mutation {
+    """
+    A one-time code for the signed-in person, valid ten minutes, replacing any
+    they had. Sent to the Orknux bot in a Slack direct message as `message`
+    says, it links the Slack account that sent it.
+    """
+    startSlackLink: SlackLinkCode!
+    "Takes one of the signed-in person's links away; false where there was none of theirs."
+    unlinkSlack(id: ID!): Boolean!
+    """
+    Links the Slack account a Link button was posted to, to the signed-in
+    person, spending the link, and says so in that direct message. Null where
+    the link is unknown, spent or run out.
+    """
+    acceptSlackLinkOffer(token: String!): SlackLink
+}
+
+type SlackLink {
+    id: ID!
+    "Which Slack; empty where the message did not say."
+    slackTeamId: String!
+    slackUserId: String!
+    "How Slack named the person when they linked."
+    slackName: String
+    linkedAt: String!
+}
+
+type SlackLinkCode {
+    code: String!
+    expiresAt: String!
+    "The whole message to send the bot: `link CODE`."
+    message: String!
+}
+
+"A Link button's one-time link: the Slack user it was made for, and whom they are linked to now."
+type SlackLinkOffer {
+    slackTeamId: String!
+    slackUserId: String!
+    "How Slack names them."
+    slackName: String
+    expiresAt: String!
+    "The Orknux account the Slack user is linked to now, which accepting replaces; null where none."
+    linkedTo: String
+}

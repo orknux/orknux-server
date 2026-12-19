@@ -409,12 +409,13 @@ class ActionAPI(
                 }
                 if (action.connectionAction == null) throw ActionSettingMissingException("an action to perform")
                 /*
-                 * Sending is Slack's alone (OutgoingMessages): a Jira or Teams
-                 * connection here saved cleanly and was skipped on every run with
-                 * "cannot send messages yet", the way a mail through Slack was.
+                 * Sending is Slack's and a Teams bot's (OutgoingMessages): any
+                 * other connection here saved cleanly and was skipped on every
+                 * run with "cannot send messages yet", the way a mail through
+                 * Slack was.
                  */
-                if (connection.type != ConnectionType.SLACK) {
-                    throw ActionSettingMissingException("a Slack connection to send the message through")
+                if (connection.type != ConnectionType.SLACK && connection.type != ConnectionType.TEAMS) {
+                    throw ActionSettingMissingException("a Slack or Teams connection to send the message through")
                 }
             }
 

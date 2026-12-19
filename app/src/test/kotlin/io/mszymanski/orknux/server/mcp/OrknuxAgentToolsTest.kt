@@ -117,6 +117,9 @@ class OrknuxAgentToolsTest(
         assertThat(read.path("model").path("id").asLong()).isEqualTo(chat)
         assertThat(read.path("model").path("name").asString()).isEqualTo("Sonnet")
         assertThat(read.path("model").path("provider").asString()).isEqualTo("Stub for Sonnet")
+        assertThat(read.path("model").path("providerModel").asString()).describedAs("the deployment it is called by").isEqualTo("sonnet")
+        val listed = call(reading(), "orknux_agents", emptyMap()).path("agents").values().single { it.path("name").asString() == "PR searcher" }
+        assertThat(listed.path("model").path("providerModel").asString()).describedAs("the list says it too, for an admin workspace reading agents").isEqualTo("sonnet")
         assertThat(read.path("tools").path("workspace").values().map { it.asString() })
             .containsExactly("searchPullRequests")
         // The built-ins a fresh agent holds are listed as such, not lost.

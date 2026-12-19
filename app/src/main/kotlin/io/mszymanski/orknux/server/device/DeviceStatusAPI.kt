@@ -48,6 +48,8 @@ class DeviceStatusAPI(
     private val claudeCode: org.springframework.beans.factory.ObjectProvider<io.mszymanski.orknux.server.claude.ClaudeCodeChats>,
     private val mcpSessions: io.mszymanski.orknux.server.mcp.McpClientSessionRepository,
     private val mcpRecorder: io.mszymanski.orknux.server.mcp.McpSessions,
+    /** Where the Chrome extension is installed from now, as orknux.ai says. */
+    private val installs: ClientInstalls,
 ) {
 
     @QueryMapping
@@ -55,7 +57,7 @@ class DeviceStatusAPI(
         val user = SecurityContextHolder.getContext().authentication?.name
         fun of(kind: DeviceKind): DeviceStatus {
             val here = user?.let { links.presence(it, kind) }
-            return DeviceStatus(here != null, here?.client, here?.version, kind.installUrl)
+            return DeviceStatus(here != null, here?.client, here?.version, if (kind == DeviceKind.BROWSER) installs.chrome() else kind.installUrl)
         }
         return MyDevices(
             of(DeviceKind.BROWSER),

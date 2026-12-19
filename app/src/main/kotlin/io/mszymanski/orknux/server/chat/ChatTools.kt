@@ -84,6 +84,8 @@ class ChatTools(
 
         override fun handles(name: String): Boolean = name == DRAW || widgets.handles(name) || files.handles(name)
 
+        override fun withheld(): Map<String, Pair<ToolSpec, String>> = files.withheld()
+
         /**
          * The pictures of something that may be drawn again in this turn, by
          * what they are of, the latest of each. Chat 979: an agent created a
@@ -142,7 +144,9 @@ class ChatTools(
          */
         override fun run(call: ToolCall): String = when (call.name) {
             in io.mszymanski.orknux.server.widget.WidgetTools.NAMES -> widgets.run(chat, call) { now -> watch.widgets(now) }
-            ChatFileTools.ATTACH, ChatFileTools.PLAY -> files.run(chat, call, watch, voice)
+            ChatFileTools.ATTACH, ChatFileTools.PLAY -> files.withheld()[call.name]
+                ?.let { (_, why) -> refuse("${call.name} is $why. Nothing was attached; tell the person that, and how it is turned on.") }
+                ?: files.run(chat, call, watch, voice)
             DRAW -> {
                 val description = argument(call, "description")?.trim()
                 // The size and quality, held to what the model takes before the

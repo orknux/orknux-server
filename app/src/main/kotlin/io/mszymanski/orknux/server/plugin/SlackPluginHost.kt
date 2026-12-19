@@ -152,6 +152,8 @@ class SlackPluginHost(
 
         // Scoped like the Slack doors: a connection of another workspace reads as deleted.
         PluginCapability.MAIL_SEND -> mail.send(argument, on)
+        // Its own door, bound by the runner with the plugin's key: never asked through here.
+        PluginCapability.PLUGIN_STORE -> """{"error":"orknux.store is its own door"}"""
     }
 
     /**

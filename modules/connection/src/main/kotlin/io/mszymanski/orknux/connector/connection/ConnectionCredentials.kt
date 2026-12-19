@@ -146,7 +146,22 @@ class ConnectionCredentials(private val references: SecretReferences) {
         val clientId = connection.clientId?.trim()?.ifEmpty { null } ?: return null
         return RedditAppCredentials(clientId, secretOf(connection))
     }
+
+    /**
+     * The bot a Teams connection answers as: its app id, its tenant, and its
+     * client secret read now. Null while it is not a Teams connection or lacks
+     * the id or the tenant.
+     */
+    fun teamsApp(connection: WorkspaceConnection): TeamsAppCredentials? {
+        if (connection.type != ConnectionType.TEAMS) return null
+        val clientId = connection.clientId?.trim()?.ifEmpty { null } ?: return null
+        val tenantId = connection.tenantId?.trim()?.ifEmpty { null } ?: return null
+        return TeamsAppCredentials(clientId, tenantId, secretOf(connection))
+    }
 }
 
 /** A Reddit app's client id, and its secret as it was read. */
 data class RedditAppCredentials(val clientId: String, val secret: HeldCredential)
+
+/** A Teams bot's app id and tenant, and its client secret as it was read. */
+data class TeamsAppCredentials(val clientId: String, val tenantId: String, val secret: HeldCredential)

@@ -62,7 +62,10 @@ class ErrorRecord(
     val message: String,
 )
 
-interface ErrorRecordRepository : JpaRepository<ErrorRecord, Long>, JpaSpecificationExecutor<ErrorRecord>
+interface ErrorRecordRepository : JpaRepository<ErrorRecord, Long>, JpaSpecificationExecutor<ErrorRecord> {
+    /** The newest failure of one conversation, for the chat that asked and was never answered. */
+    fun findFirstBySessionIdOrderByAtDesc(sessionId: Long): ErrorRecord?
+}
 
 /** The report's filter as conditions, written only for what it sets - see AGENTS.md on optional parameters. */
 fun errorFilter(

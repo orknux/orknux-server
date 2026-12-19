@@ -655,6 +655,7 @@ class LlmSessionAPI(
         bytes = pad.bytes,
         shared = pad.shared,
         ownedHere = pad.sessionId == viewer,
+        contentType = pad.contentType,
     )
 
     private fun scratchpadContent(pad: SessionScratchpad, viewer: Long) = SessionScratchpadContentView(
@@ -795,6 +796,8 @@ data class SessionScratchpadView(
     val shared: Boolean,
     /** Whether this session owns it, or only inherited it shared from an ancestor - only the owner may delete it. */
     val ownedHere: Boolean,
+    /** What it holds where it is not text - "image/png", a PDF - and null for text. */
+    val contentType: String? = null,
 )
 
 /** One scratchpad opened: the listed row, with the document itself. Issue #429. */

@@ -41,9 +41,10 @@ class PluginActions(
     }
 
     // Declarations only: the entity is the bundle, megabytes for some. #616.
+    // Orknux's own after the plugins', under the key reserved for them.
     fun all(): List<PluginActionView> = plugins.declared()
         .filter { it.enabled }
-        .flatMap { declarations.readActions(it.declaredActions, it.key, it.name) }
+        .flatMap { declarations.readActions(it.declaredActions, it.key, it.name) } + BUILT_IN
 
     /**
      * The declaration an Action row names, or null where no loaded plugin
@@ -55,10 +56,23 @@ class PluginActions(
      * ports rather than a blank. Whether it may *run* is the runner's question.
      */
     fun declared(pluginKey: String, name: String): PluginActionView? {
+        if (pluginKey == BUILT_IN_KEY) return BUILT_IN.firstOrNull { it.name == name }
         val plugin = plugins.findByKey(pluginKey) ?: return null
         return declared(plugin, name)
     }
 
     fun declared(plugin: Plugin, name: String): PluginActionView? =
         declarations.readActions(plugin.declaredActions, plugin.key, plugin.name).firstOrNull { it.name == name }
+
+    companion object {
+        /**
+         * The key Orknux's own workflow actions are offered under, beside the
+         * plugins'. An Action row names one as it names a plugin's - key and
+         * name - so the editor, the form and the runner take it the same way,
+         * and no migration was needed for a new kind of action.
+         */
+        const val BUILT_IN_KEY = "orknux"
+
+        val BUILT_IN: List<PluginActionView> = listOf(io.mszymanski.orknux.server.memory.MemoryImportAction.DECLARED)
+    }
 }

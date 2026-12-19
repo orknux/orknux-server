@@ -46,6 +46,7 @@ class ChatAPI(
     private val llmSessions: io.mszymanski.orknux.server.llm.LlmSessionRepository,
     /** Whether this door is switched off in Admin -> Settings -> Modules. */
     private val pages: io.mszymanski.orknux.server.modules.ModuleSwitches,
+    private val errorRecords: io.mszymanski.orknux.server.errors.ErrorRecordRepository,
 ) {
 
     /**
@@ -145,6 +146,31 @@ class ChatAPI(
                 it.result,
             )
         }
+    }
+
+    /**
+     * Why the chat's last question has no answer, where a turn failed on it -
+     * a provider's rate limit, a model that could not be reached. Null where
+     * the chat ends on an answer, or nothing failed since it was asked.
+     *
+     * The failure was said once, on the stream of the page that sent it, as a
+     * banner gone at the next thing done; a page opened later, or one that had
+     * lost the stream, showed the question and nothing under it, which reads as
+     * a chat still thinking. The failure was already written down for Admin >
+     * Reports > Errors, against the chat's session, and this reads it back.
+     */
+    @QueryMapping
+    fun chatFailure(@Argument id: Long): ChatFailureView? {
+        val session = chats.session(id) ?: throw ChatSessionNotFoundException(id)
+        requireOwn(session)
+        val last = chats.messages(session, reveal = false).lastOrNull() ?: return null
+        if (last.role != "user") return null
+        val conversation = session.llmSessionId ?: return null
+        val failed = errorRecords.findFirstBySessionIdOrderByAtDesc(conversation) ?: return null
+        val asked = last.at?.let { runCatching { java.time.OffsetDateTime.parse(it) }.getOrNull() }
+        // A failure from before the question is an earlier turn's, already answered since.
+        if (asked != null && failed.at.isBefore(asked.minusSeconds(1))) return null
+        return ChatFailureView(failed.message, failed.at.toString())
     }
 
     /**
@@ -669,3 +695,6 @@ data class ChatSpentCostView(
 
 /** How far down a chat's asked agents are followed for its cost: asks go a level or two deep. */
 private const val FAMILY_DEPTH = 6
+
+/** Why a chat's last question went unanswered, and when it failed. */
+data class ChatFailureView(val reason: String, val at: String)

@@ -34,6 +34,10 @@ import tools.jackson.databind.ObjectMapper
  */
 @Service
 class AgentTools(
+    /** Whose own conversation a session is, for their private memories (Orknux Personal). */
+    private val privates: io.mszymanski.orknux.server.personal.PrivateConversations,
+    /** A person's own MCP servers, for their own conversations (Orknux Personal). */
+    private val personalMcp: io.mszymanski.orknux.server.personal.PersonalMcpServers,
     /** Where this installation is, for the one answer that carries a link. */
     private val address: io.mszymanski.orknux.server.security.InstallationAddress,
     private val skills: SkillTool,
@@ -149,7 +153,7 @@ class AgentTools(
          */
         val delegated = agent.delegatedTools.toSet()
         val core = coreFor(agent, session).filterNot { it.name in delegated }
-        val searchable = searchableFor(agent).filterNot { it.name in delegated }
+        val searchable = searchableFor(agent, session).filterNot { it.name in delegated }
 
         /*
          * The ones somebody said always travel, moved across. Issue #372.
@@ -189,10 +193,12 @@ class AgentTools(
     private fun coreFor(agent: Agent, session: Long?): List<ToolSpec> = buildList {
         // Built-ins by name, on unless hidden: the server's own skills reach every agent.
         addAll(skills.descriptors().filter { BuiltInTools.granted(agent, it.name) }.map(::spec))
-        if (agent.memoryCatalogs.isNotEmpty()) {
+        val person = privates.personOf(session)
+        if (agent.memoryCatalogs.isNotEmpty() || person != null) {
             // Searching, and the writing half of the same grant - saving, correcting
-            // and removing (issue #571) - with this agent's catalogs named in each.
-            addAll(memories.descriptorsFor(agent).map(::spec))
+            // and removing (issue #571) - with this agent's catalogs named in each,
+            // and in a person's own conversation their private catalog too (Orknux Personal).
+            addAll(memories.descriptorsFor(agent, person).map(::spec))
         }
 
         // orknux itself, for an agent granted it. Scoped to the agent's own
@@ -335,13 +341,19 @@ class AgentTools(
      * nobody can predict the destination of, and a tool named like a built-in
      * is skipped rather than allowed to shadow it.
      */
-    private fun searchableFor(agent: Agent): List<ToolSpec> = buildList {
+    /** A person's own MCP servers, where [session] is their own conversation; none anywhere else. */
+    private fun personalServers(agent: Agent, session: Long?): List<io.mszymanski.orknux.connector.connection.McpServer> =
+        privates.personOf(session)?.let { personalMcp.serversFor(it, agent.workspaceId) }.orEmpty()
+
+    private fun searchableFor(agent: Agent, session: Long? = null): List<ToolSpec> = buildList {
         val builtIn = coreFor(agent, null).map { it.name }.toMutableSet()
 
         // The workspace's own code, under its own names. A tool named like a
         // built-in is skipped rather than shadowing it.
         // What the granted MCP servers say they offer, asked of them now.
         addAll(mcpTools.specsFor(agent).filterNot { it.name in builtIn })
+        // And in a person's own conversation, their own servers, named my-<server>__<tool>.
+        addAll(mcpTools.specsOf(personalServers(agent, session)).filterNot { it.name in builtIn })
         builtIn += map { it.name }
 
         workspaceTools.granted(agent)
@@ -688,6 +700,7 @@ class AgentTools(
                         agent = agent,
                         query = argument(call, "query"),
                         catalog = argument(call, "catalog"),
+                        person = privates.personOf(sessionId),
                     ),
                 ),
             )
@@ -698,6 +711,7 @@ class AgentTools(
                     catalog = argument(call, "catalog"),
                     title = argument(call, "title"),
                     content = argument(call, "content"),
+                    person = privates.personOf(sessionId),
                 ),
             )
 
@@ -708,11 +722,12 @@ class AgentTools(
                     title = argument(call, "title"),
                     content = argument(call, "content"),
                     newTitle = argument(call, "newTitle"),
+                    person = privates.personOf(sessionId),
                 ),
             )
 
             "memory_delete" -> mapper.writeValueAsString(
-                memories.delete(agent = agent, catalog = argument(call, "catalog"), title = argument(call, "title")),
+                memories.delete(agent = agent, catalog = argument(call, "catalog"), title = argument(call, "title"), person = privates.personOf(sessionId)),
             )
 
             // Anything else is the workspace's own, and only if granted: a name
@@ -720,6 +735,8 @@ class AgentTools(
             else -> {
                 val tool = workspaceTools.granted(agent).firstOrNull { it.name == call.name }
                 val remote = mcpTools.resolve(agent, call.name)
+                    ?: call.name.takeIf { it.startsWith(io.mszymanski.orknux.server.personal.PersonalMcpServers.PREFIX) }
+                        ?.let { mcpTools.resolveIn(personalServers(agent, sessionId), it) }
                 val declared = pluginTools.resolve(agent, call.name)
                 when {
                     tool != null -> workspaceTools.call(agent, tool, call.arguments, sessionId)

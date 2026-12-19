@@ -60,6 +60,8 @@ class OutboundClientSeamTest {
             to "Spring Security's own clients, each built on a request factory that wraps the routed client",
         "modules/connection/src/main/kotlin/io/mszymanski/orknux/connector/model/DecisionModelClient.kt"
             to "a RestClient on a JdkClientHttpRequestFactory over ProxyRouter.builder()'s own HttpClient",
+        "app/src/main/kotlin/io/mszymanski/orknux/server/teams/TeamsMessagesAPI.kt"
+            to "Spring Security's Nimbus decoder fetches Microsoft's keys with a RestTemplate, built on a JdkClientHttpRequestFactory over ProxyRouter.builder()'s own HttpClient",
     )
 
     @Test

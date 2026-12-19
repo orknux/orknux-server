@@ -42,6 +42,8 @@ class OutgoingMessages(
     slackClients: SlackClients,
     /** Where a post into a thread is said, for a working mark there to be put back; see [SlackPosted]. */
     private val events: org.springframework.context.ApplicationEventPublisher? = null,
+    /** What a Teams bot answers with; null only where a test builds this by hand. */
+    private val teams: TeamsBot? = null,
 ) {
 
     private val log = LoggerFactory.getLogger(javaClass)
@@ -73,6 +75,11 @@ class OutgoingMessages(
         // Said as though it were not there, which is what it is to this caller.
         if (!reach.allows(on, connection)) {
             return Delivery.NotPossible("the connection it sends through has been deleted")
+        }
+
+        // A Teams bot answers in the conversation a message came from: [target] is its id, [threadTs] the message answered.
+        if (connection.type == ConnectionType.TEAMS && teams != null) {
+            return teams.send(connection, target, text, threadTs)
         }
 
         if (connection.type != ConnectionType.SLACK) {
@@ -158,6 +165,25 @@ class OutgoingMessages(
         }
     }
 
+    /**
+     * Sets what [slackUser] sees on the app's Home tab: [view], a Block Kit
+     * `home` view as JSON. Slack keeps one per user and app, so publishing
+     * again replaces it.
+     */
+    fun publishHome(connectionId: Long, slackUser: String, view: String, on: Long? = null): Delivery {
+        val token = when (val held = tokenFor(connectionId, on)) {
+            is Delivery -> return held
+            else -> held as String
+        }
+        return try {
+            val answer = slack.methods(token).viewsPublish { request -> request.userId(slackUser).viewAsString(view) }
+            if (answer.isOk) Delivery.Sent(slackUser, null) else Delivery.Refused(answer.error ?: "Slack refused the Home view")
+        } catch (failure: Exception) {
+            log.warn("Could not publish a Slack Home view on connection {}", connectionId, failure)
+            Delivery.Refused(failure.message ?: "Slack could not be reached")
+        }
+    }
+
     /** Rewrites a message this app posted - a question's buttons replaced by what was chosen. */
     fun update(connectionId: Long, channel: String, ts: String, text: String, blocks: String? = null): Delivery {
         val token = when (val held = tokenFor(connectionId, null)) {
@@ -214,6 +240,19 @@ data class SlackChoice(
     val userName: String?,
     val channel: String?,
     val messageTs: String?,
+)
+
+/**
+ * Somebody opened the app in Slack - Slack's `app_home_opened`, over the same
+ * socket mentions arrive on. Published as it came; what the Home tab shows is
+ * the app's business. [tab] is `home` or `messages`.
+ */
+data class SlackHomeOpened(
+    val connectionId: Long,
+    val workspaceId: Long,
+    val userId: String,
+    val slackWorkspaceId: String?,
+    val tab: String?,
 )
 
 /**

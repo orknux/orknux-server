@@ -59,6 +59,8 @@ import tools.jackson.databind.ObjectMapper
 // losing that race means the node is skipped and the run reports success.
 @Order(KIND_RUNNER_ORDER)
 class AgentNodeRunner(
+    /** Who wrote the Slack message this step answers, for the browser tools; see [io.mszymanski.orknux.server.device.SlackRequesters]. */
+    private val slackRequesters: io.mszymanski.orknux.server.device.SlackRequesters,
     private val agents: AgentRepository,
     private val briefing: AgentBriefing,
     private val conversation: AgentConversation,
@@ -341,6 +343,8 @@ class AgentNodeRunner(
          * round withheld it, and tool_load answered that no such tool exists.
          */
         val session = sessionFor(step, agent, mappings, payload, started)
+        // Who this turn answers, where a Slack message started it: whose Chrome a direct message may use.
+        session?.let { runCatching { slackRequesters.heard(it, started) } }
         // On the step, so the run's page can link this step to the conversation
         // it produced. The engine saves the step whether this round completes or
         // parks, so a still-talking agent is reachable too. Issue #387.

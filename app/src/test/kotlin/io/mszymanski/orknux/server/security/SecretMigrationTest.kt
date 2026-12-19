@@ -252,6 +252,8 @@ class SecretMigrationTest(
             "llm_session_prompt.message",
             "mcp_server.secret",
             "model_provider.secret",
+            // A person's own credential for an MCP server they added for their own conversations, V753.
+            "personal_mcp_server.secret",
             // A plugin's secret parameter, typed in rather than pointed at a
             // variable, V263.
             "plugin_parameter.secret_value",

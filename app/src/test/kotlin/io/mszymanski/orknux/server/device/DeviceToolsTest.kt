@@ -64,6 +64,7 @@ class DeviceToolsTest(
     @Autowired val mapper: ObjectMapper,
     @Autowired val mcpSessions: io.mszymanski.orknux.server.mcp.McpClientSessionRepository,
     @Autowired val mcpRecorder: io.mszymanski.orknux.server.mcp.McpSessions,
+    @Autowired val installs: ClientInstalls,
 ) {
 
     private val client = RestClient.builder()
@@ -79,6 +80,8 @@ class DeviceToolsTest(
     private val extensions = mutableListOf<Thread>()
     @Volatile private var lastAnswer: String? = null
     private val seen = CopyOnWriteArrayList<Map<String, Any?>>()
+    /** How many clients of each kind this test has started. */
+    private val started = java.util.concurrent.ConcurrentHashMap<DeviceKind, Int>()
 
     @BeforeEach
     fun setUp() {
@@ -142,6 +145,18 @@ class DeviceToolsTest(
         while (links.presence(user, kind) == null) {
             check(System.currentTimeMillis() < until) { "The client never connected; the door last answered $lastAnswer" }
             Thread.sleep(20)
+        }
+        /*
+         * A second client of a kind already present is waited for too: presence
+         * answers for the first, so the test ran its next command before the
+         * second had polled once, and was told that client was not connected.
+         */
+        val wanted = started.merge(kind, 1, Int::plus)!!
+        if (instance != null && wanted > 1) {
+            while (links.computers(user, kind).size < wanted) {
+                check(System.currentTimeMillis() < until) { "The second ${kind.name} never connected; the door last answered $lastAnswer" }
+                Thread.sleep(20)
+            }
         }
     }
 
@@ -618,7 +633,7 @@ class DeviceToolsTest(
             .containsExactlyInAnyOrder("Windows" to "Windows on PC", "Linux" to "Linux on studio")
     }
 
-    private fun myDevices() = DeviceStatusAPI(links, claudeProvider, mcpSessions, mcpRecorder).let { api ->
+    private fun myDevices() = DeviceStatusAPI(links, claudeProvider, mcpSessions, mcpRecorder, installs).let { api ->
         org.springframework.security.core.context.SecurityContextHolder.getContext().authentication =
             org.springframework.security.authentication.UsernamePasswordAuthenticationToken(user, null, emptyList())
         try { api.myDevices() } finally { org.springframework.security.core.context.SecurityContextHolder.clearContext() }

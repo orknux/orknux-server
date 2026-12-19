@@ -1,0 +1,83 @@
+# Orknux Personal: MCP servers a person adds with their own credential, used in
+# their own chats and Slack direct messages; see PersonalMcpServers.kt.
+
+extend type Query {
+    "The MCP servers an administrator approves for people's own use. Anybody signed in reads them, to choose one."
+    approvedMcpServers: [ApprovedMcpServer!]!
+    "The signed-in person's own MCP servers."
+    myMcpServers: [PersonalMcpServer!]!
+    "Whether the signed-in person may add an MCP server by address, beside the approved ones."
+    personalMcpAnyServerAllowed: Boolean!
+}
+
+extend type Mutation {
+    "Approves an MCP server for people to add with their own credential. Administrators only."
+    createApprovedMcpServer(input: ApprovedMcpServerInput!): ApprovedMcpServer!
+    "Changes an approved server; what people added from it takes its address and auth kind. Administrators only."
+    updateApprovedMcpServer(id: ID!, input: ApprovedMcpServerInput!): ApprovedMcpServer!
+    "Takes a server off the approved list, and every person's server added from it. Administrators only."
+    deleteApprovedMcpServer(id: ID!): Boolean!
+    "Lets people add an MCP server by any address, or only approved ones. Administrators only."
+    setPersonalMcpAnyServer(allowed: Boolean!): InstallationSettings!
+
+    "Adds an MCP server for the signed-in person's own conversations: an approved one by approvedId, or - where allowed - one by address."
+    addMyMcpServer(input: PersonalMcpServerInput!): PersonalMcpServer!
+    updateMyMcpServer(id: ID!, input: PersonalMcpServerInput!): PersonalMcpServer!
+    removeMyMcpServer(id: ID!): Boolean!
+    "The credential held for one of the signed-in person's servers, for its field's eye. Audited."
+    revealMyMcpServerSecret(id: ID!): String
+    "Asks one of the signed-in person's servers for its tools, with their credential."
+    checkMyMcpServer(id: ID!): PersonalMcpCheck!
+}
+
+extend type InstallationSettings {
+    "Whether people may add an MCP server by any address for their own use, beside the approved ones. Off by default."
+    personalMcpAnyServer: Boolean!
+}
+
+type ApprovedMcpServer {
+    id: ID!
+    name: String!
+    address: String!
+    description: String
+    authType: AuthType!
+}
+
+input ApprovedMcpServerInput {
+    name: String!
+    address: String!
+    description: String
+    authType: AuthType!
+}
+
+type PersonalMcpServer {
+    id: ID!
+    "What its tools are prefixed with, after my-: my-github__search."
+    name: String!
+    address: String!
+    authType: AuthType!
+    "The approved server it was added from; null for one added by address."
+    approvedId: ID
+    enabled: Boolean!
+    "Whether a credential is held. The credential itself only comes back through revealMyMcpServerSecret."
+    secretSet: Boolean!
+    "Whether it is used now: on, and approved or added while any address is allowed."
+    usable: Boolean!
+}
+
+input PersonalMcpServerInput {
+    approvedId: ID
+    name: String
+    address: String
+    authType: AuthType
+    "Left out on an update, the credential held is kept."
+    secret: String
+    clearSecret: Boolean
+    enabled: Boolean
+}
+
+type PersonalMcpCheck {
+    reachable: Boolean!
+    detail: String!
+    toolCount: Int
+}

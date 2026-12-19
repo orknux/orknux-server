@@ -48,6 +48,8 @@ class RateLimitedTurnTest(
     @Autowired val recorder: LlmSessionRecorder,
     @Autowired val lines: LlmSessionEventRepository,
     @Autowired val tunables: Tunables,
+    @Autowired val chats: ChatService,
+    @Autowired val chatRows: ChatSessionRepository,
 ) {
 
     private var workspaceId: Long = 0
@@ -85,6 +87,56 @@ class RateLimitedTurnTest(
         assertThat((System.nanoTime() - started) / 1_000_000).isGreaterThanOrEqualTo(4_500)
         assertThat(lines.findAll().filter { it.sessionId == session }.mapNotNull { it.content })
             .anyMatch { "rate limited" in it && "(1 of 5)" in it }
+    }
+
+    /**
+     * And the page watching is told, at the start of each wait: a chat sat on
+     * the question for minutes with nothing on screen while this went on.
+     */
+    @Test
+    fun `the page watching the turn is told it is waiting, how long and which attempt`() {
+        val (modelId, agentId) = agent(limitedTimes = 1)
+        val told = mutableListOf<String>()
+        val watch = object : RoundWatch {
+            override fun waiting(why: String, seconds: Long, attempt: Int, of: Int) {
+                told += "$seconds s, $attempt of $of: $why"
+            }
+        }
+
+        val answer = conversation.answer(modelId, agentId, listOf(ChatTurn("user", "Two and two?")), watch = watch)
+
+        assertThat(answer).isInstanceOf(ChatCompletion.Answered::class.java)
+        assertThat(told).hasSize(1)
+        assertThat(told.single()).startsWith("5 s, 1 of 5: ").contains("exceeded token rate limit")
+    }
+
+    /**
+     * A chat whose turn failed says why under the question, on any page that
+     * opens it - read back from what the failure left - and stops saying so
+     * once the question has an answer.
+     */
+    @Test
+    fun `a chat whose last question failed says why, and an answered one says nothing`() {
+        tunables.set(Tunable.RATE_LIMIT_RETRIES, 0, "test")
+        val (modelId, agentId) = agent(limitedTimes = 5)
+        val chat = chats.start(workspaceId, "alice", "Limited chat", agentId)
+        val id = requireNotNull(chat.id)
+        chats.beginSend(id, "Two and two?")
+        val session = chatRows.findByIdOrNull(id)?.llmSessionId
+            ?: recorder.open(workspaceId, "chat", "limited-${System.nanoTime()}").also { opened ->
+                chatRows.save(requireNotNull(chatRows.findByIdOrNull(id)).apply { llmSessionId = opened })
+            }
+
+        val answer = conversation.answer(modelId, agentId, listOf(ChatTurn("user", "Two and two?")), into = session)
+        assertThat(answer).isInstanceOf(ChatCompletion.Failed::class.java)
+
+        val reason = graphQlTester.document("""{ chatFailure(id: $id) { reason at } }""")
+            .execute().errors().verify().path("chatFailure.reason").entity(String::class.java).get()
+        assertThat(reason).contains("exceeded token rate limit")
+
+        val other = chats.start(workspaceId, "alice", "Never asked", agentId)
+        graphQlTester.document("""{ chatFailure(id: ${other.id}) { reason } }""")
+            .execute().errors().verify().path("chatFailure").valueIsNull()
     }
 
     @Test

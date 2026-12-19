@@ -198,10 +198,15 @@ class ChatStreamAPI(
     private fun claudeCodeAnswering(id: Long, text: String, response: HttpServletResponse, session: ChatSession): StreamingResponseBody {
         response.setHeader("Cache-Control", "no-cache, no-transform")
         response.setHeader("X-Accel-Buffering", "no")
-        val asker = SecurityContextHolder.getContext()
         // One turn at a time here too: a second message while Claude Code is still answering the first is refused before it is written.
         if (generations.answering(id)) throw ChatAnsweringException()
         val started = chats.beginClaudeCode(id, text)
+        return claudeCodeStream(id, started, text, response, session)
+    }
+
+    /** Claude Code's answer, relayed as a model's is: the half a send and an "ask again" share. */
+    private fun claudeCodeStream(id: Long, started: ChatSession, text: String, response: HttpServletResponse, session: ChatSession): StreamingResponseBody {
+        val asker = SecurityContextHolder.getContext()
         return StreamingResponseBody { _ ->
             val stream = ServerSentEvents(response, mapper)
             val generation = ChatGeneration(durable = false)
@@ -245,6 +250,13 @@ class ChatStreamAPI(
         // A question still being answered is not one to answer twice at once.
         if (generations.answering(id)) throw ChatNothingToRegenerateException("This chat is answering already; wait for it, or stop it first")
 
+        // A chat answered by the person's own Claude Code asks it again, not a model.
+        if (claudeCode.isClaudeCode(session)) {
+            response.setHeader("Cache-Control", "no-cache, no-transform")
+            response.setHeader("X-Accel-Buffering", "no")
+            val (started, question) = chats.beginClaudeCodeAgain(id)
+            return claudeCodeStream(id, started, question, response, session)
+        }
         return answering(id, { chats.beginRegenerate(id) }, said = null, response = response, session = session, voice = voice) {
             chats.abandonRegenerate(id)
         }
@@ -807,6 +819,9 @@ internal fun ChatGeneration.watch(links: ItemLinks): RoundWatch = object : Round
     override fun widgets(widgets: List<io.mszymanski.orknux.server.widget.WidgetView>) = post("widgets", mapOf("widgets" to widgets))
 
     override fun writing(tool: String?, chars: Int) = post("writing", mapOf("tool" to tool, "chars" to chars))
+
+    override fun waiting(why: String, seconds: Long, attempt: Int, of: Int) =
+        post("waiting", mapOf("why" to why, "seconds" to seconds, "attempt" to attempt, "of" to of))
 
     override fun reading(total: Long, cached: Long, processed: Long) =
         post("reading", mapOf("total" to total, "cached" to cached, "processed" to processed))

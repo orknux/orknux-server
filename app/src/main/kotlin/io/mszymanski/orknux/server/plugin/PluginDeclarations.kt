@@ -8,6 +8,7 @@ import io.mszymanski.orknux.server.obj.PropertyKind
 import io.mszymanski.orknux.workflow.script.DeclaredAction
 import io.mszymanski.orknux.workflow.script.DeclaredActionParam
 import io.mszymanski.orknux.workflow.script.DeclaredConnectionType
+import io.mszymanski.orknux.workflow.script.DeclaredPage
 import io.mszymanski.orknux.workflow.script.DeclaredDecorator
 import io.mszymanski.orknux.workflow.script.DeclaredFunction
 import io.mszymanski.orknux.workflow.script.DeclaredObject
@@ -568,6 +569,36 @@ class PluginDeclarations(private val mapper: ObjectMapper) {
             val one = array.get(at)
             val name = one.path("name").asString("").ifEmpty { return@mapNotNull null }
             PluginDecoratorView(name, one.path("target").asString(""), one.path("description").asString("").ifEmpty { null })
+        }
+    }.getOrDefault(emptyList())
+
+    /** The pages a plugin declares, as the row keeps them: already shape-checked by the runner. */
+    fun validatedPages(declared: List<DeclaredPage>): String {
+        val array = mapper.createArrayNode()
+        declared.forEach { page ->
+            array.addObject()
+                .put("name", page.name)
+                .put("title", page.title)
+                .put("description", page.description)
+                .put("perspective", page.perspective)
+                .put("handles", page.handles)
+        }
+        return mapper.writeValueAsString(array)
+    }
+
+    /** What [validatedPages] kept; a row that cannot be read declares none. */
+    fun readPages(json: String): List<DeclaredPage> = runCatching {
+        val array = mapper.readTree(json)
+        (0 until array.size()).mapNotNull { at ->
+            val one = array.get(at)
+            val name = one.path("name").asString("").ifEmpty { return@mapNotNull null }
+            DeclaredPage(
+                name = name,
+                title = one.path("title").asString(name),
+                description = one.path("description").asString("").ifEmpty { null },
+                perspective = one.path("perspective").asString(""),
+                handles = one.path("handles").asBoolean(false),
+            )
         }
     }.getOrDefault(emptyList())
 

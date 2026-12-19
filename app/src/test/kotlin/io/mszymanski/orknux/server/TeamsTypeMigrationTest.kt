@@ -107,12 +107,18 @@ class TeamsTypeMigrationTest {
                 assertThat(single(db, "SELECT type FROM connection WHERE name = 'Teams default'"))
                     .isEqualTo("HTTP")
 
-                // And the value cannot come back in through the front door.
+                /*
+                 * And the constraint still holds the line. Not on TEAMS itself
+                 * any more: V750 brought the name back for a different thing, a
+                 * Teams bot, and the rows V160 moved stay HTTP - asserted above -
+                 * because they were endpoints, not bots. What it still refuses is
+                 * a type nothing implements.
+                 */
                 assertThatThrownBy {
                     insert(
                         db,
                         "INSERT INTO connection (name, type, url) " +
-                            "VALUES ('Late', 'TEAMS', 'https://example.invalid/teams')",
+                            "VALUES ('Late', 'NOT_A_TYPE', 'https://example.invalid/teams')",
                     )
                 }.hasMessageContaining("ck_connection_type")
 
@@ -120,7 +126,7 @@ class TeamsTypeMigrationTest {
                     insert(
                         db,
                         "INSERT INTO workspace_connection (workspace_id, name, type, url) " +
-                            "VALUES (1, 'Late', 'TEAMS', 'https://example.invalid/teams')",
+                            "VALUES (1, 'Late', 'NOT_A_TYPE', 'https://example.invalid/teams')",
                     )
                 }.hasMessageContaining("ck_workspace_connection_type")
             }

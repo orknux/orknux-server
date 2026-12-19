@@ -28,6 +28,8 @@ class MemoryTool(
     private val auditRecorder: WorkspaceAuditRecorder,
     /** The same bin the browser's delete fills: an agent's delete is not a way round it. */
     private val recycleBin: io.mszymanski.orknux.server.recyclebin.RecycleBin? = null,
+    /** A person's own catalog, for their own conversations (Orknux Personal). */
+    private val personal: io.mszymanski.orknux.server.personal.PersonalMemories? = null,
 ) {
 
     /** What this looks like to an agent choosing whether to call it. */
@@ -53,8 +55,10 @@ class MemoryTool(
      * Read once per offering like every other grant, so the tool list a round
      * sends does not move while a turn runs.
      */
-    fun descriptorsFor(agent: Agent): List<ToolDescriptor> {
-        val names = catalogsFor(agent).map { it.name }
+    fun descriptorsFor(agent: Agent, person: String? = null): List<ToolDescriptor> {
+        val held = catalogsFor(agent, person)
+        val names = held.map { it.name }
+        val own = person?.let { held.lastOrNull()?.name }
         if (names.isEmpty()) return listOf(DESCRIPTOR, SAVE_DESCRIPTOR, UPDATE_DESCRIPTOR, DELETE_DESCRIPTOR)
         val listed = names.joinToString(", ")
         val search = ToolParameter(
@@ -63,7 +67,15 @@ class MemoryTool(
             required = false,
             allowed = names,
         )
-        fun writing(verb: String) = if (names.size == 1) {
+        fun writing(verb: String) = if (own != null) {
+            ToolParameter(
+                "catalog",
+                "The catalog $verb. Optional: left out it is $own, the private catalog of the person you are talking to, " +
+                    "which only they see; name one of the workspace's ($listed) for something the workspace should know.",
+                required = false,
+                allowed = names,
+            )
+        } else if (names.size == 1) {
             ToolParameter("catalog", "The catalog $verb. Optional: this agent holds one, ${names.single()}.", required = false, allowed = names)
         } else {
             ToolParameter("catalog", "The catalog $verb. Required: one of $listed.", required = true, allowed = names)
@@ -85,11 +97,13 @@ class MemoryTool(
      * failing: catalogs are granted by name, and a rename should cost an agent
      * one grant, not every call it makes.
      */
-    fun catalogsFor(agent: Agent): List<MemoryCatalogView> {
-        if (agent.memoryCatalogs.isEmpty()) return emptyList()
+    fun catalogsFor(agent: Agent, person: String? = null): List<MemoryCatalogView> {
         val granted = agent.memoryCatalogs.toSet()
-        return catalogs.findByWorkspaceIdOrderByNameAsc(agent.workspaceId)
-            .filter { it.name in granted }
+        // The workspace's catalogs it was granted, and - in a person's own conversation - theirs, last (Orknux Personal).
+        val shared = if (granted.isEmpty()) emptyList() else catalogs.findByWorkspaceIdOrderByNameAsc(agent.workspaceId).filter { it.name in granted }
+        // Read, never made, here: a briefing and a search run inside reads, and a catalog is made when something is saved.
+        val own = person?.let { personal?.existing(agent.workspaceId, it) }
+        val views = (shared + listOfNotNull(own))
             .map { MemoryCatalogView(
                 id = requireNotNull(it.id),
                 workspaceId = it.workspaceId,
@@ -99,6 +113,21 @@ class MemoryTool(
                 createdBy = it.createdBy,
                 isDefault = it.isDefault,
             ) }
+        // Theirs, before anything is in it: named, so the agent can write to it, and made on the first save.
+        return if (person != null && personal != null && own == null) {
+            views + MemoryCatalogView(
+                id = UNMADE,
+                workspaceId = agent.workspaceId,
+                name = io.mszymanski.orknux.server.personal.PersonalMemories.nameFor(person),
+                memoryCount = 0,
+                createdAt = java.time.OffsetDateTime.now().toString(),
+                createdBy = person,
+                isDefault = false,
+                personal = true,
+            )
+        } else {
+            views
+        }
     }
 
     /**
@@ -138,8 +167,8 @@ class MemoryTool(
      * agent asking "what do you know" is a reasonable first move. The limit is
      * capped, because what comes back is going into a prompt.
      */
-    fun search(agent: Agent, query: String?, catalog: String?, limit: Int = DEFAULT_LIMIT): List<MemoryResult> {
-        val allowed = catalogsFor(agent)
+    fun search(agent: Agent, query: String?, catalog: String?, limit: Int = DEFAULT_LIMIT, person: String? = null): List<MemoryResult> {
+        val allowed = catalogsFor(agent, person)
             .filter { catalog == null || it.name.equals(catalog, ignoreCase = true) }
         if (allowed.isEmpty()) return emptyList()
 
@@ -273,8 +302,8 @@ class MemoryTool(
      * records - so the row and the log agree on who wrote it.
      */
     @Transactional
-    fun save(agent: Agent, catalog: String?, title: String?, content: String?): MemorySaved {
-        val into = writableCatalog(agent, catalog)
+    fun save(agent: Agent, catalog: String?, title: String?, content: String?, person: String? = null): MemorySaved {
+        val into = writableCatalog(agent, catalog, person)
 
         val said = title?.trim().orEmpty()
         val kept = content?.trim().orEmpty()
@@ -327,8 +356,8 @@ class MemoryTool(
      * onto another memory would silently lose it.
      */
     @Transactional
-    fun update(agent: Agent, catalog: String?, title: String?, content: String?, newTitle: String?): MemorySaved {
-        val into = writableCatalog(agent, catalog)
+    fun update(agent: Agent, catalog: String?, title: String?, content: String?, newTitle: String?, person: String? = null): MemorySaved {
+        val into = writableCatalog(agent, catalog, person)
         val said = title?.trim().orEmpty()
         if (said.isEmpty()) throw MemorySaveRefusedException("Say which memory to update, by its title")
         val held = memories.findByCatalogIdAndTitle(into.id, said)
@@ -364,15 +393,16 @@ class MemoryTool(
 
     /** Removes one memory by its title. Issue #571. */
     @Transactional
-    fun delete(agent: Agent, catalog: String?, title: String?): MemoryDeleted {
-        val into = writableCatalog(agent, catalog)
+    fun delete(agent: Agent, catalog: String?, title: String?, person: String? = null): MemoryDeleted {
+        val into = writableCatalog(agent, catalog, person)
         val said = title?.trim().orEmpty()
         if (said.isEmpty()) throw MemorySaveRefusedException("Say which memory to delete, by its title")
         val held = memories.findByCatalogIdAndTitle(into.id, said)
             ?: throw MemorySaveRefusedException(
                 "There is no memory called \"$said\" in ${into.name}. memory_search with that catalog lists them.",
             )
-        recycleBin?.bin(held, into.workspaceId)
+        // A private memory is not put in the workspace's recycle bin, where everybody in it would see its title.
+        if (person == null || into.name != personal?.existing(into.workspaceId, person)?.name) recycleBin?.bin(held, into.workspaceId)
         memories.delete(held)
         auditRecorder.recordAutomated(
             into.workspaceId,
@@ -388,8 +418,16 @@ class MemoryTool(
      * the only one it holds. Never a tie-break, so nothing is filed or removed
      * somewhere the agent did not mean.
      */
-    private fun writableCatalog(agent: Agent, catalog: String?): MemoryCatalogView {
-        val allowed = catalogsFor(agent)
+    private fun writableCatalog(agent: Agent, catalog: String?, person: String? = null): MemoryCatalogView {
+        val chosen = chosenCatalog(agent, catalog, person)
+        if (chosen.id != UNMADE || person == null || personal == null) return chosen
+        // The person's own, written to for the first time: made now, inside the write.
+        val made = personal.catalogOf(agent.workspaceId, person)
+        return chosen.copy(id = requireNotNull(made.id), name = made.name)
+    }
+
+    private fun chosenCatalog(agent: Agent, catalog: String?, person: String? = null): MemoryCatalogView {
+        val allowed = catalogsFor(agent, person)
         if (allowed.isEmpty()) throw MemorySaveRefusedException("This agent has no memory catalog to write to")
         return when {
             catalog != null -> allowed.firstOrNull { it.name.equals(catalog, ignoreCase = true) }
@@ -397,6 +435,8 @@ class MemoryTool(
                     "This agent has no catalog called $catalog. It holds: " + allowed.joinToString { it.name },
                 )
             allowed.size == 1 -> allowed.single()
+            // In a person's own conversation, left out is their private catalog: the last one listed.
+            person != null -> allowed.last()
             else -> throw MemorySaveRefusedException(
                 "Say which catalog: catalog must be one of " + allowed.joinToString { it.name } + ".",
             )
@@ -404,6 +444,8 @@ class MemoryTool(
     }
 
     private companion object {
+        /** The id a person's own catalog is listed under before it is made. */
+        const val UNMADE = -1L
         const val DEFAULT_LIMIT = 10
         const val MAX_LIMIT = 50
 

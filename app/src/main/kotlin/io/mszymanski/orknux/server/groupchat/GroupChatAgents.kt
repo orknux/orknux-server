@@ -442,6 +442,9 @@ class GroupChatAgents(
         override fun thinking(text: String) = post("thinking", mapOf("text" to text))
         override fun thought(text: String, millis: Long) = post("thought", mapOf("text" to text, "millis" to millis))
         override fun said(text: String) = post("said", mapOf("text" to text))
+
+        override fun waiting(why: String, seconds: Long, attempt: Int, of: Int) =
+            post("waiting", mapOf("why" to why, "seconds" to seconds, "attempt" to attempt, "of" to of))
         override fun called(at: Int, tool: String, arguments: String) = post("call", mapOf("at" to at, "tool" to tool, "arguments" to arguments))
         override fun returned(at: Int, result: String, failed: Boolean) =
             post("called", mapOf("at" to at, "result" to result, "failed" to failed, "link" to links.of(result).takeIf { !failed }))

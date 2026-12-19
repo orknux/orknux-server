@@ -43,6 +43,8 @@ class DoctorAPI(
     /** Which replica runs what must run once. Issue #597. */
     private val leader: io.mszymanski.orknux.connector.cluster.ClusterLeader =
         io.mszymanski.orknux.connector.cluster.ClusterLeader.alone(),
+    /** Which workspaces leave a plugin's required parameters unset. */
+    private val pluginGaps: io.mszymanski.orknux.server.plugin.PluginParameterGaps? = null,
 ) {
 
     @QueryMapping
@@ -56,6 +58,7 @@ class DoctorAPI(
             "Schema" to ::schema,
             "Allowed origins" to ::origins,
             "Replicas" to ::replicas,
+            "Plugin parameters" to ::pluginParameters,
         ).map { (name, check) -> attempt(name, check) }
     }
 
@@ -84,6 +87,31 @@ class DoctorAPI(
                     ". Every other check on this page still stands.",
             )
         }
+
+    /**
+     * Which workspaces would run a plugin without a parameter it requires -
+     * by name, never by value. A warning rather than a failure: the plugin
+     * still loads, and its tools answer that they are not configured.
+     */
+    private fun pluginParameters(): DoctorCheckView {
+        val gaps = pluginGaps?.all().orEmpty()
+        if (gaps.isEmpty()) return ok("Plugin parameters", "Every enabled plugin has its required parameters in every workspace.")
+        val shown = gaps.take(MOST_GAPS).joinToString("; ") { "${it.pluginName} in ${it.workspace}: ${it.missing.joinToString(", ")}" }
+        val more = if (gaps.size > MOST_GAPS) "; and ${gaps.size - MOST_GAPS} more" else ""
+        // The same, as a list a page can draw: each workspace, its plugins, and what each lacks - every one, not the first twenty.
+        val items = gaps.groupBy { it.workspaceId to it.workspace }.map { (workspace, inside) ->
+            DoctorItemView(
+                label = workspace.second,
+                link = "/workspace/${workspace.first}/plugins",
+                items = inside.map { gap -> DoctorItemView(gap.pluginName, items = gap.missing.map { DoctorItemView(it) }) },
+            )
+        }
+        return warn(
+            "Plugin parameters",
+            "${gaps.size} plugin-in-workspace ${if (gaps.size == 1) "pair is" else "pairs are"} missing required parameters - " +
+                "set them on that workspace's Plugins page: $shown$more.",
+        ).copy(items = items)
+    }
 
     /**
      * The one that started this.
@@ -529,4 +557,16 @@ data class DoctorCheckView(
     val verdict: DoctorVerdict,
     /** One sentence: what is true, and what to do where something is not. */
     val detail: String,
+    /** What [detail] lists, as a tree a page draws: empty for a check that lists nothing. */
+    val items: List<DoctorItemView> = emptyList(),
 )
+
+/** One entry of a check's list, with what it holds under it; [link] is a page of this interface to fix it on. */
+data class DoctorItemView(
+    val label: String,
+    val link: String? = null,
+    val items: List<DoctorItemView> = emptyList(),
+)
+
+/** How many plugin-in-workspace gaps the health report names before it counts the rest. */
+private const val MOST_GAPS = 20

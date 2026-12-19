@@ -744,6 +744,7 @@ class PluginUploadAPI(
         // has. Issue #438.
         val declaredActions = declarations.validatedActions(inspected.actions)
         val declaredDecorators = declarations.validatedDecorators(inspected.decorators)
+        val declaredPages = declarations.validatedPages(inspected.pages)
         // Read by the importer now, so a template nobody could ever use refuses the load.
         val declaredTemplates = pluginTemplates.validated(inspected.templates)
         val parameters = declarations.validatedParameters(
@@ -855,6 +856,7 @@ class PluginUploadAPI(
             this.declaredConnectionTypes = declaredConnectionTypes
             this.declaredActions = declaredActions
             this.declaredDecorators = declaredDecorators
+            this.declaredPages = declaredPages
             this.declaredObjects = declaredObjects
             this.declaredTypes = declaredTypes
             this.declaredParameters = parameters
@@ -897,6 +899,7 @@ class PluginUploadAPI(
             declaredConnectionTypes = declaredConnectionTypes,
             declaredActions = declaredActions,
             declaredDecorators = declaredDecorators,
+            declaredPages = declaredPages,
             declaredObjects = declaredObjects,
             declaredTypes = declaredTypes,
             declaredParameters = parameters,

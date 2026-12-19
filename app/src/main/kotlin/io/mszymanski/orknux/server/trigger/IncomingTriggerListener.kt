@@ -7,6 +7,7 @@ import io.mszymanski.orknux.connector.connection.SlackBotUserOutcome
 import io.mszymanski.orknux.connector.connection.SlackBotUsers
 import io.mszymanski.orknux.connector.connection.WorkspaceConnectionRepository
 import org.slf4j.LoggerFactory
+import org.springframework.data.repository.findByIdOrNull
 import org.springframework.context.event.EventListener
 import org.springframework.stereotype.Component
 
@@ -40,6 +41,8 @@ class IncomingTriggerListener(
 
     @EventListener
     fun onIncomingEvent(event: IncomingEvent) {
+        // `link CODE` in a direct message links a Slack account, and is nothing a workflow should start on.
+        if (io.mszymanski.orknux.server.slack.SlackLinkMessages.claims(event)) return
         val action = event.action.asTriggerAction()
         val waiting = triggers.findByConnectionIdInAndActionAndEnabledTrue(deliveredTo(event, action), action)
         if (waiting.isEmpty()) {
@@ -171,6 +174,12 @@ class IncomingTriggerListener(
      */
     private fun deliveredTo(event: IncomingEvent, action: TriggerAction): Set<Long> {
         val arrived = setOf(event.connectionId)
+        /*
+         * Only a Slack row has a Slack bot user to share. Asked of any other
+         * kind - a Teams bot - identifying would hand that connection's secret
+         * to Slack's auth.test as though it were a bot token.
+         */
+        if (connections.findByIdOrNull(event.connectionId)?.type != ConnectionType.SLACK) return arrived
         return runCatching {
             val bot = botUsers.identify(event.connectionId).userId ?: return arrived
             val slack = connections.findByType(ConnectionType.SLACK).mapNotNull { it.id }

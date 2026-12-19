@@ -81,7 +81,7 @@ class CodeRunTools(
                 "orknux.scratchpad.text(name) is a pad's whole text, orknux.scratchpad.write(name, text) creates or " +
                 "replaces one, orknux.scratchpad.list() lists them, and orknux.session.store.get(key) is what a key " +
                 "holds (an attached CSV's text; base64 for a binary file). orknux.tools.call(name, arguments) calls " +
-                "any of your own tools - an MCP query, a lookup - and answers what it answered, so a program can " +
+                "any tool you could call yourself this turn - an MCP query, a lookup, zip_files, chat_attach_file - and answers what it answered, so a program can " +
                 "query a hundred ids at a time in a loop and join the answers itself, in one call of this. " +
                 "Python either defines main() and returns the answer, or is a plain script that sets result to it; " +
                 "it has its standard " +
@@ -180,6 +180,8 @@ class CodeRunTools(
      */
     private fun door(agent: Agent, session: Long, called: MutableMap<String, Int>): ScriptToolDoor {
         val most = tuning[Tunable.CODE_RUN_TOOL_CALLS]
+        // Taken now, on the round's thread: the program itself runs on the sandbox's.
+        val round = ROUND.get()
         var made = 0
         return ScriptToolDoor { name, arguments ->
             when {
@@ -188,7 +190,9 @@ class CodeRunTools(
                 else -> {
                     made += 1
                     called.merge(name, 1, Int::plus)
-                    agentTools.getObject().run(agent, ToolCall("code-run-$made", name, arguments), session)
+                    val call = ToolCall("code-run-$made", name, arguments)
+                    // The round's own road where there is one, so a lent tool - zip_files, chat_attach_file - is reached too.
+                    round?.invoke(call) ?: agentTools.getObject().run(agent, call, session)
                 }
             }
         }
@@ -198,6 +202,15 @@ class CodeRunTools(
 
     companion object {
         const val RUN = "code_run"
+
+        /**
+         * How the round running this code_run runs one tool call - its lent
+         * sheds first, then the agent's own, with the round's refusals - set by
+         * [AgentConversation] for the length of each call. Without it a program
+         * reached only the agent's own tools, and `orknux.tools.call("zip_files")`
+         * answered that there was no such tool while tool_run ran it.
+         */
+        val ROUND: ThreadLocal<((ToolCall) -> String)?> = ThreadLocal()
         const val CODE = "code"
         const val LANGUAGE = "language"
 

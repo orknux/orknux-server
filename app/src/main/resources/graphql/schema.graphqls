@@ -639,6 +639,12 @@ type Query {
     "Everything said in one chat, oldest first, as Spring AI's store kept it."
     chatMessages(id: ID!): [ChatMessage!]!
     """
+    Why the chat's last question has no answer, where a turn failed on it - a
+    provider's rate limit, say. Null where the chat ends on an answer or
+    nothing failed since the question.
+    """
+    chatFailure(id: ID!): ChatFailure
+    """
     How the sentence being typed in a chat might go on, from the workspace's
     completion model: only the words that would follow `text`, never the text
     itself. Null where there is nothing to suggest - no completion model, a
@@ -4220,6 +4226,8 @@ type SessionScratchpad {
     shared: Boolean!
     "Whether this session owns it, or only inherited it shared from a session it was started under - only the owner may delete it."
     ownedHere: Boolean!
+    "What it holds where it is not text - image/png, application/pdf - and null for text."
+    contentType: String
 }
 
 "One scratchpad opened: the listed row, with the document itself. Issue #429."
@@ -5200,6 +5208,8 @@ type MemoryCatalog {
     name it starts with a starting point rather than one somebody is stuck with.
     """
     isDefault: Boolean!
+    "The caller's own private catalog: seen by them alone, and read by agents only in their own chats and Slack direct messages."
+    personal: Boolean!
 }
 
 "One thing the workspace wants remembered."
@@ -5450,6 +5460,14 @@ enum ConnectionType {
     secret. Its url is always Reddit's API. Its Test asks Reddit for a token; feeds no longer read Reddit.
     """
     REDDIT
+    """
+    A Microsoft Teams bot - an Azure Bot, or a custom engine agent built on one:
+    clientId is its app id, tenantId its directory, and the secret its client
+    secret. Teams delivers its messages to /api/teams/{id}/messages, which is
+    what the bot's messaging endpoint in Azure is set to, and it answers in the
+    conversation each came from. Its Test asks the tenant for a token.
+    """
+    TEAMS
     """
     An HTTP endpoint this installation sends requests to: the generic outbound
     target, and what every connection that is not Slack or a mail server already
@@ -5707,8 +5725,10 @@ type WorkspaceConnection {
     smtpSecurity: MailSecurity!
     "The folder an IMAP connection reads, INBOX where none was chosen; null on any other kind."
     mailFolder: String
-    "A REDDIT connection's app's client id; not a secret. Null on any other kind."
+    "A REDDIT connection's app's client id, or a TEAMS bot's app id; not a secret. Null on any other kind."
     clientId: String
+    "A TEAMS bot's directory (tenant id). Null on any other kind."
+    tenantId: String
     "What the last check found; CONNECTED only once the service has answered."
     status: ConnectionStatus!
     "What the last check reported."
@@ -5973,8 +5993,10 @@ input CreateWorkspaceConnectionInput {
     smtpSecurity: MailSecurity
     "The folder an IMAP connection reads; null or empty reads INBOX."
     mailFolder: String
-    "A REDDIT connection's app's client id; its secret is secret or secretVariableId."
+    "A REDDIT connection's app's client id, or a TEAMS bot's app id; its secret is secret or secretVariableId."
     clientId: String
+    "A TEAMS bot's directory (tenant id)."
+    tenantId: String
     headers: [HttpHeaderInput!]
     "Whether a new agent starts with it granted. Null is no on create, and leaves it alone on update."
     grantNewAgents: Boolean
@@ -6036,8 +6058,10 @@ input UpdateWorkspaceConnectionInput {
     smtpSecurity: MailSecurity
     "The folder an IMAP connection reads. Null leaves it as it is; empty goes back to INBOX."
     mailFolder: String
-    "A REDDIT connection's app's client id. Null leaves it as it is; empty takes it off."
+    "A REDDIT connection's app's client id, or a TEAMS bot's app id. Null leaves it as it is; empty takes it off."
     clientId: String
+    "A TEAMS bot's directory. Null leaves it as it is; empty takes it off."
+    tenantId: String
     headers: [HttpHeaderInput!]
     "Whether a new agent starts with it granted. Null is no on create, and leaves it alone on update."
     grantNewAgents: Boolean
@@ -11123,6 +11147,16 @@ type DoctorCheck {
     verdict: DoctorVerdict!
     "One sentence: what is true, and what to do where something is not."
     detail: String!
+    "What detail lists, as a tree to draw - for Plugin parameters, each workspace, its plugins, and the parameters each lacks. Empty for a check that lists nothing."
+    items: [DoctorItem!]!
+}
+
+"One entry of a health check's list, and what it holds under it."
+type DoctorItem {
+    label: String!
+    "A page of this interface where it is fixed, as a path; null where there is none."
+    link: String
+    items: [DoctorItem!]!
 }
 
 """
@@ -11359,4 +11393,10 @@ type FileSecrets {
     notes: [String!]!
     "Why it could not read the files at all; null when it could."
     failure: String
+}
+
+"""Why a chat's last question went unanswered: the failure's own words, and when."""
+type ChatFailure {
+    reason: String!
+    at: String!
 }

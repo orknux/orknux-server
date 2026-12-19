@@ -16,9 +16,15 @@ import org.springframework.transaction.annotation.Transactional
 import java.time.OffsetDateTime
 
 /**
- * The recipes, and what each box shows of them. An administrator's, as the
- * boxes are: a recipe reaches every agent that may use a box granting it, so
- * writing one is writing to all of them.
+ * The recipes, and what each box shows of them.
+ *
+ * Two scopes. The installation's catalogs are an administrator's, as the boxes
+ * are: a recipe there reaches every agent that may use a box granting it, so
+ * writing one is writing to all of them. A workspace's catalogs are whoever
+ * administers that workspace's, and reach only its agents, on the boxes the
+ * workspace gives them to ([WorkspaceBoxRecipeAPI]). A catalog's scope is its
+ * `workspaceId`, and everything in it - recipes, their keys, who may write
+ * them, which audit log hears of it - follows from the catalog.
  */
 @Controller
 class BoxRecipeAPI(
@@ -26,6 +32,8 @@ class BoxRecipeAPI(
     private val recipes: BoxRecipeRepository,
     private val grants: BoxRecipeCatalogGrantRepository,
     private val marks: BoxRecipeMarkRepository,
+    private val workspaceGrants: WorkspaceBoxRecipeGrantRepository,
+    private val workspaceMarks: WorkspaceBoxRecipeMarkRepository,
     private val shown: BoxRecipes,
     private val boxes: Boxes,
     private val access: WorkspaceAccess,
@@ -36,33 +44,66 @@ class BoxRecipeAPI(
     private val variables: RecipeVariables,
 ) {
 
+    /**
+     * The installation's catalogs, or with [workspaceId] that workspace's -
+     * and the installation's before them where [withInstallation] says so,
+     * which a workspace reads to choose what its boxes show and what its own
+     * recipes extend. Reading is anybody's who can see the workspace: its
+     * agents read these recipes anyway.
+     */
     @QueryMapping
-    fun boxRecipeCatalogs(): List<BoxRecipeCatalog> {
-        access.requireAdmin()
-        return catalogs.findAllByOrderByNameAsc()
+    fun boxRecipeCatalogs(@Argument workspaceId: Long?, @Argument withInstallation: Boolean?): List<BoxRecipeCatalog> {
+        if (workspaceId == null) {
+            access.requireAdmin()
+            return catalogs.ofScope(null)
+        }
+        access.requireVisible(workspaceId)
+        shown.workspaceDefault(workspaceId)
+        return (if (withInstallation == true) catalogs.ofScope(null) else emptyList()) + catalogs.ofScope(workspaceId)
     }
 
     @SchemaMapping(typeName = "BoxRecipeCatalog", field = "recipeCount")
     fun recipeCount(catalog: BoxRecipeCatalog): Int = recipes.countByCatalogId(requireNotNull(catalog.id)).toInt()
 
+    /** The boxes granting it: the administrator's, or for a workspace's catalog, the boxes that workspace gives it to. */
     @SchemaMapping(typeName = "BoxRecipeCatalog", field = "grantedTo")
-    fun grantedTo(catalog: BoxRecipeCatalog): List<String> =
-        grants.findByCatalogId(requireNotNull(catalog.id)).mapNotNull { boxes.byId(it.boxRef)?.name }.sorted()
+    fun grantedTo(catalog: BoxRecipeCatalog): List<String> {
+        val id = requireNotNull(catalog.id)
+        val refs = if (catalog.workspaceId == null) grants.findByCatalogId(id).map { it.boxRef } else workspaceGrants.findByCatalogId(id).map { it.boxRef }
+        return refs.distinct().mapNotNull { boxes.byId(it)?.name }.sorted()
+    }
 
     @SchemaMapping(typeName = "BoxRecipeCatalog", field = "createdAt")
     fun catalogCreatedAt(catalog: BoxRecipeCatalog): String = catalog.createdAt.toString()
 
+    /** As [boxRecipeCatalogs]: one catalog's, or every recipe of the scope asked for. */
     @QueryMapping
-    fun boxRecipes(@Argument catalogId: Long?): List<BoxRecipe> {
-        access.requireAdmin()
-        return if (catalogId == null) recipes.findAllByOrderByNameAsc() else recipes.findByCatalogIdOrderByNameAsc(catalogId)
+    fun boxRecipes(@Argument catalogId: Long?, @Argument workspaceId: Long?, @Argument withInstallation: Boolean?): List<BoxRecipe> {
+        if (catalogId != null) {
+            val catalog = catalogs.findByIdOrNull(catalogId) ?: return emptyList()
+            requireReader(catalog.workspaceId, workspaceId)
+            return recipes.findByCatalogIdOrderByNameAsc(catalogId)
+        }
+        if (workspaceId == null) {
+            access.requireAdmin()
+            return recipes.ofScope(null)
+        }
+        access.requireVisible(workspaceId)
+        return (if (withInstallation == true) recipes.ofScope(null) else emptyList()) + recipes.ofScope(workspaceId)
     }
 
     @QueryMapping
     fun boxRecipe(@Argument id: Long): BoxRecipe? {
-        access.requireAdmin()
-        return recipes.findByIdOrNull(id)
+        val recipe = recipes.findByIdOrNull(id) ?: return null
+        if (recipe.workspaceId == null) access.requireAdmin() else access.requireVisible(recipe.workspaceId!!)
+        return recipe
     }
+
+    @SchemaMapping(typeName = "BoxRecipeCatalog", field = "workspaceId")
+    fun catalogWorkspaceId(catalog: BoxRecipeCatalog): Long? = catalog.workspaceId
+
+    @SchemaMapping(typeName = "BoxRecipe", field = "workspaceId")
+    fun recipeWorkspaceId(recipe: BoxRecipe): Long? = recipe.workspaceId
 
     @SchemaMapping(typeName = "BoxRecipe", field = "catalogName")
     fun catalogName(recipe: BoxRecipe): String = catalogs.findByIdOrNull(recipe.catalogId)?.name.orEmpty()
@@ -121,9 +162,9 @@ class BoxRecipeAPI(
     fun installMarketRecipe(@Argument slug: String, @Argument catalogId: Long?): BoxRecipe {
         access.requireAdmin()
         val catalog = if (catalogId == null) {
-            catalogs.findFirstByIsDefaultTrue() ?: throw BoxRecipeCatalogRequiredException()
+            catalogs.findFirstByIsDefaultTrueAndWorkspaceIdIsNull() ?: throw BoxRecipeCatalogRequiredException()
         } else {
-            catalogs.findByIdOrNull(catalogId) ?: throw BoxRecipeCatalogNotFoundException(catalogId)
+            catalogs.findByIdOrNull(catalogId)?.takeIf { it.workspaceId == null } ?: throw BoxRecipeCatalogNotFoundException(catalogId)
         }
         val wanted = slug.trim()
         recipes.findByMarketSlug(wanted)?.let { throw MarketRecipeAlreadyInstalledException(wanted, it.name) }
@@ -134,10 +175,10 @@ class BoxRecipeAPI(
         copy(offered, recipe)
         recipe.extendsId = parentId
         // The slug is the id where it is free, so a recipe reads the same on every installation that has it.
-        recipe.key = if (SkillKeys.usable(offered.slug) && recipes.findByKeyIgnoreCase(offered.slug) == null) {
+        recipe.key = if (SkillKeys.usable(offered.slug) && recipes.keyedIn(offered.slug, null) == null && !recipes.existsByKeyIgnoreCaseAndWorkspaceIdIsNotNull(offered.slug)) {
             offered.slug
         } else {
-            recipeKey(null, recipe.name, null)
+            recipeKey(null, recipe.name, null, null)
         }
         val saved = recipes.save(recipe)
         auditRecorder.record(null, WorkspaceAuditCategory.INTEGRATION, "Recipe ${saved.name} installed from orknux.ai")
@@ -193,7 +234,7 @@ class BoxRecipeAPI(
         val parent = BoxRecipe(catalogId = catalogId, lastModifiedBy = currentUser(), marketSlug = offered.slug)
         copy(offered, parent)
         parent.extendsId = grand
-        parent.key = if (SkillKeys.usable(offered.slug) && recipes.findByKeyIgnoreCase(offered.slug) == null) offered.slug else recipeKey(null, parent.name, null)
+        parent.key = if (SkillKeys.usable(offered.slug) && recipes.keyedIn(offered.slug, null) == null && !recipes.existsByKeyIgnoreCaseAndWorkspaceIdIsNotNull(offered.slug)) offered.slug else recipeKey(null, parent.name, null, null)
         val saved = recipes.save(parent)
         auditRecorder.record(null, WorkspaceAuditCategory.INTEGRATION, "Recipe ${saved.name} installed from orknux.ai, as what another extends")
         return saved.id
@@ -205,69 +246,83 @@ class BoxRecipeAPI(
         return grantsOf(known(boxId))
     }
 
+    /**
+     * A catalog of the installation's, or with [workspaceId] one of that
+     * workspace's - given to every box the workspace can use, so a recipe
+     * written in it reaches the workspace's agents at Offer with nothing else
+     * done, as the installation's default catalog does.
+     */
     @MutationMapping
     @Transactional
-    fun createBoxRecipeCatalog(@Argument name: String): BoxRecipeCatalog {
-        access.requireAdmin()
-        val named = catalogName(name, null)
-        val made = catalogs.save(BoxRecipeCatalog(name = named, createdBy = currentUser()))
-        auditRecorder.record(null, WorkspaceAuditCategory.INTEGRATION, "Recipe catalog $named added")
+    fun createBoxRecipeCatalog(@Argument name: String, @Argument workspaceId: Long?): BoxRecipeCatalog {
+        requireWriter(workspaceId)
+        val named = catalogName(name, null, workspaceId)
+        val made = catalogs.save(BoxRecipeCatalog(name = named, createdBy = currentUser(), workspaceId = workspaceId))
+        if (workspaceId != null) {
+            workspaceGrants.saveAll(boxes.all().map { WorkspaceBoxRecipeGrant(workspaceId, it.id, requireNotNull(made.id)) })
+        }
+        auditRecorder.record(workspaceId, WorkspaceAuditCategory.INTEGRATION, "Recipe catalog $named added")
         return made
     }
 
     @MutationMapping
     @Transactional
     fun renameBoxRecipeCatalog(@Argument id: Long, @Argument name: String): BoxRecipeCatalog {
-        access.requireAdmin()
         val catalog = catalogs.findByIdOrNull(id) ?: throw BoxRecipeCatalogNotFoundException(id)
-        val named = catalogName(name, id)
+        requireWriter(catalog.workspaceId)
+        val named = catalogName(name, id, catalog.workspaceId)
         if (named == catalog.name) return catalog
         val was = catalog.name
         catalog.name = named
-        auditRecorder.record(null, WorkspaceAuditCategory.INTEGRATION, "Recipe catalog $was renamed to $named")
+        auditRecorder.record(catalog.workspaceId, WorkspaceAuditCategory.INTEGRATION, "Recipe catalog $was renamed to $named")
         return catalogs.save(catalog)
     }
 
     @MutationMapping
     @Transactional
     fun deleteBoxRecipeCatalog(@Argument id: Long): Boolean {
-        access.requireAdmin()
         val catalog = catalogs.findByIdOrNull(id) ?: return false
+        requireWriter(catalog.workspaceId)
         if (catalog.isDefault) throw BoxRecipeCatalogNotRemovableException(catalog.name)
         val held = recipes.findByCatalogIdOrderByNameAsc(id)
         // A recipe here that one elsewhere extends keeps the catalog; ones extending each other inside it go together.
         val going = held.map { it.id }.toSet()
         held.forEach { refuseWithChildren(it, going) }
         // Said in code as well as by the foreign keys, so neither engine is left to decide what goes first.
-        held.forEach { recipe -> marks.deleteAll(marks.findByRecipeId(requireNotNull(recipe.id))) }
+        held.forEach { recipe ->
+            marks.deleteAll(marks.findByRecipeId(requireNotNull(recipe.id)))
+            workspaceMarks.deleteAll(workspaceMarks.findByRecipeId(requireNotNull(recipe.id)))
+        }
         grants.deleteAll(grants.findByCatalogId(id))
+        workspaceGrants.deleteAll(workspaceGrants.findByCatalogId(id))
         recipes.deleteAll(held)
         shown.forgetRecipes(held.mapNotNull { it.id })
         catalogs.delete(catalog)
         val with = if (held.isEmpty()) "" else " with ${held.size} ${if (held.size == 1) "recipe" else "recipes"}"
-        auditRecorder.record(null, WorkspaceAuditCategory.INTEGRATION, "Recipe catalog ${catalog.name} removed$with")
+        auditRecorder.record(catalog.workspaceId, WorkspaceAuditCategory.INTEGRATION, "Recipe catalog ${catalog.name} removed$with")
         return true
     }
 
     @MutationMapping
     @Transactional
     fun createBoxRecipe(@Argument input: BoxRecipeInput): BoxRecipe {
-        access.requireAdmin()
         val catalogId = input.catalogId ?: throw BoxRecipeCatalogRequiredException()
-        if (!catalogs.existsById(catalogId)) throw BoxRecipeCatalogNotFoundException(catalogId)
+        val catalog = catalogs.findByIdOrNull(catalogId) ?: throw BoxRecipeCatalogNotFoundException(catalogId)
+        requireWriter(catalog.workspaceId)
         val name = recipeName(input.name)
         val recipe = recipes.save(
             BoxRecipe(
                 catalogId = catalogId,
+                workspaceId = catalog.workspaceId,
                 name = name,
-                key = recipeKey(input.key, name, null),
+                key = recipeKey(input.key, name, null, catalog.workspaceId),
                 description = input.description?.trim()?.ifEmpty { null }?.take(500),
                 content = input.content.orEmpty(),
                 lastModifiedBy = currentUser(),
             ),
         )
         shape(recipe, input)
-        auditRecorder.record(null, WorkspaceAuditCategory.INTEGRATION, "Recipe $name added")
+        auditRecorder.record(recipe.workspaceId, WorkspaceAuditCategory.INTEGRATION, "Recipe $name added")
         parentSaid(recipe, null)
         return recipes.save(recipe)
     }
@@ -275,21 +330,23 @@ class BoxRecipeAPI(
     @MutationMapping
     @Transactional
     fun updateBoxRecipe(@Argument id: Long, @Argument input: BoxRecipeInput): BoxRecipe {
-        access.requireAdmin()
         val recipe = recipes.findByIdOrNull(id) ?: throw BoxRecipeNotFoundException(id)
+        requireWriter(recipe.workspaceId)
         input.catalogId?.let {
-            if (!catalogs.existsById(it)) throw BoxRecipeCatalogNotFoundException(it)
-            recipe.catalogId = it
+            // Moved only within its scope: a workspace's recipe never becomes the installation's, nor another workspace's.
+            val catalog = catalogs.findByIdOrNull(it)?.takeIf { one -> one.workspaceId == recipe.workspaceId }
+                ?: throw BoxRecipeCatalogNotFoundException(it)
+            recipe.catalogId = requireNotNull(catalog.id)
         }
         recipe.name = recipeName(input.name)
-        recipe.key = recipeKey(input.key ?: recipe.key, recipe.name, id)
+        recipe.key = recipeKey(input.key ?: recipe.key, recipe.name, id, recipe.workspaceId)
         recipe.description = input.description?.trim()?.ifEmpty { null }?.take(500)
         input.content?.let { recipe.content = it }
         val parentBefore = recipe.extendsId
         shape(recipe, input)
         recipe.lastModifiedAt = OffsetDateTime.now()
         recipe.lastModifiedBy = currentUser()
-        auditRecorder.record(null, WorkspaceAuditCategory.INTEGRATION, "Recipe ${recipe.name} changed")
+        auditRecorder.record(recipe.workspaceId, WorkspaceAuditCategory.INTEGRATION, "Recipe ${recipe.name} changed")
         parentSaid(recipe, parentBefore)
         return recipes.save(recipe)
     }
@@ -303,7 +360,8 @@ class BoxRecipeAPI(
         input.extendsKey?.let { asked ->
             val key = asked.trim()
             recipe.extendsId = if (key.isEmpty()) null else {
-                val parent = recipes.findByKeyIgnoreCase(key) ?: throw BoxRecipeParentNotFoundException(key)
+                // A workspace's recipe extends its own or the installation's; the installation's only its own.
+                val parent = recipes.keyedFor(key, recipe.workspaceId) ?: throw BoxRecipeParentNotFoundException(key)
                 chains.checkParent(recipe.id, requireNotNull(parent.id), recipe.name)
                 parent.id
             }
@@ -317,10 +375,10 @@ class BoxRecipeAPI(
             recipe.parameters = RecipeChain.writeParameters(made)
             recipe.parameterSecrets = RecipeChain.writeSecrets(secretsGiven(made, given, before))
             val after = RecipeChain.secretsOf(recipe)
-            (after.keys - before.keys).forEach { auditRecorder.record(null, WorkspaceAuditCategory.INTEGRATION, "Recipe ${recipe.name}: secret $it set") }
-            (before.keys - after.keys).forEach { auditRecorder.record(null, WorkspaceAuditCategory.INTEGRATION, "Recipe ${recipe.name}: secret $it removed") }
+            (after.keys - before.keys).forEach { auditRecorder.record(recipe.workspaceId, WorkspaceAuditCategory.INTEGRATION, "Recipe ${recipe.name}: secret $it set") }
+            (before.keys - after.keys).forEach { auditRecorder.record(recipe.workspaceId, WorkspaceAuditCategory.INTEGRATION, "Recipe ${recipe.name}: secret $it removed") }
             (after.keys intersect before.keys).filter { after[it] != before[it] }
-                .forEach { auditRecorder.record(null, WorkspaceAuditCategory.INTEGRATION, "Recipe ${recipe.name}: secret $it replaced") }
+                .forEach { auditRecorder.record(recipe.workspaceId, WorkspaceAuditCategory.INTEGRATION, "Recipe ${recipe.name}: secret $it replaced") }
         }
         input.bindings?.let { given ->
             val inherited = recipe.extendsId?.let { recipes.findByIdOrNull(it) }?.let { chains.parameters(it) }.orEmpty().associateBy { it.name }
@@ -366,10 +424,10 @@ class BoxRecipeAPI(
      */
     @org.springframework.graphql.data.method.annotation.MutationMapping
     fun revealBoxRecipeSecret(@Argument id: Long, @Argument parameter: String): String? {
-        access.requireAdmin()
         val recipe = recipes.findByIdOrNull(id) ?: throw BoxRecipeNotFoundException(id)
+        requireWriter(recipe.workspaceId)
         val held = RecipeChain.secretsOf(recipe)[parameter] ?: return null
-        auditRecorder.record(null, WorkspaceAuditCategory.INTEGRATION, "Recipe ${recipe.name}: secret $parameter revealed")
+        auditRecorder.record(recipe.workspaceId, WorkspaceAuditCategory.INTEGRATION, "Recipe ${recipe.name}: secret $parameter revealed")
         return held
     }
 
@@ -390,7 +448,7 @@ class BoxRecipeAPI(
         if (recipe.extendsId == before) return
         val parent = recipe.extendsId?.let { recipes.findByIdOrNull(it) }
         auditRecorder.record(
-            null,
+            recipe.workspaceId,
             WorkspaceAuditCategory.INTEGRATION,
             if (parent == null) "Recipe ${recipe.name} no longer extends another" else "Recipe ${recipe.name} now extends ${parent.name}",
         )
@@ -405,26 +463,27 @@ class BoxRecipeAPI(
     @MutationMapping
     @Transactional
     fun setBoxRecipeEnabled(@Argument id: Long, @Argument enabled: Boolean): BoxRecipe {
-        access.requireAdmin()
         val recipe = recipes.findByIdOrNull(id) ?: throw BoxRecipeNotFoundException(id)
+        requireWriter(recipe.workspaceId)
         if (recipe.enabled == enabled) return recipe
         recipe.enabled = enabled
         recipe.lastModifiedAt = OffsetDateTime.now()
         recipe.lastModifiedBy = currentUser()
-        auditRecorder.record(null, WorkspaceAuditCategory.INTEGRATION, "Recipe ${recipe.name} ${if (enabled) "enabled" else "disabled"}")
+        auditRecorder.record(recipe.workspaceId, WorkspaceAuditCategory.INTEGRATION, "Recipe ${recipe.name} ${if (enabled) "enabled" else "disabled"}")
         return recipes.save(recipe)
     }
 
     @MutationMapping
     @Transactional
     fun deleteBoxRecipe(@Argument id: Long): Boolean {
-        access.requireAdmin()
         val recipe = recipes.findByIdOrNull(id) ?: return false
+        requireWriter(recipe.workspaceId)
         refuseWithChildren(recipe)
         marks.deleteAll(marks.findByRecipeId(id))
+        workspaceMarks.deleteAll(workspaceMarks.findByRecipeId(id))
         recipes.delete(recipe)
         shown.forgetRecipes(listOf(id))
-        auditRecorder.record(null, WorkspaceAuditCategory.INTEGRATION, "Recipe ${recipe.name} removed")
+        auditRecorder.record(recipe.workspaceId, WorkspaceAuditCategory.INTEGRATION, "Recipe ${recipe.name} removed")
         return true
     }
 
@@ -439,7 +498,9 @@ class BoxRecipeAPI(
         access.requireAdmin()
         val box = known(boxId)
         val wanted = catalogIds.toSet()
-        wanted.firstOrNull { !catalogs.existsById(it) }?.let { throw BoxRecipeCatalogNotFoundException(it) }
+        // The administrator's assignment names the installation's catalogs only; a workspace's are its own to give.
+        val installation = catalogs.findAllById(wanted).filter { it.workspaceId == null }.mapNotNull { it.id }.toSet()
+        wanted.firstOrNull { it !in installation }?.let { throw BoxRecipeCatalogNotFoundException(it) }
 
         val before = grants.findByBoxRef(box.id).map { it.catalogId }.toSet()
         grants.deleteAll(grants.findByBoxRef(box.id).filter { it.catalogId !in wanted })
@@ -483,11 +544,26 @@ class BoxRecipeAPI(
 
     private fun known(boxId: String): KnownBox = boxes.byId(boxId) ?: throw BoxNotFoundException(boxId)
 
-    private fun catalogName(asked: String, id: Long?): String {
+    private fun catalogName(asked: String, id: Long?, workspaceId: Long?): String {
         val name = asked.trim()
         if (name.isEmpty() || name.length > 120) throw BoxRecipeNameInvalidException(asked)
-        catalogs.findByNameIgnoreCase(name)?.takeIf { it.id != id }?.let { throw BoxRecipeCatalogNameTakenException(name) }
+        catalogs.namedIn(name, workspaceId)?.takeIf { it.id != id }?.let { throw BoxRecipeCatalogNameTakenException(name) }
         return name
+    }
+
+    /** Who may read a catalog of [scope], asked from [workspaceId]: an administrator, or for a workspace's, anybody who can see it. */
+    private fun requireReader(scope: Long?, workspaceId: Long?) {
+        when {
+            scope != null -> access.requireVisible(scope)
+            // The installation's, read from a workspace choosing what its boxes show.
+            workspaceId != null -> access.requireVisible(workspaceId)
+            else -> access.requireAdmin()
+        }
+    }
+
+    /** Who may write in a scope: an administrator for the installation's, whoever administers the workspace for its own. */
+    private fun requireWriter(workspaceId: Long?) {
+        if (workspaceId == null) access.requireAdmin() else access.requireAdministers(workspaceId)
     }
 
     private fun recipeName(asked: String): String {
@@ -496,16 +572,32 @@ class BoxRecipeAPI(
         return name
     }
 
-    /** Typed, or derived from the name; unique across the installation, a typed one refused when taken. */
-    private fun recipeKey(typed: String?, name: String, id: Long?): String {
+    /**
+     * Typed, or derived from the name; a typed one refused when taken.
+     *
+     * Unique within its scope, and never the same as one an agent of that
+     * scope could also meet from the other: a workspace's key is not one of
+     * the installation's, and the installation's is not one any workspace
+     * already uses - otherwise `orkbox_recipe` would be handed one name for two
+     * recipes on the same box.
+     */
+    private fun recipeKey(typed: String?, name: String, id: Long?, workspaceId: Long?): String {
+        fun taken(candidate: String): Boolean {
+            if (recipes.keyedIn(candidate, workspaceId)?.let { it.id != id } == true) return true
+            return if (workspaceId == null) {
+                recipes.existsByKeyIgnoreCaseAndWorkspaceIdIsNotNull(candidate)
+            } else {
+                recipes.keyedIn(candidate, null) != null
+            }
+        }
         val asked = typed?.trim()?.ifEmpty { null }
         if (asked != null) {
             if (!SkillKeys.usable(asked)) throw BoxRecipeKeyInvalidException(asked)
-            recipes.findByKeyIgnoreCase(asked)?.takeIf { it.id != id }?.let { throw BoxRecipeKeyTakenException(asked) }
+            if (taken(asked)) throw BoxRecipeKeyTakenException(asked)
             return asked
         }
         val derived = SkillKeys.derive(name).ifEmpty { "recipe" }
-        return SkillKeys.free(derived) { candidate -> recipes.findByKeyIgnoreCase(candidate)?.let { it.id != id } ?: false }
+        return SkillKeys.free(derived) { candidate -> taken(candidate) }
     }
 
     private fun currentUser(): String = SecurityContextHolder.getContext().authentication?.name ?: "system"

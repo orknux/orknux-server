@@ -37,6 +37,9 @@ class DesktopTools(parts: DeviceToolsParts) : DeviceTools(parts, DeviceKind.DESK
     override val listTool: String get() = WINDOWS
     override val chooses: Boolean get() = true
 
+    /** The person who wrote to the bot in a Slack direct message, once their Slack account is linked. */
+    override val reachableFromSlackDm: Boolean get() = true
+
     companion object {
         const val WINDOWS = "desktop_windows"
         const val OPEN = "desktop_open"
@@ -186,6 +189,8 @@ class DesktopTools(parts: DeviceToolsParts) : DeviceTools(parts, DeviceKind.DESK
                 "$SNAPSHOT, then $CLICK, $TYPE and $PRESS by the refs it gives. You work on their real screen and " +
                 "files, as them: ask before anything that deletes, installs, spends money or sends something in " +
                 "their name, and do not touch windows the task is not about. When a desktop tool says no computer " +
-                "is connected, tell them to start Orknux for Windows or Orknux for Linux and connect it."
+                "is connected, tell them to start Orknux for Windows or Orknux for Linux and connect it. The computer is " +
+                "reachable only from Orknux's own chat and from a Slack direct message with this bot - never from a Slack " +
+                "channel, a private one included; when a desktop tool refuses, pass on what it says, including any link it gives."
     }
 }

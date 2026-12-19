@@ -100,7 +100,7 @@ class ConnectionDuplicateTest(
             .map { it.name }.toSet()
         val copied = setOf(
             "workspaceId", "name", "type", "url", "description", "grantNewAgents", "agentHttpPaths", "agentHttpMethods",
-            "pluginType", "preset", "authType", "smtpPort", "smtpUsername", "smtpFrom", "smtpSecurity", "mailFolder", "clientId",
+            "pluginType", "preset", "authType", "smtpPort", "smtpUsername", "smtpFrom", "smtpSecurity", "mailFolder", "clientId", "tenantId",
             "headers", "pluginFields", "secret", "secretVariableId", "appToken", "appTokenVariableId", "userToken",
             "userTokenVariableId", "clientCertificate", "clientCertificateVariableId", "clientKey", "clientKeyVariableId",
             "clientKeyPassword", "clientKeyPasswordVariableId",

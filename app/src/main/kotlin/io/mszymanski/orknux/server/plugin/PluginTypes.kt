@@ -145,6 +145,7 @@ class PluginTypes(
             on = workspaceId,
             surface = surface,
             libraries = sources.librariesOf(plugin),
+            owner = plugin.key,
             timeoutMillis = timeouts.forFunction(null, workspaceId),
         )
         return when (result) {

@@ -52,6 +52,15 @@ interface ToolShed {
     fun lentRegardless(name: String): Boolean = false
 
     /**
+     * Tools this shed would lend but cannot here, by name, each with why in
+     * words - a chat's chat_attach_file where attachments are switched off.
+     * Not offered, never in the array: what a tool search finds and says, so a
+     * model looking for the way to hand a person a file is told what is off and
+     * who turns it on, rather than concluding there is no way and giving up.
+     */
+    fun withheld(): Map<String, Pair<ToolSpec, String>> = emptyMap()
+
+    /**
      * Runs one of them.
      *
      * May return text for the model to go on with, or throw [AgentRoundHalted]
@@ -151,6 +160,8 @@ fun sheds(vararg lent: ToolShed?): ToolShed? {
                 held.first { it.handles(call.name) }.run(call)
 
             override fun lentRegardless(name: String): Boolean = held.any { it.handles(name) && it.lentRegardless(name) }
+
+            override fun withheld(): Map<String, Pair<ToolSpec, String>> = held.fold(emptyMap()) { all, one -> all + one.withheld() }
 
             /** The first shed that puts it somewhere. */
             override fun pictured(tool: String, picture: AgentTools.Companion.Picture): String? =

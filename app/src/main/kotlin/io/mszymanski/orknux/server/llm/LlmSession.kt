@@ -525,6 +525,39 @@ interface LlmSessionRepository : JpaRepository<LlmSession, Long> {
     ): Page<LlmSession>
 
     /**
+     * [search] narrowed to the sessions last spoken in between [from] and
+     * [to], [to] excluded - "today's conversations" for a tool that reads a
+     * workspace. Both bounds always given, since a null timestamp is one more
+     * parameter Postgres cannot type; a session nobody has spoken in yet goes
+     * by when it was opened.
+     */
+    @Query(
+        """
+        select s from LlmSession s
+        $SESSION_LIST_WHERE
+          and coalesce(s.lastEventAt, s.createdAt) >= :from
+          and coalesce(s.lastEventAt, s.createdAt) < :to
+        """,
+        countQuery = """
+        select count(s) from LlmSession s
+        $SESSION_LIST_WHERE
+          and coalesce(s.lastEventAt, s.createdAt) >= :from
+          and coalesce(s.lastEventAt, s.createdAt) < :to
+        """,
+    )
+    fun searchBetween(
+        workspaceId: Long,
+        search: String,
+        includeSubagents: Boolean,
+        everyone: Boolean,
+        person: String,
+        chat: String,
+        from: java.time.OffsetDateTime,
+        to: java.time.OffsetDateTime,
+        pageable: Pageable,
+    ): Page<LlmSession>
+
+    /**
      * The same list, ordered by something no column of this table holds: how
      * many lines a session has, and how many sessions were started under it.
      * Issue #419.

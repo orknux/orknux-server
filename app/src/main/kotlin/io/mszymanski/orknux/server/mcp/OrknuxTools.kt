@@ -504,16 +504,10 @@ class OrknuxTools(
                 name = "orknux_sessions",
                 description =
                     "Conversations agents have had in this workspace - a Slack thread, a task, a chat - " +
-                        "newest first, with how many lines each holds. Find one here, then read it with " +
-                        "orknux_session.",
-                parameters = listOf(
-                    ToolParameterSpec(
-                        "search",
-                        "Only sessions whose key or prefix contains this, like a Slack thread's timestamp.",
-                        required = false,
-                    ),
-                    ToolParameterSpec("limit", "How many to return; 20 by default, 100 at most.", required = false),
-                ),
+                        "newest first, by when they were last spoken in. Narrow them to a day or a range with " +
+                        "since and until, and read on past the first page with page: the answer says how many " +
+                        "there are and how many pages. Find one here, then read it with orknux_session.",
+                parameters = SESSION_LIST_PARAMETERS,
             ),
         )
         add(
@@ -1339,18 +1333,23 @@ class OrknuxTools(
     private fun sessionList(scope: OrknuxScope, arguments: String): String {
         val search = text(arguments, "search").orEmpty().trim()
         val limit = (number(arguments, "limit")?.toInt() ?: SOME_SESSIONS).coerceIn(1, MANY)
+        val page = (number(arguments, "page")?.toInt() ?: 1).coerceAtLeast(1)
+        val since = text(arguments, "since")?.let { instantOf(it, endOfDay = false) ?: return refuse("since is a day, 2026-12-18, or a moment, 2026-12-18T09:00:00+01:00 - not $it") }
+        val until = text(arguments, "until")?.let { instantOf(it, endOfDay = true) ?: return refuse("until is a day, 2026-12-18, or a moment, 2026-12-18T17:00:00+01:00 - not $it") }
         val reader = sessionVisibility.reader(scope.session)
-        val found = llmSessions.search(
-            scope.workspaceId,
-            search,
-            false,
-            reader.everyone,
-            reader.person,
-            reader.chat,
-            PageRequest.of(0, limit, Sort.by(Sort.Order.desc("lastEventAt"), Sort.Order.desc("id"))),
-        )
+        val asked = PageRequest.of(page - 1, limit, Sort.by(Sort.Order.desc("lastEventAt"), Sort.Order.desc("id")))
+        val found = if (since == null && until == null) {
+            llmSessions.search(scope.workspaceId, search, false, reader.everyone, reader.person, reader.chat, asked)
+        } else {
+            llmSessions.searchBetween(
+                scope.workspaceId, search, false, reader.everyone, reader.person, reader.chat,
+                since ?: EARLIEST, until ?: LATEST, asked,
+            )
+        }
         return mapper.writeValueAsString(
             mapOf(
+                "page" to page,
+                "pages" to found.totalPages,
                 "sessions" to found.content.map { held ->
                     mapOf(
                         "id" to held.id,
@@ -1435,15 +1434,22 @@ class OrknuxTools(
 
     private fun agentList(scope: OrknuxScope): String {
         val held = agents.findByWorkspaceId(scope.workspaceId, PageRequest.of(0, MANY, Sort.by("name")))
+        // Which deployment each agent talks to, so a question such as "which workspaces share this deployment"
+        // is answered from the list - through an admin workspace too, which reads agents and not models.
+        val known = models.models(scope.workspaceId).associateBy { it.id }
         return mapper.writeValueAsString(
             mapOf(
                 "agents" to held.content.map {
+                    val model = it.modelId?.let(known::get)
                     mapOf(
                         "id" to it.id,
                         "name" to it.name,
                         "description" to it.description,
                         "enabled" to it.enabled,
                         "hasModel" to (it.modelId != null),
+                        "model" to it.modelId?.let { id ->
+                            mapOf("id" to id, "name" to model?.name, "provider" to model?.providerName, "providerModel" to model?.modelId)
+                        },
                         "url" to agentLink(scope.workspaceId, it.id),
                     )
                 },
@@ -1485,6 +1491,7 @@ class OrknuxTools(
                         "id" to it,
                         "name" to (model?.name ?: view.modelName),
                         "provider" to model?.providerName,
+                        "providerModel" to model?.modelId,
                         "kind" to model?.kind,
                     )
                 },
@@ -2798,6 +2805,38 @@ class OrknuxTools(
         const val MANY = 100
 
         /** Sessions a list answers with when nobody said how many. Issue #524. */
+        /** The bounds a session list is narrowed between when only one end is given. */
+        private val EARLIEST: OffsetDateTime = OffsetDateTime.parse("1970-01-01T00:00:00Z")
+        private val LATEST: OffsetDateTime = OffsetDateTime.parse("9999-01-01T00:00:00Z")
+
+        /** What orknux_sessions takes, and what an admin workspace's list of another workspace's sessions takes too. */
+        val SESSION_LIST_PARAMETERS: List<ToolParameterSpec> = listOf(
+            ToolParameterSpec("search", "Only sessions whose key or prefix contains this, like a Slack thread's timestamp.", required = false),
+            ToolParameterSpec(
+                "since",
+                "Only sessions last spoken in from this day or moment on: 2026-12-18 (from the start of that day, " +
+                    "in the server's time zone) or 2026-12-18T09:00:00+01:00.",
+                required = false,
+            ),
+            ToolParameterSpec("until", "Only sessions last spoken in up to this day (to its end) or before this moment.", required = false),
+            ToolParameterSpec("limit", "How many to a page; 20 by default, 100 at most.", required = false),
+            ToolParameterSpec("page", "Which page, from 1; the answer says how many pages there are.", required = false),
+        )
+
+        /**
+         * A day or a moment, as a model writes one. A day is the server's day:
+         * from its first instant, or for an end, up to the first instant of the next.
+         */
+        fun instantOf(said: String, endOfDay: Boolean): OffsetDateTime? {
+            val text = said.trim()
+            runCatching { return OffsetDateTime.parse(text) }
+            runCatching { return java.time.LocalDateTime.parse(text).atZone(java.time.ZoneId.systemDefault()).toOffsetDateTime() }
+            return runCatching {
+                val day = java.time.LocalDate.parse(text).let { if (endOfDay) it.plusDays(1) else it }
+                day.atStartOfDay(java.time.ZoneId.systemDefault()).toOffsetDateTime()
+            }.getOrNull()
+        }
+
         const val SOME_SESSIONS = 20
 
         /**

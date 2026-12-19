@@ -365,6 +365,39 @@ class Marketplace(
         asked(FEED_CATALOG_QUERY, emptyMap()).path("data").path("feedCatalog")
 
     /**
+     * Where a person installs [client] now - `clientInstall`'s installUrl; see
+     * section 5 of `docs/orknux-ai/client-releases.graphql`. Null where
+     * orknux.ai has not heard of the question; throws as every question does
+     * where it cannot be asked.
+     */
+    fun clientInstall(client: String): String? = try {
+        asked("query(\$c: ClientKind!) { clientInstall(client: \$c) { installUrl } }", mapOf("c" to client))
+            .path("data").path("clientInstall").path("installUrl").stringValue(null)?.trim()?.ifEmpty { null }
+    } catch (refused: MarketplaceRefusedQueryException) {
+        log.info("orknux.ai does not answer clientInstall yet: {}", refused.message)
+        null
+    }
+
+    /**
+     * How [client] is set up, written for [kind] (AGENT or MANUAL):
+     * `clientGuide`'s version and Markdown; see section 6 of
+     * `docs/orknux-ai/client-releases.graphql`. Null where orknux.ai has not
+     * heard of the question or holds no such guide; throws as every question
+     * does where it cannot be asked.
+     */
+    fun clientGuide(client: String, kind: String): Pair<Int, String>? = try {
+        val guide = asked(
+            "query(\$c: ClientKind!, \$k: ClientGuideKind!) { clientGuide(client: \$c, kind: \$k) { version markdown } }",
+            mapOf("c" to client, "k" to kind),
+        ).path("data").path("clientGuide")
+        val markdown = guide.path("markdown").stringValue(null)
+        if (guide.isMissingNode || guide.isNull || markdown.isNullOrBlank()) null else guide.path("version").asInt(0) to markdown
+    } catch (refused: MarketplaceRefusedQueryException) {
+        log.info("orknux.ai does not answer clientGuide yet: {}", refused.message)
+        null
+    }
+
+    /**
      * orknux.ai's box recipes matching [query] and [tag], the `marketRecipes`
      * list as it answered; see `docs/orknux-ai/recipes.graphql` for the
      * contract. Throws as every other question does, and the caller refuses in

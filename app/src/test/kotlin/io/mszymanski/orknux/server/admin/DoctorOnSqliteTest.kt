@@ -79,6 +79,8 @@ class DoctorOnSqliteTest {
         assertThat(checks.map { it.name })
             .containsExactly(
                 "Secret key", "Stored secrets", "Authentication", "Attachments", "Schema", "Allowed origins", "Replicas",
+                // Which workspaces leave a plugin's required parameters unset.
+                "Plugin parameters",
             )
 
         // Not merely present: actually answered. A check that threw now reports
@@ -119,7 +121,7 @@ class DoctorOnSqliteTest {
 
         val checks = withoutADatabase.doctor()
 
-        assertThat(checks).hasSize(7)
+        assertThat(checks).hasSize(8)
         assertThat(checks.first { it.name == "Stored secrets" }.detail).contains("Could not be checked")
         // The ones that never needed the database are untouched, which is the
         // whole claim being made.

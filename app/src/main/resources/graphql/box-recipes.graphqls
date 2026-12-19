@@ -1,11 +1,18 @@
-# Recipes: skills bound to boxes rather than agents. Installation-wide, as
-# boxes are, and an administrator's to write; see BoxRecipe.kt.
+# Recipes: skills bound to boxes rather than agents; see BoxRecipe.kt. A
+# catalog is the installation's - an administrator's to write - or, with a
+# workspaceId, one workspace's, written by whoever administers it and reaching
+# only its agents, on the boxes it gives the catalog to.
 
 extend type Query {
-    "Recipe catalogs, by name, each with what it holds."
-    boxRecipeCatalogs: [BoxRecipeCatalog!]!
-    "A catalog's recipes by name, or every recipe when `catalogId` is left out."
-    boxRecipes(catalogId: ID): [BoxRecipe!]!
+    """
+    Recipe catalogs, by name, each with what it holds: the installation's
+    (administrators only), or with `workspaceId` that workspace's - preceded by
+    the installation's where `withInstallation` is true, which a workspace reads
+    to choose what its boxes show and what its recipes extend.
+    """
+    boxRecipeCatalogs(workspaceId: ID, withInstallation: Boolean): [BoxRecipeCatalog!]!
+    "A catalog's recipes by name, or every recipe of the scope asked for, as boxRecipeCatalogs."
+    boxRecipes(catalogId: ID, workspaceId: ID, withInstallation: Boolean): [BoxRecipe!]!
     boxRecipe(id: ID!): BoxRecipe
     "What one box shows of the recipes: the catalogs it grants, and each recipe in them with its mark."
     boxRecipeGrants(boxId: ID!): BoxRecipeGrants!
@@ -19,7 +26,8 @@ extend type Query {
 }
 
 extend type Mutation {
-    createBoxRecipeCatalog(name: String!): BoxRecipeCatalog!
+    "A catalog of the installation's, or with `workspaceId` of that workspace's - given at once to every box there is, in that workspace."
+    createBoxRecipeCatalog(name: String!, workspaceId: ID): BoxRecipeCatalog!
     renameBoxRecipeCatalog(id: ID!, name: String!): BoxRecipeCatalog!
     "Removes the catalog and every recipe in it; the boxes that granted it stop showing them."
     deleteBoxRecipeCatalog(id: ID!): Boolean!
@@ -54,6 +62,8 @@ type BoxRecipeCatalog {
     createdBy: String!
     "The catalog that is always there and every box starts with; renamed, never deleted."
     isDefault: Boolean!
+    "The workspace it belongs to; null for the installation's."
+    workspaceId: ID
 }
 
 type BoxRecipe {
@@ -75,6 +85,8 @@ type BoxRecipe {
     marketVersion: Int
     "Whether it was edited here since that version was copied: an update would overwrite the edits."
     marketEdited: Boolean!
+    "The workspace its catalog belongs to; null for the installation's."
+    workspaceId: ID
 }
 
 input BoxRecipeInput {
@@ -306,4 +318,68 @@ extend type RecipeVariableSlot {
 extend type Query {
     "A recipe's whole text as one agent reads it, parameters filled: what orkbox_recipe would hand it."
     agentRecipePreview(agentId: ID!, recipeId: ID!): String!
+}
+
+# The boxes as a workspace sees them, and what each shows its agents; see
+# WorkspaceBoxRecipeAPI.kt.
+extend type Query {
+    "Every box, as a workspace sees it: nothing of its address or token. Anybody who can see the workspace."
+    workspaceBoxes(workspaceId: ID!): [WorkspaceBox!]!
+    "What one box shows this workspace's agents, and what the administrator assigned it."
+    workspaceBoxRecipeGrants(workspaceId: ID!, boxId: ID!): WorkspaceBoxRecipeGrants!
+}
+
+extend type Mutation {
+    """
+    What a box shows this workspace's agents: the catalogs - the workspace's
+    own, and the installation's where `override` is true - and the recipes in
+    them it marks Always or Hide; every other is Offer. Replaces what the
+    workspace held. `override` true is refused as WorkspaceBoxRecipeOverrideOff
+    while Admin Settings keep every workspace on the administrator's choice;
+    false lets the installation's recipes follow the administrator again.
+    Whoever administers the workspace.
+    """
+    setWorkspaceBoxRecipeGrants(workspaceId: ID!, boxId: ID!, override: Boolean!, catalogIds: [ID!]!, always: [ID!]!, hidden: [ID!]!): WorkspaceBoxRecipeGrants!
+}
+
+type WorkspaceBox {
+    "`local` for the local box."
+    id: ID!
+    name: String!
+    kind: BoxKind!
+    label: String
+    "Whether this workspace chooses the installation's recipes on it - and Admin Settings allow that."
+    recipesOverridden: Boolean!
+    "The recipes this workspace's agents meet on it, Always or Offer."
+    shownRecipes: Int!
+    "Of those, the workspace's own."
+    ownRecipes: Int!
+    "This workspace's agents granted its label."
+    agents: Int!
+}
+
+type WorkspaceBoxRecipeGrants {
+    boxId: ID!
+    boxName: String!
+    "Whether Admin Settings let a workspace choose the installation's recipes on a box."
+    overrideAllowed: Boolean!
+    "Whether this workspace does, here."
+    overridden: Boolean!
+    "The catalogs it shows this workspace's agents: the installation's - the administrator's or the workspace's choice - and the workspace's own."
+    catalogIds: [ID!]!
+    "Every recipe in them, enabled or not, with how the box shows it here."
+    recipes: [BoxRecipeShown!]!
+    "What the administrator assigned the box: what overriding starts from, and what not overriding shows."
+    adminCatalogIds: [ID!]!
+    adminRecipes: [BoxRecipeShown!]!
+}
+
+extend type InstallationSettings {
+    "Whether a workspace may choose, box by box, which of the installation's recipes a box shows its agents. On by default."
+    boxRecipeWorkspaceOverride: Boolean!
+}
+
+extend type Mutation {
+    "Lets workspaces choose the installation's recipes on each box, or keeps every one on the administrator's assignment. What they chose is kept either way."
+    setBoxRecipeWorkspaceOverride(allowed: Boolean!): InstallationSettings!
 }

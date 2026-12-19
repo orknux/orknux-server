@@ -5,9 +5,10 @@
 #
 #   WINDOWS  Orknux for Windows - one self-contained exe, OrknuxForWindows.exe,
 #            win-x64. Built and released from github.com/orknux/orknux-windows.
-#   CHROME   The Orknux extension for Chrome - until it is in the Chrome Web
-#            Store, a zip of the extension's folder, loaded with "Load
-#            unpacked". From github.com/orknux/orknux-chrome.
+#   CHROME   The Orknux extension for Chrome - in the Chrome Web Store, which is
+#            how a person installs it (section 5 holds the link); the zip of
+#            each version, loaded with "Load unpacked", stays for anybody who
+#            cannot use the store. From github.com/orknux/orknux-chrome.
 #   CLAUDE   The Orknux channel plugin for Claude Code. Claude Code installs it
 #            from its own marketplace (github.com/orknux/orknux-claude), so
 #            orknux.ai hosts no file for it - only its page and the two
@@ -74,11 +75,13 @@
 #            and that "More info > Run anyway" is the way past it. In Orknux,
 #            Preferences > Connected clients > Connect a client gives a pairing
 #            link; paste it into the app's first field and press Connect.
-#   Chrome   Download the zip, unzip it somewhere it will stay, open
+#   Chrome   "Add to Chrome" on the Chrome Web Store listing (the link of
+#            section 5); Chrome keeps it updated. Open the Orknux side panel,
+#            paste the pairing link, Connect. Below, for anybody who cannot use
+#            the store: download the zip, unzip it somewhere it will stay, open
 #            chrome://extensions, switch on Developer mode, Load unpacked, pick
-#            the folder. Open the Orknux side panel, paste the pairing link,
-#            Connect. To update: unzip the new version over the same folder and
-#            press the reload arrow on the extension's card.
+#            the folder; to update, unzip the new version over the same folder
+#            and press the reload arrow on the extension's card.
 #   Claude   Install Bun (bun.sh). In Claude Code:
 #              /plugin marketplace add orknux/orknux-claude
 #              /plugin install orknux@orknux
@@ -306,6 +309,82 @@ extend type Query {
 #   * /install/shell.sh and /install/shell.ps1 serve the newest release's
 #     installers byte for byte.
 
+# ---------------------------------------------------------------------------
+# 5. The link to install a client
+# ---------------------------------------------------------------------------
+#
+# Where a person goes to install a client is a link orknux.ai holds and an
+# orknux.ai administrator can change at any time - no release, no server
+# upgrade. Every Orknux server, and every link pasted anywhere, follows it.
+#
+# For the Chrome extension it is today the Chrome Web Store listing:
+#
+#   https://chromewebstore.google.com/detail/orknux/ccfilpkddbechjpdehifabnefgffligm
+#
+# (Stored without `authuser` or `hl`: those are one browser's account and
+# language, and the store picks the reader's own.)
+#
+# 5a. A public redirect, no key, no sign-in:
+#
+#   GET https://orknux.ai/install/chrome    302 to the link held for CHROME
+#   GET https://orknux.ai/install/windows   302 to the link held for WINDOWS
+#   GET https://orknux.ai/install/claude    302 to the link held for CLAUDE
+#   GET https://orknux.ai/install/shell     302 to the link held for SHELL
+#
+#   * Cache-Control max-age=300, so a changed link reaches everybody within
+#     five minutes.
+#   * A client with no link held redirects to its page, /clients/<client>.
+#   * An unknown client is 404.
+#   * /install/shell.sh and /install/shell.ps1 (section 1) are files and stay
+#     as they are.
+#
+#   This is the address to put in READMEs, Slack messages and emails: it never
+#   changes, and where it lands can.
+#
+# 5b. For servers, on the same endpoint and key as `clientReleases`:
+
+"""Where a person installs a client: the link orknux.ai holds for it now."""
+type ClientInstall {
+  client: ClientKind!
+  """Absolute https, as held on orknux.ai: the Chrome Web Store listing for CHROME. Falls back to the client's page, /clients/<client>, where no link is held."""
+  installUrl: String!
+  """ISO-8601 instant the link was last changed on orknux.ai."""
+  updatedAt: String!
+}
+
+extend type Query {
+  """The install link of [client]. Never null for a ClientKind orknux.ai knows."""
+  clientInstall(client: ClientKind!): ClientInstall!
+}
+
+#   query { clientInstall(client: CHROME) { client installUrl updatedAt } }
+#
+#   {"data": {"clientInstall": {"client": "CHROME",
+#     "installUrl": "https://chromewebstore.google.com/detail/orknux/ccfilpkddbechjpdehifabnefgffligm",
+#     "updatedAt": "2026-12-16T21:00:00Z"}}}
+#
+# What the server does with it:
+#   * Asks at most once an hour and keeps the last answer. Hands its installUrl
+#     to the interface (`myDevices { browser { installUrl } }`, the corner
+#     pill) and to what agents say when the extension is not connected.
+#   * Where orknux.ai does not know the query yet, cannot be reached, or the
+#     marketplace URL is blank (air-gapped): the last answer it had, else
+#     https://orknux.ai/install/chrome.
+#   * ORKNUX_CHROME_INSTALL_URL, where an administrator sets it - an internal
+#     store, a managed Chrome policy - wins over all of this, and nothing is
+#     asked.
+#
+# On orknux.ai: one editable field per client, "Install link", on its admin
+# screen for clients, saved with when and by whom. A link is accepted only as
+# absolute https.
+#
+# Acceptance, for the orknux.ai side:
+#   * Changing the CHROME link changes where /install/chrome redirects and what
+#     clientInstall(client: CHROME) answers, within five minutes, with no
+#     release.
+#   * clientInstall without the install key header is a 401.
+#   * A client with no link held answers its /clients/<client> page in both.
+
 # Example, as a server asks it:
 #
 #   query {
@@ -339,3 +418,124 @@ extend type Query {
 #     "1.0.6" lists 1.0.7 and 1.0.8 newest first, and after: the newest lists [].
 #   * The three client pages render signed out, each with its install steps,
 #     version, size and sha256.
+
+# ---------------------------------------------------------------------------
+# 6. How a client is set up: guides from orknux-guide
+# ---------------------------------------------------------------------------
+#
+# Setting a client up is more than an install link for CLAUDE: Bun, the
+# plugin marketplace, the plugin, pairing, and a launcher that starts Claude
+# Code with the channel. The steps change faster than Orknux is released, so
+# they are content - written in orknux-guide, served by orknux.ai, and fetched
+# by every server - and an Orknux server holds a built-in copy for when it
+# cannot reach orknux.ai.
+#
+# Two guides per client, because there are two readers:
+#
+#   AGENT   Written for Claude Code to carry out: a person pastes one line into
+#           any Claude Code session ("Set up Orknux for me: follow <url> and
+#           pair with <pairing link>") and Claude does each step on that
+#           machine, asking before it installs anything. Imperative, one step
+#           per heading, every command given for Linux/macOS and for Windows,
+#           and how to check that a step worked.
+#   MANUAL  The same steps for a person doing it by hand, from the Orknux
+#           page that offers the one line - "Set it up yourself" - with a
+#           section per operating system.
+#
+# 6a. In orknux-guide:
+#
+#   clients/<client>/agent.md
+#   clients/<client>/manual.md        e.g. clients/claude/agent.md
+#
+#   * Markdown, UTF-8, at most 64 KB each. Either may be missing; a client
+#     with neither has no guide.
+#   * One placeholder, filled by the server that serves it: {{server}}, its
+#     own absolute base URL ("http://192.168.0.190:8107"). Anything else in
+#     double braces is refused on publish, so a typo is not shown to a person
+#     or obeyed by Claude.
+#   * Never a pairing code, a token or any other secret: the pairing link
+#     travels in the line the person pastes, never in the guide.
+#   * Front matter, required:
+#
+#       ---
+#       version: 3          # an integer, raised on every change
+#       client: CLAUDE      # must match the folder
+#       ---
+#
+# 6b. Publishing, the way integrations are published:
+#
+#   PUT https://orknux.ai/api/client-guides     (zip of clients/, the
+#                                                ORKNUX_SERVER_RELEASES_TOKEN)
+#   * ?check=true on a pull request checks and stores nothing; the job summary
+#     lists the guides that would be added, changed and removed.
+#   * On main the folder replaces every guide at once. One bad guide refuses
+#     the whole folder, naming the file and the rule; the site keeps what it
+#     had. The same folder sent twice changes nothing.
+#
+# 6c. Public, no key, no sign-in - for a person reading, and for linking:
+#
+#   GET https://orknux.ai/clients/claude/setup.md    the AGENT guide, text/markdown
+#   GET https://orknux.ai/clients/claude/manual      the MANUAL guide as a page
+#
+#   * {{server}} is left as written on orknux.ai's own copy: it has no server.
+#   * Cache-Control max-age=300. An unknown client, or one with no such guide,
+#     is 404.
+#
+# 6d. For servers, on the same endpoint and key as `clientReleases`:
+
+"""Which reader a client's setup guide is written for."""
+enum ClientGuideKind {
+  """Steps for Claude Code to carry out on the person's machine."""
+  AGENT
+  """The same steps for a person doing them by hand."""
+  MANUAL
+}
+
+"""A client's setup guide, as orknux-guide published it."""
+type ClientGuide {
+  client: ClientKind!
+  kind: ClientGuideKind!
+  """The front matter's version: a server keeps the higher of this and its built-in copy's."""
+  version: Int!
+  """Markdown without its front matter, {{server}} still in it."""
+  markdown: String!
+  """ISO-8601 instant it was published on orknux.ai."""
+  updatedAt: String!
+}
+
+extend type Query {
+  """The guide for [client] written for [kind]; null where orknux-guide has none."""
+  clientGuide(client: ClientKind!, kind: ClientGuideKind!): ClientGuide
+}
+
+#   query { clientGuide(client: CLAUDE, kind: AGENT) { version markdown updatedAt } }
+#
+#   {"data": {"clientGuide": {"version": 3,
+#     "markdown": "# Set up Orknux in Claude Code\n\n## 1. Bun\n...",
+#     "updatedAt": "2026-12-18T21:00:00Z"}}}
+#
+# What the server does with it:
+#   * Asks at most once an hour per guide and keeps the last answer. A server
+#     ships a built-in copy of each guide with its own version; it serves
+#     whichever version is higher, so an old orknux.ai answer never replaces a
+#     newer built-in one, and orknux.ai can fix a guide without a release.
+#   * Where orknux.ai does not know the query yet, cannot be reached, answers
+#     null, or the marketplace URL is blank (air-gapped): the last answer it
+#     had, else the built-in copy.
+#   * Serves the AGENT guide itself, with {{server}} filled in, at
+#       GET <server>/clients/claude/setup.md
+#     public, text/markdown - the line the person pastes points here, so it
+#     works for a Claude Code session on the same network that cannot reach
+#     orknux.ai, and the session needs no Orknux sign-in to read it.
+#   * Draws the MANUAL guide on its own page, "Set it up yourself", linked
+#     beside the one line, with a "Make a pairing link" button there.
+#
+# Acceptance, for the orknux.ai side:
+#   * Publishing clients/claude/agent.md and manual.md makes both
+#     clientGuide(client: CLAUDE, kind: …) answers and both public addresses
+#     answer within five minutes, with no release.
+#   * A guide over 64 KB, without front matter, with a client that does not
+#     match its folder, a version that is not an integer, or a placeholder
+#     other than {{server}} refuses the whole folder, naming the file.
+#   * clientGuide without the install key header is a 401; for a client with
+#     no such guide it is null, not an error.

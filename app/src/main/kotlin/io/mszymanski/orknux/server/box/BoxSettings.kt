@@ -154,6 +154,19 @@ class BoxSettings(private val settings: InstallationSettingRepository) {
     fun sessionIdleSeconds(): Int =
         ranged(SESSION_IDLE, MIN_BOX_SESSION_IDLE..MAX_BOX_SESSION_IDLE, DEFAULT_BOX_SESSION_IDLE)
 
+    /**
+     * Whether a workspace may choose, box by box, which of the installation's
+     * recipes a box shows its agents instead of following the administrator's
+     * assignment. On by default. Off, every workspace follows the
+     * administrator again - what a workspace chose is kept, not deleted, and
+     * comes back when this is switched on - and a workspace's own recipes are
+     * unaffected.
+     */
+    fun recipeOverrideAllowed(): Boolean = text(RECIPE_OVERRIDE)?.toBooleanStrictOrNull() ?: true
+
+    @Transactional
+    fun setRecipeOverrideAllowed(allowed: Boolean, by: String) = write(RECIPE_OVERRIDE, allowed.toString(), by)
+
     @Transactional
     fun setLocalEnabled(enabled: Boolean, by: String) = write(LOCAL_ENABLED, enabled.toString(), by)
 
@@ -310,6 +323,7 @@ class BoxSettings(private val settings: InstallationSettingRepository) {
         const val REQUEST_TIMEOUT = "tin.request.timeout.seconds"
         const val EDIT_UNDO_STEPS = "tin.edit.undo.steps"
         const val SESSION_IDLE = "tin.session.idle.seconds"
+        const val RECIPE_OVERRIDE = "tin.recipes.workspace.override"
 
         val RUNTIMES = setOf(Config.RUNTIME_LOCAL, Config.RUNTIME_DOCKER)
     }

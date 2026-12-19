@@ -271,6 +271,11 @@ orknux:
     # a stand-in. The workspace's Reddit app's id and secret go to the first.
     token-url: ${ORKNUX_REDDIT_TOKEN_URL:https://www.reddit.com/api/v1/access_token}
     api-url: ${ORKNUX_REDDIT_API_URL:https://oauth.reddit.com}
+  teams:
+    # Where a Teams bot asks its tenant for the token its answers carry, with its
+    # app id and client secret. Microsoft's own unless an operator puts a gateway
+    # in front of it - or a test a stand-in.
+    login-url: ${ORKNUX_TEAMS_LOGIN_URL:https://login.microsoftonline.com}
   search:
     # Where a workspace's web search is sent: Tavily's and Brave's public APIs,
     # unless an operator puts a gateway in front of them - or a test a stand-in.
@@ -285,6 +290,12 @@ orknux:
     # server's public hashtag search; each row found there says so, and is
     # checked against the Pixelfed server where it can be. Empty asks nowhere.
     hashtag-server: ${ORKNUX_FEED_HASHTAG_SERVER:https://mastodon.social}
+  clients:
+    # The link a person is given to install the Orknux extension for Chrome.
+    # Empty asks orknux.ai for the one it holds now - the Chrome Web Store
+    # listing, changeable there at any time - at most hourly; set, it is used
+    # as it is and nothing is asked: an internal store, a managed Chrome policy.
+    chrome-install-url: ${ORKNUX_CHROME_INSTALL_URL:}
   marketplace:
     # Where the plugin catalog is read from. This server holds no catalog of
     # its own: it asks, and installs from the URL the answer carries. Blank
@@ -1028,6 +1039,8 @@ orknux:
     # zip_extract, zip_files and pdf_fromHtmlZip: what one archive may hold.
     zip.mb: ${ORKNUX_TUNING_ZIP_MB:25}
     zip.files.most: ${ORKNUX_TUNING_ZIP_FILES_MOST:50}
+    # A .zip or .csv imported into a memory catalog, from the Memory page or a workflow.
+    memory.import.mb: ${ORKNUX_TUNING_MEMORY_IMPORT_MB:25}
     # sqlite_tables and sqlite_query: an attached database asked, never read whole.
     sqlite.rows.most: ${ORKNUX_TUNING_SQLITE_ROWS_MOST:100}
     sqlite.answer.characters: ${ORKNUX_TUNING_SQLITE_ANSWER_CHARACTERS:60000}

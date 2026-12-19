@@ -663,6 +663,15 @@ class BoxAPI(
     @SchemaMapping(typeName = "InstallationSettings", field = "boxSessionIdleSecondsConfigured")
     fun boxSessionIdleSecondsConfigured(source: InstallationSettingsView): Int = DEFAULT_BOX_SESSION_IDLE
 
+    @SchemaMapping(typeName = "InstallationSettings", field = "boxRecipeWorkspaceOverride")
+    fun boxRecipeWorkspaceOverride(source: InstallationSettingsView): Boolean = settings.recipeOverrideAllowed()
+
+    @MutationMapping
+    fun setBoxRecipeWorkspaceOverride(@Argument allowed: Boolean): InstallationSettingsView =
+        changed(
+            if (allowed) "Workspaces may choose the recipes on each box" else "Workspaces follow the administrator's recipes on every box",
+        ) { settings.setRecipeOverrideAllowed(allowed, it) }
+
     @MutationMapping
     fun setLocalBoxEnabled(@Argument enabled: Boolean): InstallationSettingsView =
         changed(if (enabled) "The local box switched on" else "The local box switched off") {

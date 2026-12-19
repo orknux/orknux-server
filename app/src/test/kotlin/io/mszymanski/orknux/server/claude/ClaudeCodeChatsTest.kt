@@ -176,8 +176,29 @@ class ClaudeCodeChatsTest(
     }
 
     @Test
-    fun `with no session connected the turn says how to start one`() {
-        assertThat(bridge.ask(chat(), "hello", Hangup())).isEqualTo(ClaudeCodeChats.NOT_CONNECTED)
+    fun `with no session connected the turn says it was not sent, and how to start one`() {
+        val answer = bridge.ask(chat(), "hello", Hangup())
+        assertThat(answer).startsWith(ClaudeCodeChats.NOT_CONNECTED)
+            .contains("send this again")
+            .contains("```\n${ClaudeCodeChats.START_COMMAND}\n```")
+    }
+
+    @Test
+    fun `asking again after it was not connected sends the question once more, in place of that answer`() {
+        val session = chat()
+        service.beginClaudeCode(requireNotNull(session.id), "hi")
+        service.finishSend(requireNotNull(session.id), bridge.ask(session, "hi", Hangup()))
+        assertThat(history.findByConversationId(session.conversationId)).hasSize(2)
+
+        val (again, question) = service.beginClaudeCodeAgain(requireNotNull(session.id))
+        assertThat(question).isEqualTo("hi")
+        assertThat(again.id).isEqualTo(session.id)
+        // The chat ends on the question again; the not-connected answer comes off, to be replaced by the new one.
+        assertThat(history.findByConversationId(session.conversationId).map { it.text }).containsExactly("hi")
+
+        // And a chat that ends on the question is asked as it stands.
+        assertThat(service.beginClaudeCodeAgain(requireNotNull(session.id)).second).isEqualTo("hi")
+        assertThat(history.findByConversationId(session.conversationId)).hasSize(1)
     }
 
     @Test

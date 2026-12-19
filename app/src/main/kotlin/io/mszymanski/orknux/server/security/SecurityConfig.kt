@@ -163,6 +163,8 @@ class SecurityConfig {
                  * short-lived, and the exchange is slowed by the sign-in throttle.
                  */
                 authorize(HttpMethod.POST, io.mszymanski.orknux.server.client.ClientPairRestAPI.PAIR_PATH, permitAll)
+                // What Claude Code follows to set the channel up: no secret in it, and the session reading it has no sign-in.
+                authorize(HttpMethod.GET, io.mszymanski.orknux.server.client.ClientGuideAPI.CLAUDE_SETUP_PATH, permitAll)
                 /*
                  * A webhook is called by whatever is out there — a build server,
                  * a form, another product — and none of them can sign in here.
@@ -171,6 +173,13 @@ class SecurityConfig {
                  * comes later, and will be the trigger's own business.
                  */
                 authorize(HttpMethod.POST, "$WEBHOOK_PATH/**", permitAll)
+                /*
+                 * Where Teams delivers a bot's messages. Open for the reason a
+                 * webhook is - Microsoft cannot sign in here - and proven
+                 * otherwise: every request carries a token Microsoft signed,
+                 * which TeamsMessagesAPI checks before reading a word of it.
+                 */
+                authorize(HttpMethod.POST, "$TEAMS_MESSAGES_PATH/*/messages", permitAll)
                 /*
                  * The metrics, for a scraper with nowhere to keep a session.
                  *
@@ -241,7 +250,22 @@ class SecurityConfig {
                 }
                 // The decoder this uses is the bean in OidcSecurityConfig, which
                 // already fetches its keys through the rules.
-                oauth2ResourceServer { jwt { } }
+                oauth2ResourceServer {
+                    /*
+                     * Not on a Teams bot's address: the Bearer token there is
+                     * Microsoft's, for the bot, and read as one of this
+                     * directory's would be refused before TeamsMessagesAPI
+                     * could check it as what it is.
+                     */
+                    bearerTokenResolver = org.springframework.security.oauth2.server.resource.web.BearerTokenResolver { request ->
+                        if (request.requestURI.removePrefix(request.contextPath).startsWith("$TEAMS_MESSAGES_PATH/")) {
+                            null
+                        } else {
+                            org.springframework.security.oauth2.server.resource.web.DefaultBearerTokenResolver().resolve(request)
+                        }
+                    }
+                    jwt { }
+                }
             }
         }
 
@@ -435,6 +459,9 @@ const val PASSWORD_RESET_PATH = "/api/password-reset"
 
 /** Where a webhook trigger answers; open, because its callers cannot sign in. */
 const val WEBHOOK_PATH = "/api/webhooks"
+
+/** Where Teams delivers a bot's messages, as /api/teams/{connection}/messages; open, and proven by Microsoft's signed token. */
+const val TEAMS_MESSAGES_PATH = "/api/teams"
 
 /** Where a scrape reads. Authenticated unless an administrator has said otherwise. */
 const val PROMETHEUS_PATH = "/actuator/prometheus"

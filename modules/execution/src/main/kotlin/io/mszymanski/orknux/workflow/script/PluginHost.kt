@@ -321,6 +321,17 @@ enum class PluginCapability(
      */
     MAIL_SEND("Send email through an SMTP connection it was given, as that connection's address", forScripts = false),
 
+    /**
+     * Keep its own data between calls, in each workspace it runs in:
+     * `orknux.store`. A space per plugin per workspace, keyed by the plugin's
+     * key as the server loaded it, so no plugin reads another's and no
+     * workspace another's; sized and counted, so it cannot grow without bound.
+     *
+     * Not for functions: a store is the plugin's own memory, and a function
+     * has the session's store for what it keeps within a conversation.
+     */
+    PLUGIN_STORE("Keep its own data between calls, in each workspace - a space no other plugin or workspace reads", forScripts = false),
+
     ;
 
     companion object {

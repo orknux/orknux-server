@@ -138,6 +138,33 @@ class OrknuxSessionToolsTest(
         assertThat(lines.count { it.path("superseded").asBoolean() }).isEqualTo(1)
     }
 
+    /**
+     * "Today's conversations", and past the first page: the list was the newest
+     * hundred with no date and no page, so an agent asked about a day could not
+     * say it had seen all of it.
+     */
+    @Test
+    fun `the list narrows to a day and reads on in pages`() {
+        val old = conversation(workspaceId, "yesterday")
+        conversation(workspaceId, "morning")
+        conversation(workspaceId, "evening")
+        val yesterday = java.time.OffsetDateTime.now().minusDays(1)
+        sessions.save(sessions.findById(old).get().apply { lastEventAt = yesterday })
+        val today = java.time.LocalDate.now().toString()
+
+        fun keys(arguments: String) = mapper.readTree(tools.run(scope(), "orknux_sessions", arguments))
+        val first = keys("""{"since":"$today","limit":1}""")
+        assertThat(first.path("total").asLong()).isEqualTo(2)
+        assertThat(first.path("pages").asInt()).isEqualTo(2)
+        val second = keys("""{"since":"$today","limit":1,"page":2}""")
+        val both = (first.path("sessions").toList() + second.path("sessions").toList()).map { it.path("key").stringValue() }
+        assertThat(both).containsExactlyInAnyOrder("slack_:morning", "slack_:evening")
+
+        val before = keys("""{"until":"${yesterday.toLocalDate()}"}""").path("sessions").toList().map { it.path("key").stringValue() }
+        assertThat(before).containsExactly("slack_:yesterday")
+        assertThat(keys("""{"since":"last tuesday"}""").path("error").stringValue()).contains("since is a day")
+    }
+
     /** Another workspace's conversation is answered as one that does not exist. */
     @Test
     fun `another workspace's session is not there`() {

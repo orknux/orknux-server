@@ -380,7 +380,7 @@ class ActionAPITest(
               }) { id }
             }
             """,
-        ).execute().errors().expect { it.message?.contains("a Slack connection") == true }.verify()
+        ).execute().errors().expect { it.message?.contains("a Slack or Teams connection") == true }.verify()
     }
 
     @Test

@@ -59,6 +59,7 @@ enum class OrknuxModule(
     TOOLS(Perspective.AI, "tools", "Tools"),
     SKILLS(Perspective.AI, "skills", "Skills"),
     MEMORY(Perspective.AI, "memory", "Memory"),
+    BOXES(Perspective.AI, "boxes", "Boxes"),
     TASKS(Perspective.AI, "tasks", "Tasks"),
     SESSIONS(Perspective.AI, "sessions", "Sessions"),
     WATCHERS(Perspective.AI, "watchers", "Watchers"),

@@ -42,6 +42,7 @@ class BoxExceptionResolver : DataFetcherExceptionResolverAdapter() {
             is BoxRecipeNameInvalidException,
             is BoxRecipeKeyInvalidException,
             is BoxRecipeKeyTakenException,
+            is WorkspaceBoxRecipeOverrideOffException,
             is MarketRecipeAlreadyInstalledException,
             is BoxRecipeNotFromMarketException,
             is MarketRecipeEditedException,

@@ -58,6 +58,19 @@ class MemoryCatalog(
      */
     @Column(name = "is_default", nullable = false)
     var isDefault: Boolean = false,
+
+    /**
+     * The person this catalog is private to, or null for the workspace's.
+     *
+     * Orknux Personal: in a person's own conversations - their Orknux chats and
+     * their Slack direct messages with the bot - an agent reads and writes
+     * their own catalog beside the workspace's. Nobody else sees it, by any
+     * door: the repository's workspace lists leave it out, so every grant,
+     * export, copy and list that reads them never meets one. See
+     * [PersonalMemories].
+     */
+    @Column(name = "owner_user_id", length = 255)
+    val ownerUserId: String? = null,
 )
 
 /**
@@ -99,9 +112,26 @@ class Memory(
 
 interface MemoryCatalogRepository : JpaRepository<MemoryCatalog, Long> {
 
-    fun findByWorkspaceIdOrderByNameAsc(workspaceId: Long): List<MemoryCatalog>
+    /** The workspace's own catalogs - never a person's private one, which every caller of this must not meet. */
+    @org.springframework.data.jpa.repository.Query(
+        "select c from MemoryCatalog c where c.workspaceId = :workspaceId and c.ownerUserId is null order by c.name",
+    )
+    fun findByWorkspaceIdOrderByNameAsc(@org.springframework.data.repository.query.Param("workspaceId") workspaceId: Long): List<MemoryCatalog>
 
-    fun findByWorkspaceIdAndName(workspaceId: Long, name: String): MemoryCatalog?
+    /** The workspace's catalog of that name; a private one is never found by name. */
+    @org.springframework.data.jpa.repository.Query(
+        "select c from MemoryCatalog c where c.workspaceId = :workspaceId and c.name = :name and c.ownerUserId is null",
+    )
+    fun findByWorkspaceIdAndName(
+        @org.springframework.data.repository.query.Param("workspaceId") workspaceId: Long,
+        @org.springframework.data.repository.query.Param("name") name: String,
+    ): MemoryCatalog?
+
+    /** Whether any catalog in the workspace - the workspace's or a person's - has the name, which the table keeps unique. */
+    fun existsByWorkspaceIdAndName(workspaceId: Long, name: String): Boolean
+
+    /** A person's private catalog in a workspace. */
+    fun findFirstByWorkspaceIdAndOwnerUserId(workspaceId: Long, ownerUserId: String): MemoryCatalog?
 
     fun deleteByWorkspaceId(workspaceId: Long)
 }

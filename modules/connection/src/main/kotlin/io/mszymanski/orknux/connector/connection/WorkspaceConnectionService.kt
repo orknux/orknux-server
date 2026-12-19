@@ -31,6 +31,7 @@ class WorkspaceConnectionService(
     private val inbox: IncomingMail,
     /** Reddit, asked for a token with a Reddit connection's app, for Test. */
     private val reddit: RedditApi,
+    private val teams: TeamsBot,
     /** An SMS gateway's Test: a bind and an unbind. */
     private val sms: SmppMessages,
     private val events: ApplicationEventPublisher,
@@ -124,7 +125,7 @@ class WorkspaceConnectionService(
                 preset = input.preset?.trim()?.ifEmpty { null },
                 url = url,
                 description = input.description.described(),
-                authType = if (slack) AuthType.BEARER_TOKEN else if (input.type == ConnectionType.REDDIT) AuthType.NONE else input.authType ?: AuthType.NONE,
+                authType = if (slack) AuthType.BEARER_TOKEN else if (input.type == ConnectionType.REDDIT || input.type == ConnectionType.TEAMS) AuthType.NONE else input.authType ?: AuthType.NONE,
                 secret = if (secretVariable == null) ownSecret else null,
                 secretVariableId = secretVariable,
                 appToken = if (appTokenVariable == null) ownAppToken else null,
@@ -143,6 +144,7 @@ class WorkspaceConnectionService(
                 smtpSecurity = input.smtpSecurity ?: defaultSecurity(input.type),
                 mailFolder = folderGiven(input.type, input.mailFolder),
                 clientId = clientIdGiven(input.type, input.clientId),
+                tenantId = tenantIdGiven(input.type, input.tenantId),
                 headers = referencedHeaders(input.workspaceId, input.headers.orEmpty()),
                 pluginFields = if (pluginType == null) mutableListOf() else input.pluginFields.orEmpty().toConnectionFields(),
             ),
@@ -187,6 +189,7 @@ class WorkspaceConnectionService(
                 smtpSecurity = held.smtpSecurity,
                 mailFolder = held.mailFolder,
                 clientId = held.clientId,
+                tenantId = held.tenantId,
                 headers = held.headers.map { HttpHeader(it.name, it.value, it.variableId) }.toMutableList(),
                 pluginFields = held.pluginFields.map { ConnectionField(it.name, it.value) }.toMutableList(),
             ).also {
@@ -386,6 +389,7 @@ class WorkspaceConnectionService(
         input.mailFolder?.let { connection.mailFolder = folderGiven(connection.type, it) }
         // Null leaves it as it is; an empty one takes it off.
         input.clientId?.let { connection.clientId = clientIdGiven(connection.type, it) }
+        input.tenantId?.let { connection.tenantId = tenantIdGiven(connection.type, it) }
         input.headers?.let { connection.headers = referencedHeaders(connection.workspaceId, it) }
         input.pluginFields?.let { connection.pluginFields = if (connection.pluginType == null) mutableListOf() else it.toConnectionFields() }
         // Last, so that neither a URL in the input nor a type changed by this
@@ -430,6 +434,7 @@ class WorkspaceConnectionService(
             connection.smtpFrom = null
             connection.smtpPort = null
             connection.clientId = null
+            connection.tenantId = null
             connection.urlOverride = null
             connection.headers = mutableListOf()
             connection.forgetLastCheck()
@@ -488,7 +493,7 @@ class WorkspaceConnectionService(
             pluginType = pluginType,
             preset = input.preset?.trim()?.ifEmpty { null },
             url = url,
-            authType = if (slack) AuthType.BEARER_TOKEN else if (input.type == ConnectionType.REDDIT) AuthType.NONE else input.authType ?: AuthType.NONE,
+            authType = if (slack) AuthType.BEARER_TOKEN else if (input.type == ConnectionType.REDDIT || input.type == ConnectionType.TEAMS) AuthType.NONE else input.authType ?: AuthType.NONE,
             secret = if (secretVariable == null) ownSecret else null,
             secretVariableId = secretVariable,
             clientCertificate = if (certificateVariable == null) ownCertificate else null,
@@ -503,6 +508,7 @@ class WorkspaceConnectionService(
             smtpSecurity = input.smtpSecurity ?: defaultSecurity(input.type),
             mailFolder = folderGiven(input.type, input.mailFolder),
             clientId = clientIdGiven(input.type, input.clientId),
+            tenantId = tenantIdGiven(input.type, input.tenantId),
             headers = referencedHeaders(input.workspaceId, input.headers.orEmpty()),
             pluginFields = if (pluginType == null) mutableListOf() else input.pluginFields.orEmpty().toConnectionFields(),
         )
@@ -527,6 +533,9 @@ class WorkspaceConnectionService(
         } else if (connection.type == ConnectionType.REDDIT) {
             // Asks Reddit for an app-only token: the one thing an id and a secret are for.
             reddit.check(connection)
+        } else if (connection.type == ConnectionType.TEAMS) {
+            // Asks the bot's tenant for a token: the app id, the tenant and the secret have to agree.
+            teams.check(connection)
         } else {
             connection.pluginType?.let { pluginChecks.ifAvailable?.check(connection, asTyped) }
                 ?: probe.check(credentials.target(connection), connection.type)
@@ -650,12 +659,17 @@ private fun defaultSecurity(type: ConnectionType): MailSecurity = when (type) {
 internal fun fixedUrl(type: ConnectionType): String? = when (type) {
     ConnectionType.SLACK -> SLACK_API_URL
     ConnectionType.REDDIT -> REDDIT_API_URL
+    ConnectionType.TEAMS -> TEAMS_API_URL
     else -> null
 }
 
-/** A Reddit app's client id as it is kept: only on REDDIT, trimmed, and nothing rather than blank. */
+/** An app's client id as it is kept: only on REDDIT and TEAMS, trimmed, and nothing rather than blank. */
 private fun clientIdGiven(type: ConnectionType, clientId: String?): String? =
-    clientId?.trim()?.takeIf { type == ConnectionType.REDDIT && it.isNotEmpty() }?.take(200)
+    clientId?.trim()?.takeIf { (type == ConnectionType.REDDIT || type == ConnectionType.TEAMS) && it.isNotEmpty() }?.take(200)
+
+/** A Teams bot's tenant as it is kept: only on TEAMS, trimmed, and nothing rather than blank. */
+private fun tenantIdGiven(type: ConnectionType, tenantId: String?): String? =
+    tenantId?.trim()?.takeIf { type == ConnectionType.TEAMS && it.isNotEmpty() }?.take(64)
 
 /** The folder as it is kept: only on IMAP, trimmed, and nothing rather than blank or the inbox spelled out. */
 private fun folderGiven(type: ConnectionType, folder: String?): String? =
@@ -724,8 +738,10 @@ data class CreateWorkspaceConnectionInput(
     val smtpSecurity: MailSecurity? = null,
     /** The folder an IMAP connection reads; null or empty reads the inbox. */
     val mailFolder: String? = null,
-    /** A Reddit connection's app's client id; its secret arrives as [secret]. */
+    /** A Reddit connection's app's client id, or a Teams bot's app id; its secret arrives as [secret]. */
     val clientId: String? = null,
+    /** A Teams bot's directory. */
+    val tenantId: String? = null,
     val headers: List<HttpHeaderInput>? = null,
     /** Whether new agents start with it granted; null is no. */
     val grantNewAgents: Boolean? = null,
@@ -793,8 +809,10 @@ data class UpdateWorkspaceConnectionInput(
     val smtpSecurity: MailSecurity? = null,
     /** The folder an IMAP connection reads. Null leaves it as it is; empty goes back to the inbox. */
     val mailFolder: String? = null,
-    /** A Reddit connection's app's client id. Null leaves it as it is; empty takes it off. */
+    /** A Reddit connection's app's client id, or a Teams bot's app id. Null leaves it as it is; empty takes it off. */
     val clientId: String? = null,
+    /** A Teams bot's directory. Null leaves it as it is; empty takes it off. */
+    val tenantId: String? = null,
     val headers: List<HttpHeaderInput>? = null,
     /** Null leaves them as they are; a list replaces them all. */
     val pluginFields: List<ConnectionFieldInput>? = null,
@@ -904,8 +922,10 @@ data class WorkspaceConnectionView(
     val smtpSecurity: MailSecurity,
     /** The folder an IMAP connection reads, as it will be read: `INBOX` where none was chosen. Null on any other type. */
     val mailFolder: String?,
-    /** A Reddit connection's app's client id; null on any other type. */
+    /** A Reddit connection's app's client id, or a Teams bot's app id; null on any other type. */
     val clientId: String?,
+    /** A Teams bot's directory; null on any other type. */
+    val tenantId: String? = null,
     val status: ConnectionStatus,
     /** What the last probe reported, for the settings screen. */
     val lastCheckMessage: String?,
@@ -984,6 +1004,7 @@ data class WorkspaceConnectionView(
         smtpSecurity = connection.smtpSecurity,
         mailFolder = if (connection.type == ConnectionType.IMAP) connection.mailFolder ?: INBOX else null,
         clientId = connection.clientId,
+        tenantId = connection.tenantId,
         status = connection.status,
         lastCheckMessage = connection.lastCheckMessage,
         lastCheckedAt = connection.lastCheckedAt?.format(DateTimeFormatter.ISO_OFFSET_DATE_TIME),

@@ -91,6 +91,7 @@ class SessionEventDecorators(
                 permissions.grantedTo(plugin), capabilities.grantedTo(plugin),
                 on = workspaceId, surface = SURFACE,
                 libraries = sources.librariesOf(plugin),
+                owner = plugin.key,
                 timeoutMillis = minOf(timeouts.forFunction(null, workspaceId) ?: MOST_MILLIS, MOST_MILLIS),
             )
         }.getOrElse { failure ->

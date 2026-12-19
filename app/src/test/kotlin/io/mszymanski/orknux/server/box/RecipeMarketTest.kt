@@ -111,7 +111,7 @@ class RecipeMarketTest(
     @Test
     fun `an install copies into the default catalog, or the one named, and remembers where it came from`() {
         val installed = install("chromium-in-a-box")
-        val defaultId = requireNotNull(catalogs.findFirstByIsDefaultTrue()?.id)
+        val defaultId = requireNotNull(catalogs.findFirstByIsDefaultTrueAndWorkspaceIdIsNull()?.id)
         installed.path("installMarketRecipe.catalogId").entity(String::class.java).isEqualTo(defaultId.toString())
         installed.path("installMarketRecipe.name").entity(String::class.java).isEqualTo("Chromium in a box")
         installed.path("installMarketRecipe.key").entity(String::class.java).isEqualTo("chromium-in-a-box")
@@ -214,7 +214,7 @@ class RecipeMarketTest(
     @Test
     fun `a recipe written here has nothing to update from`() {
         val local = recipes.save(
-            BoxRecipe(catalogId = requireNotNull(catalogs.findFirstByIsDefaultTrue()?.id), name = "Mine", key = "mine", content = "x", lastModifiedBy = "alice"),
+            BoxRecipe(catalogId = requireNotNull(catalogs.findFirstByIsDefaultTrueAndWorkspaceIdIsNull()?.id), name = "Mine", key = "mine", content = "x", lastModifiedBy = "alice"),
         )
         assertThat(codeOf(update(requireNotNull(local.id)))).isEqualTo("BoxRecipeNotFromMarket")
     }

@@ -50,7 +50,14 @@ data class SessionReader(val everyone: Boolean, val person: String, val chat: St
  * shape decides here too, and a group chat that has been deleted leaves its
  * agents' sessions to administrators only - though deleting one deletes them.
  *
- * Every other session - a workflow's, a task's, a Slack thread's - is the
+ * A Slack direct message with the bot is the person's in the same way
+ * (Orknux Personal): readable by an administrator and by the Orknux user the
+ * sender's Slack account is linked to, and by nobody else - nobody at all but
+ * administrators where the sender has not linked one. What marks one is its
+ * `session_slack_requester` row, `direct`, on it or on the conversation it was
+ * asked from - matched by key, as a chat's family is.
+ *
+ * Every other session - a workflow's, a task's, a Slack channel's thread - is the
  * workspace's, as it always was, including one a person carried on in a chat
  * with "Continue in chat": that session was keyed by its own work and stays
  * shared.
@@ -71,6 +78,8 @@ class SessionVisibility(
     private val chats: ChatSessionRepository,
     private val groups: GroupChatRepository,
     private val groupMembers: GroupChatMemberRepository,
+    /** Whose own conversation a session is: here, which Slack direct message it belongs to. */
+    private val privates: io.mszymanski.orknux.server.personal.PrivateConversations,
 ) {
 
     /**
@@ -83,7 +92,11 @@ class SessionVisibility(
     fun reader(within: Long? = null): SessionReader = SessionReader(
         everyone = access.isAdmin(),
         person = if (access.signedIn()) SecurityContextHolder.getContext().authentication?.name.orEmpty() else "",
-        chat = within?.let { sessions.findByIdOrNull(it) }?.let { chatOf(it.sessionKey) ?: groupFamilyOf(it.sessionKey) }.orEmpty(),
+        chat = within?.let { sessions.findByIdOrNull(it) }?.let { held ->
+            chatOf(held.sessionKey) ?: groupFamilyOf(held.sessionKey)
+                // An agent answering a Slack direct message reads that conversation and what it asked from there.
+                ?: privates.directMessageOf(held)?.let { dm -> sessions.findByIdOrNull(dm.llmSessionId)?.sessionKey }
+        }.orEmpty(),
     )
 
     /**
@@ -95,7 +108,11 @@ class SessionVisibility(
         if (reader.everyone) return true
         val key = session.sessionKey
         val chat = chatOf(key)
-        if (chat == null && !groupShaped(key)) return true
+        if (chat == null && !groupShaped(key)) {
+            val direct = privates.directMessageOf(session) ?: return true
+            if (reader.chat.isNotEmpty() && (key == reader.chat || key.startsWith(reader.chat + ":"))) return true
+            return reader.person.isNotEmpty() && privates.linkedTo(direct, reader.person)
+        }
         // Spelled as READABLE_SQL spells it: the family itself, or a key under it.
         if (reader.chat.isNotEmpty() && (key == reader.chat || key.startsWith(reader.chat + ":"))) return true
         if (reader.person.isEmpty()) return false
@@ -171,13 +188,44 @@ class SessionVisibility(
         }
 
         /**
+         * The Slack direct message a session aliased `s` belongs to - itself,
+         * or the conversation it was asked from, by key - as a subquery
+         * binding `r`, the requester row. The key's own `_` and `%` are
+         * escaped, so `slack_:1792.33` matches itself and what is keyed under
+         * it and not `slackX:1792.33`.
+         */
+        private const val DIRECT_FAMILY = """
+            select r.llmSessionId from io.mszymanski.orknux.server.device.SessionSlackRequester r,
+              io.mszymanski.orknux.server.llm.LlmSession p
+            where r.direct = true
+              and p.id = r.llmSessionId
+              and p.workspaceId = s.workspaceId
+              and (
+                s.sessionKey = p.sessionKey
+                or s.sessionKey like concat(replace(replace(replace(p.sessionKey, '\', '\\'), '%', '\%'), '_', '\_'), ':%') escape '\'
+              )
+        """
+
+        /**
          * [mayRead] in JPQL, over a session aliased `s`, reading the
          * [SessionReader]'s three fields as `:everyone`, `:person` and `:chat`.
          */
         const val READABLE_SQL = """
             (
               :everyone = true
-              or (s.sessionKey not like '$CHAT_KEY_LIKE' and s.sessionKey not like '$GROUP_KEY_LIKE')
+              or (
+                s.sessionKey not like '$CHAT_KEY_LIKE' and s.sessionKey not like '$GROUP_KEY_LIKE'
+                and not exists ($DIRECT_FAMILY)
+              )
+              or exists (
+                $DIRECT_FAMILY
+                  and exists (
+                    select l.id from io.mszymanski.orknux.server.slack.SlackLink l
+                    where l.userId = :person
+                      and l.slackUserId = r.slackUserId
+                      and (l.slackTeamId = '' or r.slackTeamId is null or l.slackTeamId = r.slackTeamId)
+                  )
+              )
               or (:chat <> '' and (s.sessionKey = :chat or s.sessionKey like concat(:chat, ':%')))
               or exists (
                 select c.id from io.mszymanski.orknux.server.chat.ChatSession c

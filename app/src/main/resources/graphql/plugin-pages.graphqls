@@ -1,0 +1,45 @@
+extend type Query {
+  """
+  Every page of every enabled plugin the person signed in may open: an Admin
+  page only to an administrator. The interface lists each under its section.
+  """
+  pluginPages: [PluginPage!]!
+}
+
+extend type Mutation {
+  """
+  Answers orknux.call(action, data) from inside a plugin's page: the plugin's
+  handle, given the call and the page's context. data and the answer are JSON
+  text. workspaceId is the workspace the page is open in, and is not read for
+  an Admin page, which only an administrator may use.
+  """
+  callPluginPage(plugin: String!, page: String!, workspaceId: ID, action: String!, data: String): String!
+}
+
+"""Where a plugin's page is listed: one of the top sections, or Admin."""
+enum PluginPagePerspective {
+  AI
+  CHAT
+  DESIGN
+  EXPLORE
+  FLOW
+  WORKSPACE
+  ADMIN
+}
+
+"""
+A page a plugin adds to the interface. It is drawn in the interface's own card,
+under its title and description, with the plugin's HTML in a sandboxed frame
+loaded from /api/plugin-pages/{plugin}/{name}/frame.
+"""
+type PluginPage {
+  """The plugin's key."""
+  plugin: String!
+  """The plugin's name, as Plugins lists it."""
+  pluginName: String!
+  """The page's name, unique within its plugin: part of its address."""
+  name: String!
+  title: String!
+  description: String
+  perspective: PluginPagePerspective!
+}

@@ -289,6 +289,11 @@ enum class Tunable(
         "ZIP archives: how many files one may hold",
         "Unpacked with zip_extract or pdf_fromHtmlZip, or packed with zip_files; each unpacked file becomes a scratchpad.",
     ),
+    MEMORY_IMPORT_MB(
+        "memory.import.mb", 25, 1, null, TuningSection.AGENTS, TuningUnit.MB,
+        "Memory imports: the most a file may hold",
+        "A .zip or .csv imported into a memory catalog, from the Memory page or a workflow; a zip is counted as it unpacks. It is held in memory while it is read.",
+    ),
     SQLITE_ROWS_MOST(
         "sqlite.rows.most", 100, 1, null, TuningSection.AGENTS, TuningUnit.ITEMS,
         "How many rows one SQLite query answers",

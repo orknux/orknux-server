@@ -67,6 +67,10 @@ class PluginRunner(
     private val memory: GuestMemory? = null,
     /** What the installation says a plugin's statement bound is; see [pluginStatements]. */
     private val tuning: io.mszymanski.orknux.workflow.ExecutionTuning = io.mszymanski.orknux.workflow.ExecutionTuning.DEFAULTS,
+    /** A plugin's own data, for `orknux.store`; null where nothing keeps it. */
+    private val pluginStore: PluginStore? = null,
+    /** Where a conversation came from, for `orknux.session.origin()`; null where nothing answers. */
+    private val origins: SessionOrigins? = null,
 ) {
 
     /*
@@ -114,6 +118,7 @@ class PluginRunner(
             .replace("%GRANTED%", HostHelpers.granted().prependIndent("  "))
             .replace("%LOG%", HostHelpers.log(HostHelpers.threshold(properties.logLevel)).prependIndent("  "))
             .replace("%STORE%", HostHelpers.sessionStore().prependIndent("  "))
+            .replace("%PLUGINSTORE%", HostHelpers.pluginStore("this plugin was not granted PLUGIN_STORE, or this call belongs to no workspace").prependIndent("  "))
             .replace("%SCRATCHPAD%", HostHelpers.scratchpads().prependIndent("  "))
             .replace("%TOOLS%", HostHelpers.agentTools().prependIndent("  "))
             .replace("%CRYPTO%", HostHelpers.crypto().prependIndent("  "))
@@ -256,6 +261,12 @@ class PluginRunner(
          * a number nobody had configured.
          */
         timeoutMillis: Long? = null,
+        /**
+         * The plugin's key, as the server loaded it: whose space `orknux.store`
+         * opens. Null binds no store. Taken from the server's row, never from
+         * the plugin's code, which could say it is somebody else.
+         */
+        owner: String? = null,
     ): ScriptResult {
         val started = System.nanoTime()
         val stopped = AtomicReference<Overrun?>(null)
@@ -263,7 +274,7 @@ class PluginRunner(
             val call = {
                 guard.bounded(stopped, { newContext(permissions, sizeOf(source, libraries), PythonGuest.isPython(source)) }, timeoutMillis) {
                     ScriptResult.Returned(
-                        invoke(it, source, functionName, arguments, settings, capabilities, on, surface, sessionId, libraries),
+                        invoke(it, source, functionName, arguments, settings, capabilities, on, surface, sessionId, libraries, owner),
                         millis(started),
                     )
                 }
@@ -304,6 +315,7 @@ class PluginRunner(
         surface: String,
         sessionId: Long?,
         libraries: List<PluginLibraryFile>,
+        owner: String? = null,
     ): String? {
         polyglot.eval("js", contract)
 
@@ -322,7 +334,7 @@ class PluginRunner(
         // As text, like everything else that crosses, so the harness stays one
         // cached source rather than being respliced per call.
         bindings.putMember(RESULT_LIMIT, properties.resultLimitChars.toString())
-        bind(bindings, capabilities, on, functionName, sessionId)
+        bind(bindings, capabilities, on, functionName, sessionId, owner)
         polyglot.eval("js", CALL)
 
         val error = bindings.getMember(ERROR)
@@ -761,6 +773,64 @@ class PluginRunner(
             emptyList()
         }
 
+        /*
+         * The pages it adds to the interface: each listed under one top
+         * section - or Admin - with a title, a line under it, and a `render`
+         * answering the HTML drawn inside the server's own page card. Only the
+         * shape is read here; the HTML is asked for when somebody opens the
+         * page. Optional, as decorators are.
+         */
+        val pages = if (plugin.hasMember("pages")) {
+            val declaredPages = plugin.invokeMember("pages")
+            if (!declaredPages.hasArrayElements()) {
+                return PluginInspection.Unreadable("pages() did not answer with an array")
+            }
+            if (declaredPages.arraySize > MAX_PAGES) {
+                return PluginInspection.Unreadable("pages() declared more than $MAX_PAGES pages")
+            }
+            val seen = mutableSetOf<String>()
+            (0 until declaredPages.arraySize).map { at ->
+                val one = declaredPages.getArrayElement(at)
+                val name = text(one, "name") ?: return PluginInspection.Unreadable("a page has no name")
+                if (!PAGE_NAME.matches(name)) {
+                    return PluginInspection.Unreadable("$name cannot be a page's name: a letter, then letters, digits or underscores, up to 64")
+                }
+                if (!seen.add(name)) return PluginInspection.Unreadable("it declares the page $name more than once")
+                val title = text(one, "title")?.trim()?.takeIf { it.isNotEmpty() }
+                    ?: return PluginInspection.Unreadable("the page $name has no title; it is what the menu and the heading say")
+                if (title.length > MAX_PAGE_TITLE_CHARS) {
+                    return PluginInspection.Unreadable("the page $name has a title of ${title.length} characters, and one is at most $MAX_PAGE_TITLE_CHARS")
+                }
+                val description = text(one, "description")?.trim()?.takeIf { it.isNotEmpty() }
+                if (description != null && description.length > MAX_PAGE_DESCRIPTION_CHARS) {
+                    return PluginInspection.Unreadable("the page $name has a description of ${description.length} characters, and one is at most $MAX_PAGE_DESCRIPTION_CHARS")
+                }
+                val perspective = text(one, "perspective")
+                    ?: return PluginInspection.Unreadable("the page $name does not say where it is listed")
+                if (perspective !in PAGE_PERSPECTIVES) {
+                    return PluginInspection.Unreadable(
+                        "the page $name is listed under $perspective, which is no part of the interface; it is one of ${PAGE_PERSPECTIVES.joinToString(", ")}",
+                    )
+                }
+                if (one.getMember("render")?.canExecute() != true) {
+                    return PluginInspection.Unreadable("the page $name has no render function; it is what the page shows")
+                }
+                val handle = one.getMember("handle")
+                if (handle != null && !handle.isNull && !handle.canExecute()) {
+                    return PluginInspection.Unreadable("the page $name has a handle that is not a function")
+                }
+                DeclaredPage(
+                    name = name,
+                    title = title,
+                    description = description,
+                    perspective = perspective,
+                    handles = handle != null && !handle.isNull,
+                )
+            }
+        } else {
+            emptyList()
+        }
+
         val asked = plugin.invokeMember("permissions")
         if (!asked.hasArrayElements()) {
             return PluginInspection.Unreadable("permissions() did not answer with an array")
@@ -965,6 +1035,7 @@ class PluginRunner(
             actions = actions,
             decorators = decorators,
             templates = templates,
+            pages = pages,
         )
     }
 
@@ -1095,7 +1166,7 @@ class PluginRunner(
      * could walk from it to a class loader; a plugin handed a string can read
      * the string.
      */
-    private fun bind(bindings: Value, capabilities: Set<PluginCapability>, on: Long?, named: String, sessionId: Long? = null) {
+    private fun bind(bindings: Value, capabilities: Set<PluginCapability>, on: Long?, named: String, sessionId: Long? = null, owner: String? = null) {
         /*
          * The logging door first, and outside the guard below: it is not a
          * capability and never needed granting - nothing is reached by it - so a
@@ -1265,6 +1336,24 @@ class PluginRunner(
                     val request = given.getOrNull(0)?.takeIf { it.isString }?.asString()
                         ?: return@ProxyExecutable """{"error":"a scratchpad request has to be a string"}"""
                     files.act(sessionId, request)
+                },
+            )
+        }
+
+        // Where this conversation came from, read off the session the call is made in.
+        val from = origins
+        if (from != null && sessionId != null) {
+            bindings.putMember(ORIGIN, ProxyExecutable { _ -> from.of(sessionId) })
+        }
+        // The plugin's own data: granted, in a workspace, and its own space - the key the server holds for it.
+        val kept = pluginStore
+        if (kept != null && owner != null && on != null && PluginCapability.PLUGIN_STORE in capabilities) {
+            bindings.putMember(
+                PLUGIN_STORE_DOOR,
+                ProxyExecutable { given ->
+                    val request = given.getOrNull(0)?.takeIf { it.isString }?.asString()
+                        ?: return@ProxyExecutable """{"error":"a store request has to be a string"}"""
+                    kept.act(owner, on, request)
                 },
             )
         }
@@ -1465,6 +1554,8 @@ class PluginRunner(
         const val STORE_UNSET = "__orknuxStoreUnset"
         const val STORE_KIND = "__orknuxStoreKind"
         const val SCRATCHPAD = "__orknuxScratchpad"
+        const val ORIGIN = "__orknuxSessionOrigin"
+        const val PLUGIN_STORE_DOOR = "__orknuxPluginStore"
 
         /**
          * The plugins' own logger, separate from this class's and from the
@@ -1574,6 +1665,24 @@ class PluginRunner(
         /** A template's envelope, as text, at most: a workflow with its agents and actions, not a workspace. */
         const val MOST_TEMPLATE_CHARS = 200_000
 
+        /** The most pages one plugin may add to the interface. `MAX_PAGES` in @orknux/plugin mirrors it. */
+        const val MAX_PAGES = 10
+
+        /** Where a page may be listed: the top sections, and Admin. `PAGE_PERSPECTIVES` in @orknux/plugin mirrors it. */
+        val PAGE_PERSPECTIVES = listOf("AI", "Chat", "Design", "Explore", "Flow", "Workspace", "Admin")
+
+        /** A page's title: a menu entry and a heading, not a sentence. */
+        const val MAX_PAGE_TITLE_CHARS = 60
+
+        /** The line under a page's heading. */
+        const val MAX_PAGE_DESCRIPTION_CHARS = 300
+
+        /** What a page's render may answer. */
+        const val MAX_PAGE_HTML_CHARS = 500_000
+
+        /** A page's name: part of its address. */
+        val PAGE_NAME = Regex("^[A-Za-z][A-Za-z0-9_]{0,63}$")
+
         /** What a decorator may decorate: the lines of a session's transcript, for now. */
         val DECORATOR_TARGETS = setOf("sessionEvent")
 
@@ -1623,6 +1732,8 @@ class PluginRunner(
                 else if (surface === 'types:validate') { declared = plugin.types(); method = 'validate'; }
                 else if (surface === 'connectionTypes:check') { declared = plugin.connectionTypes(); method = 'check'; }
                 else if (surface === 'decorators') { declared = plugin.decorators(); method = 'run'; }
+                else if (surface === 'pages:render') { declared = plugin.pages(); method = 'render'; }
+                else if (surface === 'pages:handle') { declared = plugin.pages(); method = 'handle'; }
                 else { declared = plugin.functions(); method = 'run'; }
                 var wanted = null;
                 for (var at = 0; at < declared.length; at++) {
@@ -1644,8 +1755,12 @@ class PluginRunner(
                  * arrow function, which has no `this` of its own, still reaches
                  * the connection the workspace pointed the plugin at. Issue #438.
                  */
-                if (surface === 'actions' || surface === 'decorators') {
+                if (surface === 'actions' || surface === 'decorators' || surface === 'pages:handle') {
                   args = [args[0], Object.assign({}, args[1] || {}, { settings: plugin.settings })];
+                }
+                // A page's render is handed its context alone, carrying the settings the same way.
+                if (surface === 'pages:render') {
+                  args = [Object.assign({}, args[0] || {}, { settings: plugin.settings })];
                 }
                 var limit = Number(globalThis.$RESULT_LIMIT);
                 Promise.resolve(wanted[method].apply(plugin, args)).then(
@@ -1827,6 +1942,19 @@ class PluginRunner(
               }
 
               /*
+               * The pages this plugin adds to the interface. Each is { name,
+               * title, description?, perspective, render, handle? }: listed
+               * under `perspective` - a top section, or Admin - and drawn in the
+               * server's page card, with what `render(context)` answers as the
+               * HTML inside a sandboxed frame. `orknux.call(action, data)` there
+               * is answered by `handle({ action, data }, context)`. Defaults to
+               * none.
+               */
+              pages() {
+                return [];
+              }
+
+              /*
                * The workflow templates this plugin brings, offered beside the
                * installation's own under Use template. Each is { name,
                * description?, envelope }: `envelope` is an export of what the
@@ -1932,6 +2060,7 @@ class PluginRunner(
 %GRANTED%
 %LOG%
 %STORE%
+%PLUGINSTORE%
 %SCRATCHPAD%
 %TOOLS%
 %CRYPTO%
@@ -2370,6 +2499,8 @@ sealed interface PluginInspection {
         val decorators: List<DeclaredDecorator> = emptyList(),
         /** The workflow templates it brings; see [DeclaredTemplate]. */
         val templates: List<DeclaredTemplate> = emptyList(),
+        /** The pages it adds to the interface; see [DeclaredPage]. */
+        val pages: List<DeclaredPage> = emptyList(),
         /**
          * The shapes it exports, each field shape-checked and no more.
          * Whether an `of` names one of these, and what reference that becomes,
@@ -2493,6 +2624,19 @@ data class DeclaredTemplate(
     val name: String,
     val description: String?,
     val envelope: String,
+)
+
+/**
+ * A page a plugin adds to the interface, as its `pages()` declared it: where it
+ * is listed and what it is called. What it shows is asked of `render` each time
+ * it is opened, and `handles` says whether the page can be answered at all.
+ */
+data class DeclaredPage(
+    val name: String,
+    val title: String,
+    val description: String?,
+    val perspective: String,
+    val handles: Boolean,
 )
 
 /**

@@ -86,6 +86,8 @@ class ActionNodeRunner(
     /** The plugin a PLUGIN_ACTION names, and what that plugin declares. Issue #438. */
     private val plugins: PluginRepository,
     private val pluginActions: PluginActions,
+    /** Orknux's own action that fills a memory catalog from a file; see [PluginActions.BUILT_IN_KEY]. */
+    private val memoryImport: io.mszymanski.orknux.server.memory.MemoryImportAction,
     /** Where what a function said on its way is written, under its step; see [logged]. */
     private val runLog: RunLogger,
     /** The numbers this reads from Admin -> Settings. Issue #453. */
@@ -560,6 +562,7 @@ class ActionNodeRunner(
         if (key == null || name == null) {
             return StepResult(StepStatus.SKIPPED, "${action.name} names no plugin action, so there was nothing to run.")
         }
+        if (key == PluginActions.BUILT_IN_KEY) return callBuiltIn(action, step, input, trigger, name)
         val plugin = plugins.findByKey(key)
             ?: throw ActionFailedException(
                 "${step.name} runs $name of the $key plugin, which is not loaded",
@@ -571,25 +574,7 @@ class ActionNodeRunner(
                 permanent = true,
             )
 
-        val given = expressions.parse(input)
-        val started = expressions.parse(trigger)
-        // The node's mappings, for the reason callFunction reads them: the
-        // action's own are only ever a seed for a node.
-        val byName = expressions.mappingsOf(step)
-        val handed = mapper.createObjectNode()
-        declared.parameters.forEach { parameter ->
-            val binding = byName[parameter.name] ?: return@forEach
-            val json = expressions.jsonOf(binding, given, started)
-            /*
-             * A reference that reached nothing is left out rather than sent as
-             * null: the field it named is not there, and "absent" is the
-             * answer that says so. A value somebody typed is always sent, null
-             * included, because typing it was saying something.
-             */
-            if (binding.reference && json == "null") return@forEach
-            handed.set(parameter.name, runCatching { mapper.readTree(json) }.getOrElse { mapper.nodeFactory.textNode(json) })
-        }
-
+        val handed = handedTo(declared, step, input, trigger)
         val result = caller.callPluginAction(
             plugin,
             name,
@@ -610,6 +595,51 @@ class ActionNodeRunner(
                 permanent = result.settled,
             )
         }
+    }
+
+    /** What a plugin action is handed: one object keyed by the parameters it declares, from the node's mappings. */
+    private fun handedTo(declared: PluginActionView, step: ExecutionStep, input: String?, trigger: String?): ObjectNode {
+        val given = expressions.parse(input)
+        val started = expressions.parse(trigger)
+        // The node's mappings, for the reason callFunction reads them: the
+        // action's own are only ever a seed for a node.
+        val byName = expressions.mappingsOf(step)
+        val handed = mapper.createObjectNode()
+        declared.parameters.forEach { parameter ->
+            val binding = byName[parameter.name] ?: return@forEach
+            val json = expressions.jsonOf(binding, given, started)
+            /*
+             * A reference that reached nothing is left out rather than sent as
+             * null: the field it named is not there, and "absent" is the
+             * answer that says so. A value somebody typed is always sent, null
+             * included, because typing it was saying something.
+             */
+            if (binding.reference && json == "null") return@forEach
+            handed.set(parameter.name, runCatching { mapper.readTree(json) }.getOrElse { mapper.nodeFactory.textNode(json) })
+        }
+        return handed
+    }
+
+    /**
+     * One of Orknux's own actions, named under [PluginActions.BUILT_IN_KEY]:
+     * handed what its declaration asks for, as a plugin's is, and answering
+     * the same way. A refusal is permanent - the file will not read better on
+     * a second try.
+     */
+    private fun callBuiltIn(action: WorkflowAction, step: ExecutionStep, input: String?, trigger: String?, name: String): StepResult {
+        val declared = pluginActions.declared(PluginActions.BUILT_IN_KEY, name)
+            ?: throw ActionFailedException("${step.name} runs $name, which Orknux does not have", permanent = true)
+        val handed = handedTo(declared, step, input, trigger)
+        val answer = when (name) {
+            io.mszymanski.orknux.server.memory.MemoryImportAction.NAME -> try {
+                memoryImport.run(action.workspaceId, handed)
+            } catch (refused: io.mszymanski.orknux.server.memory.MemoryImportAction.Refused) {
+                throw ActionFailedException("${step.name}: ${action.name} ${refused.why}", permanent = true)
+            }
+            else -> throw ActionFailedException("${step.name} runs $name, which Orknux does not have", permanent = true)
+        }
+        runLog.write(step.executionId, step.nodeKey, LogLevel.INFO, "${step.name}: $answer")
+        return StepResult(StepStatus.COMPLETED, handedOn(step, declared, mapper.writeValueAsString(answer), input))
     }
 
     /**

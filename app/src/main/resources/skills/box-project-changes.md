@@ -24,7 +24,8 @@ grant: box
     what you did not check.
 
 If a step fails and you cannot fix it, stop and say so. Do not skip ahead to
-committing.
+committing - unless the person tells you to go on without it: see
+**When the check cannot run**.
 
 ## Find the build tool
 
@@ -46,8 +47,32 @@ project trusts. On a Windows box (`orkbox_list` says so) use `mvnw.cmd` and
 `gradlew.bat`. A build that takes minutes: `orkbox_exec` with `wait: false`,
 then `orkbox_execution` with `wait_seconds` - load the Box Long Commands skill.
 
-If the build cannot run at all (no JDK, no network, a database it needs), say
-so and stop. Do not change code you cannot build.
+If the build cannot run at all (no JDK, no network, a database it needs,
+credentials the box does not have), say so and stop, and ask whether to go on
+without it.
+
+## When the check cannot run
+
+The checks are yours to run, not a rule over the person. Some projects cannot be
+built in a box at all - Terraform that needs cloud credentials, a build that
+needs the company network - and the team opens pull requests unchecked and lets
+CI or a reviewer check them. When you have said the check cannot run and the
+person tells you to make the change, commit it or open the pull request anyway,
+do it. Do not refuse, and do not ask again.
+
+Then:
+
+- Run what does work without the blocked part - a formatter, a linter, a syntax
+  or `validate` step that needs no credentials - and report it.
+- Open the pull request as a **draft** where the tool allows it, and write at
+  the top of its description: "Not built or tested: <why>." List the commands
+  you could not run, so the reviewer runs them.
+- Say the same in your report. Never call it verified.
+- Everything else still holds: your own branch, never `main` or `master`, never
+  `--force`, push only because they asked for a PR or a push.
+
+Their go-ahead covers this change. Ask again for the next one, unless they said
+the project is always done this way - then save that as a memory if you can.
 
 ## Editing files
 
@@ -74,8 +99,10 @@ so and stop. Do not change code you cannot build.
 - Run the build and the tests closest to your change, then what CI runs.
 - Read the output. `orkbox_output` gives the part `orkbox_exec` cut out. Look
   for `BUILD SUCCESS`, `Tests run: N, Failures: 0`, exit code 0.
-- **Never commit code that was not built.** If the tests fail because of your
-  change, fix it or tell the person; do not commit it as done.
+- **Never commit code that was not built**, unless the person told you to
+  after you said it cannot be built - see **When the check cannot run**. If the
+  tests fail because of your change, fix it or tell the person; do not commit it
+  as done.
 
 ## Commit, push, pull request
 

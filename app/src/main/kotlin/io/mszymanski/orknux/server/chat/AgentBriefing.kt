@@ -43,6 +43,8 @@ private const val HTML_SKILL = "Complex HTML"
  */
 @Service
 class AgentBriefing(
+    /** Whose own conversation a session is, for their private memories (Orknux Personal). */
+    private val privates: io.mszymanski.orknux.server.personal.PrivateConversations,
     /**
      * Asked rather than queried, so the briefing lists exactly what
      * `skill_list` will list and `skill_load` will load — including the skills
@@ -84,6 +86,9 @@ class AgentBriefing(
     private val mcpServers: org.springframework.beans.factory.ObjectProvider<io.mszymanski.orknux.server.agent.McpToolCaller>,
     /** What the boxes it may use show of the recipes. Through a provider, as the tools are. */
     private val boxRecipes: org.springframework.beans.factory.ObjectProvider<io.mszymanski.orknux.server.box.BoxRecipes>,
+    /** Who wrote a Slack direct message, and whether their Slack account is linked. */
+    private val slackRequesters: org.springframework.beans.factory.ObjectProvider<io.mszymanski.orknux.server.device.SlackRequesters>,
+    private val web: io.mszymanski.orknux.server.security.WebProperties,
 ) {
 
     /**
@@ -103,6 +108,45 @@ class AgentBriefing(
         listOfNotNull(agent.systemPrompt?.takeIf { it.isNotBlank() }, grants(agent, chattiness, session, initiative))
             .takeIf { it.isNotEmpty() }
             ?.joinToString("\n\n")
+
+    /**
+     * Whether the person writing in a Slack conversation has linked their Slack
+     * account, and the link that does it when they have not. Nothing else told
+     * an agent that linking exists: asked "let's link my account", one spent
+     * six minutes in the manual and concluded there was no such thing. The page
+     * at the link makes the code itself, so all the person does is paste one
+     * line back here, and the server answers that line - not the agent.
+     */
+    private fun slackLinkParagraph(agent: Agent, session: Long?): String? {
+        if (session == null) return null
+        val requester = slackRequesters.ifAvailable?.resolve(session, agent.workspaceId) ?: return null
+        val link = web.baseUrl.trimEnd('/').ifEmpty { "http://localhost:5173" } + "/link/slack"
+        val what = "their private memories, their own MCP servers, their Chrome through the Orknux extension, their computer through Orknux for Windows, and approving requests with a button"
+        return when (requester) {
+            is io.mszymanski.orknux.server.device.SlackRequester.NotLinked ->
+                "This is a Slack direct message from somebody whose Slack account is not linked to an Orknux account. " +
+                    "Linking is how Orknux knows who they are here, and gives this conversation $what. " +
+                    "Orknux itself posts them a Link my account button: unasked on their first message to you, as they ask to link " +
+                    "in their own words, whenever a tool needs to know who they are, and whenever they send `link` to you here. " +
+                    "When they ask to link their account, the button is already beside your answer: tell them to press it, sign in " +
+                    "and confirm - Orknux says here when it is done - and to send `link` to you here if they cannot see it. Never " +
+                    "write a link for it yourself - the button's is made for them alone - and do not search the manual for it. " +
+                    "Without Slack, it is Preferences -> Slack ($link)."
+            is io.mszymanski.orknux.server.device.SlackRequester.Person ->
+                "This Slack direct message is from ${requester.userId}, whose Slack account is linked to their Orknux account, " +
+                    "so it has $what. They manage the link under Preferences -> Slack ($link). If their Chrome is not connected, " +
+                    "Orknux posts them Install the extension and Pair my Chrome buttons when a browser tool needs it, or when they " +
+                    "send `pair` to you here; for their computer, Install Orknux for Windows and Pair my computer buttons when a " +
+                    "desktop tool needs it - tell them so when they ask how to connect either, and never write a pairing link yourself."
+            is io.mszymanski.orknux.server.device.SlackRequester.NotMember ->
+                "This Slack direct message is from a Slack account linked to ${requester.userId}, who is not a member of this workspace, " +
+                    "so nothing of theirs is used here. An administrator of the workspace has to add them first."
+            io.mszymanski.orknux.server.device.SlackRequester.InChannel ->
+                "A Slack account is linked to Orknux only from a direct message with this bot. If somebody here asks to link theirs, " +
+                    "tell them to message the bot directly and you will give them the link there."
+            io.mszymanski.orknux.server.device.SlackRequester.None -> null
+        }
+    }
 
     /**
      * The recipes of the boxes it may use: those a box marks Always named, to be
@@ -422,6 +466,7 @@ class AgentBriefing(
          * and changes nothing; what changes behaviour is being told when, and
          * the when is before answering from what it already believes.
          */
+        val person = privates.personOf(session)
         val remembered = memories.catalogsFor(agent).filter { it.memoryCount > 0 }
         if (remembered.isNotEmpty()) {
             /*
@@ -442,6 +487,24 @@ class AgentBriefing(
                 appendLine(if (writable.size > 1) ", naming the catalog: one of ${writable.joinToString(", ")}." else ".")
             }
         }
+
+        /*
+         * Orknux Personal: a person's own conversation - their chat, their
+         * Slack direct message - has their private catalog beside the
+         * workspace's. Said once, plainly, with the rule that keeps a private
+         * thing out of a catalog everybody reads.
+         */
+        if (person != null) {
+            memories.catalogsFor(agent, person).lastOrNull()?.let { own ->
+                parts += "This conversation is $person's own, and they have a private memory catalog, ${own.name}, " +
+                    "which only they see. Search it with memory_search for what they have told you before - their " +
+                    "preferences, their projects, who they work with. memory_save writes there unless you name a " +
+                    "catalog: keep what is about them there, and put only what the whole workspace should know in " +
+                    "one of the workspace's catalogs."
+            }
+        }
+
+        slackLinkParagraph(agent, session)?.let { parts += it }
 
         diagramsParagraph(agent)?.let { parts += it }
         designParagraph(agent)?.let { parts += it }
@@ -579,7 +642,8 @@ class AgentBriefing(
                 parts += "Before you change, commit or push anything in a repository in a box, load the " +
                     "box-project-changes skill (" + marker + io.mszymanski.orknux.server.agent.BuiltInSkills.PROJECT_CHANGES +
                     "): build and test before committing, work on a new branch, never push to main or master, " +
-                    "and open a pull request."
+                    "and open a pull request. Where the build or tests cannot run in the box and the person tells " +
+                    "you to go on anyway, do: open it as a draft that says it was not built or tested."
             }
         }
 

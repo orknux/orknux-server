@@ -141,6 +141,25 @@ class ClientPairings(
     private val internal: org.springframework.beans.factory.ObjectProvider<io.mszymanski.orknux.server.user.InternalAuthentication>,
 ) {
 
+    /**
+     * A code for [username] made where they are not signed in - asked for from
+     * a Slack direct message, by the Slack account linked to them - so it
+     * carries no authorities at all: never those of whatever thread asks, and
+     * nothing a directory said at a sign-in that did not happen here. What it
+     * is traded for still opens the client doors as them, with the roles
+     * assigned here.
+     */
+    @Transactional
+    fun startUnsigned(username: String): IssuedPairingCode {
+        val before = SecurityContextHolder.getContext().authentication
+        SecurityContextHolder.clearContext()
+        try {
+            return start(username)
+        } finally {
+            SecurityContextHolder.getContext().authentication = before
+        }
+    }
+
     /** A new code for [username], valid for a few minutes and once. */
     @Transactional
     fun start(username: String): IssuedPairingCode {

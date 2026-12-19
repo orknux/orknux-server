@@ -28,6 +28,7 @@ class PluginExceptionResolver : DataFetcherExceptionResolverAdapter() {
             is PluginDeclarationInvalidException,
             
             is PluginIdInvalidException,
+            is PluginPageRefusedException,
             is PluginPermissionUnknownException,
             is PluginCapabilityUnknownException,
             is PluginAgreementNeededException,

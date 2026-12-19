@@ -167,7 +167,7 @@ class ClaudeCodeChats(
             if (permissions[requestId]?.first == user) {
                 val allow = found.groupValues[1].lowercase().startsWith("y")
                 val sent = links.post(user, DeviceKind.CLAUDE, "permission", mapper.valueToTree(mapOf("request_id" to requestId, "behavior" to if (allow) "allow" else "deny")))
-                if (!sent) return NOT_CONNECTED
+                if (!sent) return notConnected()
                 permissions.remove(requestId)
                 return if (allow) "Allowed. Claude Code carries on." else "Denied. Claude Code was told no."
             }
@@ -178,7 +178,7 @@ class ClaudeCodeChats(
         val sent = links.leave(user, DeviceKind.CLAUDE, "message", mapper.valueToTree(meta + ("chat_id" to place) + ("text" to content)))
         if (sent == null) {
             waiting.remove(place)
-            return NOT_CONNECTED
+            return notConnected()
         }
         // Whether it ever reached Claude Code decides what the end of the wait says: "still working" over a
         // message nobody took was a promise of an answer that could never come, and the chat kept it for ever.
@@ -248,6 +248,16 @@ class ClaudeCodeChats(
 
     private fun base() = web.baseUrl.trimEnd('/')
 
+    /**
+     * What a message to a Claude Code that is not connected answers: that it
+     * was not sent - nothing is kept for a session that is not there, so it
+     * has to be sent again - and the command that starts one, as a block the
+     * chat draws with Copy. The page draws the full setup under it, per
+     * operating system; this is what an older client or a log shows.
+     */
+    fun notConnected(): String =
+        "$NOT_CONNECTED Start it with the Orknux channel, then send this again:\n\n```\n$START_COMMAND\n```"
+
     /** A message from Claude Code with no turn waiting for it, written into the chat and shown to a page open on it. */
     private fun arrived(chatId: Long, text: String) {
         try {
@@ -283,9 +293,16 @@ class ClaudeCodeChats(
 
         const val UNAVAILABLE = "My Claude Code is switched off on this server."
 
-        const val NOT_CONNECTED =
-            "Your Claude Code isn't connected. Start Claude Code with the Orknux channel plugin - its README " +
-                "has the command - and send this again."
+        /** The first sentence of [notConnected]: the message was not sent, and is not kept. */
+        const val NOT_CONNECTED = "Your Claude Code isn't connected, so this was not sent."
+
+        /**
+         * How a person starts Claude Code with the Orknux channel. The
+         * development flag while channels are a research preview and this one
+         * is not on Anthropic's approved list; plain `--channels` once it is,
+         * or where an organisation approves it.
+         */
+        const val START_COMMAND = "claude --dangerously-load-development-channels plugin:orknux@orknux"
 
         const val STILL_WORKING = "Claude Code is still working on this. Its answer will appear here when it is ready."
 

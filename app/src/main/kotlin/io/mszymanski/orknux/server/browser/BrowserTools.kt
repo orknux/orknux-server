@@ -33,6 +33,9 @@ class BrowserTools(parts: DeviceToolsParts) : DeviceTools(parts, DeviceKind.BROW
     override val screenshotTool: String get() = SCREENSHOT
     override val prefix: String get() = "browser_"
 
+    /** The person who wrote to the bot in a Slack direct message, once their Slack account is linked. */
+    override val reachableFromSlackDm: Boolean get() = true
+
     /**
      * browser_scroll is three actions on the extension's side. The plain call -
      * a screen up or down - stays `scroll`, which every extension knows. One
@@ -242,6 +245,10 @@ class BrowserTools(parts: DeviceToolsParts) : DeviceTools(parts, DeviceKind.BROW
                 "address behind a link; with collect it scrolls a whole list and gathers it in one call. Prefer doing a step on a web page yourself to describing it to them. You act as them, " +
                 "signed in as them, so ask before anything that spends money, deletes, or sends something in their " +
                 "name. When a browser tool says no browser is connected, tell them to open the Orknux side panel " +
-                "in Chrome and connect it."
+                "in Chrome and connect it. The browser is reachable only from Orknux's own chat and from a Slack " +
+                "direct message with this bot - never from a Slack channel, a private one included; when a browser " +
+                "tool refuses, pass on what it says, including any link it gives. Asked from a Slack direct message " +
+                "to connect the browser, call $TABS: where it is not connected, the answer carries a pairing link " +
+                "made for them to paste into the extension."
     }
 }

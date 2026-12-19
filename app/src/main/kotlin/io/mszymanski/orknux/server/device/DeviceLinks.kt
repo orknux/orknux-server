@@ -26,13 +26,15 @@ enum class DeviceKind(val path: String, val said: String, val howToConnect: Stri
         "browser",
         "browser",
         "Ask them to open the Orknux extension's side panel in Chrome and connect it to this server; the browser tools work while it is open.",
-        "https://github.com/orknux/orknux-chrome",
+        // orknux.ai's redirect to the Chrome Web Store listing; what is handed out is ClientInstalls' answer.
+        InstallLinks.FALLBACK_CHROME,
     ),
     DESKTOP(
         "desktop",
         "computer",
         "Ask them to start Orknux for Windows or Orknux for Linux on their computer and connect it to this server; the desktop tools work while it is connected.",
-        "https://github.com/orknux/orknux-windows",
+        // orknux.ai's redirect to wherever Orknux for Windows is installed from now: its page, or a store later.
+        "https://orknux.ai/install/windows",
     ),
     CLAUDE(
         "claude",
@@ -80,7 +82,11 @@ data class DevicePresence(val user: String, val kind: DeviceKind, val client: St
  * client that was closed does not say goodbye.
  */
 @Service
-class DeviceLinks(private val tuning: Tuning) {
+class DeviceLinks(
+    private val tuning: Tuning,
+    /** Told when a client starts asking after a while of not, so what shows it elsewhere - the Slack Home tab - is drawn again. */
+    private val events: org.springframework.context.ApplicationEventPublisher? = null,
+) {
 
     /** The clock presence is measured by; a test moves it. */
     internal var clock: Clock = Clock.systemUTC()
@@ -94,6 +100,10 @@ class DeviceLinks(private val tuning: Tuning) {
         @Volatile var asking: Int = 0
         /** When it began asking, after a while of not: which of two computers was connected last. */
         @Volatile var since: Instant = Instant.EPOCH
+        /** It said it was going: not connected, whatever its last poll left behind, until it asks again. */
+        @Volatile var gone: Boolean = false
+        /** Whether it was last announced as connected, so the sweep announces each change once. */
+        @Volatile var announced: Boolean = false
     }
 
     /**
@@ -154,20 +164,28 @@ class DeviceLinks(private val tuning: Tuning) {
      */
     fun next(user: String, kind: DeviceKind, client: String?, version: String?, waitMillis: Long, instance: String? = null): DeviceCommand? {
         forget()
+        sweep()
         // A desktop client says which system it is and nothing more, and a person's Windows and Linux computers are
         // two computers: each its own link, by that name.
         val named = instance ?: if (kind == DeviceKind.DESKTOP) client else null
         val link = linkOf(user, kind, named?.take(CLIENT_LENGTH).orEmpty())
-        if (!connected(link)) link.since = clock.instant()
+        val arriving = !connected(link)
+        link.gone = false
+        if (arriving) link.since = clock.instant()
         link.client = client?.take(CLIENT_LENGTH)
         link.version = version?.take(CLIENT_LENGTH)
         link.lastSeen = clock.instant()
+        if (arriving && !link.announced) {
+            link.announced = true
+            announce(DeviceConnected(user, kind))
+        }
         synchronized(link) { link.asking++ }
         try {
             return link.queue.poll(waitMillis, TimeUnit.MILLISECONDS)
         } finally {
             synchronized(link) { link.asking-- }
-            link.lastSeen = clock.instant()
+            // A poll still out when the client said goodbye does not bring it back.
+            if (!link.gone) link.lastSeen = clock.instant()
         }
     }
 
@@ -206,9 +224,72 @@ class DeviceLinks(private val tuning: Tuning) {
         return DevicePresence(link.user, link.kind, link.client, link.version, link.lastSeen)
     }
 
+    /**
+     * The client said it is going: not connected from now, and announced so.
+     * Its poll still waiting on the server is left to end by itself, and
+     * changes nothing when it does.
+     */
+    fun bye(user: String, kind: DeviceKind, client: String?, instance: String?) {
+        val named = instance ?: if (kind == DeviceKind.DESKTOP) client else null
+        val link = links[Key(user, kind, named?.take(CLIENT_LENGTH).orEmpty())] ?: return
+        link.gone = true
+        link.lastSeen = Instant.EPOCH
+        sweep()
+    }
+
+    /**
+     * Announces every client that stopped counting as connected since it was
+     * last announced - one that said goodbye, or one that simply stopped
+     * asking - once each. Run on every poll and every goodbye, and by
+     * [SWEEP_EVERY] on its own, so a computer switched off is noticed too.
+     */
+    fun sweep() {
+        links.values.filter { it.announced && !connected(it) }.forEach { link ->
+            link.announced = false
+            announce(DeviceDisconnected(link.user, link.kind))
+        }
+    }
+
+    /** Told on a thread of its own: a poll is never kept waiting on whoever listens. */
+    private fun announce(event: Any) {
+        val publisher = events ?: return
+        Thread.ofVirtual().name("device-links-announce").start { runCatching { publisher.publishEvent(event) } }
+    }
+
+    /**
+     * The sweep's clock. Stopped with the context: a thread left looping holds
+     * this bean, and through [events] the whole context it belonged to - the
+     * test suite closes contexts as it goes, and every one would stay in memory.
+     */
+    internal val sweeper: Thread? =
+        // Only where somebody listens; a test's DeviceLinks has nobody and runs no clock.
+        if (events == null) null else Thread.ofVirtual().name("device-links-sweep").unstarted {
+                while (true) {
+                    try {
+                        Thread.sleep(SWEEP_EVERY.toMillis())
+                        sweep()
+                    } catch (_: InterruptedException) {
+                        return@unstarted
+                    } catch (_: Exception) {
+                        // A failed announcement is retried on the next sweep.
+                    }
+                }
+            }
+
+    init {
+        sweeper?.start()
+    }
+
+    @jakarta.annotation.PreDestroy
+    fun stop() {
+        sweeper?.interrupt()
+    }
+
     private fun connected(link: Link): Boolean =
-        link.asking > 0 ||
-            link.lastSeen.isAfter(clock.instant().minusSeconds(tuning[Tunable.DEVICE_CONNECTED_SECONDS].toLong()))
+        !link.gone && (
+            link.asking > 0 ||
+                link.lastSeen.isAfter(clock.instant().minusSeconds(tuning[Tunable.DEVICE_CONNECTED_SECONDS].toLong()))
+            )
 
     /**
      * Asks [user]'s device of [kind] to do [action], and waits for its answer.
@@ -262,6 +343,8 @@ class DeviceLinks(private val tuning: Tuning) {
     }
 
     private companion object {
+        /** How often a client that stopped asking without a goodbye is looked for. */
+        val SWEEP_EVERY: java.time.Duration = java.time.Duration.ofSeconds(15)
         const val CLIENT_LENGTH = 120
         const val FORGOTTEN_SECONDS = 3600L
     }
@@ -287,9 +370,21 @@ class DeviceUnansweredException(kind: DeviceKind, seconds: Long) : RuntimeExcept
         "snapshot before acting again.",
 )
 
-/** Said to the agent: this conversation is nobody's, so there is no device it could mean. */
-class DeviceNobodyException(kind: DeviceKind) : RuntimeException(
-    "This conversation does not belong to a person - it is a workflow step, a Slack thread or something " +
-        "else run on nobody's behalf - so there is no ${kind.said} for it to use. These tools work in a chat, " +
-        "or a task somebody started.",
+/**
+ * Said to the agent: this conversation is nobody's, so there is no device it
+ * could mean - or, with [why], the particular reason, worded so the agent can
+ * pass it on to the person.
+ */
+class DeviceNobodyException(kind: DeviceKind, why: String? = null) : RuntimeException(
+    why ?: (
+        "This conversation does not belong to a person - it is a workflow step, a Slack thread or something " +
+            "else run on nobody's behalf - so there is no ${kind.said} for it to use. These tools work in a chat, " +
+            "or a task somebody started."
+        ),
 )
+
+/** [user]'s client of [kind] began asking for work after a while of not: it is connected now. */
+data class DeviceConnected(val user: String, val kind: DeviceKind)
+
+/** [user]'s client of [kind] stopped counting as connected: it said goodbye, or stopped asking. */
+data class DeviceDisconnected(val user: String, val kind: DeviceKind)

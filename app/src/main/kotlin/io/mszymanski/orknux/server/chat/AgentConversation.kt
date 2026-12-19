@@ -161,6 +161,19 @@ interface RoundWatch {
      */
     fun reading(total: Long, cached: Long, processed: Long) = Unit
 
+    /**
+     * The turn is waiting [seconds] before asking the provider again, because
+     * it was rate limited ([why], the provider's own words): attempt [attempt]
+     * of [of]. Told at the start of the wait.
+     *
+     * A rate limit was waited out in silence - fifteen seconds, then thirty, up
+     * to two minutes a time, five times - and a chat showed nothing for those
+     * six minutes but the question it had been asked, then at most a banner
+     * that went with the next thing done. The session log said so; the person
+     * waiting was not reading it.
+     */
+    fun waiting(why: String, seconds: Long, attempt: Int, of: Int) = Unit
+
     /** A call, the moment it is dispatched and before its tool has run. */
     fun called(at: Int, tool: String, arguments: String) = Unit
 
@@ -813,6 +826,8 @@ class AgentConversation(
             },
             loading = loading,
             granted = { it in grantedLate },
+            // A chat's chat_attach_file where attachments are off: found and said why, never loaded.
+            withheld = { lending?.withheld().orEmpty() },
         )
         var finder = if (!frame.hunting) null else finderOver(findable)
         var hunt = if (finder == null) lending else sheds(lending, finder)
@@ -1359,6 +1374,7 @@ class AgentConversation(
                                     "${wait.toSeconds()} seconds ($limited of ${tuning[io.mszymanski.orknux.server.tuning.Tunable.RATE_LIMIT_RETRIES]}).",
                             )
                         }
+                        watch?.waiting(answer.reason, wait.toSeconds(), limited, tuning[io.mszymanski.orknux.server.tuning.Tunable.RATE_LIMIT_RETRIES])
                         if (pauseUnlessHungUp(wait, hangup)) return@repeat
                     }
                     if (!answer.replyFault || answer.permanent || retried >= settings.unusableReplyRetries()) {
@@ -1701,10 +1717,13 @@ class AgentConversation(
                             null
                         }
                         val readBefore = readAs?.let { skillsRead[it] }
-                        val got = if (readBefore != null) {
-                            alreadyRead(call, readBefore)
-                        } else try {
-                            if (call.name == ToolRun.NAME) {
+                        /*
+                         * How this round runs one call: a lent shed's, a tool held back, one granted
+                         * too late, or the agent's own. Named, so a program code_run runs reaches the
+                         * same tools by the same road - the chat's zip_files and file tools included,
+                         * which only a shed holds - with the same refusals. See [CodeRunTools.ROUND].
+                         */
+                        fun dispatched(call: ToolCall): String = if (call.name == ToolRun.NAME) {
                                 // One that named no tool, or itself: nothing to run.
                                 ToolRun.refusal(call)
                             } else if (hunt?.handles(call.name) == true) {
@@ -1727,6 +1746,16 @@ class AgentConversation(
                             } else {
                                 // The turn's hangup goes with the call, so a tool blocked on something - a box command - can be stopped by Stop too.
                                 Hangup.during(hangup) { tools.run(current, call, into) }
+                            }
+                        val got = if (readBefore != null) {
+                            alreadyRead(call, readBefore)
+                        } else try {
+                            val before = CodeRunTools.ROUND.get()
+                            CodeRunTools.ROUND.set(::dispatched)
+                            try {
+                                dispatched(call)
+                            } finally {
+                                CodeRunTools.ROUND.set(before)
                             }
                         } catch (halted: AgentRoundHalted) {
                             // The lent tool ended the round. What it did is

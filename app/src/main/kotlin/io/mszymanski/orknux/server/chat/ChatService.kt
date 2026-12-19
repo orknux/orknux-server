@@ -1295,6 +1295,11 @@ class ChatService(
             second.widgets(widgets)
         }
 
+        override fun waiting(why: String, seconds: Long, attempt: Int, of: Int) {
+            first?.waiting(why, seconds, attempt, of)
+            second.waiting(why, seconds, attempt, of)
+        }
+
         override fun said(text: String) {
             first?.said(text)
             second.said(text)
@@ -1609,6 +1614,36 @@ class ChatService(
      * it goes back — nothing was displaced, so there is no earlier take to
      * remember.
      */
+    /**
+     * "Ask again" in a chat answered by the person's own Claude Code: the last
+     * thing they said, sent to their Claude Code once more - after it was not
+     * connected, most often. The answer under it comes off first, kept as a
+     * take as a model's regenerated answer is, so the chat ends on the
+     * question again and the new answer takes its place.
+     *
+     * @return the chat, and the words to send.
+     */
+    @Transactional
+    fun beginClaudeCodeAgain(id: Long): Pair<ChatSession, String> {
+        val session = sessions.findByIdOrNull(id) ?: throw ChatSessionNotFoundException(id)
+        val thread = history.findByConversationId(session.conversationId)
+        val last = thread.lastOrNull() ?: throw ChatNothingToRegenerateException("Nothing has been said in this chat yet")
+        val unanswered = last.messageType == MessageType.USER
+        if (!unanswered && last.messageType != MessageType.ASSISTANT) {
+            throw ChatNothingToRegenerateException("The last thing in this chat is not an answer")
+        }
+        val asked = if (unanswered) thread else thread.dropLast(1)
+        val question = asked.lastOrNull { it.messageType == MessageType.USER }?.text?.trim()
+            ?.takeIf { it.isNotEmpty() } ?: throw ChatNothingToRegenerateException("There is no question here to ask again")
+        if (!unanswered) {
+            takes.save(ChatAnswerTake(chatSessionId = requireNotNull(session.id), messageIndex = thread.size - 1, content = last.text.orEmpty()))
+            history.saveAll(session.conversationId, asked)
+        }
+        session.lastMessageAt = OffsetDateTime.now()
+        sessions.save(session)
+        return session to question
+    }
+
     @Transactional
     fun abandonRegenerate(id: Long) {
         val session = sessions.findByIdOrNull(id) ?: return

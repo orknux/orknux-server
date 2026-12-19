@@ -1430,7 +1430,7 @@ class ComponentImporter(
                             io.mszymanski.orknux.server.box.RecipeVisibility.valueOf(held.path("mark").asString(""))
                         }.getOrNull() ?: return@mapNotNull null
                         val box = boxes.byName(held.path("box").asString("")) ?: return@mapNotNull null
-                        val recipe = boxRecipes.findByKeyIgnoreCase(held.path("recipe").asString("")) ?: return@mapNotNull null
+                        val recipe = boxRecipes.keyedFor(held.path("recipe").asString(""), workspaceId) ?: return@mapNotNull null
                         io.mszymanski.orknux.server.agent.AgentRecipeMark(box.id, requireNotNull(recipe.id), mark)
                     }.distinctBy { it.boxRef to it.recipeId }.toMutableList(),
                     variableCatalogs = node.names("variableCatalogs")

@@ -3,6 +3,7 @@ package io.mszymanski.orknux.connector.connection
 import io.mszymanski.orknux.connector.cluster.ClusterLeader
 import com.google.gson.JsonParser
 import com.slack.api.bolt.App
+import com.slack.api.model.event.AppHomeOpenedEvent
 import com.slack.api.model.event.AppMentionEvent
 import com.slack.api.model.event.MessageBotEvent
 import com.slack.api.model.event.MessageEvent
@@ -481,6 +482,27 @@ class SlackListener(
          */
         app.event(MessageFileShareEvent::class.java) { payload, context ->
             receive(id, workspaceId, payload.event, payload.teamId)
+            context.ack()
+        }
+
+        /*
+         * The app opened in Slack, on its Home tab or its Messages tab.
+         * Acknowledged at once and handed on off the socket's thread: what
+         * the Home tab then shows is asked of the database and published back
+         * to Slack, which is more than Slack's three seconds should wait on.
+         * Arrives only where the app subscribes to `app_home_opened`.
+         */
+        app.event(AppHomeOpenedEvent::class.java) { payload, context ->
+            lastEvents[id] = Instant.now()
+            val opened = payload.event
+            val user = opened?.user
+            if (user != null) {
+                val event = SlackHomeOpened(id, workspaceId, user, payload.teamId, opened.tab)
+                dispatcher.execute {
+                    runCatching { events.publishEvent(event) }
+                        .onFailure { log.warn("A Slack Home opened on connection {} could not be handled: {}", id, it.message) }
+                }
+            }
             context.ack()
         }
 

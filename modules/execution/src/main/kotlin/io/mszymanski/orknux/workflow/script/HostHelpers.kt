@@ -824,6 +824,19 @@ internal object HostHelpers {
 
     fun sessionStore(): String = """
         session: {
+          /**
+           * Where this conversation came from, as far as anything can answer
+           * back to it: for a Slack-started one { source: 'slack', connection,
+           * channel, threadTs, user, direct }. Null for a conversation started
+           * anywhere else, or a call made inside none.
+           */
+          origin() {
+            const door = globalThis.__orknuxSessionOrigin;
+            if (door === undefined) return null;
+            const said = door();
+            return said === null || said === undefined ? null : JSON.parse(said);
+          },
+
           store: {
             /**
              * Stores one value under a key, replacing what was there. The value
@@ -887,6 +900,42 @@ internal object HostHelpers {
               door(String(key));
               return { ok: true };
             },
+          },
+        },
+    """.trimIndent()
+
+    /**
+     * `orknux.store`, a plugin's own data kept between calls, in each workspace
+     * it runs in. Every value makes the trip as JSON. [absent] is what is said
+     * where the door is not bound: the plugin was not granted PLUGIN_STORE, or
+     * the call belongs to no workspace.
+     */
+    fun pluginStore(absent: String): String = """
+        store: {
+          /** What [key] holds, parsed; null where it holds nothing. */
+          get(key) {
+            const door = globalThis.__orknuxPluginStore;
+            if (door === undefined) return null;
+            const said = JSON.parse(door(JSON.stringify({ op: 'get', key: String(key) })));
+            return said.value === undefined ? null : said.value;
+          },
+          /** Keeps [value] under [key], replacing what was there: { ok: true } or { error }. */
+          put(key, value) {
+            const door = globalThis.__orknuxPluginStore;
+            if (door === undefined) return { error: '$absent' };
+            return JSON.parse(door(JSON.stringify({ op: 'put', key: String(key), value: value === undefined ? null : value })));
+          },
+          /** Removes [key], if it held anything: { ok: true } or { error }. */
+          delete(key) {
+            const door = globalThis.__orknuxPluginStore;
+            if (door === undefined) return { error: '$absent' };
+            return JSON.parse(door(JSON.stringify({ op: 'delete', key: String(key) })));
+          },
+          /** The keys starting with [prefix], in order, with their values: { entries: [{ key, value }] } or { error }. */
+          list(prefix, limit) {
+            const door = globalThis.__orknuxPluginStore;
+            if (door === undefined) return { error: '$absent' };
+            return JSON.parse(door(JSON.stringify({ op: 'list', prefix: prefix === undefined || prefix === null ? '' : String(prefix), limit: limit === undefined ? 100 : Number(limit) })));
           },
         },
     """.trimIndent()

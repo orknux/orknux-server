@@ -30,6 +30,11 @@ import tools.jackson.databind.node.JsonNodeFactory
  */
 @Component
 class SlackQuestion(
+    /** Who a Slack user is here, and whether they administer a workspace: a grant is theirs to give or not. */
+    private val links: io.mszymanski.orknux.server.slack.SlackLinks,
+    private val personalAccess: io.mszymanski.orknux.server.personal.PersonalAccess,
+    /** Who wrote the message a conversation answers: whether to ask an administrator is theirs to say. */
+    private val slackRequesters: io.mszymanski.orknux.server.device.SessionSlackRequesterRepository,
     private val requests: InteractionRequestRepository,
     private val interactions: Interactions,
     private val outgoing: OutgoingMessages,
@@ -44,7 +49,43 @@ class SlackQuestion(
     fun pressed(choice: SlackChoice) {
         val (requestId, _) = parse(choice.actionId) ?: return
         val request = requests.findByIdOrNull(requestId) ?: return
-        val by = choice.userName?.let { "@$it" } ?: choice.userId?.let { "<@$it>" } ?: "Someone in Slack"
+        /*
+         * A grant request gives an agent tools for good, so it is answered only
+         * by somebody who administers the workspace - known here by the Slack
+         * account they linked - and is recorded as them. Anybody else's press
+         * changes nothing and is told so.
+         */
+        /*
+         * Whether to ask an administrator is the asker's to say, not anybody's
+         * in the channel: only the Slack user whose message the conversation
+         * answers may press it.
+         */
+        if (request.kind == GrantRequestTools.ESCALATE_KIND) {
+            val asker = slackRequesters.findByIdOrNull(request.llmSessionId)?.slackUserId
+            if (asker == null || asker != choice.userId) {
+                choice.channel?.let { channel ->
+                    outgoing.send(choice.connectionId, channel, "Only <@${asker ?: "the person who asked"}> can answer this.", choice.messageTs, request.workspaceId)
+                }
+                return
+            }
+        }
+        val granter = if (request.kind == GrantRequestTools.KIND) {
+            val linked = choice.userId?.let { links.userFor(null, it) }
+            if (linked == null || !personalAccess.administers(linked, request.workspaceId)) {
+                choice.channel?.let { channel ->
+                    outgoing.send(
+                        choice.connectionId, channel,
+                        "Only somebody who administers this workspace in Orknux, with their Slack account linked, can answer this.",
+                        choice.messageTs, request.workspaceId,
+                    )
+                }
+                return
+            }
+            linked
+        } else {
+            null
+        }
+        val by = granter ?: choice.userName?.let { "@$it" } ?: choice.userId?.let { "<@$it>" } ?: "Someone in Slack"
         val labels = InteractionOptions.decode(request.options).associate { it.id to it.label }
         val said = if (request.chosen != null) {
             "Already answered by ${request.chosenBy}: " + request.chosen!!.split(",").joinToString(", ") { labels[it] ?: it }
@@ -52,7 +93,9 @@ class SlackQuestion(
             return
         } else {
             try {
-                interactions.answer(request, choice.chosen, null, by)
+                // A grant is recorded as the administrator who gave it: as them for this one answer, and nothing else.
+                if (granter != null) asPerson(granter) { interactions.answer(request, choice.chosen, null, by) }
+                else interactions.answer(request, choice.chosen, null, by)
                 audit.recordAutomated(
                     request.workspaceId,
                     WorkspaceAuditCategory.AGENT,
@@ -69,6 +112,17 @@ class SlackQuestion(
         val channel = choice.channel ?: return
         val ts = choice.messageTs ?: return
         outgoing.update(choice.connectionId, channel, ts, "${request.question} - $said", answeredBlocks(request.question, said))
+    }
+
+    private fun <T> asPerson(username: String, work: () -> T): T {
+        val before = org.springframework.security.core.context.SecurityContextHolder.getContext().authentication
+        org.springframework.security.core.context.SecurityContextHolder.getContext().authentication =
+            org.springframework.security.authentication.UsernamePasswordAuthenticationToken(username, null, emptyList())
+        try {
+            return work()
+        } finally {
+            org.springframework.security.core.context.SecurityContextHolder.getContext().authentication = before
+        }
     }
 
     private fun answeredBlocks(question: String, said: String): String {
@@ -129,6 +183,28 @@ class SlackQuestion(
                     val button = elements.addObject().put("type", "button").put("action_id", actionId(requestId, id)).put("value", id)
                     button.putObject("text").put("type", "plain_text").put("text", label.take(75))
                 }
+            }
+            return tools.jackson.databind.json.JsonMapper.builder().build().writeValueAsString(blocks)
+        }
+
+        /**
+         * A request whose answers are named - a grant request's accept and
+         * refuse - as a button each, carrying the request's own option ids,
+         * with [details] listed above them.
+         */
+        fun namedBlocks(requestId: Long, question: String, details: List<String>, options: List<Triple<String, String, String?>>): String {
+            val factory = JsonNodeFactory.instance
+            val blocks = factory.arrayNode()
+            blocks.addObject().put("type", "section").putObject("text").put("type", "mrkdwn").put("text", "*${escape(question)}*")
+            if (details.isNotEmpty()) {
+                blocks.addObject().put("type", "context").putArray("elements").addObject()
+                    .put("type", "mrkdwn").put("text", details.joinToString("\n") { escape(it) }.take(2900))
+            }
+            val elements = blocks.addObject().put("type", "actions").put("block_id", "orknux-q-$requestId").putArray("elements")
+            options.forEach { (id, label, style) ->
+                val button = elements.addObject().put("type", "button").put("action_id", actionId(requestId, id)).put("value", id)
+                style?.let { button.put("style", it) }
+                button.putObject("text").put("type", "plain_text").put("text", label.take(75))
             }
             return tools.jackson.databind.json.JsonMapper.builder().build().writeValueAsString(blocks)
         }

@@ -107,8 +107,10 @@ class ToolSearchTools(
          * three tools a person had just granted.
          */
         granted: (String) -> Boolean = { false },
+        /** What the round would lend but cannot here, with why; found and described, never loaded. See [ToolShed.withheld]. */
+        withheld: () -> Map<String, Pair<ToolSpec, String>> = { emptyMap() },
         forget: (Int) -> List<String> = { emptyList() },
-    ): ToolShed = Shed(searchable, found, room, forget, carried, skill, loading, granted)
+    ): ToolShed = Shed(searchable, found, room, forget, carried, skill, loading, granted, withheld)
 
     private inner class Shed(
         private val searchable: List<ToolSpec>,
@@ -129,7 +131,13 @@ class ToolSearchTools(
         private val skill: (String) -> String? = { null },
         private val loading: LoadedTools = LoadedTools.JOIN,
         private val granted: (String) -> Boolean = { false },
+        private val switchedOff: () -> Map<String, Pair<ToolSpec, String>> = { emptyMap() },
     ) : ToolShed {
+
+        /** Why [name] is not to be had here, where it is one the round would lend but cannot. */
+        private fun withheldSaid(name: String): String? = switchedOff().entries
+            .firstOrNull { it.key.equals(name, ignoreCase = true) }
+            ?.let { (named, held) -> "$named is ${held.second}. It cannot be loaded or called until then: tell the person." }
 
         /**
          * The names of everything findable, where there are few enough to say.
@@ -262,7 +270,9 @@ class ToolSearchTools(
                     }
                     name.lowercase() in inHand -> "$name is already loaded: its description and parameters are " +
                         "in your list of tools, so call it directly."
-                    else -> skillSaid(name) ?: grantedSaid(name) ?: "You have no tool called $name."
+                    else -> withheldSaid(name)?.let { said ->
+                        switchedOff().entries.first { it.key.equals(name, ignoreCase = true) }.value.first.description.trim() + "\n" + said
+                    } ?: skillSaid(name) ?: grantedSaid(name) ?: "You have no tool called $name."
                 }
             }
         }
@@ -277,6 +287,13 @@ class ToolSearchTools(
             // How well each matched, the best of the searches it came up in.
             val how = byQuery.values.flatten().groupBy({ it.first.name }, { it.second }).mapValues { (_, all) -> all.max() }
             val matches = interleaved(searches.map { query -> byQuery.getValue(query).map { it.first } })
+            // What the round would lend but cannot here, matched by the same words and said with why.
+            val off = switchedOff().values.filter { (spec, _) -> searches.any { scoredAmong(it, listOf(spec)).isNotEmpty() } }
+                .joinToString("") { (spec, why) -> "\n\n${spec.name} - ${spec.description.take(DESCRIPTION)}\nNot available: ${spec.name} is $why." }
+            if (matches.isEmpty() && off.isNotEmpty()) {
+                return "Nothing you can load matches \"${searches.joinToString(", ")}\", but this does:" + off +
+                    "\n\nTell the person what is switched off and who turns it on, rather than saying it cannot be done."
+            }
             if (matches.isEmpty()) {
                 return "Nothing among the ${searchable.size} tools you can load matches " +
                     "\"${searches.joinToString(", ")}\". " +
@@ -298,6 +315,7 @@ class ToolSearchTools(
                 }
                 // Said before the load as well as after it: the belief is formed where the tool is first met.
                 loading.listing(matches.first().name)?.let { append("\n\n").append(it) }
+                append(off)
             }
         }
 
@@ -333,7 +351,7 @@ class ToolSearchTools(
                 .distinctBy { it.name }
             val unmatched = asked.filter { it.lowercase() !in inHand && it.lowercase() !in byName }
             // A skill's id is not a tool that does not exist, and is said apart from one.
-            val saidOf = unmatched.associateWith { skillSaid(it) ?: grantedSaid(it) }
+            val saidOf = unmatched.associateWith { withheldSaid(it) ?: skillSaid(it) ?: grantedSaid(it) }
             val skills = saidOf.values.filterNotNull().joinToString("\n")
             val missing = unmatched.filter { saidOf[it] == null }
             val none = buildString {
@@ -561,11 +579,14 @@ class ToolSearchTools(
          * match far below the best ([WEAK] of its score) is left out, being noise
          * beside it. Still no index: a few hundred short strings in memory.
          */
-        private fun scored(asked: String): List<Pair<ToolSpec, Double>> {
-            val words = asked.lowercase().split(NOT_A_WORD).filter { it.length > 1 && it !in FILLER }.distinct()
-            if (words.isEmpty() || searchable.isEmpty()) return emptyList()
+        private fun scored(asked: String): List<Pair<ToolSpec, Double>> = scoredAmong(asked, searchable)
 
-            val docs = searchable.map { tool ->
+        /** [scored], over [among] rather than over what may be loaded. */
+        private fun scoredAmong(asked: String, among: List<ToolSpec>): List<Pair<ToolSpec, Double>> {
+            val words = asked.lowercase().split(NOT_A_WORD).filter { it.length > 1 && it !in FILLER }.distinct()
+            if (words.isEmpty() || among.isEmpty()) return emptyList()
+
+            val docs = among.map { tool ->
                 Doc(tool, wordsOfName(tool.name), tool.description.lowercase().split(NOT_A_WORD).filter { it.isNotEmpty() })
             }
             val averageLength = docs.map { it.described.size }.average().coerceAtLeast(1.0)

@@ -326,7 +326,7 @@ class PluginConnectionPresetsTest(
             )
         }.exceptionOrNull()
         // Refused as a kind nothing declares, and the list it is told to choose from has no preset in it.
-        assertThat(refused?.message).contains("the parameter gmail is a connection").contains("SLACK, SMTP, IMAP, REDDIT, HTTP, SMPP.")
+        assertThat(refused?.message).contains("the parameter gmail is a connection").contains("SLACK, SMTP, IMAP, REDDIT, HTTP, SMPP, TEAMS.")
 
         // SMTP is what it asks for, and a connection made from the preset is one.
         load(

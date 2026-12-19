@@ -1204,7 +1204,7 @@ class AgentAPI(
     @QueryMapping
     fun recipeVariableSlots(@Argument workspaceId: Long, @Argument boxLabels: List<String>): List<io.mszymanski.orknux.server.box.RecipeVariables.Slot> {
         requireWorkspaceAccess(workspaceId)
-        return recipeVariables.slotsOn(boxLabels)
+        return recipeVariables.slotsOn(boxLabels, workspaceId)
     }
 
     /**
@@ -1220,7 +1220,8 @@ class AgentAPI(
         if (wanted.isEmpty()) return emptyList()
         return boxes.all().filter { it.label != null && it.label in wanted }.mapNotNull { box ->
             val own = agent.recipeMarks.filter { it.boxRef == box.id }.associate { it.recipeId to it.mark }
-            val shown = boxRecipes.ofBox(box.id)
+            // As the agent's workspace has the box: the administrator's, or its own where it chose, and its own recipes.
+            val shown = boxRecipes.inWorkspace(box.id, agent.workspaceId)
             if (shown.isEmpty()) return@mapNotNull null
             AgentBoxRecipesView(
                 box.id,
@@ -1263,7 +1264,7 @@ class AgentAPI(
     ): AgentBoxRecipeView {
         val agent = editable(agentId)
         val box = boxes.byId(boxId) ?: throw io.mszymanski.orknux.server.box.BoxNotFoundException(boxId)
-        val shown = boxRecipes.ofBox(box.id).firstOrNull { it.recipe.id == recipeId }
+        val shown = boxRecipes.inWorkspace(box.id, agent.workspaceId).firstOrNull { it.recipe.id == recipeId }
             ?: throw AgentRecipeNotOnBoxException(recipeId.toString(), box.name)
         val held = agent.recipeMarks.firstOrNull { it.boxRef == box.id && it.recipeId == recipeId }
         val view = AgentBoxRecipeView(

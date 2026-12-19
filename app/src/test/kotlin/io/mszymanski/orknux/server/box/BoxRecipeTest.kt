@@ -235,7 +235,7 @@ class BoxRecipeTest(
 
     @Test
     fun `there is one default catalog, which can be renamed but not deleted, and a new box is given it`() {
-        val default = requireNotNull(catalogs.findFirstByIsDefaultTrue())
+        val default = requireNotNull(catalogs.findFirstByIsDefaultTrueAndWorkspaceIdIsNull())
         assertThat(default.name).isEqualTo("General")
         graphQlTester.document("""query { boxRecipeCatalogs { name isDefault } }""").execute()
             .path("boxRecipeCatalogs[?(@.isDefault == true)].name").entityList(String::class.java).containsExactly("General")

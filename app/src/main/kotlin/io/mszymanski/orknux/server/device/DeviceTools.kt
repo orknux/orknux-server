@@ -28,6 +28,17 @@ class DeviceToolsParts(
     val scratch: SessionScratch,
     val tuning: Tuning,
     val mapper: ObjectMapper,
+    /** Who wrote the Slack message a conversation answers, for a family [DeviceTools.reachableFromSlackDm]. */
+    val slackRequesters: SlackRequesters,
+    /** For the absolute links an agent is handed to pass on: the Slack link page, the clients page. */
+    val web: io.mszymanski.orknux.server.security.WebProperties,
+    /** Where the Chrome extension is installed from now. */
+    val installs: ClientInstalls,
+    /** A pairing link for a person who asks from Slack, where they cannot press Connect a client. */
+    val pairings: io.mszymanski.orknux.server.client.ClientPairings,
+    /** The Link button, posted into the direct message where linking is what is missing. */
+    val linkButtons: io.mszymanski.orknux.server.slack.SlackLinkButtons,
+    val slackLinks: io.mszymanski.orknux.server.slack.SlackLinks,
 )
 
 /**
@@ -69,8 +80,16 @@ abstract class DeviceTools(protected val parts: DeviceToolsParts, val kind: Devi
 
     val names: List<String> get() = specs.map { it.name }
 
+    /**
+     * Whether the family may be used from a Slack direct message, on the device
+     * of the person who wrote it, once they have linked their Slack account:
+     * the browser and the desktop. Never from a channel, a private one
+     * included, whose every member would read what the device shows.
+     */
+    protected open val reachableFromSlackDm: Boolean get() = false
+
     /** The shed for one turn, where [offered] says this conversation has the family's tools. */
-    fun shed(agent: Agent, session: Long?): ToolShed? = if (offered(agent, session)) Shed(session) else null
+    fun shed(agent: Agent, session: Long?): ToolShed? = if (offered(agent, session)) Shed(session, agent.workspaceId) else null
 
     /** Whether a conversation is offered the family: by default where the agent was given any of its tools by name. */
     protected open fun offered(agent: Agent, session: Long?): Boolean = names.any { BuiltInTools.granted(agent, it) }
@@ -106,7 +125,7 @@ abstract class DeviceTools(protected val parts: DeviceToolsParts, val kind: Devi
     /** How long a call waits for the client's answer; null is the installation's device wait. */
     protected open fun waitSeconds(): Long? = null
 
-    private inner class Shed(private val session: Long?) : ToolShed {
+    private inner class Shed(private val session: Long?, private val workspaceId: Long) : ToolShed {
 
         override fun specs(): List<ToolSpec> = this@DeviceTools.specs
 
@@ -117,7 +136,13 @@ abstract class DeviceTools(protected val parts: DeviceToolsParts, val kind: Devi
         override fun run(call: ToolCall): String = try {
             answer(call)
         } catch (refused: DeviceNotConnectedException) {
-            error(refused.message)
+            // From a Slack direct message the person cannot see Orknux's own hint, so they are handed the links.
+            val asked = if (session != null && reachableFromSlackDm) parts.slackRequesters.resolve(session, workspaceId) else null
+            if (asked is SlackRequester.Person) {
+                error("${refused.message} ${notConnectedFromSlack(requireNotNull(session), workspaceId, asked.userId)}")
+            } else {
+                error(refused.message)
+            }
         } catch (refused: DeviceElsewhereException) {
             error(refused.message)
         } catch (refused: DeviceUnansweredException) {
@@ -127,7 +152,7 @@ abstract class DeviceTools(protected val parts: DeviceToolsParts, val kind: Devi
         }
 
         private fun answer(call: ToolCall): String {
-            val user = session?.let(::ownerOf) ?: throw DeviceNobodyException(kind)
+            val user = session?.let { personOf(it, workspaceId) } ?: throw DeviceNobodyException(kind)
             val arguments = (runCatching { parts.mapper.readTree(call.arguments.ifBlank { "{}" }) }.getOrNull() as? ObjectNode)
                 ?: parts.mapper.createObjectNode()
             refusedArguments(call.name, arguments)?.let { return error(it) }
@@ -273,6 +298,80 @@ abstract class DeviceTools(protected val parts: DeviceToolsParts, val kind: Devi
         return null
     }
 
+    /**
+     * The person whose device [session] means: the chat's or task's owner, or -
+     * for a family [reachableFromSlackDm] - whoever wrote to the bot in a Slack
+     * direct message and linked their account. A Slack conversation that may
+     * not use it is refused here, saying where the tools do work and, where
+     * linking is what is missing, the link that starts it.
+     */
+    internal fun personOf(session: Long, workspaceId: Long): String? {
+        ownerOf(session)?.let { return it }
+        if (!reachableFromSlackDm) return null
+        return when (val asked = parts.slackRequesters.resolve(session, workspaceId)) {
+            is SlackRequester.Person -> asked.userId
+            SlackRequester.InChannel -> throw DeviceNobodyException(kind, IN_CHANNEL.format(kind.said))
+            is SlackRequester.NotLinked -> throw DeviceNobodyException(kind, notLinked(session, workspaceId, asked.slackUserId))
+            is SlackRequester.NotMember -> throw DeviceNobodyException(kind, NOT_MEMBER.format(asked.userId, kind.said))
+            SlackRequester.None -> null
+        }
+    }
+
+    /**
+     * Where the person who wrote is linked to nobody: the Link button posted
+     * into their direct message by the server - its link is theirs alone and
+     * is never handed to the agent - and the agent told it is there. Not
+     * posted twice in a couple of minutes, for an agent that tries three
+     * tools in a turn. Where Slack would not take it, the Preferences page,
+     * which links by a code instead.
+     */
+    private fun notLinked(session: Long, workspaceId: Long, slackUser: String): String {
+        val row = parts.slackRequesters.rowOf(session)
+        val connection = row?.connectionId
+        // One posted moments ago - by this turn's previous call - stands; only a button that reached Slack counts.
+        val shown = parts.slackLinks.offeredLately(slackUser, io.mszymanski.orknux.server.slack.SlackLinkButtons.RECENT_SECONDS) ||
+            (
+                connection != null && parts.linkButtons.post(
+                    connection, workspaceId, row.channel, row.slackTeamId, row.slackUserId,
+                    io.mszymanski.orknux.server.slack.SlackLinkButtons.NEEDED, threadTs = row.threadTs,
+                )
+                )
+        return if (shown) NOT_LINKED_BUTTON.format(kind.said) else NOT_LINKED.format(kind.said, link("/link/slack"))
+    }
+
+    /**
+     * What the person is to do where their linked account has no extension
+     * connected: install it and pair it. The server posts both as buttons into
+     * their direct message - the pairing link opens Orknux's client doors as
+     * them, so it is never handed to the agent, whose session others may read -
+     * and the agent is told they are there. Where Slack would not take them,
+     * the install link and the page that pairs, which ask for a sign-in.
+     */
+    private fun notConnectedFromSlack(session: Long, workspaceId: Long, userId: String): String {
+        val row = parts.slackRequesters.rowOf(session)
+        val connection = row?.connectionId
+        val pairs = kind == DeviceKind.BROWSER || kind == DeviceKind.DESKTOP
+        val posted = pairs && connection != null && parts.linkButtons.postPairing(
+            connection, workspaceId, row.channel, row.slackUserId, userId, threadTs = row.threadTs, unlessRecent = true, kind = kind,
+        )
+        val words = io.mszymanski.orknux.server.slack.PairingWords.of(kind)
+        return if (posted) {
+            "Orknux has just posted them two buttons in this conversation, ${words.installLabel} and ${words.pairLabel}: tell " +
+                "them to install it if they have not, press ${words.pairLabel} and follow what it says, then ask again. Do not " +
+                "write a pairing link yourself - theirs is in the button, made for them alone; if it has run out, they " +
+                "${words.again.replace("ask me", "ask you")}."
+        } else {
+            "Give the person, in your answer, the link to install ${if (kind == DeviceKind.BROWSER) "the Orknux extension" else words.client}, " +
+                "${installLink()}, then ask them to pair it from ${link("/preferences#clients")} and send their request again once it is connected."
+        }
+    }
+
+    /** Where this family's client is installed from: orknux.ai's current link for the browser. */
+    private fun installLink(): String = if (kind == DeviceKind.BROWSER) parts.installs.chrome() else kind.installUrl
+
+    /** An absolute address on this installation, as a link handed to a model must be. */
+    private fun link(path: String): String = parts.web.baseUrl.trimEnd('/').ifEmpty { "http://localhost:5173" } + path
+
     internal fun ownerOf(session: Long): String? {
         var at: Long? = session
         repeat(ASKED_DEPTH) {
@@ -289,6 +388,24 @@ abstract class DeviceTools(protected val parts: DeviceToolsParts, val kind: Devi
     companion object {
         /** How far up a chain of asked agents the person is looked for. */
         private const val ASKED_DEPTH = 8
+
+        /** A Slack channel, private or not: everybody in it would read what the device shows. */
+        const val IN_CHANNEL = "The %s is only used from Orknux's own chat or from a Slack direct message with this bot, " +
+            "and this conversation is a Slack channel, whose every member would read what it shows. Nothing was run. " +
+            "Tell the person to send you the same request in a direct message."
+
+        /** A direct message from somebody whose Slack account is not linked yet; the link starts the pairing. */
+        const val NOT_LINKED = "The person who wrote has not linked their Slack account to Orknux, so it is not known " +
+            "whose %s to use. Nothing was run. Give them this link in your answer: %s - it opens Orknux, shows a code, " +
+            "and they paste that line back to you here. Then they ask again."
+
+        const val NOT_LINKED_BUTTON = "The person who wrote has not linked their Slack account to Orknux, so it is not known " +
+            "whose %s to use. Nothing was run. Orknux has just posted them a Link my account button in this conversation: " +
+            "tell them to press it, sign in and confirm, then ask again. Do not write a link for it yourself - the button's is " +
+            "made for them alone; if it has run out, they send `link` to you here for a new one."
+
+        const val NOT_MEMBER = "The Slack account that wrote is linked to the Orknux account %s, which cannot open this " +
+            "agent's workspace, so its %s is not used here. Nothing was run. Tell the person so."
 
         /** The argument every tool of a family that [chooses] takes: which computer. */
         const val COMPUTER = "computer"

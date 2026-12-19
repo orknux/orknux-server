@@ -764,6 +764,10 @@ class BuiltInTools(
 
                 override fun lentRegardless(name: String): Boolean = shed.lentRegardless(name)
 
+                // Only what this agent would have been lent, were it on.
+                override fun withheld(): Map<String, Pair<ToolSpec, String>> =
+                    shed.withheld().filterKeys { granted(agent, it) || shed.lentRegardless(it) }
+
                 override fun run(call: ToolCall): String = shed.run(call)
             }
         }

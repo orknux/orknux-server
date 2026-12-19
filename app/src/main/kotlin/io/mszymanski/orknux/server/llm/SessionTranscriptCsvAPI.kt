@@ -44,7 +44,24 @@ class SessionTranscriptCsvAPI(
         // Somebody else's chat is a session that is not there, as one in an unseen workspace is.
         val session = visibility.readable(id)
             ?: return ResponseEntity.status(HttpStatus.NOT_FOUND).build()
+        val csv = csv(id, search, kinds)
 
+        return ResponseEntity.ok()
+            .contentType(MediaType.parseMediaType("text/csv;charset=UTF-8"))
+            .header(
+                HttpHeaders.CONTENT_DISPOSITION,
+                ContentDisposition.attachment().filename(fileName(listOfNotNull(session.keyPrefix, session.sessionKey).joinToString(":")), StandardCharsets.UTF_8).build().toString(),
+            )
+            .header("X-Content-Type-Options", "nosniff")
+            .body(csv.toByteArray(StandardCharsets.UTF_8))
+    }
+
+    /**
+     * The transcript's text, narrowed by [search] and [kinds] as the page is:
+     * what this download answers, and what the session's .zip export puts in
+     * as `transcript.csv`. The caller has checked the session may be read.
+     */
+    fun csv(id: Long, search: String?, kinds: List<LlmSessionEventKind>?): String {
         val wanted = search?.trim().orEmpty()
         // The flag calls, for anybody who does not administer the installation. See ConcealedTools.
         val reveal = access.isAdmin()
@@ -80,15 +97,7 @@ class SessionTranscriptCsvAPI(
                 )
             }
         } while (found.hasNext())
-
-        return ResponseEntity.ok()
-            .contentType(MediaType.parseMediaType("text/csv;charset=UTF-8"))
-            .header(
-                HttpHeaders.CONTENT_DISPOSITION,
-                ContentDisposition.attachment().filename(fileName(listOfNotNull(session.keyPrefix, session.sessionKey).joinToString(":")), StandardCharsets.UTF_8).build().toString(),
-            )
-            .header("X-Content-Type-Options", "nosniff")
-            .body(csv.toString().toByteArray(StandardCharsets.UTF_8))
+        return csv.toString()
     }
 
     companion object {

@@ -60,6 +60,14 @@ class ChatFileTools(
 
     fun handles(name: String): Boolean = name == ATTACH || name == PLAY
 
+    /**
+     * What is switched off, said where a tool search would otherwise not find
+     * it at all: attaching, where this server keeps no attachments. See
+     * [ToolShed.withheld].
+     */
+    fun withheld(): Map<String, Pair<ToolSpec, String>> =
+        if (settings.attachmentsEnabled()) emptyMap() else mapOf(ATTACH to (ATTACHING to SWITCHED_OFF))
+
     fun run(chat: ChatSession, call: ToolCall, watch: RoundWatch, voice: Boolean): String {
         val asked = runCatching { mapper.readTree(call.arguments) }.getOrNull() ?: return refuse("That is not valid JSON.")
         if (!settings.attachmentsEnabled()) return refuse("Attachments are turned off on this installation, so a file has nowhere to be kept.")
@@ -182,6 +190,10 @@ class ChatFileTools(
 
     companion object {
         const val ATTACH = "chat_attach_file"
+
+        /** Why chat_attach_file is not there, in words a model can pass on to the person. */
+        const val SWITCHED_OFF = "switched off on this server: an administrator turns attachments on under " +
+            "Admin → Settings → Attachments"
         const val PLAY = "audio_play"
         const val KEY = "contentKey"
         const val NAME = "name"
