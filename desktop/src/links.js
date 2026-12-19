@@ -159,13 +159,14 @@ function described(input) {
 const KEYS = {
   Tab: (shift) => (shift ? 'previous' : 'next'),
   F4: (shift) => (shift ? null : 'close'),
+  n: (shift) => (shift ? null : 'new-window'),
   t: (shift) => (shift ? null : 'new'),
   w: (shift) => (shift ? null : 'close'),
 };
 
 /**
- * What a key press asks of the tabs - `new`, `close`, `next`, `previous`,
- * `next-window`, `previous-window` - or null. Takes Electron's before-input-event input, and the next and previous
+ * What a key press asks of the tabs - `new`, `new-window`, `close`, `next`,
+ * `previous`, `next-window`, `previous-window` - or null. Takes Electron's before-input-event input, and the next and previous
  * keys chosen in the interface, which come first: a choice made there wins over
  * a fixed key here.
  *

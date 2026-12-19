@@ -44,6 +44,8 @@ test('files, custom schemes and nonsense are refused, an empty window is nothing
 const key = (key, more = {}) => ({ type: 'keyDown', control: true, shift: false, alt: false, meta: false, key, code: '', ...more });
 
 test('the browser tab keys', () => {
+  assert.equal(shortcut(key('n', { code: 'KeyN' })), 'new-window');
+  assert.equal(shortcut(key('n', { code: 'KeyN', shift: true })), null);
   assert.equal(shortcut(key('t', { code: 'KeyT' })), 'new');
   assert.equal(shortcut(key('w', { code: 'KeyW' })), 'close');
   assert.equal(shortcut(key('F4')), 'close');

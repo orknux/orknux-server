@@ -6,7 +6,7 @@
  * here knows what the server does; it starts it, shows it, keeps it running
  * and stops it. See ../README.md for what is still to come.
  */
-const { app, BrowserWindow, Menu, Notification, Tray, clipboard, dialog, nativeImage, net, session, shell, webContents } = require('electron');
+const { app, BrowserWindow, Menu, Notification, Tray, clipboard, dialog, nativeImage, net, screen, session, shell, webContents } = require('electron');
 const fs = require('node:fs');
 const path = require('node:path');
 
@@ -21,6 +21,7 @@ const { Opened, filesOf } = require('./opened');
 const { registerOpenWith } = require('./open-with');
 const { classify, linkMenu, shortcut, stepped, tabKeys, windowKeys, DEFAULT_TAB_KEYS, DEFAULT_WINDOW_KEYS } = require('./links');
 const windowState = require('./window-state');
+const { isOutsideWindows, detachedBounds, otherWindowChoices: formatWindowChoices } = require('./windows');
 const look = require('./look');
 const manifest = require('../package.json');
 
@@ -84,6 +85,8 @@ let remote = null;
 let remoteTooOldForMenu = false;
 /** A newer package of this app, as the Updates page shows it; see package-update.js. */
 let packageUpdate = null;
+/** Active tab drag across windows: { source, tabId, dropped, cancelled, timer }. */
+let activeDrag = null;
 
 /*
  * Windows shows a notification only for an app it can name, and names it by the
@@ -420,15 +423,19 @@ function open(tabs, url, more = {}) {
 function wire(tab, tabs) {
   const contents = tab.contents;
   const port = ourPort;
+  // Always follow the tab's current window, so a tab moved between windows stays wired to it.
+  const host = () => tab.tabs;
   // A tab that never showed a page and was sent elsewhere at once would stay empty.
   tab.leaveIfEmpty = () => {
-    if (!tab.committed) tabs.close(tab);
+    const owner = host();
+    if (owner !== null && !tab.committed) owner.close(tab);
   };
 
   contents.setWindowOpenHandler(({ url, disposition }) => {
     const link = classify(url, port());
+    const owner = host();
     if (link.kind === 'ours' && disposition === 'new-window' && !link.url.startsWith('blob:')) openWindow(link.url);
-    else if (link.kind === 'ours') open(tabs, link.url, { after: tab, activate: disposition !== 'background-tab' });
+    else if (link.kind === 'ours' && owner !== null) open(owner, link.url, { after: tab, activate: disposition !== 'background-tab' });
     else follow(link);
     return { action: 'deny' };
   });
@@ -473,7 +480,8 @@ function wire(tab, tabs) {
    * tab's close or the window's stayed where it was with nothing said.
    */
   contents.on('will-prevent-unload', (event) => {
-    const choice = dialog.showMessageBoxSync(tabs.win, {
+    const parent = host()?.win ?? tabs.win;
+    const choice = dialog.showMessageBoxSync(parent, {
       type: 'question',
       title: 'Orknux',
       message: 'Leave this page?',
@@ -486,9 +494,13 @@ function wire(tab, tabs) {
   });
   contents.on('before-input-event', (event, input) => {
     // Recording a shortcut on Preferences: every key is the page's, the tab keys included, or they could never be chosen.
-    if (!tab.recording) keys(tabs, event, input);
+    const owner = host();
+    if (owner !== null && !tab.recording) keys(owner, event, input);
   });
-  contents.on('context-menu', (_event, params) => contextMenu(tabs, tab, params, contents));
+  contents.on('context-menu', (_event, params) => {
+    const owner = host();
+    if (owner !== null) contextMenu(owner, tab, params, contents);
+  });
   /*
    * What page-preload.js passes on. From a page of ours only: a tab never shows
    * anything else (steer), and this says so rather than assumes it.
@@ -631,6 +643,9 @@ function keys(tabs, event, input) {
   }
   event.preventDefault();
   if (asked === 'new') tabs.openHome();
+  else if (asked === 'new-window') {
+    if (home !== null) openWindow(home);
+  }
   else if (asked === 'close') tabs.close(tabs.active);
   else if (asked === 'next') tabs.step(1);
   else if (asked === 'previous') tabs.step(-1);
@@ -719,9 +734,13 @@ function watchDownloads() {
  * of the window it came from, where the system puts it. Every window remembers
  * its place as it moves, so the next start opens where the last one moved was.
  */
-function createWindow(url) {
+function createWindow(url, { bounds = null, initialTab = null } = {}) {
   const from = current();
-  const state = from === null ? windowState.restore(data) : { ...from.getNormalBounds(), x: undefined, y: undefined, maximized: false };
+  const state = bounds !== null
+    ? { ...bounds, maximized: false }
+    : from === null
+      ? windowState.restore(data)
+      : { ...from.getNormalBounds(), x: undefined, y: undefined, maximized: false };
   const created = new BrowserWindow({
     x: state.x,
     y: state.y,
@@ -738,14 +757,23 @@ function createWindow(url) {
   });
   if (state.maximized) created.maximize();
   windowState.track(created, data);
-  const tabs = new Tabs(created, { webPreferences: PAGE_PREFERENCES, prepare: (tab) => wire(tab, tabs),
+  const tabs = new Tabs(created, {
+    webPreferences: PAGE_PREFERENCES,
+    prepare: (tab) => wire(tab, tabs),
     home: () => home,
     // The user menu is the place for this, but it is the server's to draw and an older one does not; without this, and with no tray, there would be no way off it.
     tabMenu: () => (remoteTooOldForMenu ? [{ type: 'separator' }, { label: 'Disconnect from server', click: disconnect }] : []),
+    moveToNewWindow: (tab) => moveTabToNewWindow(tabs, tab),
+    otherWindows: () => otherWindowChoices(created),
+    moveToWindow: (tab, targetId) => moveTabToWindowById(tabs, tab, targetId),
+    onDragStart: (what) => beginTabDrag(tabs, what),
+    onDragEnd: (reason) => endTabDrag(tabs, reason),
+    onCrossWindowDrop: (tabId, drop) => crossWindowDrop(tabs, tabId, drop),
   });
   windows.set(created, tabs);
   created.webContents.on('before-input-event', (event, input) => keys(tabs, event, input));
-  open(tabs, url);
+  if (initialTab !== null) tabs.adopt(initialTab);
+  else open(tabs, url);
 
   /*
    * Closing the window leaves Orknux running in the tray, because a workflow on
@@ -777,15 +805,137 @@ function createWindow(url) {
   });
   created.on('closed', () => {
     windows.delete(created);
+    if (activeDrag?.source === tabs) {
+      if (activeDrag.timer) clearTimeout(activeDrag.timer);
+      activeDrag = null;
+      clearDragOverlays();
+    }
   });
   return created;
 }
 
-/** "Open link in new window", and a Shift+click: a page of ours in a window of its own, in the same session as every other. */
+/** "Open link in new window", Ctrl+N, and Shift+click: a page of ours in a window of its own, in the same session as every other. */
 function openWindow(url) {
   const created = createWindow(url);
   created.show();
   created.focus();
+  return created;
+}
+
+/** Submenu entries naming every other open window for "Move to window". */
+function otherWindowChoices(currentWin) {
+  const list = [...windows.entries()]
+    .filter(([win]) => !win.isDestroyed())
+    .map(([win, tabs]) => ({
+      id: win.id,
+      title: tabs.active?.title || 'Orknux',
+      tabCount: tabs.list.length,
+    }));
+  return formatWindowChoices(list, currentWin.id);
+}
+
+/** Moves a live tab into a new separate window without reloading its page. */
+function moveTabToNewWindow(sourceTabs, tab, bounds = null) {
+  if (tab === null || sourceTabs.list.length < 2) return null;
+  const detached = sourceTabs.detach(tab, { closeIfEmpty: false });
+  if (detached === null) return null;
+  const created = createWindow(null, { bounds, initialTab: detached });
+  created.show();
+  created.focus();
+  return created;
+}
+
+/** Moves a live tab into an existing window, closing the source window if it became empty. */
+function moveTabToWindow(sourceTabs, tab, targetWin, { pane = null, zone = 'center' } = {}) {
+  const targetTabs = windows.get(targetWin);
+  if (tab === null || targetTabs === undefined || targetTabs === sourceTabs || targetWin.isDestroyed()) return false;
+  const detached = sourceTabs.detach(tab, { closeIfEmpty: false });
+  if (detached === null) return false;
+  targetTabs.adopt(detached, { activate: true, pane, zone });
+  if (sourceTabs.list.length === 0 && !sourceTabs.win.isDestroyed()) sourceTabs.win.close();
+  if (targetWin.isMinimized()) targetWin.restore();
+  targetWin.show();
+  targetWin.focus();
+  return true;
+}
+
+function moveTabToWindowById(sourceTabs, tab, targetId) {
+  const targetWin = [...windows.keys()].find((win) => !win.isDestroyed() && win.id === targetId);
+  if (targetWin === undefined) return false;
+  return moveTabToWindow(sourceTabs, tab, targetWin);
+}
+
+function clearDragOverlays(focusTabs = null) {
+  for (const one of windows.values()) {
+    one.hideDragOverlay({ focus: one === focusTabs });
+  }
+}
+
+/** Broadcasts a tab drag to every other visible window so the user can drop into any of them. */
+function beginTabDrag(sourceTabs, what) {
+  if (activeDrag?.timer) clearTimeout(activeDrag.timer);
+  activeDrag = { source: sourceTabs, tabId: what.tab, dropped: false, cancelled: false, timer: null };
+  for (const one of windows.values()) {
+    if (one === sourceTabs || one.win.isDestroyed() || !one.win.isVisible() || one.win.isMinimized()) continue;
+    one.showDragOverlay(what);
+  }
+}
+
+/** Handles a dragged tab dropped onto a different window's overlay. */
+function crossWindowDrop(targetTabs, tabId, drop) {
+  const drag = activeDrag;
+  if (drag?.timer) clearTimeout(drag.timer);
+  if (drag !== null) drag.dropped = true;
+  activeDrag = null;
+  const sourceTabs = drag?.source ?? [...windows.values()].find((one) => one !== targetTabs && one.find(tabId) !== null);
+  clearDragOverlays();
+  if (!sourceTabs) return;
+  const tab = sourceTabs.find(tabId);
+  if (tab === null) return;
+  moveTabToWindow(sourceTabs, tab, targetTabs.win, { pane: drop.pane, zone: drop.zone });
+}
+
+/**
+ * Ends a tab drag. When `dragend` fires outside every visible Orknux window
+ * (after giving any cross-window `drop` IPC a moment to arrive), detaches the
+ * tab into a new separate window at the cursor.
+ */
+function endTabDrag(sourceTabs, reason) {
+  const drag = activeDrag;
+  if (drag === null) {
+    clearDragOverlays(sourceTabs);
+    return;
+  }
+  if (reason === 'cancel' && sourceTabs !== drag.source && drag.source.find(drag.tabId) !== null) {
+    return;
+  }
+  if (reason === 'drop' || reason === 'cancel') {
+    if (drag.timer) clearTimeout(drag.timer);
+    if (reason === 'drop') drag.dropped = true;
+    else drag.cancelled = true;
+    activeDrag = null;
+    clearDragOverlays(sourceTabs);
+    return;
+  }
+  if (drag.timer) return;
+  drag.timer = setTimeout(() => {
+    drag.timer = null;
+    if (drag.dropped || drag.cancelled || activeDrag !== drag) return;
+    activeDrag = null;
+    const point = screen.getCursorScreenPoint();
+    const visibleBounds = [...windows.keys()]
+      .filter((win) => !win.isDestroyed() && win.isVisible() && !win.isMinimized())
+      .map((win) => win.getBounds());
+    const tab = drag.source.find(drag.tabId);
+    if (isOutsideWindows(visibleBounds, point) && tab !== null && drag.source.list.length > 1) {
+      clearDragOverlays();
+      const display = screen.getDisplayNearestPoint(point);
+      const bounds = detachedBounds(point, drag.source.win.getNormalBounds(), display.workArea);
+      moveTabToNewWindow(drag.source, tab, bounds);
+      return;
+    }
+    clearDragOverlays(sourceTabs);
+  }, 60);
 }
 
 /** Whether the page at `url` is in front of somebody: the active tab of a window of ours on screen, focused or not. */
@@ -845,6 +995,7 @@ function createTray() {
   tray.setToolTip('Orknux');
   tray.setContextMenu(Menu.buildFromTemplate([
     { label: 'Open Orknux', click: show },
+    { label: 'New window', click: () => { if (home !== null) openWindow(home); } },
     // A client keeps nothing of anybody's there.
     ...(isClient ? [] : [{ label: 'Open data folder', click: () => shell.openPath(data) }]),
     ...(remote === null ? [] : [{ label: 'Disconnect from server', click: disconnect }]),
