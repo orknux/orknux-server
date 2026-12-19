@@ -68,6 +68,13 @@ have failed.
 - **A long turn ran out of rate-limit waits it never used up:** the count of waits for a provider's rate limit (`ORKNUX_TUNING_MODEL_RATE_LIMIT_RETRIES`) went on adding up across the whole turn, so a task that was refused now and then hours apart failed at "5 of 5". It starts over after every round the provider answers.
 - **Pinned documents and wireframes were all called "Document editor" or "Wireframe editor":** a pin is named after what is open.
 
+## 1.6.3
+
+### 🐛 Fixed
+
+- **1.6.2 was tagged but never published:** one test asked orknux.ai where the Chrome extension is installed from, and the day orknux.ai began answering, it was handed the Web Store's link instead of the one it expected. No test reaches orknux.ai now. Everything under 1.6.2 below ships in 1.6.3 - upgrade from 1.6.1 straight to it.
+- **Anthropic providers can be tested and their models listed:** Test Connection and the Add Model dialog answered "'MissingNode' method `stringValue()` cannot convert value <missing>" for every Anthropic key, because Anthropic's model list has no `owned_by` field and reading it threw.
+
 ## 1.6.2
 
 ### ✨ Added
