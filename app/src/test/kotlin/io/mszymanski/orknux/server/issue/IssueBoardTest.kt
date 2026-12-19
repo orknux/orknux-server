@@ -1,5 +1,11 @@
 package io.mszymanski.orknux.server.issue
 
+import io.mszymanski.orknux.server.agent.Agent
+import io.mszymanski.orknux.server.agent.AgentRepository
+import io.mszymanski.orknux.server.agent.AgentType
+import io.mszymanski.orknux.server.user.AppUser
+import io.mszymanski.orknux.server.user.AppUserRepository
+import io.mszymanski.orknux.server.user.UserType
 import io.mszymanski.orknux.server.workspace.Workspace
 import io.mszymanski.orknux.server.workspace.WorkspaceRepository
 import org.assertj.core.api.Assertions.assertThat
@@ -21,6 +27,8 @@ import org.springframework.security.test.context.support.WithMockUser
 class IssueBoardTest(
     @Autowired val graphQlTester: ExecutionGraphQlServiceTester,
     @Autowired val workspaces: WorkspaceRepository,
+    @Autowired val users: AppUserRepository,
+    @Autowired val agents: AgentRepository,
 ) {
 
     private var workspaceId = 0L
@@ -73,6 +81,43 @@ class IssueBoardTest(
         check("colour = red").path("checkIssueQuery.message").entity(String::class.java).satisfies({ assertThat(it).startsWith("There is no field \"colour\"") })
             .path("checkIssueQuery.position").entity(Int::class.java).isEqualTo(1)
         check("labels = p1 AND").path("checkIssueQuery.valid").entity(Boolean::class.java).isEqualTo(false)
+    }
+
+    @Test
+    fun `a board card carries its resolved assignee name and kind`() {
+        val bobId = requireNotNull(
+            users.save(
+                (users.findByUsername("bob") ?: AppUser(username = "bob", displayName = "Bob Builder", type = UserType.INTERNAL))
+                    .apply { displayName = "Bob Builder" },
+            ).id,
+        )
+        val agentId = requireNotNull(
+            agents.save(Agent(workspaceId = workspaceId, name = "Board helper", type = AgentType.LLM)).id,
+        )
+        graphQlTester.document(
+            """mutation { createIssue(input: { workspaceId: $workspaceId, title: "User card", assigneeKind: USER, assigneeId: "$bobId" }) { id } }""",
+        ).execute().errors().verify()
+        graphQlTester.document(
+            """mutation { createIssue(input: { workspaceId: $workspaceId, title: "Agent card", assigneeKind: AGENT, assigneeId: "$agentId" }) { id } }""",
+        ).execute().errors().verify()
+
+        val boardId = graphQlTester.document(
+            """mutation { createIssueBoard(workspaceId: $workspaceId, name: "Assigned", query: "") { id } }""",
+        ).execute().errors().verify().path("createIssueBoard.id").entity(Long::class.java).get()
+
+        val drawn = graphQlTester.document(
+            """{ issueBoard(id: $boardId) { columns { status issues { title assignee assigneeKind } } } }""",
+        ).execute().errors().verify()
+        drawn.path("issueBoard.columns[?(@.status == 'OPEN')].issues[?(@.title == 'User card')].assignee")
+            .entityList(String::class.java).containsExactly("Bob Builder")
+        drawn.path("issueBoard.columns[?(@.status == 'OPEN')].issues[?(@.title == 'User card')].assigneeKind")
+            .entityList(String::class.java).containsExactly("USER")
+        drawn.path("issueBoard.columns[?(@.status == 'OPEN')].issues[?(@.title == 'Agent card')].assignee")
+            .entityList(String::class.java).containsExactly("Board helper")
+        drawn.path("issueBoard.columns[?(@.status == 'OPEN')].issues[?(@.title == 'Agent card')].assigneeKind")
+            .entityList(String::class.java).containsExactly("AGENT")
+        drawn.path("issueBoard.columns[?(@.status == 'OPEN')].issues[?(@.title == 'Login fails on Safari')].assignee")
+            .matchesJson("[null]")
     }
 
     @Test
