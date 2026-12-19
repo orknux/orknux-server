@@ -3,30 +3,92 @@ package io.mszymanski.orknux.server.claude
 import io.mszymanski.orknux.server.device.DeviceKind
 import io.mszymanski.orknux.server.device.DeviceLinks
 import org.springframework.graphql.data.method.annotation.QueryMapping
+import org.springframework.core.io.InputStreamResource
+import org.springframework.http.ContentDisposition
+import org.springframework.http.HttpHeaders
 import org.springframework.http.HttpStatus
+import org.springframework.http.MediaType
 import org.springframework.http.ResponseEntity
 import org.springframework.security.core.context.SecurityContextHolder
 import org.springframework.stereotype.Controller
+import org.springframework.web.bind.annotation.GetMapping
+import org.springframework.web.bind.annotation.PathVariable
 import org.springframework.web.bind.annotation.PostMapping
 import org.springframework.web.bind.annotation.RequestBody
 import org.springframework.web.bind.annotation.RestController
 import tools.jackson.databind.JsonNode
 
-/** Whether "My Claude Code" is offered here, and whether the person's session is connected now. */
-data class ClaudeCodeChatStatus(val available: Boolean, val reason: String?, val connected: Boolean)
+/**
+ * Whether "My Claude Code" is offered here, whether the person's session is
+ * connected now, and whether what is connected downloads a message's files.
+ */
+data class ClaudeCodeChatStatus(val available: Boolean, val reason: String?, val connected: Boolean, val files: Boolean = false)
 
 /**
- * What the Orknux channel plugin posts back: Claude's replies, and the
- * approvals Claude Code wants. It takes its messages through the shared door,
- * `/api/claude/next` ([io.mszymanski.orknux.server.device.DeviceAPI]); these two
- * are its own because nothing is waiting on a command id - a reply comes when
- * Claude writes one.
+ * What the Orknux channel plugin posts back: Claude's replies, the questions
+ * it puts to the person, and the approvals Claude Code wants. It takes its
+ * messages through the shared door, `/api/claude/next`
+ * ([io.mszymanski.orknux.server.device.DeviceAPI]); these are its own because
+ * nothing is waiting on a command id - a reply comes when Claude writes one.
  *
- * Both are the signed-in person's: a reply to a chat that is not theirs, or not
+ * All are the signed-in person's: a reply to a chat that is not theirs, or not
  * a Claude Code chat, is refused as not found.
  */
 @RestController
-class ClaudeCodeAPI(private val bridge: ClaudeCodeChats) {
+class ClaudeCodeAPI(
+    private val bridge: ClaudeCodeChats,
+    /** The links a message's files go to the plugin with. */
+    private val files: ClaudeCodeFiles,
+    /** Where a question from the plugin's `ask` tool is put in the chat. */
+    private val questions: ClaudeCodeQuestions,
+    /** A chat's thread, for a Claude Code session that has not seen it - the plugin's `history` tool. */
+    private val history: ClaudeCodeHistory,
+) {
+
+    /**
+     * Chat [chatId]'s thread, for the plugin's `history` tool: `{"messages": [{"index", "role": "user"|"assistant",
+     * "text", "at", "from", "files"}], "more": true, "total": 40}`, oldest first - the newest `limit` lines, or those
+     * before line `before`, `more` saying whether any come before them. `limit` is at most
+     * [io.mszymanski.orknux.server.tuning.Tunable.CLAUDE_CODE_HISTORY_MESSAGES], and that where it is left out.
+     * Signed in as the plugin signs in for its messages; 404 where the chat is not one of the person's My Claude Code
+     * chats, which is also what an older server answers for a door it does not have.
+     */
+    @GetMapping("/api/claude/chats/{chatId}/messages")
+    fun messages(
+        @PathVariable chatId: String,
+        @org.springframework.web.bind.annotation.RequestParam(required = false) before: Int?,
+        @org.springframework.web.bind.annotation.RequestParam(required = false) limit: Int?,
+    ): ResponseEntity<ClaudeCodeHistoryPage> {
+        val id = chatId.trim().toLongOrNull() ?: return ResponseEntity.notFound().build()
+        val page = history.read(currentUser(), id, before, limit) ?: return ResponseEntity.notFound().build()
+        return ResponseEntity.ok().header(HttpHeaders.CACHE_CONTROL, "no-store").body(page)
+    }
+
+    /**
+     * One file of a message, for the plugin that was handed its link: the
+     * bytes, once. Signed in as the plugin signs in for its messages - its own
+     * credential, or the person's token - and only the person whose message it
+     * was gets anything: anybody else is told there is no such file, and the
+     * link stays good for its person. 410 for that person's link used already
+     * or run out, so the plugin can say the file came too late.
+     */
+    @GetMapping("$FILES_PATH/{token}")
+    fun file(@PathVariable token: String): ResponseEntity<InputStreamResource> =
+        when (val taken = files.take(currentUser(), token)) {
+            ClaudeCodeFileTaken.Unknown -> ResponseEntity.notFound().build()
+            ClaudeCodeFileTaken.Gone -> ResponseEntity.status(HttpStatus.GONE).build()
+            is ClaudeCodeFileTaken.Taken -> {
+                val file = taken.file
+                val type = runCatching { MediaType.parseMediaType(file.contentType) }.getOrDefault(MediaType.APPLICATION_OCTET_STREAM)
+                ResponseEntity.ok()
+                    .contentType(type)
+                    .contentLength(file.size)
+                    .header(HttpHeaders.CONTENT_DISPOSITION, ContentDisposition.attachment().filename(file.name, Charsets.UTF_8).build().toString())
+                    .header(HttpHeaders.CACHE_CONTROL, "no-store")
+                    .header("X-Content-Type-Options", "nosniff")
+                    .body(InputStreamResource(file.open()))
+            }
+        }
 
     /** `{"chat_id": "12", "text": "..."}` from the reply tool. */
     @PostMapping("/api/claude/replies")
@@ -35,6 +97,41 @@ class ClaudeCodeAPI(private val bridge: ClaudeCodeChats) {
         val text = body.path("text").asString("").take(TEXT_LENGTH)
         val taken = bridge.reply(currentUser(), place, text)
         return ResponseEntity.status(if (taken) HttpStatus.NO_CONTENT else HttpStatus.NOT_FOUND).build()
+    }
+
+    /**
+     * A question from the plugin's `ask` tool: `{"chat_id": "12", "question": "...", "options": [{"label": "...",
+     * "description": "..."}], "multi_select": false, "allow_other": true}`. Answers 201 `{"question_id": "34"}` once
+     * the card is in the chat; the person's answer comes to Claude Code later, as a message ([ClaudeCodeQuestions]).
+     * 400 for a question without words or with fewer than two or more than eight different options; 404 where
+     * `chat_id` is not one of the person's My Claude Code chats - a Slack thread, a page's assistant - which is also
+     * what an older server answers for a door it does not have, and either way the plugin asks in a reply instead.
+     */
+    @PostMapping("/api/claude/questions")
+    fun question(@RequestBody body: JsonNode): ResponseEntity<Map<String, String>> {
+        val place = body.path("chat_id").asString("").trim().ifEmpty { return ResponseEntity.badRequest().build() }
+        val question = body.path("question").asString("").trim().take(QUESTION_LENGTH).ifEmpty { return ResponseEntity.badRequest().build() }
+        val options = body.path("options").takeIf { it.isArray }?.values()?.mapNotNull { one ->
+            when {
+                one.isString -> one.asString("").trim().take(LABEL_LENGTH).ifEmpty { null }?.let { it to null }
+                one.isObject -> one.path("label").asString("").trim().take(LABEL_LENGTH).ifEmpty { null }
+                    ?.let { it to one.path("description").asString("").trim().take(DESCRIPTION_LENGTH).ifEmpty { null } }
+                else -> null
+            }
+        }.orEmpty()
+        if (options.size !in ClaudeCodeQuestions.FEWEST_OPTIONS..ClaudeCodeQuestions.MOST_OPTIONS) return ResponseEntity.badRequest().build()
+        if (options.map { it.first.lowercase() }.toSet().size != options.size) return ResponseEntity.badRequest().build()
+        val asked = questions.ask(
+            currentUser(),
+            place,
+            ClaudeCodeQuestion(
+                question = question,
+                options = options,
+                multiple = body.path("multi_select").let { it.isBoolean && it.asBoolean() },
+                allowsOther = body.path("allow_other").let { !it.isBoolean || it.asBoolean() },
+            ),
+        ) ?: return ResponseEntity.notFound().build()
+        return ResponseEntity.status(HttpStatus.CREATED).body(mapOf("question_id" to asked.toString()))
     }
 
     /** `{"request_id", "tool_name", "description", "input_preview"}`, as Claude Code relayed them to the channel. */
@@ -52,11 +149,38 @@ class ClaudeCodeAPI(private val bridge: ClaudeCodeChats) {
         return ResponseEntity.status(if (shown) HttpStatus.NO_CONTENT else HttpStatus.NOT_FOUND).build()
     }
 
+    /**
+     * What Claude Code is doing, from the plugin's hooks - `{"phase": "start"|"end"|"failed"|"stop",
+     * "id": "<tool use id>", "tool": "Bash", "summary": "ls -la", "chat_id": "12"}` - shown in the chat
+     * whose turn is waiting ([ClaudeCodeChats.activity]). `chat_id` is optional: the plugin sends it where
+     * it knows which chat Claude Code is working for. 404 where no turn of the person's is waiting to show
+     * it, which the hook ignores, as it ignores an older server that has no such door.
+     */
+    @PostMapping("/api/claude/activity")
+    fun activity(@RequestBody body: JsonNode): ResponseEntity<Void> {
+        val phase = body.path("phase").asString("")
+        if (phase !in ClaudeCodeChats.PHASES) return ResponseEntity.badRequest().build()
+        val shown = bridge.activity(
+            currentUser(),
+            phase,
+            toolUseId = body.path("id").asString("").take(200),
+            tool = body.path("tool").asString("").take(200),
+            summary = body.path("summary").asString("").take(SUMMARY_LENGTH),
+            chatId = body.path("chat_id").asString("").trim().ifEmpty { null },
+        )
+        return ResponseEntity.status(if (shown) HttpStatus.NO_CONTENT else HttpStatus.NOT_FOUND).build()
+    }
+
     private fun currentUser(): String =
         requireNotNull(SecurityContextHolder.getContext().authentication?.name) { "Nobody is signed in." }
 
     private companion object {
         const val TEXT_LENGTH = 100_000
+        const val SUMMARY_LENGTH = 500
+        const val QUESTION_LENGTH = 2_000
+        const val LABEL_LENGTH = 200
+        const val DESCRIPTION_LENGTH = 500
+        const val FILES_PATH = ClaudeCodeFiles.PATH
     }
 }
 
@@ -98,6 +222,6 @@ class ClaudeCodeStatusAPI(
         val availability = bridge.availability()
         val user = SecurityContextHolder.getContext().authentication?.name
         val connected = user != null && links.presence(user, DeviceKind.CLAUDE) != null
-        return ClaudeCodeChatStatus(availability.available, availability.reason, connected)
+        return ClaudeCodeChatStatus(availability.available, availability.reason, connected, user != null && bridge.takesFiles(user))
     }
 }

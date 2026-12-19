@@ -27,7 +27,8 @@ import java.time.temporal.TemporalAdjusters
  * (or `key`, `id`), `created`, `updated`, `commented`. Operators: `=`, `!=`,
  * `~` and `!~` (contains), `in (...)`, `not in (...)`, `is EMPTY`, `is not
  * EMPTY`, and `<`, `<=`, `>`, `>=` for numbers and dates. `AND`, `OR`, `NOT`
- * and brackets combine them; `ORDER BY` sorts. A date is `2026-12-01`, a time
+ * and brackets combine them; an optional leading `WHERE` may introduce them,
+ * and `ORDER BY` sorts. A date is `2026-12-01`, a time
  * from now (`-7d`, `-2w`, `-3h`, `-30m`), `now()`, `startOfDay()`,
  * `startOfWeek()` or `startOfMonth()`. `currentUser()` is whoever is asking.
  *
@@ -310,7 +311,9 @@ class IssueQuery private constructor(val where: Node?, val order: List<Pair<Stri
             private var at = 0
 
             fun query(): IssueQuery {
-                val where = if (peek() == null || peekWord("order")) null else or()
+                val hasWhere = peekWord("where")
+                if (hasWhere) next()
+                val where = if (!hasWhere && (peek() == null || peekWord("order"))) null else or()
                 val order = mutableListOf<Pair<String, Boolean>>()
                 if (peekWord("order")) {
                     next()

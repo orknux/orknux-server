@@ -31,7 +31,7 @@ object AwaitingPerson {
     private val mapper = ObjectMapper()
 
     /** The tools that put something in front of a person and answer before the person does. */
-    val TOOLS: Set<String> = setOf(QuestionTools.ASK, GrantRequestTools.ASK)
+    val TOOLS: Set<String> = setOf(QuestionTools.ASK, GrantRequestTools.ASK, ConnectionOffers.OFFER)
 
     /** Whether [tool] is one that asks a person and [result], its answer, says they have not answered yet. */
     fun asked(tool: String, result: String): Boolean = tool in TOOLS && saidIn(result)

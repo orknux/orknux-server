@@ -224,7 +224,7 @@ class CodeRunTools(
          */
         private val NOT_FROM_A_PROGRAM = setOf(
             AgentRunTools.ASK, AgentRunTools.WAIT, AgentRunTools.ASKS, AgentRunTools.LIST, AgentRunTools.STOP,
-            QuestionTools.ASK, RUN,
+            QuestionTools.ASK, RUN, ConnectionOffers.OFFER,
         )
 
         private val PYTHON_MAIN = Regex("""(?m)^def\s+main\s*\(""")

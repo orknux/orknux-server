@@ -200,6 +200,17 @@ enum class Tunable(
         "The reviewer of a goal is handed the agent's answer and the conversation's scratchpads, each cut to this many characters.",
     ),
     /*
+     * An Embedded skill is a page in the system turn of every request the
+     * agent makes, so the total is held to a number rather than to whoever
+     * marked the tenth one. Past it, the rest are cut and the agent is told to
+     * load them, which is the Always arrangement and still works.
+     */
+    EMBEDDED_SKILLS_CHARACTERS(
+        "embedded.skills.characters", 20000, 0, null, TuningSection.AGENTS, TuningUnit.CHARACTERS,
+        "How much of the skills marked Embedded one agent's system turn holds",
+        "An Embedded skill is written out in full in the agent's instructions. Past this many characters in all, the rest are cut, and the agent is told to load them with skill_load.",
+    ),
+    /*
      * A group chat's agents may @-mention each other, and two that each answer
      * the other would talk for ever on somebody's bill. Only a person's message
      * refills this; an agent answering an agent spends it.
@@ -223,6 +234,20 @@ enum class Tunable(
         "session.flags.most", 10, 1, null, TuningSection.AGENTS, TuningUnit.ITEMS,
         "The most flags one conversation may hold open",
         "An agent flags the conversation it is in with flag_session for Admin > Reports > Flags. Past this many open flags, another is refused until one is cleared.",
+    ),
+    /*
+     * Generous: a clipboard takes tens of megabytes, and what keeps the copy
+     * readable is the per-field limit below, not this. This is the last resort.
+     */
+    SESSION_TRANSCRIPT_COPY_CHARACTERS(
+        "session.transcript.copy.characters", 20_000_000, 10_000, null, TuningSection.AGENTS, TuningUnit.CHARACTERS,
+        "How much of a transcript Copy to clipboard copies",
+        "A session's Export offers its transcript as text to copy. Past this many characters the copy stops at a whole line and says how many were left out; the download is never cut.",
+    ),
+    SESSION_TRANSCRIPT_COPY_FIELD_CHARACTERS(
+        "session.transcript.copy.field.characters", 4_000, 200, null, TuningSection.AGENTS, TuningUnit.CHARACTERS,
+        "How much of one tool call or answer Copy to clipboard keeps",
+        "A tool's arguments or what it gave back that is longer is shortened in the copied transcript, saying how many characters were left out, so a file dump does not push the rest of the conversation out. The download keeps everything.",
     ),
     TOOL_SEARCHES_AT_ONCE(
         "tools.searches.at.once", 8, 1, null, TuningSection.AGENTS, TuningUnit.ITEMS,
@@ -1224,6 +1249,21 @@ enum class Tunable(
         "claude.code.turn.seconds", 300, 10, null, TuningSection.AGENTS, TuningUnit.SECONDS,
         "How long a chat with My Claude Code waits for its reply",
         "Claude Code may work for longer; then the turn ends saying so, and the reply arrives in the chat as a message of its own when it comes.",
+    ),
+    CLAUDE_CODE_UNREAD_SECONDS(
+        "claude.code.unread.seconds", 4, 1, null, TuningSection.AGENTS, TuningUnit.SECONDS,
+        "How long a message to My Claude Code sits untaken before the chat says it is waiting for it",
+        "The plugin takes a message the moment it is free to; one still waiting after this is a Claude Code that is busy elsewhere or no longer listening, and the chat says so until it is taken.",
+    ),
+    CLAUDE_CODE_FILE_MINUTES(
+        "claude.code.file.minutes", 30, 1, null, TuningSection.AGENTS, TuningUnit.MINUTES,
+        "How long a file sent to My Claude Code can be downloaded by it",
+        "A message's files are fetched by the person's own Claude Code plugin, once each and only with that person's credential. A link it has not used by then stops working; sending the message again makes new ones.",
+    ),
+    CLAUDE_CODE_HISTORY_MESSAGES(
+        "claude.code.history.messages", 50, 1, null, TuningSection.AGENTS, TuningUnit.ITEMS,
+        "How many messages of a chat My Claude Code reads back at once",
+        "A Claude Code session started again sees only the newest message of a chat, and reads what came before through the plugin's history tool, a page at a time. This is the page it gets unless it asks for fewer, and the most it can ask for; Claude Code pays for every message in its context.",
     ),
     CLIENT_PAIRING_CODE_MINUTES(
         "client.pairing.code.minutes", 5, 1, null, TuningSection.AGENTS, TuningUnit.MINUTES,

@@ -86,6 +86,12 @@ class AgentTools(
     private val mailbox: io.mszymanski.orknux.server.mail.MailboxTools,
     /** Texting a phone, for an agent granted an SMPP connection; see [io.mszymanski.orknux.server.sms.SmsTools]. */
     private val texts: io.mszymanski.orknux.server.sms.SmsTools,
+    /** Offering the person a connection to fill in; see [ConnectionOffers]. */
+    private val connectionOffers: ConnectionOffers,
+    /** What a skill_load that missed is told of a skill its workspace has and it cannot see; see [UngrantedSkills]. */
+    private val ungrantedSkills: UngrantedSkills,
+    /** Reacting to a group chat's message with an emoji, in a group agent's own session; see [io.mszymanski.orknux.server.groupchat.GroupChatReactTools]. */
+    private val groupReactions: io.mszymanski.orknux.server.groupchat.GroupChatReactTools,
 ) {
 
     /**
@@ -144,6 +150,14 @@ class AgentTools(
      *   cap forces it. See [ToolCeilings].
      */
     fun offeringFor(agent: Agent, ceiling: Int? = agent.maxTools, session: Long? = null): Offering {
+        /*
+         * A model's plain agent holds nothing, whatever a grant list would
+         * otherwise leave on - the person's memory, a variable search: it is
+         * the model and nothing else. Here because every array, briefing,
+         * search and record reads this; what a turn lends is stopped by the
+         * same mark in BuiltInTools.lentTo. See [Agent.plainModel].
+         */
+        if (agent.plainModel) return Offering(core = emptyList(), searchable = emptyList())
         /*
          * Less what it holds only to hand on - the Delegate visibility. Taken
          * out here, the one place every array, briefing, search and record
@@ -230,6 +244,10 @@ class AgentTools(
          */
         if (grantRequests.offered(agent, session)) addAll(GrantRequestTools.SPECS)
         if (questions.offered(agent, session)) add(QuestionTools.SPEC)
+        // Wherever it is granted: outside a chat it answers with a link to the Integrations page instead of a card.
+        if (connectionOffers.offered(agent)) add(ConnectionOffers.SPEC)
+        // Only in a group agent's own session: nowhere else has anybody to show an emoji to.
+        if (groupReactions.offered(agent, session)) add(io.mszymanski.orknux.server.groupchat.GroupChatReactTools.SPEC)
 
         /*
          * And the ids of the connections it was granted, however many: one
@@ -547,6 +565,11 @@ class AgentTools(
             mailbox.run(agent, call.name, call.arguments, sessionId) { opener -> opens(agent, opener) }
         } else if (questions.handles(call.name)) {
             questions.run(agent, call.arguments, sessionId)
+        } else if (connectionOffers.handles(call.name)) {
+            connectionOffers.run(agent, call.arguments, sessionId)
+        } else if (groupReactions.handles(call.name)) {
+            // Which group chat is the session's, read by the tool itself; anywhere else it says it cannot.
+            groupReactions.run(agent, call.arguments, sessionId)
         } else if (grantRequests.handles(call.name)) {
             // The switch is read fresh by the tool itself, as the box tools read their grant.
             grantRequests.run(agent, call.name, call.arguments, sessionId)
@@ -658,10 +681,20 @@ class AgentTools(
                      * case somebody genuinely mistyped rather than pushing the
                      * whole menu in every case nobody did.
                      */
+                    /*
+                     * Unless the workspace has it and this agent cannot see it:
+                     * then which skill, which catalog, and how to come by it -
+                     * "you have no skill called boxes" was true of the agent
+                     * and read as false of the workspace, and the agent told
+                     * the person there was no such command.
+                     */
+                    val unseen = ungrantedSkills.told(agent, name, sessionId)
                     val any = skills.list(agent).isNotEmpty()
                     mapper.writeValueAsString(
                         mapOf(
-                            "error" to if (!any) {
+                            "error" to if (unseen != null) {
+                                unseen
+                            } else if (!any) {
                                 "You have no skills."
                             } else {
                                 "You have no skill called $name. Call skill_list for the ids you do have, " +

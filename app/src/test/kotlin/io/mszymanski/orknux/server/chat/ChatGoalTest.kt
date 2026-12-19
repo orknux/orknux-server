@@ -88,6 +88,27 @@ class ChatGoalTest(
             .path("chatGoal.iteration").entity(Int::class.java).isEqualTo(2)
     }
 
+    /*
+     * A chat on a model, with no agent, works towards a goal as the bare agent
+     * it answers as: woken for each iteration and told the goal like any other.
+     */
+    @Test
+    fun `a chat on a model works towards a goal too`() {
+        verdicts = listOf("""{"met": true, "feedback": "It has a title."}""")
+        val chatId = chat()
+        graphQlTester.document("""mutation { chooseChatModel(id: $chatId, modelId: $modelId) { agentId modelId } }""").execute()
+            .path("chooseChatModel.agentId").valueIsNull()
+            .path("chooseChatModel.modelId").entity(Long::class.java).isEqualTo(modelId)
+
+        start(chatId, maxIterations = 3)
+
+        await().atMost(Duration.ofSeconds(30)).until { status(chatId) == "MET" }
+        assertThat(worked.get()).isEqualTo(1)
+        assertThat(workerHeard[0]).contains("Goal · iteration 1 of 3").contains("Summarise the incident")
+        // Bare: none of an agent's tools went with it.
+        assertThat(workerHeard[0]).doesNotContain("\"tools\"")
+    }
+
     @Test
     fun `exhausted at its maximum, with the last feedback said`() {
         verdicts = listOf("""{"met": false, "feedback": "Still no numbers."}""")
@@ -119,6 +140,27 @@ class ChatGoalTest(
         await().pollDelay(Duration.ofMillis(500)).atMost(Duration.ofSeconds(5)).until { true }
         assertThat(worked.get()).isLessThanOrEqualTo(1)
         assertThat(status(chatId)).isEqualTo("STOPPED")
+    }
+
+    @Test
+    fun `a running goal is not dismissed, a stopped one is and is no longer answered`() {
+        verdicts = listOf("""{"met": false, "feedback": "Keep going."}""")
+        val chatId = chat()
+        start(chatId, maxIterations = 20)
+
+        graphQlTester.document("mutation { dismissChatGoal(chatId: $chatId) }").execute()
+            .errors().satisfy { errors ->
+                assertThat(errors).anySatisfy { assertThat(it.message).contains("still running") }
+            }
+        assertThat(status(chatId)).isEqualTo("RUNNING")
+
+        graphQlTester.document("mutation { stopChatGoal(chatId: $chatId) { status } }").execute()
+        graphQlTester.document("mutation { dismissChatGoal(chatId: $chatId) }").execute()
+            .path("dismissChatGoal").entity(Boolean::class.java).isEqualTo(true)
+        graphQlTester.document("query { chatGoal(chatId: $chatId) { status } }").execute()
+            .path("chatGoal").valueIsNull()
+        // The row is kept: put away, not deleted.
+        assertThat(goals.findFirstByChatIdOrderByIdDesc(chatId)!!.dismissedAt).isNotNull()
     }
 
     @Test

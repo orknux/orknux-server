@@ -11,6 +11,8 @@ import io.mszymanski.orknux.connector.model.ToolCall
 import io.mszymanski.orknux.server.workspace.Workspace
 import io.mszymanski.orknux.server.workspace.WorkspaceAuditRepository
 import io.mszymanski.orknux.server.workspace.WorkspaceRepository
+import io.mszymanski.orknux.connector.model.ToolSpec
+import io.mszymanski.orknux.connector.model.ToolParameterSpec
 import org.assertj.core.api.Assertions.assertThat
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.BeforeEach
@@ -72,6 +74,9 @@ class AnthropicBodyTest(
     /** Every request body the stub was sent. */
     private val sent = CopyOnWriteArrayList<String>()
 
+    /** The type the stub answers with: a streamed test answers an event stream. */
+    private var replyType = "application/json"
+
     /** What the stub answers with; a test that needs other counts says so. */
     private var reply = """{"content":[{"type":"text","text":"A picture of nothing much."}],
                 "usage":{"input_tokens":11,"output_tokens":7}}"""
@@ -95,7 +100,7 @@ class AnthropicBodyTest(
         provider.createContext("/") { exchange ->
             sent += exchange.requestBody.readBytes().toString(StandardCharsets.UTF_8)
             val body = reply.toByteArray(StandardCharsets.UTF_8)
-            exchange.responseHeaders.add("Content-Type", "application/json")
+            exchange.responseHeaders.add("Content-Type", replyType)
             exchange.sendResponseHeaders(200, body.size.toLong())
             exchange.responseBody.use { it.write(body) }
         }
@@ -238,7 +243,8 @@ class AnthropicBodyTest(
             modelId,
             listOf(
                 ChatTurn(role = "user", content = "Which builds failed?"),
-                ChatTurn(role = "assistant", content = "", asked = listOf(ToolCall("call_1", "builds", "{}"))),
+                // Both asked: an answer to a call that was never made is words now, as Anthropic would refuse it.
+                ChatTurn(role = "assistant", content = "", asked = listOf(ToolCall("call_1", "builds", "{}"), ToolCall("call_2", "builds", "{}"))),
                 ChatTurn(role = "user", content = "build 12 failed", respondingTo = "call_1"),
                 ChatTurn(role = "user", content = "build 13 failed", respondingTo = "call_2"),
             ),
@@ -331,5 +337,154 @@ class AnthropicBodyTest(
         assertThat(answer.cachedInputTokens).isEqualTo(300)
         assertThat(answer.cacheWriteTokens).isEqualTo(50)
         assertThat(usage.findAll().single().cacheWriteTokens).isEqualTo(50)
+    }
+
+    private val memorySave = ToolSpec(
+        name = "memory_save",
+        description = "Write something down.",
+        parameters = listOf(ToolParameterSpec("content", "What to keep.", required = true)),
+    )
+
+    /** An Anthropic event stream: one tool_use block whose input comes in the pieces given, then the stop. */
+    private fun toolStream(pieces: List<String>, stop: String): String = buildString {
+        fun frame(json: String) = append("event: x\ndata: ").append(json).append("\n\n")
+        frame("""{"type":"message_start","message":{"usage":{"input_tokens":5,"output_tokens":0}}}""")
+        frame("""{"type":"content_block_start","index":0,"content_block":{"type":"tool_use","id":"toolu_1","name":"memory_save","input":{}}}""")
+        pieces.forEach { piece ->
+            frame("""{"type":"content_block_delta","index":0,"delta":{"type":"input_json_delta","partial_json":${mapper.writeValueAsString(piece)}}}""")
+        }
+        frame("""{"type":"content_block_stop","index":0}""")
+        frame("""{"type":"message_delta","delta":{"stop_reason":"$stop"},"usage":{"output_tokens":40}}""")
+        frame("""{"type":"message_stop"}""")
+    }
+
+    /**
+     * A streamed request asks for each tool's input as it is written. Without
+     * eager_input_streaming Anthropic holds a parameter back until it is whole,
+     * so "Writing memory_save... 0 chars" sat still for as long as the model
+     * wrote. A request that is not streamed does not carry it.
+     */
+    @Test
+    fun `a streamed request asks for tool input as it is written, and a plain one does not`() {
+        val model = anthropicModel()
+        replyType = "text/event-stream"
+        reply = toolStream(listOf("{\"content\":\"a", " long note\"}"), "tool_use")
+        val counted = mutableListOf<Int>()
+        val streamed = chat.stream(model, listOf(ChatTurn(role = "user", content = "Note it")), listOf(memorySave), onCalling = { _, chars -> counted += chars }) {}
+
+        assertThat(streamed).isInstanceOf(ChatCompletion.CalledTools::class.java)
+        val tools = mapper.readTree(sent.single()).path("tools")
+        assertThat(tools.first().path("eager_input_streaming").asBoolean(false)).isTrue()
+        // The count grew as the pieces arrived, rather than appearing whole at the end.
+        assertThat(counted.distinct()).hasSizeGreaterThan(1)
+        assertThat(counted.last()).isEqualTo("""{"content":"a long note"}""".length)
+
+        sent.clear()
+        replyType = "application/json"
+        reply = """{"content":[{"type":"text","text":"Noted."}],"usage":{"input_tokens":5,"output_tokens":2}}"""
+        chat.complete(model, listOf(ChatTurn(role = "user", content = "Note it")), listOf(memorySave))
+        assertThat(mapper.readTree(sent.single()).path("tools").first().has("eager_input_streaming")).isFalse()
+    }
+
+    /**
+     * Streamed input is no longer checked by the API, so the reader checks it:
+     * a call cut off at the output limit is refused in words, never run with
+     * half its arguments - as the plain path always did. Issue #392.
+     */
+    @Test
+    fun `a streamed tool call cut off at the output limit is refused in words, not run`() {
+        val model = anthropicModel()
+        replyType = "text/event-stream"
+        reply = toolStream(listOf("""{"content":"a long no"""), "max_tokens")
+
+        val answer = chat.stream(model, listOf(ChatTurn(role = "user", content = "Note it")), listOf(memorySave)) {}
+
+        assertThat(answer).isInstanceOf(ChatCompletion.Failed::class.java)
+        assertThat((answer as ChatCompletion.Failed).reason).contains("cut off at its output limit").contains("memory_save")
+    }
+
+    /**
+     * A blank turn is left out rather than sent: Anthropic refused a whole
+     * chat with "messages.26: user messages must have non-empty content" over
+     * one. Its neighbours merge as any two turns of one role do.
+     */
+    @Test
+    fun `a turn that carries nothing is left out, and no empty message is sent`() {
+        chat.complete(
+            anthropicModel(),
+            listOf(
+                ChatTurn(role = "user", content = "Hi"),
+                ChatTurn(role = "assistant", content = "Hello."),
+                ChatTurn(role = "user", content = "  "),
+                ChatTurn(role = "assistant", content = "Anything else?"),
+                ChatTurn(role = "user", content = "Yes."),
+            ),
+        )
+
+        val messages = mapper.readTree(sent.single()).path("messages")
+        assertThat(roles(messages)).containsExactly("user", "assistant", "user")
+        assertThat(each(messages) { it.path("content").toString() }).noneMatch { it == "\"\"" || it == "[]" }
+        assertThat(each(messages[1].path("content")) { it.path("text").asString() }).containsExactly("Hello.", "Anything else?")
+    }
+
+    /**
+     * Anthropic refuses a request unless each tool call is answered in the very
+     * next message, answers first: "messages.132: tool_use ids were found
+     * without tool_result blocks immediately after". A chat whose turn was
+     * stopped mid-call, with a message written while it ran, was refused for
+     * good. Now an unanswered call gets an answer saying so, the answers come
+     * first, and a stray answer is kept as words.
+     */
+    @Test
+    fun `every tool call is answered in the next message, answers first, and a call nobody answered says so`() {
+        chat.complete(
+            anthropicModel(),
+            listOf(
+                ChatTurn(role = "tool", content = "a stray result", respondingTo = "toolu_stray"),
+                ChatTurn(role = "user", content = "Check both."),
+                ChatTurn(
+                    role = "assistant",
+                    content = "Checking.",
+                    asked = listOf(
+                        io.mszymanski.orknux.connector.model.ToolCall("toolu_a", "browser_open", "{}"),
+                        io.mszymanski.orknux.connector.model.ToolCall("toolu_b", "browser_snapshot", "{}"),
+                    ),
+                ),
+                ChatTurn(role = "user", content = "Still there?"),
+                ChatTurn(role = "tool", content = "opened", respondingTo = "toolu_a"),
+                ChatTurn(role = "user", content = "Can you fix it in my browser?"),
+            ),
+        )
+
+        val messages = mapper.readTree(sent.single()).path("messages")
+        assertThat(roles(messages)).containsExactly("user", "assistant", "user")
+        val first = messages[0].path("content").toString()
+        assertThat(first).contains("a stray result").doesNotContain("toolu_stray")
+        val answers = messages[2].path("content")
+        assertThat(each(answers) { it.path("type").asString() }).containsExactly("tool_result", "tool_result", "text", "text")
+        assertThat(each(answers) { it.path("tool_use_id").asString("") }.take(2)).containsExactly("toolu_a", "toolu_b")
+        assertThat(answers[1].path("content").asString()).contains("No result was recorded").contains("browser_snapshot")
+        assertThat(answers[2].path("text").asString()).isEqualTo("Still there?")
+    }
+
+    /**
+     * Anthropic caches only when asked. A chat of 8 million input tokens showed
+     * 0 cached: no request carried a cache marker. The system turn (and the
+     * tools before it) carries one, and the request carries the top-level one
+     * Anthropic moves to the end of the conversation.
+     */
+    @Test
+    fun `an Anthropic request asks for its prompt to be cached`() {
+        chat.complete(
+            anthropicModel(),
+            listOf(ChatTurn(role = "system", content = "You are terse."), ChatTurn(role = "user", content = "Hi")),
+        )
+
+        val body = mapper.readTree(sent.single())
+        assertThat(body.path("cache_control").path("type").asString("")).isEqualTo("ephemeral")
+        val system = body.path("system")
+        assertThat(system.isArray).isTrue()
+        assertThat(system[0].path("text").asString("")).isEqualTo("You are terse.")
+        assertThat(system[0].path("cache_control").path("type").asString("")).isEqualTo("ephemeral")
     }
 }

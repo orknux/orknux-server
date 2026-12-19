@@ -189,6 +189,38 @@ class GroupChatTest(
         hub.leave(id, frames)
     }
 
+    /**
+     * A question to the whole channel is asked of every agent in it. "do you
+     * have any suggestions?" in a channel of one person and two agents left
+     * both quiet: the judge read it as addressed to nobody, and the turn was
+     * told to answer only if the others needed something. The judge now hears
+     * who is in the chat and that a question to nobody in particular is for
+     * the agents, and says YES.
+     */
+    @Test
+    fun `a question to the whole channel is put to the judge as one for every agent`() {
+        val endpoint = serve { body ->
+            when {
+                body.contains("Should Thinker reply") ->
+                    if (body.contains("only person here") && body.contains("addressed to every agent")) "YES" else "NO"
+                body.contains("You are Thinker,") -> "Here is an idea."
+                else -> "?"
+            }
+        }
+        val modelId = model(endpoint)
+        val thinker = agent("Thinker", modelId)
+        val other = agent("Other", modelId)
+        val id = create("Ideas", agents = listOf(thinker to "JUDGES", other to "MENTIONED"))
+
+        say(id, "do you have any suggestions?")
+
+        awaitAgentLines(id, "Here is an idea.")
+        val judged = asked.first { it.contains("Should Thinker reply") }
+        assertThat(judged).contains("1 person and 2 agents")
+        // And the turn itself is told a question to the chat is asked of it too, not to stay quiet unless needed.
+        assertThat(asked.first { it.contains("You are Thinker,") }).contains("it is asked of you too")
+    }
+
     @Test
     fun `an agent that answers PASS is not heard`() {
         val endpoint = serve { body -> if (body.contains("Should Quiet reply")) "YES" else "PASS" }
@@ -225,6 +257,52 @@ class GroupChatTest(
         await().pollInSameThread().atMost(Duration.ofSeconds(20)).until { lines(id).size == 10 }
         Thread.sleep(1500)
         assertThat(lines(id)).hasSize(10)
+    }
+
+    /**
+     * A channel of three agents with the names a person gave them - hyphens,
+     * digits, a space - where one wrote "@claude-sonnet-5-5's merged priority
+     * order holds up well", the name drawn as a chip, and the agent never
+     * answered. The mention is read: it wakes the agent while the agents
+     * have answers to each other left. Once they are spent it does not, and
+     * the page is told who was not woken, who named it and how many answers
+     * the agents had - not a bare `held` it drew for six seconds as "named by
+     * an agent", which is how the person never learnt why.
+     */
+    @Test
+    fun `an agent named by an agent with an apostrophe after the name is woken, and once the allowance is spent the page is told who and why`() {
+        val claudeName = "claude-sonnet-5-5"
+        val endpoint = serve { body ->
+            when {
+                body.contains("You are gemini-helum,") -> "With those scoped right, **@$claudeName's** merged priority order holds up well. Ready whenever @alice confirms"
+                body.contains("You are $claudeName,") -> "@gemini-helum agreed, thanks"
+                else -> "PASS"
+            }
+        }
+        val modelId = model(endpoint)
+        val gemini = agent("gemini-helum", modelId)
+        val claude = agent(claudeName, modelId)
+        val qwen = agent("Qwen 3.8 Flash Next", modelId)
+        val id = create("Priorities", agents = listOf(gemini to "MENTIONED", claude to "MENTIONED", qwen to "MENTIONED"))
+
+        val frames = hub.follow(id)
+        say(id, "@gemini-helum what do you make of it?")
+        // gemini answers the person and names claude (1), claude names gemini (2), gemini claude (3), claude gemini: held.
+        await().pollInSameThread().atMost(Duration.ofSeconds(20)).until { lines(id).size == 5 }
+        Thread.sleep(1500)
+        val said = lines(id)
+        assertThat(said).hasSize(5)
+        assertThat(listOf(said[2], said[4])).containsOnly("@gemini-helum agreed, thanks")
+
+        val held = generateSequence { frames.poll(100, TimeUnit.MILLISECONDS) }.filter { it.event == "held" }.toList()
+        assertThat(held).hasSize(1)
+        @Suppress("UNCHECKED_CAST")
+        val told = held.single().payload as Map<String, Any?>
+        assertThat(told["agentId"]).isEqualTo(gemini.toString())
+        assertThat(told["name"]).isEqualTo("gemini-helum")
+        assertThat(told["by"]).isEqualTo(claudeName)
+        assertThat(told["allowance"]).isEqualTo(3)
+        hub.leave(id, frames)
     }
 
     /**
@@ -305,6 +383,12 @@ class GroupChatTest(
         assertThat(GroupChats.mentioned("@Code Review please, and @bob.", names)).containsExactlyInAnyOrder(1, 2)
         assertThat(GroupChats.mentioned("@Codes and mail@bob", names)).isEmpty()
         assertThat(GroupChats.mentioned("hey @code", names)).containsExactly(0)
+        // As an agent writes one: after Markdown's emphasis, before an apostrophe - straight or curly - and in code.
+        val room = listOf("gemini-helum", "claude-sonnet-5-5", "Qwen 3.8 Flash Next")
+        assertThat(GroupChats.mentioned("With those scoped right, @claude-sonnet-5-5's merged order holds up.", room)).containsExactly(1)
+        assertThat(GroupChats.mentioned("**@claude-sonnet-5-5**’s order", room)).containsExactly(1)
+        assertThat(GroupChats.mentioned("ask `@Qwen 3.8 Flash Next`", room)).containsExactly(2)
+        assertThat(GroupChats.mentioned("@claude-sonnet-5-55 and @gemini-helumx", room)).isEmpty()
         assertThat(GroupChatAgents.passes(" pass. ")).isTrue()
         assertThat(GroupChatAgents.passes("I pass on this one")).isFalse()
     }

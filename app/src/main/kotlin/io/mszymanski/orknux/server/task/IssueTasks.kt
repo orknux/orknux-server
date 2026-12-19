@@ -9,6 +9,7 @@ import io.mszymanski.orknux.server.issue.IssueNewsDesk
 import io.mszymanski.orknux.server.issue.IssueRepository
 import io.mszymanski.orknux.server.issue.IssueStatusCatalogue
 import io.mszymanski.orknux.server.issue.IssueStatuses
+import io.mszymanski.orknux.server.security.WebProperties
 import io.mszymanski.orknux.server.workspace.WorkspaceAuditCategory
 import io.mszymanski.orknux.server.workspace.WorkspaceAuditRecorder
 import org.slf4j.LoggerFactory
@@ -154,6 +155,9 @@ class IssueTaskStarter(
     private val audit: WorkspaceAuditRecorder,
     /** Whether the issue counts as done here, and what picking it up is called. */
     private val statuses: IssueStatusCatalogue,
+    /** Where the installation is reached from, so the link to the task is one that works anywhere it is read. */
+    private val web: WebProperties,
+    private val users: io.mszymanski.orknux.server.user.AppUserRepository,
 ) {
 
     /**
@@ -245,28 +249,44 @@ class IssueTaskStarter(
      * Signed by the agent, because it is the agent speaking - the same name its
      * later comments carry, which is what makes the two read as one voice. Who
      * pressed the button is named inside the sentence rather than being the
-     * author: they did not write this.
+     * author: they did not write this - and named as a mention, `@username`,
+     * because that is what the page draws as somebody, the way a person's own
+     * `@name` is drawn. They are not told about it as a mention: they pressed
+     * the button, and "you were mentioned" about their own press is noise.
      *
      * **The task is linked**, because the comment is the only place an issue
      * mentions the task at all and a reader following it has nowhere else to
      * go: the work is happening on that page, live, and the thread's next
-     * entry is whatever the agent says when it has finished. A relative
-     * address, so it stays inside the installation the reader is signed in to
-     * rather than pointing at whichever origin the server was configured with.
+     * entry is whatever the agent says when it has finished. An absolute
+     * address, from [WebProperties.baseUrl], because the thread is not only
+     * read in a browser: an agent is handed it as its prompt and through
+     * `orknux_issue`, and a path with no host behind it is not a link once a
+     * model has copied it somewhere else. Relative only where no base address
+     * is configured at all.
      *
      * Written before the status moves, so the thread reads in the order it
      * happened. Never allowed to be the reason a start fails: the task is
      * already running by the time this is written, and an issue that could not
      * be commented on is not a reason to lose it.
      */
+    /**
+     * How [username] is named in a mention: by the name people know them by - their display
+     * name, where it is one word a mention can hold ("micha") - and by the username otherwise
+     * (the open-access account's "Everyone (authentication is off)" is not one). Both notify them.
+     */
+    private fun mentionOf(username: String): String {
+        val shown = users.findByUsername(username)?.displayName?.trim().orEmpty()
+        return if (shown.isNotEmpty() && Regex("[\\p{L}\\p{N}._-]+").matches(shown)) shown else username
+    }
+
     private fun announce(issue: Issue, agent: String?, by: String, task: Task) {
         if (agent == null) return
         runCatching {
-            val where = "/workspace/${issue.workspaceId}/tasks/${requireNotNull(task.id)}"
+            val where = web.baseUrl.trimEnd('/') + "/workspace/${issue.workspaceId}/tasks/${requireNotNull(task.id)}"
             issue.comments.add(
                 IssueComment(
                     author = agent,
-                    content = "Started by AI. $by set me to work on this — [follow it]($where).",
+                    content = "Started by AI. @${mentionOf(by)} set me to work on this — [follow it]($where).",
                 ),
             )
             issue.lastCommentAt = OffsetDateTime.now()
@@ -276,7 +296,7 @@ class IssueTaskStarter(
             // is about, and one not yet written has no id to give.
             val saved = issues.saveAndFlush(issue)
             val posted = saved.comments.maxByOrNull { requireNotNull(it.id) }
-            newsDesk.commented(saved, agent, requireNotNull(posted).content, commentId = posted.id)
+            newsDesk.commented(saved, agent, requireNotNull(posted).content, commentId = posted.id, unmentioned = by)
         }.onFailure { log.warn("Could not say on issue #{} that a task had started", issue.number, it) }
     }
 

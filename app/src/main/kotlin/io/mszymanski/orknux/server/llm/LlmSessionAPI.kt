@@ -424,13 +424,7 @@ class LlmSessionAPI(
         working = asks.getObject().working(requireNotNull(session.id)),
         subagentCount = subagentCount,
         agentDetails = session.agentDetails,
-        spent = SessionSpendView(
-            inputTokens = session.spentInputTokens,
-            outputTokens = session.spentOutputTokens,
-            cachedInputTokens = session.spentCachedInputTokens,
-            cost = session.spentCost.takeIf { it.signum() > 0 }?.stripTrailingZeros()?.toPlainString(),
-            partlyUnpriced = session.spentPartlyUnpriced,
-        ),
+        spent = SessionSpendView.of(session),
     )
 
     /**

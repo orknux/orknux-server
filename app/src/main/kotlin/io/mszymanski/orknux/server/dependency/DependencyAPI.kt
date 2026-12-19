@@ -115,6 +115,7 @@ class DependencyAPI(
         fun mayName(workspaceId: Long?): Boolean =
             workspaceId == null || seen.getOrPut(workspaceId) { access.canSee(workspaceId) }
 
+        // In the order the finders chose; each puts its own rows in a fixed order (see ComponentDependants.byName).
         val (shown, hidden) = found.partition { mayName(it.workspaceId) }
         return DependantsView(
             entries = shown.map {

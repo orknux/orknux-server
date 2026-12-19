@@ -103,4 +103,18 @@ data class SessionSpendView(
     val cost: String?,
     /** Whether some call's model had no price, so [cost] is part of the whole. */
     val partlyUnpriced: Boolean,
-)
+) {
+    companion object {
+        /**
+         * What [session] has spent, as the session page and a task's header
+         * both say it - one assembly, so the two cannot disagree on a number.
+         */
+        fun of(session: LlmSession) = SessionSpendView(
+            inputTokens = session.spentInputTokens,
+            outputTokens = session.spentOutputTokens,
+            cachedInputTokens = session.spentCachedInputTokens,
+            cost = session.spentCost.takeIf { it.signum() > 0 }?.stripTrailingZeros()?.toPlainString(),
+            partlyUnpriced = session.spentPartlyUnpriced,
+        )
+    }
+}

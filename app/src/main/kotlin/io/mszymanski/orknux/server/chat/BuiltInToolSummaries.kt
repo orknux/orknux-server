@@ -91,6 +91,8 @@ class BuiltInToolSummaries(
         take { io.mszymanski.orknux.server.desktop.DesktopTools.SPECS }
         take { TemporaryAgentTools.SPECS }
         take { GoalTools.SPECS }
+        // Offered only in a group chat's own session, so the offer above, which has none, leaves it out.
+        take { listOf(io.mszymanski.orknux.server.groupchat.GroupChatReactTools.SPEC) }
         take { io.mszymanski.orknux.server.mail.MailboxTools.SPECS }
         return specs
             .filter { (_, description) -> description.isNotBlank() }

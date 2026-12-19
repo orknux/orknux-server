@@ -37,12 +37,16 @@ class IncomingTriggerListener(
     private val workspaces: io.mszymanski.orknux.server.workspace.WorkspaceRepository,
     /** The installation's default marker, where the workspace has none. Issue #402. */
     private val installation: io.mszymanski.orknux.server.attachment.InstallationSettings,
+    /** `!claude`, and a Slack thread switched to its person's Claude Code: theirs, never a workflow's. */
+    private val claudeThreads: io.mszymanski.orknux.server.slack.SlackClaudeThreads,
 ) {
 
     @EventListener
     fun onIncomingEvent(event: IncomingEvent) {
         // `link CODE` in a direct message links a Slack account, and is nothing a workflow should start on.
         if (io.mszymanski.orknux.server.slack.SlackLinkMessages.claims(event)) return
+        // `!claude` and what is written in a thread it switched go to the person's own Claude Code, never to an agent.
+        if (claudeThreads.claims(event)) return
         val action = event.action.asTriggerAction()
         val waiting = triggers.findByConnectionIdInAndActionAndEnabledTrue(deliveredTo(event, action), action)
         if (waiting.isEmpty()) {

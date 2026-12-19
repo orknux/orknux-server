@@ -36,12 +36,16 @@ class OfferedToolsFoundTest(
     /**
      * The tools lent per session rather than held - rating, a step's picture -
      * which the round splits by the same [BuiltInTools.carried] the agent's own
-     * are split by, so the search sees them beside the rest.
+     * are split by, so the search sees them beside the rest. And the group
+     * chat's reaction, which the agent holds only in its own session in a group
+     * chat, and so is not among what [AgentTools.offeringFor] hands an agent
+     * asked without one.
      */
     private val lent by lazy {
         ratings.specs() + listOf(
             io.mszymanski.orknux.server.workflow.StepPictureTools.DRAWING,
             io.mszymanski.orknux.server.workflow.StepPictureTools.LINKING,
+            io.mszymanski.orknux.server.groupchat.GroupChatReactTools.SPEC,
         )
     }
 

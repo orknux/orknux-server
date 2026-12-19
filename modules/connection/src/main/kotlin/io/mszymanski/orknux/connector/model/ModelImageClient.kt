@@ -282,6 +282,17 @@ class ModelImageClient(
             "${provider.name} is a Stable Diffusion WebUI, which is held here for upscaling. " +
                 "Add its OpenAI-shaped server, if it has one, as an OpenAI provider to draw with."
 
+        /*
+         * Google's OpenAI surface does take `images.generate`, for its image
+         * models only and with most of the body silently ignored, and has no
+         * `/images/edits`; a picture asked of it here would be a request whose
+         * size and quality were dropped and an edit that answered 404. Said
+         * now rather than half-offered.
+         */
+        ProviderType.GEMINI ->
+            "${provider.name} is Gemini, whose OpenAI-compatible surface draws only in part and edits nothing. " +
+                "Add a provider that offers image generation."
+
         ProviderType.OPENAI, ProviderType.AZURE_OPENAI, ProviderType.STABLE_DIFFUSION_CPP -> null
     }
 

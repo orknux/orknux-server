@@ -711,6 +711,8 @@ class ComponentExporter(
             held.hiddenSkills.forEach { hiddenSkills.add(it) }
             val requiredSkills = putArray("requiredSkills")
             held.requiredSkills.forEach { requiredSkills.add(it) }
+            val embeddedSkills = putArray("embeddedSkills")
+            held.embeddedSkills.forEach { embeddedSkills.add(it) }
             // And how it works: numbers and words, nothing that names a row.
             put("maxTools", held.maxTools)
             put("memoryShare", held.memoryShare)

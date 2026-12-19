@@ -223,12 +223,11 @@ class ChatAPI(
                  * the person and their chats. There used to be a default worked
                  * out here, and because it was never null wherever the workspace
                  * had a model at all it shadowed the one that knew (issue #273).
-                 *
-                 * It used to be a model. It is an agent because a chat on a bare
-                 * model is no longer something this door will open (issue #295).
                  */
                 agentId = input.agentId,
                 llmSessionId = input.llmSessionId,
+                // A model to talk to directly, where no agent is named; see ModelChats.
+                modelId = input.modelId.takeIf { input.agentId == null },
             ),
         )
     }
@@ -316,14 +315,8 @@ class ChatAPI(
     }
 
     /**
-     * Hands the chat to one of the workspace's agents.
-     *
-     * There is no null and there is no `chooseChatModel` beside this any more.
-     * Both said the same thing — take the agent off and leave the model — and
-     * that is a bare-model chat made in one press, which is the door issue #295
-     * closed. A chat that already answers on a bare model is untouched by the
-     * removal: it still opens, still renders and still answers, and this is how
-     * it is handed to an agent when somebody wants it to be.
+     * Hands the chat to one of the workspace's agents; [chooseChatModel] hands
+     * it to a model instead.
      *
      * The access check is the chat's, and which agent may be used is the
      * service's — an agent belongs to a workspace, and this chat belongs to one.
@@ -334,6 +327,25 @@ class ChatAPI(
         val session = chats.session(id) ?: throw ChatSessionNotFoundException(id)
         requireOwn(session)
         return describe(chats.chooseAgent(id, agentId))
+    }
+
+    /**
+     * Hands the chat to one of the workspace's chat models, to talk to
+     * directly: no agent, and nothing but the model. See [ModelChats].
+     *
+     * It was here before issue #295 took it away, when a chat on a model was a
+     * second, lesser path - one call, no session, nothing to read mid-turn. It
+     * is back because that is no longer what one is: a chat on a model answers
+     * through the agent loop as a bare agent made for the turn, and the
+     * workaround it was taken away for - a hidden agent per model - is gone.
+     * The owner's own chat, and no audit entry, as for choosing an agent.
+     */
+    @MutationMapping
+    @Transactional
+    fun chooseChatModel(@Argument id: Long, @Argument modelId: Long): ChatSessionView {
+        val session = chats.session(id) ?: throw ChatSessionNotFoundException(id)
+        requireOwn(session)
+        return describe(chats.chooseModel(id, modelId))
     }
 
     /**
@@ -547,18 +559,13 @@ data class StartChatInput(
     /**
      * The agent to talk to.
      *
-     * Where a `modelId` used to be. A chat is opened on an agent or it is not
-     * opened: an agent carries the tools, the skills, the grants, the memory
-     * and the system prompt that make a conversation worth having, and a bare
-     * model is that same agent with every one of them taken off. Naming one was
-     * a choice offered beside agents as though it were a peer, and it never was
-     * (issue #295).
-     *
-     * Null does not mean a bare model. It means nobody was named, which is what
-     * the sidebar's "+ New" sends, and [ChatService.lastUsed] answers it with
-     * whichever agent this person last talked to here.
+     * Null, with no [modelId] either, means nobody was named, and
+     * [ChatService.lastUsed] answers it with the agent this person last talked
+     * to here.
      */
     val agentId: Long? = null,
+    /** A chat model to talk to directly, where no [agentId] is named; see [ModelChats]. */
+    val modelId: Long? = null,
     /**
      * The LLM session this chat continues, when it was opened from one.
      *

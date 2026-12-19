@@ -151,3 +151,45 @@ test('merging a line puts both sides in one pane, and a line further out still s
   assert.equal(layout.root.kind, 'pane');
   assert.deepEqual(tabsByPane(layout), [[1, 2, 3]]);
 });
+
+test('a link on the side gets a pane of its own on the right of the page it was on', () => {
+  const layout = holding(1, 2);
+  layout.add(3, layout.root.id, 1);
+  const pane = layout.beside(3, 1, 1200, 800);
+  assert.equal(layout.root.direction, 'row');
+  assert.deepEqual(tabsByPane(layout), [[1, 2], [3]]);
+  assert.equal(pane.id, layout.paneOf(3).id);
+  assert.equal(pane.active, 3);
+  const { panes } = layout.arrange(1200, 800);
+  assert.equal(panes[1].x, panes[0].width + GAP);
+});
+
+test('beside a pane already split, only that pane is cut', () => {
+  const layout = holding(1, 2);
+  layout.move(2, layout.root.id, 'bottom');
+  layout.add(3, layout.paneOf(2).id);
+  layout.beside(3, 2, 1200, 800);
+  // Top pane untouched; the bottom one cut in two side by side.
+  assert.deepEqual(tabsByPane(layout), [[1], [2], [3]]);
+  const [, lower, side] = layout.arrange(1200, 800).panes;
+  assert.equal(side.y, lower.y);
+  assert.ok(side.x > lower.x);
+});
+
+test('beside a pane too narrow to cut, the whole window is cut instead', () => {
+  const layout = holding(1, 2);
+  layout.move(2, layout.root.id, 'right');
+  // Each half of 1000 is under two of the narrowest pane: cutting one is refused.
+  layout.add(3, layout.paneOf(2).id);
+  assert.equal(canCut(layout.arrange(1000, 800).panes[1], 'right'), false);
+  layout.beside(3, 2, 1000, 800);
+  assert.deepEqual(tabsByPane(layout), [[1], [2], [3]]);
+  assert.equal(layout.root.direction, 'row');
+  assert.equal(layout.root.second, layout.paneOf(3));
+});
+
+test('a window too narrow to cut at all leaves the tab where it is', () => {
+  const layout = holding(1, 2);
+  assert.equal(layout.beside(2, 1, MIN_WIDTH * 2, 800), null);
+  assert.deepEqual(tabsByPane(layout), [[1, 2]]);
+});

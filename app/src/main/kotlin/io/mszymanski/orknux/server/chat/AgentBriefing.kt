@@ -88,7 +88,12 @@ class AgentBriefing(
     private val boxRecipes: org.springframework.beans.factory.ObjectProvider<io.mszymanski.orknux.server.box.BoxRecipes>,
     /** Who wrote a Slack direct message, and whether their Slack account is linked. */
     private val slackRequesters: org.springframework.beans.factory.ObjectProvider<io.mszymanski.orknux.server.device.SlackRequesters>,
-    private val web: io.mszymanski.orknux.server.security.WebProperties,
+    /** The boxes this agent could be given; see [boxesParagraph]. Through a provider: the grant tools reach the briefing's neighbours. */
+    private val grantRequests: org.springframework.beans.factory.ObjectProvider<GrantRequestTools>,
+    /** Where this installation is reached: Admin -> Settings -> Address, or the configured base URL. What every link here is built on. */
+    private val address: io.mszymanski.orknux.server.security.InstallationAddress,
+    /** How much of the Embedded skills one system turn holds; see [io.mszymanski.orknux.server.tuning.Tunable.EMBEDDED_SKILLS_CHARACTERS]. */
+    private val tuning: io.mszymanski.orknux.server.tuning.Tuning,
 ) {
 
     /**
@@ -117,10 +122,111 @@ class AgentBriefing(
      * at the link makes the code itself, so all the person does is paste one
      * line back here, and the server answers that line - not the agent.
      */
+    /**
+     * The boxes it could be given, for an agent that has none.
+     *
+     * Asked to fix a bug, an agent without a box answered "this session has no
+     * shell, git or build tools, so I can't compile or test anything" - in a
+     * workspace with two boxes it could have asked for. Nothing had told it a
+     * box exists. So it is told: what a box is for, which ones this workspace
+     * can give it, and how to ask - or, where it may not ask, who adds one.
+     */
+    internal fun boxesParagraph(agent: Agent, session: Long? = null): String? {
+        if (agent.boxLabels.isNotEmpty()) return null
+        val offered = runCatching { grantRequests.ifAvailable?.everything(agent) }.getOrNull().orEmpty()
+            .filter { it.kind == GrantRequestTools.Kind.BOX }
+        if (offered.isEmpty()) return null
+        val listed = offered.joinToString("; ") { "${it.name} - ${it.description ?: "a sandbox"}" }
+        /*
+         * In a task's own turn the asking goes through the task's request, which
+         * its loop lends whatever the agent's switch says - so said with the
+         * call itself. "Ask with task_request_permission" alone sent session 127
+         * to ask for capability box, which did not exist, and then for a tool
+         * named box:local, which an approval turned into nothing.
+         */
+        val how = if (agent.workingOnTask != null) {
+            val label = offered.first().boxLabel ?: offered.first().name.removePrefix(GrantRequestTools.BOX_PREFIX)
+            "In this task, ask for it with ${io.mszymanski.orknux.server.task.TaskTools.PERMISSION}, capability box and " +
+                "the label as name - {\"capability\": \"box\", \"name\": \"$label\", \"why\": \"...\"} - and say why. " +
+                "Approved, it is added to your Boxes for good and its orkbox_* tools come with it."
+        } else if (agent.mayAskForTools) {
+            "When a task needs one, ask for it with tools_request, naming it as it is written here (tools [\"${offered.first().name}\"]) " +
+                "and saying why, rather than saying you cannot run anything."
+        } else {
+            "You may not ask for one yourself: say which you need, and that a person who may change your settings adds it under " +
+                "Boxes on [your settings](${base()}/workspace/${agent.workspaceId}/agents/${agent.id}/settings)."
+        }
+        return "You have no box yet. A box is a sandbox with a shell: cloning a repository, building, running tests or a " +
+            "script, installing a tool all happen in one. This workspace can give you: $listed. $how"
+    }
+
+    /**
+     * The models it could create subagents with and the agents it could ask,
+     * where it may ask for them here. Without this an agent that wanted a
+     * second pair of hands read its tool list, found no agent_create or no one
+     * to ask, and did the whole of the work alone. Not in a task, which asks
+     * through its own request and has no such grant to give; and nothing where
+     * it may not ask, since there is nothing to do with the knowledge.
+     */
+    internal fun subagentsParagraph(agent: Agent, session: Long? = null): String? {
+        val grants = grantRequests.ifAvailable ?: return null
+        if (!grants.offered(agent, session)) return null
+        val offered = runCatching { grants.subagentGrantables(agent) }.getOrNull().orEmpty()
+        if (offered.isEmpty()) return null
+        fun some(kind: GrantRequestTools.Kind, prefix: String): String? = offered.filter { it.kind == kind }
+            .takeIf { it.isNotEmpty() }
+            ?.let { all ->
+                all.take(MOST_SUBAGENT_NAMES).joinToString(", ") { it.name.removePrefix(prefix) } +
+                    (if (all.size > MOST_SUBAGENT_NAMES) ", and ${all.size - MOST_SUBAGENT_NAMES} more" else "")
+            }
+        val models = some(GrantRequestTools.Kind.MODEL, GrantRequestTools.MODEL_PREFIX)
+        val others = some(GrantRequestTools.Kind.AGENT, GrantRequestTools.AGENT_PREFIX)
+        return listOfNotNull(
+            models?.let {
+                "When work would go better split among subagents, you can ask with ${GrantRequestTools.ASK} to be let create " +
+                    "them on a model - ${GrantRequestTools.MODELS} [\"name\"] - of: $it."
+            },
+            others?.let {
+                "When another agent of this workspace is better placed to do part of the work, you can ask with " +
+                    "${GrantRequestTools.ASK} to be let ask it - ${GrantRequestTools.AGENTS} [\"name\"] - of: $it."
+            },
+        ).joinToString(" ")
+    }
+
+    /** This installation's address, as every link in a briefing begins. */
+    private fun base(): String = address.base().ifEmpty { "http://localhost:5173" }
+
+    /**
+     * Where this Orknux is, and its pages, written out so a link costs nothing.
+     *
+     * Asked how to load a plugin, an agent answered "Open Administration ->
+     * Plugins" in words: app_link was there to be loaded, and nothing said a
+     * page should be a link. With the address and the pages it is most often
+     * sending somebody to in front of it, it writes the link itself, and a
+     * path a tool answers with becomes one by the same rule. The address is
+     * the installation's - the setting first - so it is what the person's
+     * browser reaches rather than whatever the server was started with.
+     */
+    internal fun linksParagraph(agent: Agent): String {
+        val base = base()
+        val w = "$base/workspace/${agent.workspaceId}"
+        return "This Orknux is at $base. When you send somebody to a page of it - a screen, a setting, an agent, a " +
+            "run, an issue - give the page as a Markdown link to its full address, like [Plugins]($base/admin/plugins), " +
+            "never only its name or a way through the menus (\"Administration -> Plugins\"). A path a tool answers " +
+            "with, like /workspace/9/tasks/28, is a link once $base is put in front of it. Its pages - this " +
+            "workspace's: [Agents]($w/agents), [your own settings]($w/agents/${agent.id}/settings), " +
+            "[Integrations]($w/integrations) (connections and private MCP servers), [Variables]($w/variables) " +
+            "(variables and secrets), [Models]($w/models), [Tools]($w/tools), [Skills]($w/skills), " +
+            "[Memory]($w/memory), [Plugins]($w/plugins), [Issues]($w/issues), [Sessions]($w/sessions), " +
+            "[Workspace settings]($w/settings); an administrator's: [Plugins]($base/admin/plugins), " +
+            "[Settings]($base/admin/settings), [Users]($base/admin/users), [Doctor]($base/admin/doctor); and " +
+            "each person's own: [Preferences]($base/preferences)."
+    }
+
     private fun slackLinkParagraph(agent: Agent, session: Long?): String? {
         if (session == null) return null
         val requester = slackRequesters.ifAvailable?.resolve(session, agent.workspaceId) ?: return null
-        val link = web.baseUrl.trimEnd('/').ifEmpty { "http://localhost:5173" } + "/link/slack"
+        val link = base() + "/link/slack"
         val what = "their private memories, their own MCP servers, their Chrome through the Orknux extension, their computer through Orknux for Windows, and approving requests with a button"
         return when (requester) {
             is io.mszymanski.orknux.server.device.SlackRequester.NotLinked ->
@@ -206,6 +312,14 @@ class AgentBriefing(
         session: Long? = null,
         initiative: Initiative = agent.initiative,
     ): String? {
+        /*
+         * None of it for a chat on a model, which answers as a bare agent made
+         * for the turn: it is given nothing, so there is nothing to say about
+         * using it, and how a turn runs is the server's business rather than
+         * the model's. It has no system prompt either, so it is sent no system
+         * turn at all. See [Agent.plainModel].
+         */
+        if (agent.plainModel) return null
         val parts = mutableListOf<String>()
 
         /*
@@ -227,10 +341,20 @@ class AgentBriefing(
          * was never told when to reach for it reached for it never, or for a
          * one-line answer.
          */
-        parts += if (BuiltInTools.granted(agent, TodoTools.ADD) && BuiltInTools.granted(agent, TodoTools.COMPLETE)) {
-            HOW_YOU_RUN + " " + PLAN_WITH_TODOS
-        } else {
+        /*
+         * The pointer to the Watchers skill only where skill_load is held, for
+         * the reason the skills paragraph below is: a research writer told to
+         * call a skill tool it was never given wrote the call out as its report.
+         */
+        val howYouRun = if (BuiltInTools.granted(agent, io.mszymanski.orknux.server.agent.SkillTool.LOAD.name)) {
             HOW_YOU_RUN
+        } else {
+            HOW_YOU_RUN_WITHOUT_SKILLS
+        }
+        parts += if (BuiltInTools.granted(agent, TodoTools.ADD) && BuiltInTools.granted(agent, TodoTools.COMPLETE)) {
+            howYouRun + " " + PLAN_WITH_TODOS
+        } else {
+            howYouRun
         }
         /*
          * And to look before it asks. Mentioned in a Slack thread with "can you
@@ -274,6 +398,15 @@ class AgentBriefing(
          */
         val readsSkills = BuiltInTools.granted(agent, io.mszymanski.orknux.server.agent.SkillTool.LOAD.name)
         val instructions = if (readsSkills) skills.list(agent) else emptyList()
+
+        /*
+         * The skills marked Embedded, written out rather than named: in force
+         * like Always, with no skill_load round in front of the first answer.
+         * Not gated on the skill tools - there is nothing to load - except the
+         * note on what the cap cut, which sends the agent to skill_load and is
+         * said only to one that has it.
+         */
+        embeddedSkills(agent, readsSkills)?.let { parts += it }
 
         if (instructions.isNotEmpty()) {
             /*
@@ -505,6 +638,9 @@ class AgentBriefing(
         }
 
         slackLinkParagraph(agent, session)?.let { parts += it }
+        parts += linksParagraph(agent)
+        boxesParagraph(agent, session)?.let { parts += it }
+        subagentsParagraph(agent, session)?.let { parts += it }
 
         diagramsParagraph(agent)?.let { parts += it }
         designParagraph(agent)?.let { parts += it }
@@ -749,6 +885,16 @@ class AgentBriefing(
                 appendLine()
             }
         }
+        /*
+         * And the one it lacks: an agent that needed a token used to write out
+         * five steps across three screens. With the tool it offers the
+         * connection instead, filled in where the person is reading.
+         */
+        if (BuiltInTools.granted(agent, ConnectionOffers.OFFER)) {
+            parts += "When a task needs a connection this workspace does not have - an API and its token, a mail " +
+                "server - offer it with `${ConnectionOffers.OFFER}` rather than listing steps for the person to take " +
+                "on the Integrations page: they fill it in where they are, and the credential never passes through you."
+        }
 
         /*
          * What each MCP server it holds is for. A tool carries the server's
@@ -771,6 +917,60 @@ class AgentBriefing(
         }
 
         return parts.takeIf { it.isNotEmpty() }?.joinToString("\n\n")
+    }
+
+    /**
+     * The skills marked Embedded, each under its name with its whole page, its
+     * frontmatter left off; null when there are none.
+     *
+     * Whole skills or none of one: a page cut in the middle is a rule with its
+     * exceptions missing, and a model follows the half it was given. So the
+     * first skill that would take the total past
+     * [io.mszymanski.orknux.server.tuning.Tunable.EMBEDDED_SKILLS_CHARACTERS]
+     * and every one after it are named instead, with the instruction Always
+     * gives - load it before the first answer.
+     */
+    private fun embeddedSkills(agent: Agent, readsSkills: Boolean): String? {
+        val embedded = skills.embedded(agent)
+        if (embedded.isEmpty()) return null
+        val marker = workspaces.findById(agent.workspaceId).map { it.commandMarker }.orElse(null)
+            ?: installation.commandMarker()
+        val cap = tuning[io.mszymanski.orknux.server.tuning.Tunable.EMBEDDED_SKILLS_CHARACTERS]
+        var used = 0
+        val written = mutableListOf<Pair<io.mszymanski.orknux.server.agent.GrantedSkill, String>>()
+        val cut = mutableListOf<io.mszymanski.orknux.server.agent.GrantedSkill>()
+        embedded.forEach { skill ->
+            val body = io.mszymanski.orknux.server.agent.SkillFormat.body(skill.content)
+            if (cut.isEmpty() && used + body.length <= cap) {
+                written += skill to body
+                used += body.length
+            } else {
+                cut += skill
+            }
+        }
+        return buildString {
+            if (written.isNotEmpty()) {
+                append("These skills are written out here and in force: follow them without loading them, ")
+                append("whether or not the request looks like it needs them. A command for one of them ")
+                appendLine("needs no skill_load either - what it says is below.")
+                written.forEach { (skill, body) ->
+                    append("\n## ").append(skill.name).append(" (").append(marker).append(skill.key).appendLine(")")
+                    appendLine()
+                    appendLine(body)
+                }
+            }
+            if (cut.isNotEmpty()) {
+                if (written.isNotEmpty()) appendLine()
+                append("The rest of the skills written out for you are cut here, past ").append(cap)
+                append(" characters: ").append(cut.joinToString(", ") { it.name + " (" + marker + it.key + ")" }).append(". ")
+                if (readsSkills) {
+                    append("They are in force all the same - load each of them in full with skill_load before ")
+                    append("your first answer in this conversation, and once one is loaded do not load it again.")
+                } else {
+                    append("They could not be written out in full here.")
+                }
+            }
+        }.trimEnd()
     }
 
 
@@ -858,6 +1058,9 @@ class AgentBriefing(
     }
 
     companion object {
+        /** How many models, and how many agents, [subagentsParagraph] names before saying how many more. */
+        private const val MOST_SUBAGENT_NAMES = 8
+
         /** The paragraph over the list of tools where every one goes out from the first round. */
         const val ALL_IN_HAND =
             "These are the tools you have, all of them, and every one is in front of you. " +
@@ -934,17 +1137,35 @@ class AgentBriefing(
                 "the description of every one it lists: each says what it is for and when to use it, and the names " +
                 "alone do not. Do this once per conversation; variable_search finds one again by what it is for."
 
-        /** How a turn works; see [grants]. */
-        const val HOW_YOU_RUN =
+        /** [HOW_YOU_RUN] up to where it points at the Watchers skill. */
+        private const val HOW_YOU_RUN_OPENING =
             "How you run: you act only during a turn. A turn starts when somebody writes to you, or when " +
                 "a wake-up you set comes due. When it ends you stop completely - nothing carries on in the " +
                 "background and nothing reminds you. So never say you will do something later, check back " +
                 "or follow up unless you make it happen: do it now, in this turn, or, where you have to wait " +
                 "for something one of your tools can see, set a watcher with watcher_set, where you have " +
-                "it - it calls the tool for you and starts a turn when the result matches. Otherwise wait " +
+                "it - it calls the tool for you and starts a turn when the result matches. A watcher is how " +
+                "to wait for a build, a deployment, a reply or a file: you name the tool and its arguments, " +
+                "a condition on what it returns, how often to look and when to give up, and you may finish " +
+                "your turn meanwhile. "
+
+        /** The pointer to the Watchers skill, said only to an agent holding skill_load; see [grants]. */
+        const val LOAD_WATCHERS_SKILL =
+            "Load the Watchers skill (skill_load with watchers) before you set one: " +
+                "it says how to write the condition and choose the interval. "
+
+        /** [HOW_YOU_RUN] from after the pointer to the Watchers skill. */
+        private const val HOW_YOU_RUN_CLOSING =
+            "Otherwise wait " +
                 "before you finish, or, as a last resort, end your turn with a wake-up, where one is " +
                 "offered, and say when you will be back. Where you can do none of these, say so plainly " +
                 "rather than promising."
+
+        /** How a turn works; see [grants]. */
+        const val HOW_YOU_RUN = HOW_YOU_RUN_OPENING + LOAD_WATCHERS_SKILL + HOW_YOU_RUN_CLOSING
+
+        /** The same for an agent without skill_load, which is not sent to a skill it cannot read. */
+        const val HOW_YOU_RUN_WITHOUT_SKILLS = HOW_YOU_RUN_OPENING + HOW_YOU_RUN_CLOSING
 
         /** What to do with a request that does not say enough; see [grants]. */
         const val READ_BEFORE_ASKING =

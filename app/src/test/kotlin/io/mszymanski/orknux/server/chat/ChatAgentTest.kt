@@ -106,21 +106,16 @@ class ChatAgentTest(
     }
 
     /**
-     * There is no way back to a bare model.
+     * A chat is handed to something, never to nothing.
      *
-     * `chooseChatModel` was the way, and passing null here was the same way with
-     * one fewer argument: both took the agent off and left the model, which is a
-     * chat on a bare model made in one press. Removing the two doors that start
-     * one and leaving these two open would have been painting over the handle
-     * (issue #295).
-     *
-     * Asserted against the schema rather than against a message, because that is
-     * where the removal actually is: `chooseChatModel` is not a field of
-     * `Mutation` any more, and `agentId` is `ID!`. A refusal thrown at runtime
-     * would still be a mutation somebody could call.
+     * Passing null here took the agent off and left whatever model was on the
+     * row, which is how a chat came to be on a model nobody chose (issue
+     * #295), and `agentId` is `ID!` for that. The way to a model is
+     * `chooseChatModel`, which names one - see [ModelChatTest] - and refuses a
+     * model this workspace cannot chat with, leaving the chat where it was.
      */
     @Test
-    fun `a chat cannot be handed back to a bare model`() {
+    fun `a chat cannot be handed to nothing, nor to a model it cannot use`() {
         val agentId = agent("Reviewer", model("Gemma"))
         val chatId = startChat()
         graphQlTester.document("""mutation { chooseChatAgent(id: $chatId, agentId: $agentId) { agentId } }""")
@@ -132,14 +127,13 @@ class ChatAgentTest(
                 assertThat(errors.first().message).contains("agentId")
             }
 
-        graphQlTester.document("""mutation { chooseChatModel(id: $chatId, modelId: 1) { id } }""")
+        graphQlTester.document("""mutation { chooseChatModel(id: $chatId, modelId: 987654321) { id } }""")
             .execute()
             .errors().satisfy { errors ->
-                assertThat(errors.first().message).contains("chooseChatModel")
+                assertThat(errors.first().extensions["code"]).isEqualTo("ChatModelUnreachable")
             }
 
-        // And the chat is still the agent's, which is the half a schema
-        // assertion cannot see: neither refusal left it half-moved.
+        // And the chat is still the agent's: neither refusal left it half-moved.
         assertThat(requireNotNull(sessions.findByIdOrNull(chatId)).agentId).isEqualTo(agentId)
     }
 

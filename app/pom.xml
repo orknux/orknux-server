@@ -7,7 +7,7 @@
     <parent>
         <groupId>io.mszymanski</groupId>
         <artifactId>orknux-server</artifactId>
-        <version>1.6.2</version>
+        <version>1.7.0</version>
         <relativePath>../pom.xml</relativePath>
     </parent>
 
@@ -981,6 +981,14 @@
                         <!-- No websockets out to Slack from a test run. -->
                         <orknux.slack.enabled>false</orknux.slack.enabled>
                         <!--
+                            No marketplace: a test asks orknux.ai nothing (`.invalid` never resolves). 1.6.2's tag build went
+                            red on both engines the day orknux.ai began answering clientInstall -
+                            a test expecting the offline install link was handed the Web Store's,
+                            from the network. A test that needs a marketplace stands one up and
+                            names it with @DynamicPropertySource, which wins over this.
+                        -->
+                        <orknux.marketplace.url>http://marketplace.invalid/graphql</orknux.marketplace.url>
+                        <!--
                             External Secrets' two sources, named for the whole suite rather than by
                             the two test classes that read them: properties of a class's own are a
                             Spring context of its own, held for the rest of the run, and the 1.6.0
@@ -1010,6 +1018,11 @@
                             own tests (ScriptGuardTest) set their bounds directly and are unaffected.
                         -->
                         <orknux.script.heap-pressure-percent>100</orknux.script.heap-pressure-percent>
+                        <!-- And the same for plugins, which read their own setting: left at 85 it
+                             stopped PythonPluginTest's plugin as "taking more of the heap than the
+                             server could spare" on 1.6.3's tag build, a test the suite's own cached
+                             contexts had filled the heap for. -->
+                        <orknux.plugin.heap-pressure-percent>100</orknux.plugin.heap-pressure-percent>
                         <!-- No cluster lease. One JVM here holds several contexts
                              on one database, and they are not replicas of each
                              other: on the inline engine the second would wait a

@@ -1,5 +1,6 @@
 package io.mszymanski.orknux.server.chat
 
+import org.springframework.transaction.annotation.Transactional
 import io.mszymanski.orknux.connector.model.ChatCompletion
 import io.mszymanski.orknux.connector.model.ChatTurn
 import io.mszymanski.orknux.connector.model.ModelChatClient
@@ -121,8 +122,8 @@ class ChatGoals(
      */
     fun start(chatId: Long, asked: GoalRequest, by: String, working: Boolean = false): ChatGoal {
         val chat = chats.findByIdOrNull(chatId) ?: throw ChatSessionNotFoundException(chatId)
-        val agent = chat.agentId?.let { agents.findByIdOrNull(it) }
-            ?: throw ChatGoalNoAgentException()
+        // A chat on a model works towards a goal as the bare agent it answers as; see ModelChats.
+        val agent = chatService.answerer(chat) ?: throw ChatGoalNoAgentException()
         val goal = asked.goal.trim()
         val condition = asked.condition.trim()
         if (goal.isEmpty()) throw ChatGoalEmptyException()
@@ -261,6 +262,21 @@ class ChatGoals(
     fun stop(chatId: Long, by: String): ChatGoal? {
         val running = current(chatId)?.takeIf { it.status == ChatGoalStatus.RUNNING } ?: return current(chatId)
         return end(running, ChatGoalStatus.STOPPED, null, by)
+    }
+
+    /**
+     * Puts the chat's finished goal away, so its card is no longer drawn. A running goal is
+     * refused rather than stopped: stopping is its own act, and a click meant to tidy must not end work.
+     */
+    @Transactional
+    fun dismiss(chatId: Long): ChatGoal? {
+        val goal = current(chatId) ?: return null
+        if (goal.status == ChatGoalStatus.RUNNING) throw ChatGoalRunningException(chatId)
+        if (goal.dismissedAt == null) {
+            goal.dismissedAt = OffsetDateTime.now()
+            goals.save(goal)
+        }
+        return goal
     }
 
     /** What the agent is told at the start of each iteration: the goal, the condition, where it is, and the last feedback. */
@@ -445,3 +461,6 @@ class ChatGoalReviewerRefusedException(model: String, agent: String, allowed: Li
         "$model is not a model $agent may create agents with, so it cannot review. Choose one of: ${allowed.joinToString(", ")}.",
         mapOf("model" to model, "agent" to agent, "allowed" to allowed),
     )
+
+class ChatGoalRunningException(chatId: Long) :
+    ChatGoalRefusedException("The goal is still running - stop it first, then put it away.", mapOf("chatId" to chatId))

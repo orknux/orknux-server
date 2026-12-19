@@ -1,0 +1,62 @@
+# An agent offering the person a connection to set up, filled in where they
+# are reading: the card in a chat. The request is an ordinary InteractionRequest
+# of kind connection.offer; this is what the card reads off it, and its Create.
+# Dismiss is dismissRequest, as for any request that may be closed.
+
+extend type Mutation {
+    """
+    The card's Create: the connection as the person filled it in, made as
+    createWorkspaceConnection makes one - the same checks, the same audit line -
+    and granted to the agent that offered it where the person may change that
+    agent. The agent is told its name and id, never the credential. Refused
+    with ConnectionOfferForbidden where the person may not add connections to
+    the workspace, ConnectionOfferInvalid for another workspace's input, and
+    InteractionAlreadyAnswered once the offer has been answered.
+    """
+    createOfferedConnection(id: ID!, input: CreateWorkspaceConnectionInput!): InteractionRequest!
+}
+
+extend type InteractionRequest {
+    "What a connection.offer request proposes; null for every other kind."
+    connectionOffer: ConnectionOffer
+}
+
+type ConnectionOffer {
+    "Where it would be made: the workspace the offer was made in."
+    workspaceId: ID!
+    type: ConnectionType!
+    "The name the agent suggested; the person may change it."
+    name: String!
+    "An HTTP connection's base URL, or a mail or SMS server's host; null for the kinds with an address of their own."
+    address: String
+    description: String
+    """
+    Settings that are not credentials, by the tool's names: authType, httpPaths,
+    httpMethods (comma-separated), port, security, username, from, folder,
+    clientId, tenantId.
+    """
+    settings: [ConnectionOfferValue!]!
+    "Headers an HTTP connection sends; never one carrying a credential."
+    headers: [ConnectionOfferValue!]!
+    "The credential fields the person fills in, by name - secret, appToken, userToken - never their values."
+    credentials: [String!]!
+    "What the agent needs it for."
+    why: String!
+    "How the person gets the credential, in the agent's words."
+    how: String
+    agentId: ID
+    agentName: String
+    "Whether the person reading may add connections to this workspace; where not, the card says so."
+    mayCreate: Boolean!
+    "Whether the person reading may change the agent, and so whether Create also grants it."
+    mayGrant: Boolean!
+    "The workspace's Integrations page with the proposal filled in, as a path."
+    integrationsUrl: String!
+    "The connection made, once the person created it."
+    connectionId: ID
+}
+
+type ConnectionOfferValue {
+    name: String!
+    value: String!
+}

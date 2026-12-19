@@ -226,6 +226,32 @@ class TemporaryAgentsTest(
         assertThat(agents.findTemporaryBySession(session)).hasSize(5)
     }
 
+    /**
+     * A box is lent by its label. Naming orkbox_read in tools was refused as "you do not hold" by an agent using it
+     * in the same turn - a box's tools come with the box - and a helper could not be given one at all.
+     */
+    @Test
+    fun `a created agent can be lent a box the creator holds, and naming box tools without one says how`() {
+        val creator = agents.save(orchestrator().apply { boxLabels = listOf("builders") })
+        fun ask(extra: String) = create(
+            creator,
+            """{"name":"Tracer","instructions":"Read the checkout and say where the reply is lost, with file and line.","modelId":$modelId,$extra}""",
+        )
+
+        val unlent = ask(""""tools":[{"name":"orkbox_read","visibility":"ALWAYS"}]""")
+        assertThat(unlent.path("error").stringValue()).contains("come with a box").contains("builders")
+
+        val wrong = ask(""""tools":[],"boxes":["gpu"]""")
+        assertThat(wrong.path("error").stringValue()).contains("do not hold the box gpu").contains("builders")
+
+        val made = ask(""""tools":[{"name":"orkbox_read","visibility":"ALWAYS"}],"boxes":["Builders"]""")
+        assertThat(made.path("error").isMissingNode).describedAs(made.toString()).isTrue()
+        val row = requireNotNull(agents.findTemporaryBySession(session).single())
+        assertThat(row.boxLabels).containsExactly("builders")
+        assertThat(made.path("boxes").toString()).isEqualTo("[\"builders\"]")
+        assertThat(audits.findAll().map { it.message }).contains("Temporary agent Tracer created by Assistant, lent the box builders")
+    }
+
     @Test
     fun `dismissing and the idle sweep remove a created agent`() {
         val creator = orchestrator()

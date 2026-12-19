@@ -103,8 +103,16 @@ data class ChatTurn(
     val reasoningItems: List<String> = emptyList(),
 )
 
-/** A model asking for a tool, with the arguments it chose, as JSON. */
-data class ToolCall(val id: String, val name: String, val arguments: String)
+/**
+ * A model asking for a tool, with the arguments it chose, as JSON.
+ *
+ * @param extra what the provider attached to the call for itself, as JSON,
+ *   handed back verbatim with the call on every later request. Gemini 3 puts
+ *   its thought signature there (`extra_content.google.thought_signature`) on
+ *   Google's OpenAI surface, and refuses the next round with a 400 when a call
+ *   comes back without it. Opaque here, null on every provider that sends none.
+ */
+data class ToolCall(val id: String, val name: String, val arguments: String, val extra: String? = null)
 
 /**
  * What a tool looks like to a model deciding whether to call it.
@@ -555,6 +563,9 @@ class ModelChatClient(
              * for two tools interleaves their frames.
              */
             val asked = sortedMapOf<Int, StreamedCall>()
+            // Whether a frame said the answer stopped at the output limit - Anthropic's
+            // message_delta stop_reason, OpenAI's finish_reason - for a call left unfinished.
+            var cutOff = false
 
             /*
              * When the thinking stopped, so the screen can say how long it went
@@ -604,6 +615,7 @@ class ModelChatClient(
                         if (frame.cached > 0) cached = frame.cached
                         if (frame.written > 0) written = frame.written
                         gatherCalls(payload, ready.anthropic, asked)
+                        if (!cutOff && streamCutOff(payload, ready.anthropic)) cutOff = true
                         callingSoFar(asked.values.map { it.name to it.arguments.length })?.let { (tool, chars) ->
                             onCalling(tool, chars)
                         }
@@ -630,6 +642,7 @@ class ModelChatClient(
              * on whether anybody was watching it.
              */
             val calls = asked.values.mapNotNull { it.settled() }
+            calls.firstOrNull { argumentsBroken(it.arguments) }?.let { return unfinished(it.name, cutOff) }
             if (calls.isNotEmpty()) {
                 val millis = (System.nanoTime() - started) / 1_000_000
                 return counted(
@@ -862,23 +875,7 @@ class ModelChatClient(
              * into a JSON parse error nobody can act on. Caught here, where the
              * finish reason is still in hand, and said in words. Issue #392.
              */
-            asked.firstOrNull { argumentsBroken(it.arguments) }?.let { unfinished ->
-                return if (wasCutOff(body, ready.anthropic)) {
-                    ChatCompletion.Failed(
-                        "The model's answer was cut off at its output limit before it finished the " +
-                            "${unfinished.name} tool call, so the call is incomplete. Raise the model's maximum " +
-                            "output, or have it do less in one turn.",
-                        permanent = false,
-                        replyFault = true,
-                    )
-                } else {
-                    ChatCompletion.Failed(
-                        "The model asked to call ${unfinished.name} but the arguments it sent were not valid JSON.",
-                        permanent = false,
-                        replyFault = true,
-                    )
-                }
-            }
+            asked.firstOrNull { argumentsBroken(it.arguments) }?.let { return unfinished(it.name, wasCutOff(body, ready.anthropic)) }
 
             val raw = (if (ready.anthropic) anthropicContent(body) else openAiContent(body)).orEmpty()
             val split = split(raw, named)
@@ -1583,10 +1580,41 @@ class ModelChatClient(
         if (streaming) root.put("stream", true)
 
         val system = turns.filter { it.role == "system" }.joinToString("\n\n") { it.content }
-        if (system.isNotBlank()) root.put("system", system)
+        /*
+         * Prompt caching, which Anthropic does only when asked. Without it every
+         * round of an agent's turn paid full price for the whole prompt again -
+         * a chat of 8 million input tokens showed 0 cached. Two markers, as
+         * Anthropic advises for an agent loop: one at the end of the system
+         * turn, which covers the tools before it (the tools and system turn are
+         * frozen per conversation, SessionFrames, so they are the same bytes
+         * every round), and the top-level one, which Anthropic moves to the end
+         * of the conversation so far. A cached read costs a tenth of an input
+         * token or less; a write a quarter more, once.
+         */
+        if (system.isNotBlank()) {
+            root.putArray("system").addObject()
+                .put("type", "text")
+                .put("text", system)
+                .set("cache_control", mapper.createObjectNode().put("type", "ephemeral"))
+        }
+        root.set("cache_control", mapper.createObjectNode().put("type", "ephemeral"))
 
         val messages = root.putArray("messages")
-        val talking = turns.filter { it.role != "system" }
+        /*
+         * A turn that carries nothing - no words, no picture, no call, no
+         * result - is left out. Anthropic refuses the whole request over one
+         * ("messages.26: user messages must have non-empty content"), which an
+         * OpenAI-shaped server lets pass, so one blank turn in a long chat -
+         * a wake-up or an attachment whose text was empty - ended it for good.
+         * Left out before the runs are grouped, so its neighbours merge as any
+         * two turns of one role do and the roles still alternate.
+         */
+        val talking = anthropicPaired(
+            turns.filter {
+                it.role != "system" &&
+                    (it.content.isNotBlank() || it.asked.isNotEmpty() || it.images.isNotEmpty() || it.respondingTo != null)
+            },
+        )
         var at = 0
         while (at < talking.size) {
             val speaking = anthropicRole(talking[at])
@@ -1618,6 +1646,17 @@ class ModelChatClient(
             tools.forEach { tool ->
                 val entry = declared.addObject()
                 entry.put("name", tool.name).put("description", tool.description)
+                /*
+                 * Streamed, a tool's input arrives as it is written. Without this
+                 * Anthropic holds each parameter back until it is whole, so a model
+                 * writing a long memory or file sent nothing for minutes and the
+                 * chat's "Writing memory_save... 0 chars" never moved. What it gives
+                 * up is the API's own check of the input, which the stream reader
+                 * makes instead: arguments that do not parse are refused in words
+                 * rather than run (see [unfinished]). Ignored on a request that is
+                 * not streamed, so it is only sent on one.
+                 */
+                if (streaming) entry.put("eager_input_streaming", true)
                 val schema = entry.putObject("input_schema")
                 schema.put("type", "object")
                 val properties = schema.putObject("properties")
@@ -1640,6 +1679,53 @@ class ModelChatClient(
      * turns it will actually be sent beside.
      */
     private fun anthropicRole(turn: ChatTurn) = if (turn.respondingTo != null) "user" else turn.role
+
+    /**
+     * The conversation with every tool call answered where Anthropic wants it.
+     *
+     * Anthropic refuses a whole request unless each `tool_use` is answered by a
+     * `tool_result` in the very next message, results first in it: "messages.132:
+     * `tool_use` ids were found without `tool_result` blocks immediately after".
+     * A turn stopped or failed mid-call, or somebody writing while a tool ran,
+     * leaves a history that breaks that - which an OpenAI-shaped server reads
+     * without complaint - and every later message in that chat is refused. So,
+     * after each assistant turn that asked for tools: its answers come next, in
+     * the order asked; a call nobody answered gets an answer saying no result
+     * was recorded, so the model knows it did not finish; the person's words
+     * that arrived in between follow the answers; and an answer to a call that
+     * is not the one just made is kept as words rather than sent as a result.
+     */
+    internal fun anthropicPaired(turns: List<ChatTurn>): List<ChatTurn> {
+        val out = mutableListOf<ChatTurn>()
+        var at = 0
+        while (at < turns.size) {
+            val turn = turns[at]
+            at++
+            if (turn.respondingTo != null) {
+                // An answer with no call just before it: words, so nothing points at a call that is not there.
+                out += ChatTurn("user", "[Result of an earlier tool call]\n${turn.content}")
+                continue
+            }
+            out += turn
+            if (turn.role != "assistant" || turn.asked.isEmpty()) continue
+            // Everything up to the next assistant turn answers this one, or was said while it ran.
+            val following = mutableListOf<ChatTurn>()
+            while (at < turns.size && turns[at].role != "assistant") following += turns[at++]
+            val answers = following.filter { it.respondingTo != null }.associateBy { it.respondingTo }
+            turn.asked.forEach { call ->
+                out += answers[call.id] ?: ChatTurn(
+                    "tool",
+                    "No result was recorded for this call: the turn ended before ${call.name} answered.",
+                    respondingTo = call.id,
+                )
+            }
+            val asked = turn.asked.map { it.id }.toSet()
+            following.filter { it.respondingTo != null && it.respondingTo !in asked }
+                .forEach { out += ChatTurn("user", "[Result of an earlier tool call]\n${it.content}") }
+            out += following.filter { it.respondingTo == null }
+        }
+        return out
+    }
 
     /**
      * One turn, as the content blocks it is made of, appended to a message that
@@ -1747,6 +1833,39 @@ class ModelChatClient(
      * arguments, and reading that as a broken call would refuse every such
      * call. Only a non-blank string that will not parse is the fault.
      */
+    /**
+     * A tool call whose arguments do not parse, said in words rather than run:
+     * cut off at the output limit, or simply not JSON. Both paths, streamed and
+     * not, so an agent behaves the same whoever is watching. Issue #392.
+     */
+    private fun unfinished(tool: String, cutOff: Boolean): ChatCompletion.Failed =
+        if (cutOff) {
+            ChatCompletion.Failed(
+                "The model's answer was cut off at its output limit before it finished the " +
+                    "$tool tool call, so the call is incomplete. Raise the model's maximum " +
+                    "output, or have it do less in one turn.",
+                permanent = false,
+                replyFault = true,
+            )
+        } else {
+            ChatCompletion.Failed(
+                "The model asked to call $tool but the arguments it sent were not valid JSON.",
+                permanent = false,
+                replyFault = true,
+            )
+        }
+
+    /** Whether one streamed frame says the answer stopped at the output limit. */
+    private fun streamCutOff(payload: String, anthropic: Boolean): Boolean = runCatching {
+        if (payload.isEmpty() || payload == DONE) return false
+        val tree = mapper.readTree(payload)
+        if (anthropic) {
+            tree.path("delta").path("stop_reason").stringValue(null) == "max_tokens"
+        } else {
+            tree.path("choices").firstOrNull()?.path("finish_reason")?.stringValue(null) == "length"
+        }
+    }.getOrDefault(false)
+
     private fun argumentsBroken(arguments: String): Boolean =
         arguments.isNotBlank() && runCatching { mapper.readTree(arguments) }.getOrNull() == null
 

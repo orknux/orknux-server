@@ -68,6 +68,8 @@ class TaskService(
     private val properties: TaskProperties,
     /** Where the turn count is decided now: the workspace, falling back to the file. */
     private val workspaces: WorkspaceRepository,
+    /** Where a box approved for a task is written to its agent, as a chat's approval writes one; see [approve]. A provider: it reaches far. */
+    private val grantRequests: org.springframework.beans.factory.ObjectProvider<io.mszymanski.orknux.server.chat.GrantRequestTools>,
 ) {
 
     /**
@@ -137,6 +139,12 @@ class TaskService(
      * page. It is also why there is no "approve everything": what is written
      * down is the capability that was asked for, the thing it names, and who
      * said yes.
+     *
+     * Except a box, which is the agent's for good: approved here it is added
+     * to the agent's Boxes, through the same code a chat's tools_request
+     * approval goes through, so the next chat on the task's session and every
+     * later task have it without asking again. The task's grant is written
+     * too, which is what a task on a bare model - no agent to write to - runs on.
      */
     @Transactional
     fun approve(requestId: Long, by: String): Task {
@@ -154,8 +162,13 @@ class TaskService(
                 grantedBy = by,
             ),
         )
+        if (request.capability == TaskCapability.BOX) {
+            val agentId = task.agentId
+            val label = request.subject
+            if (agentId != null && label != null) grantRequests.getObject().grantBox(agentId, label, by, task.sessionId)
+        }
         settle(request, TaskDecision.GRANTED, by, answer = null)
-        return resume(task, told(request, granted = true, by = by))
+        return resume(task, told(request, granted = true, by = by, onAgent = task.agentId != null))
     }
 
     /** Says no, and lets the task carry on without it or give up saying so. */
@@ -358,12 +371,17 @@ class TaskService(
     }
 
     /** What the agent is told about a decision, in words it can act on. */
-    private fun told(request: TaskRequest, granted: Boolean, by: String): String {
+    private fun told(request: TaskRequest, granted: Boolean, by: String, onAgent: Boolean = true): String {
         val what = buildString {
             append(request.capability?.name?.lowercase() ?: "what you asked for")
             request.subject?.let { append(' ').append(it) }
         }
-        return if (granted) {
+        return if (granted && request.capability == TaskCapability.BOX && onAgent) {
+            // Said with what it brings: a box is not a tool, and "box local" alone left the agent hunting for one.
+            "$by has given you the box ${request.subject}, for good: it is on your settings under Boxes now, so this " +
+                "task, later ones and chats have it. Its tools are yours from this turn - orkbox_list says which boxes " +
+                "you may use, orkbox_open opens a session on one, orkbox_exec runs a command in it."
+        } else if (granted) {
             "$by has given you $what for this task. Carry on, and use it only for this."
         } else {
             "$by has refused you $what. Carry on without it, or call task_done and say what you could not do."

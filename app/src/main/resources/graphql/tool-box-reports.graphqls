@@ -24,6 +24,16 @@ enum UseOrder {
     AGENT
     WORKSPACE
     LAST_AT
+    "Tools only: the estimated tokens the results put into conversations, in all."
+    RESULT_TOKENS
+    "Tools only: the same, per call."
+    AVERAGE_RESULT_TOKENS
+    "Tools only: the estimated tokens the tool's declaration costs a request."
+    DEFINITION_TOKENS
+    "Tools only: the estimated tokens the model wrote to make the calls - their arguments - in all."
+    CALL_TOKENS
+    "Tools only: the same, per call."
+    AVERAGE_CALL_TOKENS
 }
 
 type UseReport {
@@ -38,6 +48,13 @@ type UseReport {
     rows: [UseRow!]!
     "The Tools report alone: where the period's tools come from, each with its calls, for the type filter. Empty for Boxes."
     origins: [UseOrigin!]!
+    "The Tools report alone: the estimated tokens every call's result put into its conversation, across pages. Null for Boxes."
+    resultTokens: Float
+    """
+    The Tools report alone: the estimated tokens the model wrote to make every
+    call - its arguments, which are output - across pages. Null for Boxes.
+    """
+    callTokens: Float
 }
 
 "One place tools come from: built in, a workspace's own, a plugin, or MCP servers."
@@ -70,6 +87,30 @@ type UseRow {
     "Tools only: a workspace's own tool, for a link."
     toolId: ID
     toolWorkspaceId: ID
+    """
+    Tools only: the tokens the calls' results put into their conversations,
+    estimated from their characters at four to a token, rounded up per call -
+    no provider counts one tool's answer apart from the rest of a prompt.
+    """
+    resultTokens: Float
+    "Tools only: resultTokens per call."
+    averageResultTokens: Float
+    """
+    Tools only: the tokens the tool's declaration - description and schema -
+    adds to every request it is offered in, estimated the same way from the
+    tool array the row's sessions last sent. Null where none of them kept one
+    that declared it.
+    """
+    definitionTokens: Float
+    """
+    Tools only: the tokens the model wrote to make the calls - their
+    arguments, which are output where resultTokens and definitionTokens are
+    input - estimated the same way from the arguments the transcript keeps,
+    which are redacted and may have been shortened.
+    """
+    callTokens: Float
+    "Tools only: callTokens per call."
+    averageCallTokens: Float
 }
 
 type UseSessionPage {

@@ -99,26 +99,50 @@ class Layout {
    */
   move(tabId, paneId, zone) {
     const target = this.pane(paneId);
-    let into = target;
-    if (zone !== 'center') {
-      into = this.newPane();
-      const before = zone === 'left' || zone === 'top';
-      const split = {
-        kind: 'split',
-        id: `split-${++this.serial}`,
-        direction: zone === 'left' || zone === 'right' ? 'row' : 'column',
-        ratio: 0.5,
-        first: before ? into : target,
-        second: before ? target : into,
-      };
-      this.replace(target, split);
-    }
+    const into = zone === 'center' ? target : this.cut(target, zone);
     const from = this.paneOf(tabId);
     if (from === into) return;
     // Taken out first, so `remove` cannot collapse a pane the tab is on its way into.
     this.remove(tabId);
     into.tabs.push(tabId);
     into.active = tabId;
+  }
+
+  /** Cuts a new, empty pane from one edge of a node - a pane, or a split and all it holds - and gives it back. */
+  cut(node, zone) {
+    const into = this.newPane();
+    const before = zone === 'left' || zone === 'top';
+    const split = {
+      kind: 'split',
+      id: `split-${++this.serial}`,
+      direction: zone === 'left' || zone === 'right' ? 'row' : 'column',
+      ratio: 0.5,
+      first: before ? into : node,
+      second: before ? node : into,
+    };
+    this.replace(node, split);
+    return into;
+  }
+
+  /**
+   * "Open link on the side": a tab in a new pane on the right of the pane
+   * `besideTabId` is in, so the page the link was on stays on the left. Where
+   * that pane is too narrow to cut, the whole window is cut instead - the link
+   * still lands on the right, beside everything. Gives back the new pane, or
+   * null where not even the window could be cut, which leaves the tab where it is.
+   */
+  beside(tabId, besideTabId, width, height) {
+    const pane = this.paneOf(besideTabId);
+    const rect = this.arrange(width, height).panes.find((one) => one.id === pane?.id);
+    let node = null;
+    if (rect !== undefined && canCut(rect, 'right')) node = pane;
+    else if (canCut({ width, height }, 'right')) node = this.root;
+    if (node === null) return null;
+    const into = this.cut(node, 'right');
+    this.remove(tabId);
+    into.tabs.push(tabId);
+    into.active = tabId;
+    return into;
   }
 
   /** Where everything goes in a window this size: a rectangle per pane, and one per space between two. */

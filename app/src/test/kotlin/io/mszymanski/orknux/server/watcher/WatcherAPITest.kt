@@ -1,6 +1,7 @@
 package io.mszymanski.orknux.server.watcher
 
 import io.mszymanski.orknux.server.agent.Agent
+import io.mszymanski.orknux.server.chat.AgentBriefing
 import io.mszymanski.orknux.server.agent.AgentRepository
 import io.mszymanski.orknux.server.agent.AgentType
 import io.mszymanski.orknux.server.agent.SkillTool
@@ -216,34 +217,40 @@ class WatcherAPITest(
     }
 
     /**
-     * Always, not only offered: the user asked for it, because an agent that
-     * has to decide to read the skill first reaches for finish_answer with a
-     * wake-up instead. A new agent starts marked, and V338 marks every agent
-     * that predates it - but not one that hid the skill on purpose.
+     * Offered, no longer Always: at Always every conversation - a "hi"
+     * included - began with a skill_load. The briefing says what a watcher is
+     * and points at the skill instead. A new agent starts without the mark,
+     * and V757 takes it off the agents V338 gave it to, closing the gap it
+     * leaves in the ordered list rather than reading back a null.
      */
     @Test
-    fun `the Watchers skill is Always for a new agent and for one written before it existed`() {
+    fun `the Watchers skill is offered rather than Always, for a new agent and for one V338 marked`() {
         val created = graphQlTester.document(
             """mutation { createAgent(input: { workspaceId: $workspaceId, name: "Fresh", type: LLM }) { id } }""",
         ).execute().path("createAgent.id").entity(Long::class.java).get()
-        assertThat(agents.findById(created).orElseThrow().requiredSkills).contains("watchers")
+        assertThat(agents.findById(created).orElseThrow().requiredSkills).doesNotContain("watchers")
+        assertThat(AgentBriefing.HOW_YOU_RUN).contains("Load the Watchers skill")
 
-        val older = agents.save(Agent(workspaceId = workspaceId, name = "Older", type = AgentType.LLM))
-        val hiding = agents.save(
-            Agent(workspaceId = workspaceId, name = "Hiding", type = AgentType.LLM).apply { hiddenSkills = mutableListOf("watchers") },
+        val marked = agents.save(
+            Agent(workspaceId = workspaceId, name = "Marked", type = AgentType.LLM)
+                .apply { requiredSkills = mutableListOf("plan", "watchers", "caveman", "complex-html") },
         )
-        assertThat(agents.findById(older.id!!).orElseThrow().requiredSkills).doesNotContain("watchers")
+        val other = agents.save(
+            Agent(workspaceId = workspaceId, name = "Other", type = AgentType.LLM).apply { requiredSkills = mutableListOf("plan", "caveman") },
+        )
 
         val engine = if (jdbc.dataSource!!.connection.use { it.metaData.databaseProductName }.contains("SQLite", true)) "sqlite" else "postgresql"
-        val migration = if (engine == "sqlite") "V16__watchers_skill_always.sql" else "V338__watchers_skill_always.sql"
+        val migration = if (engine == "sqlite") "V436__watchers_skill_offered.sql" else "V757__watchers_skill_offered.sql"
         val sql = requireNotNull(javaClass.getResource("/db/migration/$engine/$migration")).readText()
             .lines().filterNot { it.trimStart().startsWith("--") }.joinToString(" ")
-        jdbc.execute(sql)
+        // One statement at a time: SQLite's driver runs only the first of several.
+        fun run() = sql.split(';').map { it.trim() }.filter { it.isNotEmpty() }.forEach { jdbc.execute(it) }
+        run()
 
-        assertThat(agents.findById(older.id!!).orElseThrow().requiredSkills).containsOnlyOnce("watchers")
-        assertThat(agents.findById(hiding.id!!).orElseThrow().requiredSkills).doesNotContain("watchers")
-        // Run again, it adds nothing twice.
-        jdbc.execute(sql)
-        assertThat(agents.findById(older.id!!).orElseThrow().requiredSkills).containsOnlyOnce("watchers")
+        assertThat(agents.findById(marked.id!!).orElseThrow().requiredSkills).containsExactly("plan", "caveman", "complex-html")
+        assertThat(agents.findById(other.id!!).orElseThrow().requiredSkills).containsExactly("plan", "caveman")
+        // Run again, it changes nothing.
+        run()
+        assertThat(agents.findById(marked.id!!).orElseThrow().requiredSkills).containsExactly("plan", "caveman", "complex-html")
     }
 }

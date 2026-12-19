@@ -121,6 +121,28 @@ class IssueNewsTest(
         assertThat(news.since(workspaceId, AssigneeKind.USER, "claude", 0)).hasSize(2)
     }
 
+    /**
+     * A username is a mention as well as a display name: the server writes one
+     * when it names who pressed Start by AI, and the page draws both. Matched
+     * whole, so `@everyoneelse` is nobody - and `everyone` is a person's name
+     * here, the open-access identity, never a word for all of them.
+     */
+    @Test
+    fun `a username written after an at is a mention of that person`() {
+        users.save(AppUser(username = "everyone", displayName = "Everyone (authentication is off)", type = UserType.INTERNAL))
+        val id = fileForClaude()
+        news.deleteAll()
+
+        graphQlTester.document("""mutation { commentOnIssue(id: $id, content: "Over to @everyone, then.") { id } }""")
+            .execute()
+        assertThat(news.since(workspaceId, AssigneeKind.USER, "everyone", 0).map { it.kind })
+            .containsExactly(IssueNewsKind.MENTIONED)
+
+        news.deleteAll()
+        graphQlTester.document("""mutation { commentOnIssue(id: $id, content: "Not @everyoneelse.") { id } }""").execute()
+        assertThat(news.since(workspaceId, AssigneeKind.USER, "everyone", 0)).isEmpty()
+    }
+
     @Test
     fun `closing an issue reaches the person who filed it`() {
         val id = fileForClaude()

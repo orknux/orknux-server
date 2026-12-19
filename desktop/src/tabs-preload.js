@@ -70,7 +70,14 @@ function makeStrip(paneId) {
   add.setAttribute('aria-label', 'New tab (Ctrl+T)');
   add.title = 'New tab (Ctrl+T)';
   add.addEventListener('click', () => ipcRenderer.send('tabs:new', paneId));
-  strip.append(row, add);
+  // The whole pane, at the far end: shown only while the window is split (tabs.js says when).
+  const shut = document.createElement('button');
+  shut.className = 'close-pane';
+  shut.textContent = '×';
+  shut.setAttribute('aria-label', 'Close pane');
+  shut.title = 'Close pane';
+  shut.addEventListener('click', () => ipcRenderer.send('tabs:close-pane', paneId));
+  strip.append(row, add, shut);
   return strip;
 }
 
@@ -132,6 +139,7 @@ window.addEventListener('DOMContentLoaded', () => {
       const strip = stripElements[at];
       place(strip, { x: pane.x, y: pane.y, width: pane.width });
       strip.classList.toggle('working', pane.working);
+      strip.querySelector('.close-pane').hidden = !pane.closable;
       arrange(strip.firstElementChild, pane.tabs.map((tab) => {
         const item = items.get(tab.id);
         item.setAttribute('aria-selected', String(tab.active));

@@ -14,6 +14,7 @@
  * what tells the strip it ended when it ended outside the window.
  */
 const path = require('node:path');
+const { tabMenuTemplate } = require('./tab-menu');
 const { Menu, WebContentsView } = require('electron');
 const { stepped } = require('./links');
 const { Layout, canCut, dropAt } = require('./split');
@@ -56,6 +57,12 @@ class Tabs {
     this.layoutTree = new Layout();
     /** What is being dragged: `{ tab: id }` or `{ divider: id }`, null the rest of the time. */
     this.dragging = null;
+    /**
+     * The pane "Open link on the side" last opened, which the next such link
+     * loads into rather than cutting another. Per window and for as long as it
+     * lasts, as the rest of the layout is: nothing here outlives a restart.
+     */
+    this.sidePane = null;
 
     win.loadFile(path.join(__dirname, 'tabs.html'), { query: { height: String(STRIP_HEIGHT) } });
     // The strip's own title is not the window's: main.js sets that.
@@ -65,6 +72,7 @@ class Tabs {
     said.on('tabs:select', (_event, id) => this.select(this.find(id)));
     said.on('tabs:close', (_event, id) => this.close(this.find(id)));
     said.on('tabs:new', (_event, paneId) => this.openHome(paneId));
+    said.on('tabs:close-pane', (_event, paneId) => this.closePane(paneId));
     said.on('tabs:menu', (_event, id) => this.menu(this.find(id)));
     said.on('tabs:divider-menu', (_event, id) => this.dividerMenu(id));
     said.on('tabs:drag-start', (_event, what) => this.dragStart(what));
@@ -193,11 +201,15 @@ class Tabs {
     const pane = this.layoutTree.paneOf(tab.id);
     const rect = this.arranged().panes.find((one) => one.id === pane?.id);
     if (rect === undefined) return;
-    Menu.buildFromTemplate([
-      { label: 'Split horizontally', enabled: canCut(rect, 'right'), click: () => this.split(tab, 'right') },
-      { label: 'Split vertically', enabled: canCut(rect, 'bottom'), click: () => this.split(tab, 'bottom') },
-      ...this.tabMenu(),
-    ]).popup({ window: this.win });
+    Menu.buildFromTemplate(
+      tabMenuTemplate({
+        tab,
+        canRight: canCut(rect, 'right'),
+        canBottom: canCut(rect, 'bottom'),
+        split: (which, side) => this.split(which, side),
+        extra: this.tabMenu(),
+      }),
+    ).popup({ window: this.win });
   }
 
   /** The right-click on the line between panes. */
@@ -222,6 +234,38 @@ class Tabs {
     const moved = pane.tabs.length > 1 ? tab : this.open({ url: tab.contents.getURL(), pane: pane.id });
     this.layoutTree.move(moved.id, pane.id, zone);
     this.select(moved);
+  }
+
+  /**
+   * "Open link on the side": the link in a pane on the right, the page it was
+   * on left where it is. A side pane already open takes the link in its own
+   * page instead of another being cut, keeping the width it was dragged to -
+   * unless the link was on that very pane, which then gets a side of its own.
+   * Ours only: what loads here is main.js's to decide, and it has.
+   */
+  openOnSide(url, from) {
+    const side = this.sidePane === null ? null : this.layoutTree.pane(this.sidePane);
+    const fromPane = from === null ? null : this.layoutTree.paneOf(from.id);
+    const showing = side === null || side === fromPane || side.active === null ? null : this.find(side.active);
+    if (showing !== null && !showing.contents.isDestroyed()) {
+      showing.contents.loadURL(url);
+      this.select(showing);
+      return showing;
+    }
+    const tab = this.open({ url, after: from, activate: false });
+    const { width, height } = this.win.getContentBounds();
+    const pane = this.layoutTree.beside(tab.id, (from ?? tab).id, width, height);
+    // A window too narrow to cut keeps it as a tab beside the page, which is still the link opened.
+    this.sidePane = pane === null ? this.sidePane : pane.id;
+    this.select(tab);
+    return tab;
+  }
+
+  /** A pane's ×: closes every tab in it, each asking first where its page has unsaved work. Never the window's last pane. */
+  closePane(paneId) {
+    const pane = this.layoutTree.pane(paneId);
+    if (pane === null || this.layoutTree.panes().length < 2) return;
+    [...pane.tabs].forEach((id) => this.close(this.find(id)));
   }
 
   /** The tab each pane is showing, in reading order: where a step between panes stops. */
@@ -322,6 +366,8 @@ class Tabs {
         const pane = this.layoutTree.pane(rect.id);
         return {
           ...rect,
+          // A pane can be closed whole while there is another to take its space.
+          closable: panes.length > 1,
           working: this.active !== null && pane.tabs.includes(this.active.id),
           tabs: pane.tabs.map((id) => this.find(id)).filter((tab) => tab !== null)
             .map((tab) => ({ id: tab.id, title: tab.title, active: tab.id === pane.active })),

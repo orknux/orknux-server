@@ -14,6 +14,7 @@ import com.openai.credential.Credential as OpenAiCredential
 import com.openai.errors.OpenAIServiceException
 import org.slf4j.LoggerFactory
 import org.springframework.stereotype.Service
+import tools.jackson.databind.JsonNode
 import tools.jackson.databind.ObjectMapper
 import java.net.URLEncoder
 import java.net.URI
@@ -69,7 +70,10 @@ class ModelProviderProbe(
      * models proves three things at once — the host is reachable, the
      * credential is accepted, and the thing at the other end is a model API.
      */
-    fun check(provider: ModelProvider): CheckResult = when (val listing = list(provider)) {
+    fun check(provider: ModelProvider): CheckResult = checked(list(provider))
+
+    /** What a listing already in hand says as a check, so a caller that wants both asks once. */
+    fun checked(listing: Listing): CheckResult = when (listing) {
         is Listing.Failed -> CheckResult(CheckOutcome.FAILED, listing.reason)
         is Listing.Models -> CheckResult(CheckOutcome.CONNECTED, listed(listing.ids))
     }
@@ -83,6 +87,77 @@ class ModelProviderProbe(
      * asking twice for something already in hand.
      */
     fun list(provider: ModelProvider): Listing {
+        val listing = asked(provider)
+        if (provider.type != ProviderType.GEMINI || listing !is Listing.Models) return listing
+        /*
+         * Google's OpenAI surface lists `models/gemini-2.5-flash`, its native
+         * resource name, where every example of calling it says
+         * `gemini-2.5-flash`. Both are taken on a call; the bare one is what a
+         * person recognises and what Google's own documentation would have them
+         * type, so it is the one discovered and stored.
+         */
+        return Listing.Models(
+            listing.ids.map(::bareGeminiId).distinct(),
+            geminiLimits(provider) + listing.details.mapKeys { bareGeminiId(it.key) },
+        )
+    }
+
+    /**
+     * Each Gemini model's context window and max output, as Google's native
+     * models list says them - `inputTokenLimit` and `outputTokenLimit` - by
+     * bare id; empty where it could not be asked.
+     *
+     * The OpenAI-compatible listing the SDK reads says only ids, so the
+     * limits are one GET on the native list beside it, at the same host and
+     * version (`/v1beta/openai` lists, `/v1beta/models` says). Asked by hand
+     * rather than through Google's Gen AI SDK (`com.google.genai:google-genai`,
+     * whose `models.list()` reads the same two fields) because that SDK is not
+     * a dependency here, and a second vendor SDK for two numbers of one GET is
+     * a dependency decision of its own - when it comes in, this is the one call
+     * it replaces. A failure here is not the listing's: the ids came back, and
+     * a model without its limits is still a model.
+     */
+    private fun geminiLimits(provider: ModelProvider): Map<String, OfferedModel> {
+        val key = (key(provider) as? Key.Held)?.value ?: return emptyMap()
+        val base = provider.openAiBase().removeSuffix(GEMINI_OPENAI_PATH)
+        val found = mutableMapOf<String, OfferedModel>()
+        var page: String? = null
+        try {
+            repeat(GEMINI_PAGES) {
+                val url = "$base/models?pageSize=$GEMINI_PAGE_SIZE" +
+                    (page?.let { "&pageToken=" + URLEncoder.encode(it, StandardCharsets.UTF_8) } ?: "")
+                probe.vet(url)?.let { reason ->
+                    log.info("Not asking {} for Gemini's model limits: {}", url, reason)
+                    return found
+                }
+                val answer = client.send(
+                    HttpRequest.newBuilder(URI(url))
+                        .timeout(Duration.ofSeconds(properties.probeTimeoutSeconds))
+                        .header("x-goog-api-key", key)
+                        .GET()
+                        .build(),
+                    HttpResponse.BodyHandlers.ofString(),
+                )
+                if (answer.statusCode() !in 200..299) {
+                    log.info("{} answered {} when asked for Gemini's model limits", base, answer.statusCode())
+                    return found
+                }
+                val tree = mapper.readTree(answer.body())
+                tree.path("models").forEach { model ->
+                    val id = model.path("name").text()?.let(::bareGeminiId) ?: return@forEach
+                    val window = model.path("inputTokenLimit").takeIf { it.isNumber }?.asInt()?.takeIf { it > 0 }
+                    val output = model.path("outputTokenLimit").takeIf { it.isNumber }?.asInt()?.takeIf { it > 0 }
+                    if (window != null || output != null) found[id] = OfferedModel(window, false, output)
+                }
+                page = tree.path("nextPageToken").text()?.ifBlank { null } ?: return found
+            }
+        } catch (failure: Exception) {
+            log.info("Asking {} for Gemini's model limits failed: {}", base, failure.toString())
+        }
+        return found
+    }
+
+    private fun asked(provider: ModelProvider): Listing {
         /*
          * Whether there is a credential at all is settled before anything is
          * sent, on either road.
@@ -403,6 +478,9 @@ class ModelProviderProbe(
             val base = provider.endpoint.trimEnd('/')
             val version = provider.apiVersion?.ifBlank { null } ?: DEFAULT_AZURE_VERSION
             "$base/openai/models?api-version=$version"
+        } else if (provider.type == ProviderType.ANTHROPIC) {
+            // Twenty to a page unless asked; a thousand is the most it gives, and every model it has fits.
+            "${provider.openAiBase()}/models?limit=1000"
         } else {
             "${provider.openAiBase()}/models"
         }
@@ -431,12 +509,26 @@ class ModelProviderProbe(
     private fun offered(body: String): Map<String, OfferedModel> {
         val tree = runCatching { mapper.readTree(body) }.getOrNull() ?: return emptyMap()
         return tree.path("data").mapNotNull { entry ->
-            val id = entry.path("id").stringValue() ?: return@mapNotNull null
+            val id = entry.path("id").text() ?: return@mapNotNull null
+            /*
+             * llama.cpp says the context it was started with as `meta.n_ctx`;
+             * Anthropic's Models API says each model's window as
+             * `max_input_tokens` and the most it writes as `max_tokens`.
+             */
             val context = entry.path("meta").path("n_ctx").takeIf { it.isNumber }?.asInt()
-            val selfHosted = entry.path("owned_by").stringValue() == LLAMA_CPP_OWNER
-            if (context == null && !selfHosted) null else id to OfferedModel(context, selfHosted)
+                ?: entry.path("max_input_tokens").takeIf { it.isNumber }?.asInt()
+            val maxOutput = entry.path("max_tokens").takeIf { it.isNumber }?.asInt()
+            val selfHosted = entry.path("owned_by").text() == LLAMA_CPP_OWNER
+            if (context == null && maxOutput == null && !selfHosted) null else id to OfferedModel(context, selfHosted, maxOutput)
         }.toMap()
     }
+
+    /**
+     * The field's text, or null where it is absent or not text. Jackson 3's
+     * stringValue() throws on a missing node rather than answering null, and
+     * Anthropic's model list has no owned_by: every Anthropic check failed there.
+     */
+    private fun JsonNode.text(): String? = stringValueOpt().orElse(null)
 
     private fun names(body: String): List<String> {
         val tree = try {
@@ -445,11 +537,11 @@ class ModelProviderProbe(
             return emptyList()
         }
 
-        val openAi = tree.path("data").mapNotNull { it.path("id").stringValue() }
+        val openAi = tree.path("data").mapNotNull { it.path("id").text() }
         if (openAi.isNotEmpty()) return openAi.distinct()
 
         return tree.path("models")
-            .mapNotNull { entry -> entry.path("name").stringValue() ?: entry.path("model").stringValue() }
+            .mapNotNull { entry -> entry.path("name").text() ?: entry.path("model").text() }
             .distinct()
     }
 
@@ -807,7 +899,38 @@ data class OfferedModel(
     val contextWindow: Int?,
     /** Whether it is a llama.cpp server's own model, which costs nothing per token. */
     val selfHosted: Boolean,
+    /** The most it writes in one answer, where it said - Anthropic's `max_tokens`. */
+    val maxOutput: Int? = null,
+)
+
+/**
+ * A provider's models were just listed - by Test Connection, the sweep, or the
+ * Add Model dialog's discovery - with what the listing said about each.
+ * Published by [ModelService]; the app fills a model's empty context window
+ * and max output from it, which is the app's business and not this module's.
+ * [swept] says the timer asked rather than a person, and the app fills
+ * nothing then: a limit somebody cleared stays cleared until they list again.
+ */
+data class ModelProviderListed(
+    val providerId: Long,
+    val details: Map<String, OfferedModel>,
+    val swept: Boolean,
 )
 
 /** What a llama.cpp server answers as `owned_by` for the model it serves. */
 const val LLAMA_CPP_OWNER = "llamacpp"
+
+/** A Gemini model's id as Google's examples write it: `models/gemini-2.5-flash` is `gemini-2.5-flash`. */
+fun bareGeminiId(id: String): String = id.removePrefix(GEMINI_MODEL_PREFIX)
+
+/** What Google's listing puts in front of every id: the native API's resource name. */
+private const val GEMINI_MODEL_PREFIX = "models/"
+
+/** Where Google's OpenAI-compatible surface sits under its native API's version. */
+private const val GEMINI_OPENAI_PATH = "/openai"
+
+/** The most models one page of Google's native list holds; Google's own ceiling. */
+private const val GEMINI_PAGE_SIZE = 1000
+
+/** Pages read at most, so a list that never ends cannot hold a check. A format, not a tunable: one page holds every model Google has. */
+private const val GEMINI_PAGES = 5

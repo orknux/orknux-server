@@ -84,9 +84,10 @@ class ProviderToolCeilingTest(
 
         assertThat(received).hasSize(2)
         val first = tools(received[0])
-        // The rest behind a search, and no more than the ceiling in the array.
+        // The rest behind a search, and no more than the ceiling in the array -
+        // besides the tools the briefing makes a first step, which a ceiling never cuts (BuiltInTools.briefed).
         assertThat(first).contains(ToolSearchTools.SEARCH, ToolSearchTools.FIND)
-        assertThat(first.size).isLessThanOrEqualTo(5)
+        assertThat(first.filterNot { BuiltInTools.briefed(it) }.size).isLessThanOrEqualTo(5)
         // The same array in the next round: it is the session's.
         assertThat(text(received[1], "tools")).isEqualTo(text(received[0], "tools"))
         assertThat(system(received[0])).contains("(load it first)").doesNotContain(AgentBriefing.ALL_IN_HAND)

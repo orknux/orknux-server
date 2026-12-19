@@ -3,8 +3,10 @@ package io.mszymanski.orknux.server.task
 import io.mszymanski.orknux.server.agent.AgentRepository
 import io.mszymanski.orknux.server.issue.IssueNotFoundException
 import io.mszymanski.orknux.server.issue.IssueRepository
+import io.mszymanski.orknux.server.llm.LlmSession
 import io.mszymanski.orknux.server.llm.LlmSessionEventRepository
 import io.mszymanski.orknux.server.llm.LlmSessionRepository
+import io.mszymanski.orknux.server.llm.SessionSpendView
 import io.mszymanski.orknux.server.security.WorkspaceAccess
 import io.mszymanski.orknux.server.workspace.WorkspaceAuditCategory
 import io.mszymanski.orknux.server.workspace.WorkspaceAuditRecorder
@@ -95,7 +97,7 @@ class TaskAPI(
             status == null -> tasks.searching(workspaceId, looking, asked)
             else -> tasks.searchingWithStatus(workspaceId, status, looking, asked)
         }
-        return TaskPageView(found.totalElements.toInt(), found.content.map(::describe))
+        return TaskPageView(found.totalElements.toInt(), views.all(found.content))
     }
 
     /** One task. Null when it is not one you can see, the way a workspace is. */
@@ -320,9 +322,21 @@ class TaskViews(
     private val messages: TaskMessageRepository,
     private val agents: AgentRepository,
     private val pictures: TaskPictures,
+    private val sessions: LlmSessionRepository,
 ) {
 
-    fun of(task: Task): TaskView {
+    fun of(task: Task): TaskView = of(task, task.sessionId?.let { sessions.findByIdOrNull(it) })
+
+    /**
+     * Several tasks, their sessions read in one query rather than one a row -
+     * what a list of twenty needs to say what each has spent.
+     */
+    fun all(tasks: List<Task>): List<TaskView> {
+        val held = sessions.findAllById(tasks.mapNotNull { it.sessionId }.distinct()).associateBy { it.id }
+        return tasks.map { of(it, it.sessionId?.let(held::get)) }
+    }
+
+    private fun of(task: Task, session: LlmSession?): TaskView {
         val id = requireNotNull(task.id)
         return TaskView(
             id = id,
@@ -360,6 +374,7 @@ class TaskViews(
             requests = requests.findByTaskIdOrderByAskedAtAscIdAsc(id).map(::of),
             grants = grants.findByTaskIdOrderByGrantedAtAscIdAsc(id).map(::of),
             messages = messages.findByTaskIdOrderBySentAtAscIdAsc(id).map(::of),
+            spent = session?.let(SessionSpendView::of),
         )
     }
 
@@ -432,6 +447,12 @@ data class TaskView(
     val grants: List<TaskGrantView>,
     /** What people have said to it while it worked, oldest first. */
     val messages: List<TaskMessageView>,
+    /**
+     * What its session has spent so far - tokens, the cached share, and the
+     * price where its models carry one. On the view rather than resolved per
+     * field, so the live stream's frames carry it as the query does.
+     */
+    val spent: SessionSpendView? = null,
 )
 
 data class TaskMessageView(

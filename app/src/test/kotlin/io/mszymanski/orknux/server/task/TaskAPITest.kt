@@ -174,6 +174,42 @@ class TaskAPITest(
     }
 
     /**
+     * What a task has spent, for its page's header: its session's tokens, the
+     * cached share and the price - one task and a list of them alike, the list
+     * reading every row's session in one go. A session with no priced call
+     * says no cost rather than nought.
+     */
+    @Test
+    fun `a task says what its session has spent, alone and in a list`() {
+        val priced = parked("Priced")
+        val unpriced = parked("Unpriced")
+        val session = sessions.findById(requireNotNull(tasks.findById(priced).orElseThrow().sessionId)).orElseThrow()
+        session.spentInputTokens = 19_000_000
+        session.spentOutputTokens = 383_678
+        session.spentCachedInputTokens = 16_299_530
+        session.spentCost = java.math.BigDecimal("0.830000")
+        sessions.save(session)
+
+        graphQlTester.document(
+            """query { task(id: $priced) { sessionId spent { inputTokens outputTokens cachedInputTokens cost partlyUnpriced } } }""",
+        ).execute()
+            .path("task.sessionId").entity(Long::class.java).isEqualTo(requireNotNull(session.id))
+            .path("task.spent.inputTokens").entity(Double::class.java).isEqualTo(19_000_000.0)
+            .path("task.spent.outputTokens").entity(Double::class.java).isEqualTo(383_678.0)
+            .path("task.spent.cachedInputTokens").entity(Double::class.java).isEqualTo(16_299_530.0)
+            .path("task.spent.cost").entity(String::class.java).isEqualTo("0.83")
+            .path("task.spent.partlyUnpriced").entity(Boolean::class.java).isEqualTo(false)
+
+        graphQlTester.document(
+            """query { workspaceTasks(workspaceId: $workspaceId) { content { id spent { inputTokens cost } } } }""",
+        ).execute()
+            .path("workspaceTasks.content[*].id").entityList(Long::class.java).containsExactly(unpriced, priced)
+            .path("workspaceTasks.content[0].spent.inputTokens").entity(Double::class.java).isEqualTo(0.0)
+            .path("workspaceTasks.content[0].spent.cost").valueIsNull()
+            .path("workspaceTasks.content[1].spent.cost").entity(String::class.java).isEqualTo("0.83")
+    }
+
+    /**
      * Approving grants the one thing that was asked for, and says who said yes.
      *
      * The absence of an "approve everything" is the point of the feature, so

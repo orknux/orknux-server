@@ -89,6 +89,16 @@ enum class TaskCapability {
 
     /** One memory catalog, by name. */
     MEMORY_CATALOG,
+
+    /**
+     * The boxes of one label, named in `subject` - the label alone, as the
+     * agent page grants it. Approved, the label is added to the agent's own
+     * Boxes for good - see TaskService.approve - and the orkbox_* tools come
+     * with it. Before it, a task told by its
+     * briefing to ask for `box:local` could only ask for a *tool* of that
+     * name, and approving that granted nothing that runs.
+     */
+    BOX,
     ;
 
     /** Whether this capability names one thing, or is the whole of itself. */

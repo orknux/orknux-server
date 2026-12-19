@@ -18,8 +18,14 @@ extend type Query {
     "What happened in a group chat - who was added, removed or left, what it was renamed to - in order, each placed among the messages by its index."
     groupChatNotices(id: ID!): [GroupChatNotice!]!
 
+    "Where each member - people and agents - has read up to, for the read receipts under the messages; one per member who has read anything."
+    groupChatReads(id: ID!): [GroupChatRead!]!
+
     "The people and agents that may be put in a group chat of this workspace."
     groupChatCandidates(workspaceId: ID!): GroupChatCandidates!
+
+    "How the sentence the caller is typing in a group chat might go on - only the words that would follow text - from the workspace's completion model; null where there is nothing to suggest. Nothing is written."
+    groupChatCompletion(id: ID!, text: String!): String
 }
 
 extend type Mutation {
@@ -48,6 +54,9 @@ extend type Mutation {
 
     "Says something. The agents it wakes answer afterwards, and every page following the group chat hears both."
     sendGroupChatMessage(id: ID!, text: String!): GroupChatMessage!
+
+    "Puts an emoji on a message of a group chat, or with on false takes the caller's own back; the message's reactions as they now are. Members only; every page following it hears a reaction frame."
+    reactToGroupChatMessage(groupChatId: ID!, messageIndex: Int!, emoji: String!, on: Boolean!): [GroupChatReaction!]!
 
     "The group chat read up to now by the caller, which clears the count beside its name."
     markGroupChatRead(id: ID!): GroupChat!
@@ -101,6 +110,10 @@ type GroupChatMember {
     replies: GroupChatReplies
     "What follows @ to name them: a person's username, an agent's name."
     mention: String!
+    "An agent's model's kind of provider, drawn as its face; null for a person or an agent with no model."
+    providerType: ProviderType
+    "An agent's own icon, as its settings chose it, which an interface draws before the provider's mark; null for a person or where none was chosen."
+    icon: String
 }
 
 type GroupChatMessage {
@@ -113,6 +126,21 @@ type GroupChatMessage {
     agentId: ID
     authorName: String!
     at: String
+    "The emoji put on it, in the order they were put on: one per member per emoji."
+    reactions: [GroupChatReaction!]!
+}
+
+"One emoji one member - a person or an agent - put on a message."
+type GroupChatReaction {
+    emoji: String!
+    kind: GroupChatMemberKind!
+    "A person's username; null for an agent."
+    username: String
+    "An agent's id; null for a person."
+    agentId: ID
+    "What they were called when they reacted."
+    name: String!
+    at: String!
 }
 
 "What a group chat notice says happened."
@@ -149,6 +177,21 @@ type GroupChatNotice {
     at: String!
     "The notice as an English sentence: what the channel's agents read."
     text: String!
+}
+
+"How far one member of a group chat has read. An agent has read a message once its turn took it in - answering, passing, or judging it was not for it."
+type GroupChatRead {
+    memberId: ID!
+    kind: GroupChatMemberKind!
+    "A person's username; null for an agent."
+    username: String
+    "An agent's id; null for a person."
+    agentId: ID
+    name: String!
+    "The place in the thread of the newest message they have read."
+    index: Int!
+    "When they read it; null where that is not known."
+    at: String
 }
 
 type GroupChatCandidates {

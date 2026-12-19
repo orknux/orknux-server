@@ -288,19 +288,20 @@ class GrantRequestToolsTest(
             requiredTools = mutableListOf(NoteTools.NOTE)
         }
         agents.save(held)
-        assertThat(tools.offeringFor(held).searchable.map { it.name }).contains(io.mszymanski.orknux.server.agent.SkillTool.LIST.name)
+        // Not a skill tool: those are carried whatever the limit (BuiltInTools.briefed).
+        assertThat(tools.offeringFor(held).searchable.map { it.name }).contains(ConnectionTools.FIND)
 
         val refused = call(
             GrantRequestTools.ASK,
             mapOf(
-                "tools" to listOf(NoteTools.NOTE, io.mszymanski.orknux.server.agent.SkillTool.LIST.name, ScratchpadTools.READ, "noSuchTool"),
+                "tools" to listOf(NoteTools.NOTE, ConnectionTools.FIND, ScratchpadTools.READ, "noSuchTool"),
                 "why" to "x",
             ),
         ).path("error").stringValue()
 
         assertThat(refused).contains("You already have ${NoteTools.NOTE}: call it.")
         assertThat(refused).contains(
-            "You already hold ${io.mszymanski.orknux.server.agent.SkillTool.LIST.name}, ${ScratchpadTools.READ}: " +
+            "You already hold ${ConnectionTools.FIND}, ${ScratchpadTools.READ}: " +
                 "load them with ${ToolSearchTools.FIND}.",
         )
         assertThat(refused).contains("noSuchTool is not something you could be granted - it does not exist here.")
@@ -337,17 +338,30 @@ class GrantRequestToolsTest(
      * tells whoever asked for it. Offered tools_request too, a model asked "the
      * person in the conversation" of a task nobody was chatting in, the task
      * never stopped, and it waited for ever.
+     *
+     * The task's own turn, that is - the worker its loop widens. A person who
+     * carries the task's session on in a chat is in it, and is asked like any
+     * chat: see TaskBoxGrantTest.
      */
     @Test
-    fun `in a task's conversation neither is offered, and asking points to the task's own request`() {
+    fun `in a task's own turn neither is offered, and asking points to the task's own request`() {
         val taskSession = recorder.open(workspaceId, "task", "work-${System.nanoTime()}")
-        tasks.save(
+        val task = tasks.save(
             io.mszymanski.orknux.server.task.Task(
                 workspaceId = workspaceId, title = "List the workflows", prompt = "List the workflows",
                 agentId = agent.id, sessionId = taskSession, createdBy = "alice", turnsAllowed = 5, secondsAllowed = 60,
             ),
         )
-        val held = agents.findByIdOrNull(agent.id!!)!!
+        // As TaskWorker makes it, which needs a model this agent does not have: the row, marked as the task's turn.
+        val row = agents.findByIdOrNull(agent.id!!)!!
+        val held = Agent(
+            id = row.id, workspaceId = row.workspaceId, name = row.name, type = row.type,
+            tools = row.tools.toMutableList(), hiddenTools = row.hiddenTools.toMutableList(),
+            mayAskForTools = row.mayAskForTools, workingOnTask = task.id,
+        )
+        // The same session in a chat, on the agent as it is: asked like any chat.
+        assertThat(tools.offeringFor(agents.findByIdOrNull(agent.id!!)!!, session = taskSession).let { it.core + it.searchable }.map { it.name })
+            .contains(GrantRequestTools.LIST, GrantRequestTools.ASK)
         val inTask = tools.offeringFor(held, session = taskSession).let { it.core + it.searchable }.map { it.name }
         assertThat(inTask).doesNotContain(GrantRequestTools.LIST, GrantRequestTools.ASK)
         assertThat(offered()).contains(GrantRequestTools.LIST, GrantRequestTools.ASK)
@@ -359,7 +373,8 @@ class GrantRequestToolsTest(
         // And the briefing's list of tools says the same: naming them there had a model look for them and loop.
         val told = briefing.of(held, session = taskSession).orEmpty()
         assertThat(told).doesNotContain(GrantRequestTools.ASK, GrantRequestTools.LIST)
-        assertThat(briefing.of(held).orEmpty()).contains(GrantRequestTools.ASK)
+        // A chat on the same session is briefed as it is offered: with them.
+        assertThat(briefing.of(row, session = taskSession).orEmpty()).contains(GrantRequestTools.ASK)
         assertThat(requests.findAll()).isEmpty()
         tasks.deleteAll(tasks.findAll().filter { it.workspaceId == workspaceId })
     }

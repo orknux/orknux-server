@@ -408,6 +408,25 @@ class Agent(
     var requiredSkills: MutableList<String> = mutableListOf(),
 
     /**
+     * The skills written out in full in the system turn, by id: the Embedded
+     * state, beside Offer and Always.
+     *
+     * Always puts a skill in force and has the agent load it before its first
+     * answer, which costs a round per skill on every new conversation. Embedded
+     * puts its page under its name in the briefing itself, so there is nothing
+     * to load - for the short rule that is cheaper to carry than to fetch. The
+     * total is capped by `EMBEDDED_SKILLS_CHARACTERS`, past which the rest is
+     * cut and the agent told to load it. A skill is in at most one of this and
+     * [requiredSkills]; a save that puts it in one takes it out of the other.
+     */
+    @ElementCollection(fetch = FetchType.EAGER)
+    @Fetch(FetchMode.SELECT)
+    @CollectionTable(name = "agent_embedded_skill", joinColumns = [JoinColumn(name = "agent_id")])
+    @OrderColumn(name = "position")
+    @Column(name = "name", nullable = false)
+    var embeddedSkills: MutableList<String> = mutableListOf(),
+
+    /**
      * Which tools this agent may call, by name: the workspace's, the plugins',
      * and the server's own.
      *
@@ -627,6 +646,40 @@ class Agent(
 
     @Column(name = "last_modified_by", nullable = false, length = 120)
     var lastModifiedBy: String = "",
+
+    /**
+     * Whether this is a chat model standing in for an agent: what a chat with
+     * a model and no agent answers as, made in memory for each turn by
+     * [io.mszymanski.orknux.server.chat.ModelChats] and never saved. Not a
+     * column - V765 dropped the one the saved plain agents carried, and turned
+     * their chats into chats on the model - so it is false on every row read
+     * from the database.
+     *
+     * **It is what makes the conversation bare.** While it is set the agent
+     * is offered no tool at all - not its own, not what a session or a chat
+     * lends - and is briefed with nothing: see
+     * [io.mszymanski.orknux.server.chat.AgentTools.offeringFor],
+     * [io.mszymanski.orknux.server.chat.BuiltInTools.lentTo] and
+     * [io.mszymanski.orknux.server.chat.AgentBriefing.grants]. Somebody who
+     * picked a model asked what the model says; a scratchpad, a widget or
+     * twenty-five thousand characters of how-you-run in front of a "hi" is the
+     * server answering instead.
+     */
+    @jakarta.persistence.Transient
+    val plainModel: Boolean = false,
+
+    /**
+     * The task whose own turn this copy takes, or null: set only on the copy
+     * [io.mszymanski.orknux.server.task.TaskWorker] makes for a task's loop,
+     * widened by what was approved for that task, and never on a row read
+     * from the database. It is what says the turn is the task's - where
+     * asking goes through `task_request_permission` - rather than the
+     * session: a chat continuing a task's session has a person in it, and is
+     * asked in like any chat. And what [io.mszymanski.orknux.server.box.Boxes.labelsNow]
+     * reads the task's approved boxes by, which the agent's row does not hold.
+     */
+    @jakarta.persistence.Transient
+    val workingOnTask: Long? = null,
 ) {
 
     /*

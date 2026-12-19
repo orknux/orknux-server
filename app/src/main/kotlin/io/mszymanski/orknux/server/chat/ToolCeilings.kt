@@ -70,8 +70,16 @@ class ToolCeilings(private val models: ModelChatClient) {
          * them only while flagging is switched on, so this pins nothing when it
          * is off.
          */
-        val pinned = lending.filter { ConcealedTools.conceals(it.name) }
-        val (unpinned, lentFindable) = lending.filterNot { ConcealedTools.conceals(it.name) }
+        /*
+         * And the tools the briefing makes a first step - the skill tools and
+         * finish_answer (see [BuiltInTools.briefed]) - pinned the same way, so
+         * a ceiling below what the agent holds at Always cuts something else.
+         * The agent's own among them go ahead of the cut and keep their place
+         * in what is returned.
+         */
+        val pinned = lending.filter { ConcealedTools.conceals(it.name) || BuiltInTools.briefed(it.name) }
+        val firstCore = holding.core.filter { BuiltInTools.briefed(it.name) }
+        val (unpinned, lentFindable) = lending.filterNot { ConcealedTools.conceals(it.name) || BuiltInTools.briefed(it.name) }
             .partition { BuiltInTools.carried(agent, it.name, ceiling) }
         val lent = pinned + unpinned
         /*
@@ -92,8 +100,10 @@ class ToolCeilings(private val models: ModelChatClient) {
              * The agent's own judgement: Always carried, the rest found, and
              * what is carried cut to the request where even that overflows.
              */
-            val carried = pinned + holding.core + unpinned
-            val kept = carried.take((limit - ToolSearchTools.OFFERED - ToolRun.SLOTS).coerceAtLeast(0)).map { it.name }.toSet()
+            val carried = pinned + firstCore + holding.core.filterNot { BuiltInTools.briefed(it.name) } + unpinned
+            // The briefed ones kept even under a ceiling too low to hold them: the ceiling is a judgement, not the provider's limit.
+            val kept = carried.take((limit - ToolSearchTools.OFFERED - ToolRun.SLOTS).coerceAtLeast(0)).map { it.name }.toSet() +
+                carried.filter { BuiltInTools.briefed(it.name) }.map { it.name }
             return Carrying(
                 true,
                 limit,
@@ -123,9 +133,11 @@ class ToolCeilings(private val models: ModelChatClient) {
          * - see [io.mszymanski.orknux.server.llm.SessionFrames].
          */
         val split = capped(limit)
-        val (splitLent, splitLentFindable) = lending.filterNot { ConcealedTools.conceals(it.name) }
+        val (splitLent, splitLentFindable) = lending.filterNot { ConcealedTools.conceals(it.name) || BuiltInTools.briefed(it.name) }
             .partition { BuiltInTools.carried(agent, it.name, limit) }
-        val ordered = pinned + split.core + splitLent + split.searchable + splitLentFindable
+        val splitFirst = (split.core + split.searchable).filter { BuiltInTools.briefed(it.name) }
+        val ordered = pinned + splitFirst + split.core.filterNot { it in splitFirst } + splitLent +
+            split.searchable.filterNot { it in splitFirst } + splitLentFindable
         val room = (limit - ToolSearchTools.OFFERED - ToolRun.SLOTS).coerceAtLeast(0)
         val kept = ordered.take(room).map { it.name }.toSet()
         return Carrying(

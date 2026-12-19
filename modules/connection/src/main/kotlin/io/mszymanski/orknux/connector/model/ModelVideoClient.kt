@@ -543,6 +543,8 @@ class ModelVideoClient(
             "${provider.name} runs a language model server, which makes no video. " +
                 "Run stable-diffusion.cpp's server beside it and add that as a provider."
         ProviderType.SYSTEM_ONE -> "${provider.name} is a decision model: it answers questions with probabilities and makes nothing."
+        // Google says so itself: no video on the OpenAI-compatible `/videos`.
+        ProviderType.GEMINI -> "${provider.name} is Gemini, whose OpenAI-compatible surface makes no video. Add a provider that makes video."
         ProviderType.STABLE_DIFFUSION_WEBUI ->
             "${provider.name} is a Stable Diffusion WebUI, which is held here for upscaling. Add stable-diffusion.cpp's server to make video."
         ProviderType.OPENAI, ProviderType.AZURE_OPENAI, ProviderType.STABLE_DIFFUSION_CPP -> null

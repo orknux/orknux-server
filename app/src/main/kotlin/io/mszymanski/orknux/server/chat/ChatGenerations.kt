@@ -50,6 +50,14 @@ class ChatGeneration(
      */
     val durable: Boolean = true,
 ) {
+    /**
+     * Where a [woken] turn stands among its chat's woken turns, counted from
+     * one as each is registered; nought for any other. A page that followed one
+     * waits next for one after it ([ChatGenerations.awaitWoken]'s `after`).
+     */
+    @Volatile var wokenSeq: Long = 0
+        internal set
+
     private val lock = Object()
     private val frames = ArrayList<ChatFrame>()
     private var over = false
@@ -105,6 +113,9 @@ class ChatGeneration(
     /** Whether the answer has ended, so there is nothing left to follow. */
     fun isOver(): Boolean = synchronized(lock) { over }
 
+    /** Every frame so far, without waiting for more: for a test to look at what a reader would be sent. */
+    internal fun framesSoFar(): List<ChatFrame> = synchronized(lock) { frames.toList() }
+
     /** Says there will be no more frames, however the answer ended. */
     fun finish() {
         synchronized(lock) {
@@ -158,6 +169,30 @@ class ChatGenerations {
     /** Told of every [register], for pages waiting on a woken turn. */
     private val arrivals = Object()
 
+    /**
+     * The woken turns of each chat, with when each began, kept for
+     * [WOKEN_KEPT_MILLIS] after it may have ended. A woken turn can be over
+     * the moment it is registered - My Claude Code's reply arriving with no
+     * turn waiting is written, posted and released in one breath - and a page
+     * waiting in [awaitWoken] woke to find nothing in flight, so the reply
+     * reached the history and not the page until a reload. Its frames are
+     * kept, so it is followed whole all the same.
+     */
+    private val lastWoken = ConcurrentHashMap<Long, List<Pair<ChatGeneration, Long>>>()
+
+    /** What numbers each woken turn: one count for every chat, so a number is never handed out twice. */
+    private val woken = java.util.concurrent.atomic.AtomicLong()
+
+    private fun noteWoken(chatId: Long, generation: ChatGeneration) {
+        if (!generation.woken) return
+        generation.wokenSeq = woken.incrementAndGet()
+        val now = System.currentTimeMillis()
+        fun fresh(held: List<Pair<ChatGeneration, Long>>) = held.filter { now - it.second <= WOKEN_KEPT_MILLIS }
+        lastWoken.replaceAll { _, held -> fresh(held) }
+        lastWoken.values.removeIf { it.isEmpty() }
+        lastWoken.merge(chatId, listOf(generation to now)) { held, added -> fresh(held) + added }
+    }
+
     /** Told when a chat has no turn left being answered; see [whenIdle]. */
     private val idle = java.util.concurrent.CopyOnWriteArrayList<(Long) -> Unit>()
 
@@ -209,7 +244,10 @@ class ChatGenerations {
         }
         if (!claimed) return false
         busy.forEach { listener -> runCatching { listener(chatId, generation) } }
-        synchronized(arrivals) { arrivals.notifyAll() }
+        synchronized(arrivals) {
+            noteWoken(chatId, generation)
+            arrivals.notifyAll()
+        }
         return true
     }
 
@@ -218,7 +256,10 @@ class ChatGenerations {
             (held ?: java.util.concurrent.CopyOnWriteArrayList()).apply { add(generation) }
         }
         busy.forEach { listener -> runCatching { listener(chatId, generation) } }
-        synchronized(arrivals) { arrivals.notifyAll() }
+        synchronized(arrivals) {
+            noteWoken(chatId, generation)
+            arrivals.notifyAll()
+        }
     }
 
     /**
@@ -231,9 +272,23 @@ class ChatGenerations {
      * one that has already ended, which the history now holds.
      */
     @Throws(InterruptedException::class)
-    fun awaitWoken(chatId: Long, given: () -> Boolean): ChatGeneration? {
+    fun awaitWoken(
+        chatId: Long,
+        /**
+         * The [ChatGeneration.wokenSeq] of the woken turn the page followed last:
+         * one after it is new even where it began and ended before this wait did
+         * - in the moment between a page's two waits. Null for a page with none,
+         * which waits for one woken after this wait begins.
+         */
+        after: Long? = null,
+        given: () -> Boolean,
+    ): ChatGeneration? {
         synchronized(arrivals) {
+            // Noted under the same lock it is written under, so a turn woken after this line is one this wait sees.
+            val before = after ?: lastWoken[chatId]?.lastOrNull()?.first?.wokenSeq ?: 0
             while (!given()) {
+                // The oldest woken since, over already or not, so two in a row are followed in their order - see [lastWoken].
+                lastWoken[chatId]?.firstOrNull { it.first.wokenSeq > before }?.let { return it.first }
                 inFlight[chatId]?.lastOrNull { it.woken && !it.isOver() }?.let { return it }
                 // Bounded, so a reader that left is noticed without a register to wake this.
                 arrivals.wait(1_000)
@@ -255,6 +310,8 @@ class ChatGenerations {
      */
     fun withdraw(chatId: Long, generation: ChatGeneration) {
         generation.finish()
+        // Nothing was answered under it, so there is nothing for a page to follow: a page handed it drew an empty turn.
+        synchronized(arrivals) { lastWoken.computeIfPresent(chatId) { _, held -> held.filter { it.first !== generation }.ifEmpty { null } } }
         inFlight.computeIfPresent(chatId) { _, held ->
             held.remove(generation)
             held.ifEmpty { null }
@@ -304,5 +361,10 @@ class ChatGenerations {
      */
     fun interrupt(chatId: Long) {
         inFlight[chatId]?.forEach { if (it.voice) it.hangup.hangUpOrdinarily() else it.hangup.hangUp() }
+    }
+
+    companion object {
+        /** How long a woken turn is still found by a page that began waiting before it; see [lastWoken]. */
+        const val WOKEN_KEPT_MILLIS = 30_000L
     }
 }

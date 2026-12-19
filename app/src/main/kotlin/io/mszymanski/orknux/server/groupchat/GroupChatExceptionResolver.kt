@@ -15,6 +15,7 @@ class GroupChatExceptionResolver : DataFetcherExceptionResolverAdapter() {
         val errorType = when (exception) {
             is GroupChatTitleInvalidException,
             is GroupChatMessageEmptyException,
+            is GroupChatReactionInvalidException,
             is GroupChatPersonUnknownException,
             is GroupChatAgentUnusableException,
             is GroupChatLastPersonException,
@@ -30,6 +31,7 @@ class GroupChatExceptionResolver : DataFetcherExceptionResolverAdapter() {
 
             is GroupChatNotFoundException,
             is GroupChatMemberNotFoundException,
+            is GroupChatMessageNotFoundException,
             -> ErrorType.NOT_FOUND
 
             else -> return null

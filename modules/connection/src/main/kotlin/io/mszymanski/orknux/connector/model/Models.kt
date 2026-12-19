@@ -110,10 +110,12 @@ enum class ResetInterval {
  * keep.
  *
  * OPENAI is therefore the honest home for anything OpenAI-shaped at an address
- * of its own - a local llama.cpp, an inference gateway, Google's
- * OpenAI-compatible surface - because that is what was already being sent to it.
- * The part of such a provider that is genuinely custom is its endpoint, and the
- * endpoint field carries that untouched.
+ * of its own - a local llama.cpp, an inference gateway - because that is what
+ * was already being sent to it. The part of such a provider that is genuinely
+ * custom is its endpoint, and the endpoint field carries that untouched.
+ *
+ * Google came back as GEMINI in V759, and not as GOOGLE_AI's header with a new
+ * name: see [ProviderType.GEMINI] for what it branches on.
  */
 /**
  * Where a picture edit's mask says the change goes.
@@ -174,6 +176,37 @@ enum class ProviderType {
      * A key, when the server was started with `--api-auth`, is `user:password`.
      */
     STABLE_DIFFUSION_WEBUI,
+
+    /**
+     * Google's Gemini API, through the OpenAI-compatible surface Google itself
+     * serves at `https://generativelanguage.googleapis.com/v1beta/openai/`,
+     * with the API key as a bearer token.
+     *
+     * **Why the OpenAI SDK and not Google's.** That surface is Google's own,
+     * documented and maintained by the people who change the API - chat
+     * completions, streaming, function calls, `reasoning_effort` and the model
+     * listing all in the shape openai-java already speaks for every other
+     * provider here. Riding it keeps one tested client, one retry and timeout
+     * policy and one proxy road ([ModelClients]) rather than a second SDK
+     * whose requests, streaming events and tool-call shapes would all have to
+     * be mapped and tested again for the same result. AGENTS.md's rule is to
+     * use the vendor's library rather than hand-roll the protocol; this is the
+     * vendor's documented surface through a vendor library, with nothing
+     * spelled by hand.
+     *
+     * **Why a type of its own, when GOOGLE_AI went in V170 for branching on
+     * nothing.** GEMINI branches on what is Google's: the address is known, so
+     * nobody types it; the listing answers `models/gemini-2.5-flash`, and the
+     * prefix is taken off so the id shown is the one Google's examples call
+     * ([ModelProviderProbe]); Gemini 3's function calls carry a thought
+     * signature that has to go back with the call, which [ToolCall.extra]
+     * keeps; its reasoning efforts are its own list ([ChatParameters]); and
+     * what that surface does not serve - speech, transcription, pictures and
+     * video under this product's clients - is refused in a sentence rather
+     * than sent to answer 404. It is never a key-optional type: Google takes
+     * no call without one.
+     */
+    GEMINI,
     ;
 
     /** How this type's server reads an edit mask, when the provider has not said. */
@@ -237,6 +270,12 @@ enum class ProviderType {
              * OpenAI's own API is held to its 128 by [ModelProvider.toolCap].
              */
             OPENAI -> 200
+            /*
+             * Google documents no count for the OpenAI surface; 128 is the
+             * number the hosted OpenAI-shaped APIs hold to, and past it tools
+             * are found rather than carried, which costs nothing.
+             */
+            GEMINI -> 128
             OLLAMA, LLAMA_CPP -> 300
             ANTHROPIC -> 256
             // Takes no tools at all; nothing offers it any. An image server is not a chat.
@@ -950,6 +989,11 @@ class LlmModel(
      */
     @Column(name = "negative_prompt", columnDefinition = "text")
     var negativePrompt: String? = null,
+
+    // prices_from, prices_filled and prices_checked (V762, SQLite V441) are
+    // left unmapped on purpose: they held a price list's fill that was taken
+    // out before any release, the migrations had already run on databases
+    // that exist, and ddl-auto validate does not mind a column nobody maps.
 )
 
 /**
@@ -1086,6 +1130,8 @@ class ModelKindNotOfferedException(provider: String, kind: ModelKind, type: Prov
         kind == ModelKind.DECISION -> "$provider is not a decision model provider, so it has no decision models"
         type == ProviderType.SYSTEM_ONE -> "$provider is a decision model provider, so its models are decision models"
         kind == ModelKind.UPSCALE -> "$provider is not a Stable Diffusion WebUI, so it has no upscale models"
+        type == ProviderType.GEMINI ->
+            "$provider is Gemini, whose OpenAI-compatible surface serves chat models only; add a ${kind.name.lowercase()} model under a provider that offers one"
         else -> "$provider is a Stable Diffusion WebUI, so its models are upscale models"
     },
 )
@@ -1094,11 +1140,15 @@ class ModelKindNotOfferedException(provider: String, kind: ModelKind, type: Prov
  * The pairings of provider and model kind that can be called: see
  * [ModelKindNotOfferedException]. A Stable Diffusion WebUI holds upscale models
  * and only those, for the same reason: upscaling is its own API, and nothing
- * else speaks it.
+ * else speaks it. A Gemini provider holds none of the kinds that are a path
+ * of their own on the OpenAI shape - speech, transcription, pictures, video -
+ * because Google's OpenAI-compatible surface serves none of them to the
+ * clients here; a model of one would be saved only to be refused at every call.
  */
 fun requireKindOffered(provider: ModelProvider, kind: ModelKind) {
     val pairs = (provider.type == ProviderType.SYSTEM_ONE) == (kind == ModelKind.DECISION) &&
-        (provider.type == ProviderType.STABLE_DIFFUSION_WEBUI) == (kind == ModelKind.UPSCALE)
+        (provider.type == ProviderType.STABLE_DIFFUSION_WEBUI) == (kind == ModelKind.UPSCALE) &&
+        !(provider.type == ProviderType.GEMINI && kind in GEMINI_WITHHELD)
     if (!pairs) throw ModelKindNotOfferedException(provider.name, kind, provider.type)
 }
 
@@ -1122,3 +1172,6 @@ class ModelProviderInAnotherWorkspaceException(name: String) :
  */
 class ModelDiscoveryFailedException(name: String, reason: String) :
     RuntimeException("Could not ask $name what it offers: $reason")
+
+/** The kinds a Gemini provider does not hold: see [requireKindOffered]. */
+private val GEMINI_WITHHELD = setOf(ModelKind.TRANSCRIPTION, ModelKind.SPEECH, ModelKind.IMAGE, ModelKind.VIDEO)

@@ -161,7 +161,7 @@ class ModelProviderMonitor(
     private fun check(providerId: Long) {
         val provider = providers.findByIdOrNull(providerId) ?: return
         if (!provider.configured() || !provider.checkEnabled) return
-        models.testProvider(providerId)
+        models.testProvider(providerId, swept = true)
     }
 
     private companion object {

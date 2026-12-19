@@ -8,7 +8,6 @@ import io.mszymanski.orknux.server.agent.AgentRepository
 import io.mszymanski.orknux.server.workspace.WorkspaceRepository
 import io.mszymanski.orknux.connector.model.ChatTurn
 import io.mszymanski.orknux.connector.model.Hangup
-import io.mszymanski.orknux.connector.model.ModelChatClient
 import io.mszymanski.orknux.connector.model.ModelService
 import io.mszymanski.orknux.server.llm.LlmSessionKey
 import io.mszymanski.orknux.server.llm.LlmSessionRecorder
@@ -55,7 +54,6 @@ class ChatService(
     private val history: ChatMemoryRepository,
     private val takes: ChatAnswerTakeRepository,
     private val thoughts: ChatMessageThinkingRepository,
-    private val models: ModelChatClient,
     private val catalogue: ModelService,
     private val agents: AgentRepository,
     private val briefing: AgentBriefing,
@@ -89,6 +87,10 @@ class ChatService(
     private val turns: ChatTurnRepository,
     /** Which chats are answering now: a turn still running draws its own working, and the read leaves it out. */
     private val generations: ChatGenerations,
+    /** A command in the message naming a skill the workspace has and the agent cannot see; see [UngrantedSkills]. */
+    private val ungrantedSkills: org.springframework.beans.factory.ObjectProvider<UngrantedSkills>,
+    /** A chat on a model and no agent: which model it may be put on, and the agent it answers as. */
+    private val modelChats: ModelChats,
     transactions: PlatformTransactionManager,
 ) {
 
@@ -105,12 +107,35 @@ class ChatService(
      * the answer took it into account. A turn that ends before reading it leaves
      * it waiting, and the chat is woken to answer it (see [ChatWake]).
      *
-     * @throws ChatCannotBeToldMidTurnException for a chat with no agent: a bare
-     *   model answers in one call and has no round to read anything between.
+     * My Claude Code is the exception to the inbox: there is no round of ours
+     * to read it in, but Claude Code queues what it is sent while it is busy and
+     * reads it in order, so the message goes to it at once and is written into
+     * the thread once it was taken - no second turn is opened, and the one
+     * waiting still ends on the first reply. See [io.mszymanski.orknux.server.claude.ClaudeCodeChats.relay].
+     *
+     * @throws ChatCannotBeToldMidTurnException for a chat with nobody of ours
+     *   answering it - no agent and no model - which has no round to read
+     *   anything between.
+     * @throws ChatClaudeCodeNotConnectedException for My Claude Code with no
+     *   session connected to take it; nothing is written.
      */
     fun postDuringTurn(id: Long, saidBy: String, text: String, attachmentIds: List<Long> = emptyList()) {
         val session = sessions.findByIdOrNull(id) ?: throw ChatSessionNotFoundException(id)
-        if (session.agentId == null) throw ChatCannotBeToldMidTurnException()
+        if (session.answeredBy == ANSWERED_BY_CLAUDE_CODE) {
+            val bridge = claudeCode.getObject()
+            if (!bridge.connected(session.userId)) throw ChatClaudeCodeNotConnectedException()
+            // Files go as links to a plugin that downloads them, and are refused before anything is sent to one that does not.
+            val files = if (attachmentIds.isEmpty()) {
+                emptyList()
+            } else {
+                if (!bridge.takesFiles(session.userId)) throw ChatClaudeCodeFilesException()
+                attaching.claimable(session, attachmentIds)
+            }
+            if (text.isBlank() && files.isEmpty()) throw ChatMessageEmptyException()
+            if (!bridge.relay(session, text, files)) throw ChatClaudeCodeNotConnectedException()
+            return
+        }
+        if (session.agentId == null && !modelChats.onModel(session)) throw ChatCannotBeToldMidTurnException()
         val into = writing.execute { recording(session) } ?: throw ChatCannotBeToldMidTurnException()
         /*
          * What came with it, kept where the agent's tools reach it and said under the text - a picture too, since
@@ -223,13 +248,15 @@ class ChatService(
             .createNativeQuery(
                 """
                 SELECT DISTINCT conversation_id FROM spring_ai_chat_memory
-                WHERE conversation_id IN (:conversations) AND content ILIKE :looking ESCAPE '!'
+                WHERE conversation_id IN (:conversations) AND LOWER(content) LIKE :looking ESCAPE '!'
                 """.trimIndent(),
             )
             .setParameter("conversations", held.keys)
+            // LOWER and LIKE rather than ILIKE, which is Postgres's alone: on SQLite it
+            // failed every search, and the page shows a failed search as nothing found.
             // Escaped, so a chat about 100% or a file_name is searched for and
             // not turned into a wildcard by the search itself.
-            .setParameter("looking", "%" + looking.replace("!", "!!").replace("%", "!%").replace("_", "!_") + "%")
+            .setParameter("looking", "%" + looking.lowercase().replace("!", "!!").replace("%", "!%").replace("_", "!_") + "%")
             .resultList as List<String>
 
         return found.mapNotNull { held[it]?.id }
@@ -755,6 +782,8 @@ class ChatService(
         llmSessionId: Long? = null,
         /** [OPENED_IN_SHELL] for a chat opened in Orknux Shell; null for the browser. */
         openedIn: String? = null,
+        /** A chat model to talk to directly, where no [agentId] is named; see [ModelChats]. */
+        modelId: Long? = null,
     ): ChatSession {
         val trimmed = title.trim().ifEmpty { throw ChatTitleInvalidException() }
         // Checked before anything is written: a chat bound to a session it may
@@ -766,8 +795,8 @@ class ChatService(
          *
          * A pair rather than an agent alone because the model comes with it and
          * is written onto the row - the same reasoning [chooseAgent] gives for
-         * setting both. Never a model without an agent: that combination is what
-         * a bare-model chat is, and this door stopped making them (issue #295).
+         * setting both. Or a model and no agent, where one was named: a chat on
+         * the model alone. See [ModelChats].
          */
         /*
          * And a chat that continues a session is answered by the agent that
@@ -777,9 +806,10 @@ class ChatService(
          * switched off or has no model, the usual choice applies.
          */
         // My Claude Code where it carries on from the last chat, or where nothing else could answer.
-        val claude = agentId == null && llmSessionId == null && claudeCodeNext(workspaceId, userId)
+        val claude = agentId == null && modelId == null && llmSessionId == null && claudeCodeNext(workspaceId, userId)
         val answering = if (claude) null else when {
             agentId != null -> answering(workspaceId, agentId)
+            modelId != null -> Answering(requireNotNull(modelChats.usable(workspaceId, modelId).id), null)
             else -> llmSessionId?.let { spokeIn(workspaceId, it) } ?: lastUsed(workspaceId, userId)
         }
 
@@ -845,14 +875,10 @@ class ChatService(
     }
 
     /**
-     * What a chat answers with: an agent, and the model that agent thinks with.
-     *
-     * Both non-null. It used to allow a model with no agent, which was a
-     * bare-model chat, and a new one is no longer something that can be opened
-     * (issue #295). The columns behind it stay nullable because the chats that
-     * were opened that way are still there and still work.
+     * What a chat answers with: an agent and the model that agent thinks with,
+     * or a model alone with no agent - a chat on the model; see [ModelChats].
      */
-    private data class Answering(val modelId: Long, val agentId: Long)
+    private data class Answering(val modelId: Long, val agentId: Long?)
 
     /**
      * The agent somebody named, checked the way [chooseAgent] checks one.
@@ -924,10 +950,12 @@ class ChatService(
      * picker would refuse — and a person whose last agent is gone gets the one
      * before it rather than an empty picker.
      *
-     * A chat that is on a bare model is skipped rather than repeated. Those
-     * chats still work and still answer; what they no longer do is hand their
-     * bareness on to the next chat, which is the whole of what was being
-     * removed.
+     * A chat on a model is skipped rather than repeated. The row cannot say
+     * whether somebody picked the model or the agent it was on was deleted -
+     * deleting one leaves its chats on its model - and a person whose agent is
+     * gone should be handed one that is still there, not its model. The page
+     * that knows a model was picked says so: "+ New" from a chat on a model
+     * names that model (`StartChatInput.modelId`).
      *
      * ## When there is nothing
      *
@@ -1046,12 +1074,7 @@ class ChatService(
      * is not one to hand a conversation to — and a chat answering on some other
      * model would not be answering as what the screen says it is.
      *
-     * There is no way back. `chooseModel` was here, and it took the agent off
-     * and left the model, which is a bare-model chat made in one press; passing
-     * null here did the same thing with one fewer argument. Both are gone with
-     * issue #295, and nothing that already exists is changed by their going: a
-     * chat on a bare model still opens, still renders and still answers, and
-     * this is how it stops being one.
+     * [chooseModel] is the way to a model instead.
      */
     @Transactional
     fun chooseAgent(id: Long, agentId: Long): ChatSession {
@@ -1063,6 +1086,35 @@ class ChatService(
         // An agent answers now, not the person's Claude Code.
         session.answeredBy = null
         return session
+    }
+
+    /**
+     * Hands the chat to one of the workspace's chat models, to talk to
+     * directly: the agent comes off and the model answers by itself, as
+     * [ModelChats] makes it. A turn already running finishes as it began; the
+     * next is the model's, and its session's frame is made again for it.
+     */
+    @Transactional
+    fun chooseModel(id: Long, modelId: Long): ChatSession {
+        val session = sessions.findByIdOrNull(id) ?: throw ChatSessionNotFoundException(id)
+        val model = modelChats.usable(session.workspaceId, modelId)
+        session.agentId = null
+        session.modelId = model.id
+        // The model answers now, not the person's Claude Code.
+        session.answeredBy = null
+        return session
+    }
+
+    /**
+     * Whoever answers [chat] as an agent: its own agent, or for a chat on a
+     * model, the bare agent that model answers as ([ModelChats.agentFor]).
+     * Null for a chat our side does not answer - My Claude Code - or one
+     * whose agent is gone.
+     */
+    fun answerer(chat: ChatSession): io.mszymanski.orknux.server.agent.Agent? = when {
+        chat.agentId != null -> agents.findByIdOrNull(chat.agentId!!)
+        modelChats.onModel(chat) -> modelChats.agentFor(chat.workspaceId, requireNotNull(chat.modelId))
+        else -> null
     }
 
     /** The chat answered by the person's own Claude Code from now on; refused where it is not offered. */
@@ -1080,13 +1132,24 @@ class ChatService(
      * history as any message is. No model is asked here and nothing is recorded
      * in an LLM session: the answer is Claude Code's, which keeps its own.
      */
-    fun beginClaudeCode(id: Long, text: String): ChatSession = requireNotNull(
+    fun beginClaudeCode(
+        id: Long,
+        text: String,
+        /** Files sent with it, already checked by the caller: tied to the chat and placed under this message. */
+        attachmentIds: List<Long> = emptyList(),
+    ): ChatSession = requireNotNull(
         writing.execute {
             val session = sessions.findByIdOrNull(id) ?: throw ChatSessionNotFoundException(id)
             val message = text.trim()
-            if (message.isEmpty()) throw ChatMessageEmptyException()
+            if (message.isEmpty() && attachmentIds.isEmpty()) throw ChatMessageEmptyException()
             val thread = history.findByConversationId(session.conversationId)
             history.saveAll(session.conversationId, thread + UserMessage(message))
+            if (attachmentIds.isNotEmpty()) {
+                attaching.attach(session, attachmentIds).filter { it.messageIndex == null }.forEach {
+                    it.messageIndex = thread.size
+                    files.save(it)
+                }
+            }
             session.lastMessageAt = OffsetDateTime.now()
             if (thread.isEmpty() && !session.titleGenerated) session.title = message.lineSequence().first().take(TITLE_LENGTH).ifBlank { session.title }
             sessions.save(session)
@@ -1173,11 +1236,7 @@ class ChatService(
         shed: ToolShed?,
         hangup: Hangup?,
     ): ChatCompletion =
-        if (start.agentId == null) {
-            // A bare model is offered nothing: no tools of its own, and nothing
-            // lent either - there is no round to lend into.
-            models.complete(start.modelId, start.turns, reasoningEffort = start.reasoningEffort)
-        } else {
+        run {
             /*
              * An agent may need its tools before it can answer; a bare model
              * cannot. Beside what the door lent, the tools every turn in a
@@ -1188,7 +1247,14 @@ class ChatService(
              * Lent here rather than by each door, so the streaming, blocking
              * and waking doors cannot come to lend different things. #445.
              */
-            val agent = agents.findByIdOrNull(start.agentId)
+            /*
+             * The agent, or for a chat on a model the bare agent it answers as -
+             * the same loop either way, so a model's turn is recorded, read
+             * mid-turn and woken as an agent's is. See [ModelChats].
+             */
+            val agent = start.agentId?.let { agents.findByIdOrNull(it) }
+                ?: if (start.agentId == null) chatOf(start)?.let { modelChats.agentFor(it.workspaceId, start.modelId) } else null
+            if (agent == null) return@run ChatCompletion.Failed("That agent no longer exists")
             /*
              * The chat's mode, read once for the whole turn: switching it while
              * a turn runs changes the next one, never the rest of this. Plan
@@ -1198,8 +1264,8 @@ class ChatService(
             val mode = sessions.findByConversationId(start.conversationId)?.mode ?: ChatMode.DEFAULT
             val lent = sheds(
                 shed,
-                agent?.let { modes.shed(mode, it, start.llmSessionId) },
-                agent?.let { sessionSheds.of(it, start.llmSessionId) },
+                modes.shed(mode, agent, start.llmSessionId),
+                sessionSheds.of(agent, start.llmSessionId),
             )
             val planning = mode == ChatMode.PLAN
             /*
@@ -1217,7 +1283,7 @@ class ChatService(
              * one, which is a different request rather than a quieter one.
              */
             val session = start.llmSessionId
-            val name = agent?.name ?: "agent"
+            val name = agent.name
             /*
              * The agent's setup, written where this turn starts when it differs
              * from the last one the session holds - as a workflow step and a
@@ -1226,7 +1292,7 @@ class ChatService(
              * answered under. The instructions are the system turn this turn is
              * sent with, the same string the model reads.
              */
-            if (session != null && agent != null) {
+            if (session != null) {
                 val instructed = start.turns.firstOrNull { it.role == "system" }?.content
                 runCatching { recorder.describeAgent(session, agentDetails.getObject().snapshot(agent, lent, instructed)) }
                     .onFailure { log.warn("The setup of agent {} could not be written into session {}", agent.id, session, it) }
@@ -1237,20 +1303,20 @@ class ChatService(
                 val written = SessionThinking(session, name, recorder)
                 try {
                     conversation.answer(
-                        start.modelId, start.agentId, start.turns, session, lent, Both(watch, written), hangup,
+                        start.modelId, agent, start.turns, session, lent, Both(watch, written), hangup,
                         reasoningEffort = start.reasoningEffort,
                         readOnly = planning,
-                        quiet = start.progress?.let { it == io.mszymanski.orknux.server.agent.Chattiness.NONE },
+                        quiet = quiet(start, agent),
                     )
                 } finally {
                     written.settle()
                 }
             } else {
                 conversation.answer(
-                    start.modelId, start.agentId, start.turns, session, lent, watch, hangup,
+                    start.modelId, agent, start.turns, session, lent, watch, hangup,
                     reasoningEffort = start.reasoningEffort,
                     readOnly = planning,
-                    quiet = start.progress?.let { it == io.mszymanski.orknux.server.agent.Chattiness.NONE },
+                    quiet = quiet(start, agent),
                 ).also { done ->
                     if (session != null && done is ChatCompletion.Answered && done.reasoning.isNotBlank()) {
                         recorder.thoughtFor(recorder.thinking(session, name, done.reasoning), done.reasoning, done.reasoningMillis)
@@ -1262,6 +1328,13 @@ class ChatService(
                 ChatCompletion.Answered(PLAN_WAITING, System.currentTimeMillis() - started)
             }
         }
+
+    /** Whether prose beside the calls is kept from the reader: as this turn's progress command asked, or the agent's own level. */
+    private fun quiet(start: ChatSendStart, agent: io.mszymanski.orknux.server.agent.Agent): Boolean =
+        (start.progress ?: agent.chattiness) == io.mszymanski.orknux.server.agent.Chattiness.NONE
+
+    /** The chat a turn is for, by its conversation; null for a turn with none, a group chat's. */
+    private fun chatOf(start: ChatSendStart): ChatSession? = sessions.findByConversationId(start.conversationId)
 
     /** A round watched twice: by the page that asked, and by the session it is written into. */
     private class Both(private val first: RoundWatch?, private val second: RoundWatch) : RoundWatch {
@@ -1427,10 +1500,21 @@ class ChatService(
          * message the model reads now, and not kept in the session, so the
          * turn after it is answered at the agent's own level again.
          */
-        val progress = session.agentId?.let {
+        val answerer = answerer(session)
+        val progress = answerer?.let {
             io.mszymanski.orknux.server.trigger.ProgressCommands.levelIn(message, briefing.markerOf(session.workspaceId))
         }
-        val toModelNow = progress?.let { "$toModel\n\n" + io.mszymanski.orknux.server.trigger.ProgressCommands.note(it) } ?: toModel
+        val progressed = progress?.let { "$toModel\n\n" + io.mszymanski.orknux.server.trigger.ProgressCommands.note(it) } ?: toModel
+        /*
+         * A command for a skill the workspace has and this agent cannot see:
+         * said with the message, so the agent answers `!boxes` with what it is
+         * and how to come by it rather than "there is no such command". In what
+         * the model reads, not in the thread the person reads back.
+         */
+        val unseen = answerer?.let { agent ->
+            runCatching { ungrantedSkills.getObject().inMessage(agent, message, into) }.getOrNull()
+        }
+        val toModelNow = unseen?.let { "$progressed\n\n$it" } ?: progressed
         /*
          * A summary took the place of the thread's beginning, so what was sent
          * before is not what the model is to read now: dropped, and the turn is
@@ -1471,7 +1555,7 @@ class ChatService(
     fun beginWake(id: Long): ChatSendStart? = writing.execute {
         val session = sessions.findByIdOrNull(id) ?: return@execute null
         val modelId = answeringModel(session) ?: return@execute null
-        if (session.agentId == null) return@execute null
+        if (session.agentId == null && !modelChats.onModel(session)) return@execute null
         val thread = history.findByConversationId(session.conversationId)
         val into = recording(session)
         ChatSendStart(
@@ -1623,6 +1707,18 @@ class ChatService(
      *
      * @return the chat, and the words to send.
      */
+    /**
+     * The files that went with the last thing the person said in chat [id]:
+     * what "Send it again" to My Claude Code sends with the words, so a
+     * message sent while it was not connected arrives whole once it is.
+     */
+    fun filesOfLastQuestion(id: Long): List<io.mszymanski.orknux.server.attachment.ChatAttachment> {
+        val session = sessions.findByIdOrNull(id) ?: return emptyList()
+        val at = history.findByConversationId(session.conversationId).indexOfLast { it.messageType == MessageType.USER }
+        if (at < 0) return emptyList()
+        return files.findByChatSessionIdOrderByUploadedAtAsc(id).filter { it.messageIndex == at }
+    }
+
     @Transactional
     fun beginClaudeCodeAgain(id: Long): Pair<ChatSession, String> {
         val session = sessions.findByIdOrNull(id) ?: throw ChatSessionNotFoundException(id)
@@ -1810,14 +1906,15 @@ class ChatService(
      * that, the second question about a lookup is answered out of the model's
      * own account of the first.
      *
-     * A chat with a bare model still gets nothing, and that is not an oversight
-     * being preserved. It calls no tools, so there is nothing to keep, and the
-     * rule this bends - that a chat computes no key, because a key is something
-     * two callers can independently arrive at - stays true for every chat that
-     * does not need it bent. Where it is bent, it is bent as narrowly as it can
-     * be: the key is the conversation id, which is this chat's and nothing
-     * else's, so nothing can arrive at it by accident and it is plainly not
-     * pretending to be a shared conversation.
+     * A chat on a model gets one too. It calls no tools, but it answers
+     * through the same loop as the bare agent it stands for (see
+     * [ModelChats]), and that loop is what reads a message written mid-turn,
+     * keeps what the model was sent to send again, and wakes the chat - all
+     * of it through the session. Where the rule this bends - that a chat
+     * computes no key - is bent, it is bent as narrowly as it can be: the key
+     * is the conversation id, which is this chat's and nothing else's, so
+     * nothing can arrive at it by accident and it is plainly not pretending to
+     * be a shared conversation.
      *
      * Opened on the first send rather than when the chat is started, because an
      * agent can be chosen at any point in a chat's life and a chat that never
@@ -1838,6 +1935,20 @@ class ChatService(
     }
 
     /**
+     * The session a question put in this chat is kept in - the one the chat
+     * already has, or its own opened on the same key where it has none, as
+     * [reviewSession] opens one. A My Claude Code chat records no turns, so
+     * until its Claude Code asks something it has no session at all; a
+     * question card belongs to a session, which is where the page reads its
+     * questions from. Null where there is no such chat.
+     */
+    fun questionSession(id: Long): Long? = writing.execute {
+        val chat = sessions.findByIdOrNull(id) ?: return@execute null
+        chat.llmSessionId ?: recorder.open(chat.workspaceId, CHAT_PREFIX, chat.conversationId)
+            .also { chat.llmSessionId = it; sessions.save(chat) }
+    }
+
+    /**
      * The session a goal on this chat runs in: the one its turns are recorded
      * in, opened the way the first turn would open it where none is yet. Null
      * for a chat with no agent, which has no turns to judge.
@@ -1849,7 +1960,7 @@ class ChatService(
 
     private fun recording(chat: ChatSession): Long? {
         chat.llmSessionId?.let { return it }
-        if (chat.agentId == null) return null
+        if (chat.agentId == null && !modelChats.onModel(chat)) return null
         return recorder.open(chat.workspaceId, CHAT_PREFIX, chat.conversationId)
             .also { chat.llmSessionId = it }
     }
@@ -1913,7 +2024,8 @@ class ChatService(
      */
     private fun recordAnswer(session: ChatSession, into: Long?, answer: String) {
         if (into == null) return
-        if (session.agentId != null) return
+        // A chat on a model answers through the same loop, which wrote the line already.
+        if (session.agentId != null || modelChats.onModel(session)) return
         val named = session.modelId?.let { catalogue.model(it) }?.name ?: FALLBACK_ACTOR
         recorder.agentSaid(into, named, answer)
     }
@@ -1977,7 +2089,7 @@ class ChatService(
      * model it is simply empty.
      */
     private fun briefed(session: ChatSession): List<ChatTurn> {
-        val agent = session.agentId?.let { agents.findByIdOrNull(it) } ?: return emptyList()
+        val agent = answerer(session) ?: return emptyList()
         val said = briefing.of(agent) ?: return emptyList()
         return listOf(ChatTurn("system", said))
     }
@@ -2057,9 +2169,8 @@ data class ChatMessage(
 /**
  * What a send needs before the model is called.
  *
- * [agentId] is set when an agent is answering, because the streaming endpoint
- * has to know whether to run the tool loop and cannot ask the session again
- * without another transaction.
+ * [agentId] is set when an agent is answering, and null for a chat on a model,
+ * which answers as the bare agent [ModelChats] makes for the turn.
  */
 data class ChatSendStart(
     val modelId: Long,

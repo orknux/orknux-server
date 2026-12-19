@@ -362,6 +362,8 @@ class AgentConversation(
      * the same in every request; see [io.mszymanski.orknux.server.llm.SessionFrames].
      */
     private val frames: io.mszymanski.orknux.server.llm.SessionFrames,
+    /** What the agent was given or lost since its frame was made, which keeps the frame and is said; see [PermissionChanges]. */
+    private val permissions: PermissionChanges,
     /** The agent's skills, so a skill's id handed to tool_load is said to be one. Session 896. */
     private val skills: io.mszymanski.orknux.server.agent.SkillTool,
     /** How many tools that arrived late are described whole past the provider's cap: as many as one tool_load loads. */
@@ -759,8 +761,20 @@ class AgentConversation(
          * conversation counts as unedited, and is said instead.
          */
         val stamp = io.mszymanski.orknux.server.llm.SessionFrames.stampOf(agent.lastModifiedAt)
-        val kept0 = into?.let { frames.read(it) }
-            ?.takeIf { it.agentId == (agent.id ?: -1L) && it.modelId == modelId && it.agentStamp == stamp }
+        val held0 = into?.let { frames.read(it) }?.takeIf { it.agentId == (agent.id ?: -1L) && it.modelId == modelId }
+        /*
+         * Or edited since only in what it holds - a tool, a connection, a model
+         * to create agents with - from its page or anywhere else: the frame is
+         * kept, its stamp moved, and the change said in one notice with the
+         * rest of what changed. See [PermissionChanges].
+         */
+        val regranted = held0?.takeIf { it.agentStamp != stamp }?.let { permissions.since(agent, it.agentStamp) }
+        val kept0 = when {
+            held0 == null -> null
+            held0.agentStamp == stamp -> held0
+            regranted != null -> held0.copy(agentStamp = stamp).also { moved -> into?.let { frames.write(it, moved) } }
+            else -> null
+        }
         var frame = kept0 ?: framed(agent, modelId, stamp, start, lent, briefedTurns, found, heldNow, loading)
             .also { made -> into?.let { frames.write(it, made) } }
         /*
@@ -792,7 +806,8 @@ class AgentConversation(
                 frame = updated
                 into?.let { frames.write(it, updated) }
             }
-            note
+            // One message: what the agent was given or lost first, then how anything new is called.
+            listOfNotNull(regranted?.notice, note).joinToString("\n\n").ifEmpty { null }
         }
         val told = ConversationFrame.withSystem(briefedTurns, frame.system)
 
@@ -850,6 +865,14 @@ class AgentConversation(
         fun regranted(): String? {
             val id = current.id ?: return null
             val session = into ?: return null
+            /*
+             * Not a task's own turn: its worker is the agent widened by what the
+             * task was approved, which the row does not hold, so swapping the row
+             * in took those approvals - an approved box among them - away for the
+             * rest of the turn. A task's approvals arrive while it is parked, and
+             * its worker is made again, row and approvals, at its next turn.
+             */
+            if (current.workingOnTask != null) return null
             val fresh = agents.findByIdOrNull(id) ?: return null
             if (grantsOf(fresh) == grantsOf(current)) return null
             val before = heldNow.map { it.name }.toSet()
@@ -899,7 +922,19 @@ class AgentConversation(
              * Told at the end only where it was not streamed, or the thinking
              * would be drawn twice.
              */
-            val told = told + listOfNotNull(sinceTurn)
+            /*
+             * And what arrived at the session before it - the goal that woke
+             * it, a message written into its last turn - read as the loop
+             * below reads it, before the message this turn answers. This path
+             * read nothing, so a chat on a model woken by its goal was sent no
+             * message at all, and one written while it answered was never
+             * answered: what arrives during this one call stays in the inbox,
+             * and the chat is woken for it once the call is over.
+             */
+            val arrived = into?.let { session -> arrivals(session).map { ChatTurn(role = "user", content = it) } }.orEmpty()
+            val asked = told.toMutableList()
+            if (arrived.isNotEmpty() && asked.lastOrNull()?.role == "user") asked.addAll(asked.lastIndex, arrived) else asked += arrived
+            val told = asked + listOfNotNull(sinceTurn)
             kept?.sent(told)
             val once = if (watch == null) {
                 models.complete(modelId, told, hangup = hangup, reasoningEffort = reasoningEffort).also { told(watch, it) }
@@ -1202,6 +1237,9 @@ class AgentConversation(
             }
             // What the round cost, whatever it answered: a round that asked for tools is charged too.
             spend.add(into, agent.workspaceId, modelId, answer)
+            // A round the provider answered starts the rate-limit count over: the allowance is for one
+            // stretch of refusals in a row, not for every refusal a long turn ever meets.
+            if (!(answer is ChatCompletion.Failed && answer.rateLimited)) limited = 0
             when (answer) {
                 /*
                  * A round that could not be used is put back to the model
@@ -2468,6 +2506,8 @@ class AgentConversation(
 internal fun grantsOf(agent: Agent): List<Any> = listOf(
     agent.tools.toSet(), agent.hiddenTools.toSet(), agent.requiredTools.toSet(), agent.mcpServers.toSet(),
     agent.orknuxAccess, agent.connections.toSet(), agent.boxLabels.toSet(),
+    // A skill catalog granted mid-turn too, so skill_load reads the agent as it is now.
+    agent.skillCatalogs.toSet(),
 )
 
 /** The tool names [now] grants by name that [was] did not: added to its list, or no longer hidden. */

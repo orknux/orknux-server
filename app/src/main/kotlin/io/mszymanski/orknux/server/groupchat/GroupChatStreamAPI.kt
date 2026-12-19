@@ -27,6 +27,11 @@ import java.util.concurrent.atomic.AtomicBoolean
  * - `notice` - something that happened - somebody added, removed or leaving,
  *   a rename - as `GroupChatNotice`; it comes before the `members` that says
  *   to read who is in it again;
+ * - `reading` - an agent is deciding whether a person's message is for it,
+ *   before it writes or passes; `working` or `passed` ends it;
+ * - `read` - somebody's read receipt moved, as `GroupChatRead`;
+ * - `queued` - the agents waiting to answer behind the one working, in order,
+ *   whenever that list changes, as `{ agents: [{ agentId, name }] }`;
  * - `working` / `idle` - an agent began a turn, and ended it;
  * - `work` - a frame of that turn's round, under the agent's id and numbered
  *   from nought: `thinking`, `thought`, `said`, `call` and `called`, in the
@@ -67,7 +72,10 @@ class GroupChatStreamAPI(
             try {
                 val working = answering.working(id)
                 val state = mapOf(
-                    "working" to listOfNotNull(working?.let { GroupChatAgents.workingView(it) + ("frames" to it.frames.toList()) }),
+                    // One per lane: a named agent may be answering beside one nobody named.
+                    "working" to working.map { GroupChatAgents.workingView(it) + ("frames" to it.frames.toList()) },
+                    "reading" to listOfNotNull(answering.reading(id)?.let(GroupChatAgents::readingView)),
+                    "queued" to answering.queued(id),
                 )
                 if (runCatching { stream.send("state", state) }.isFailure) return@StreamingResponseBody
                 val gone = AtomicBoolean(false)

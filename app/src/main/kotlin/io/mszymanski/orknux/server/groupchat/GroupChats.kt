@@ -55,6 +55,8 @@ class GroupChats(
     private val members: GroupChatMemberRepository,
     private val lines: GroupChatLineRepository,
     private val notices: GroupChatNoticeRepository,
+    /** The emoji put on messages; see [react]. */
+    private val reactionRows: GroupChatReactionRepository,
     private val history: ChatMemoryRepository,
     private val workspaces: WorkspaceRepository,
     private val access: WorkspaceAccess,
@@ -63,6 +65,8 @@ class GroupChats(
     private val roles: RoleRepository,
     private val exclusions: WorkspaceExcludedUserRepository,
     transactions: PlatformTransactionManager,
+    /** Where a read receipt that moved is told; everything else said in a group chat is told by its caller. */
+    private val hub: GroupChatHub,
 ) {
 
     private val writing = TransactionTemplate(transactions)
@@ -358,10 +362,10 @@ class GroupChats(
                             members.save(it)
                         }
                     }
-                    // Who wrote it has read it.
-                    userId?.let { members.findByGroupChatIdAndUserId(groupId, it) }?.let {
-                        it.seen = thread.size + 1
-                        members.save(it)
+                    // Who wrote it has read it - and an agent that writes has read what it answered.
+                    (userId?.let { members.findByGroupChatIdAndUserId(groupId, it) } ?: agentId?.let { members.findByGroupChatIdAndAgentId(groupId, it) })?.let {
+                        if (userId != null) it.seen = thread.size + 1
+                        read(it, thread.size)
                     }
                     GroupSaid(thread.size, text, userId, agentId, name, now)
                 },
@@ -376,11 +380,111 @@ class GroupChats(
             member.seen = length
             members.save(member)
         }
+        if (length > 0) read(member, length - 1)
+    }
+
+    /**
+     * [member] has read the thread up to the message at [index]: its read
+     * receipt moves there, and every page following the group chat is told
+     * with a `read` frame. Only ever forward - a page showing an older
+     * window, or an agent judging a message it read already, moves nothing.
+     */
+    fun read(member: GroupChatMember, index: Int) {
+        // Against what was recorded, not what seen implies: seen may just have been moved by the caller.
+        val held = member.readIndex
+        if (held != null && held >= index) return
+        member.readIndex = index
+        member.readAt = OffsetDateTime.now()
+        members.save(member)
+        hub.post(member.groupChatId, "read", readView(member) ?: return)
+    }
+
+    /** Where every member of [group] has read up to, for the receipts under its messages. */
+    fun reads(group: GroupChat): List<GroupChatReadView> = membersOf(requireNotNull(group.id)).mapNotNull(::readView)
+
+    private fun readView(member: GroupChatMember): GroupChatReadView? {
+        val index = member.readThrough ?: return null
+        val person = member.userId
+        val name = if (person != null) nameOf(person) else agents.findByIdOrNull(requireNotNull(member.agentId))?.name ?: return null
+        return GroupChatReadView(
+            memberId = requireNotNull(member.id).toString(),
+            kind = if (person != null) GroupChatMemberKind.PERSON else GroupChatMemberKind.AGENT,
+            username = person,
+            agentId = member.agentId?.toString(),
+            name = name,
+            index = index,
+            at = member.readAt?.format(java.time.format.DateTimeFormatter.ISO_OFFSET_DATE_TIME),
+        )
+    }
+
+    /** Every reaction in [group], by the message's place and then in the order they were put on. */
+    fun reactions(group: GroupChat): List<GroupChatReaction> = reactionRows.findByGroupChatIdOrderByMessageIndexAscIdAsc(requireNotNull(group.id))
+
+    /** The reactions on one message, in the order they were put on. */
+    fun reactionsOn(groupId: Long, index: Int): List<GroupChatReaction> = reactionRows.findByGroupChatIdAndMessageIndexOrderByIdAsc(groupId, index)
+
+    /**
+     * Puts [emoji] on the message at [index] for [member], or takes it back
+     * where [on] is false. The row added or removed, or null where there was
+     * nothing to do - the same emoji put on twice, or one taken back that was
+     * never there - which is not a refusal: pressing a chip twice on two pages
+     * is one person meaning the same thing.
+     *
+     * Under the thread's lock, so two presses at once are one row rather than
+     * a broken unique constraint, and refused for a place nothing was said at.
+     */
+    fun react(group: GroupChat, member: GroupChatMember, index: Int, emoji: String, on: Boolean): GroupChatReaction? {
+        val groupId = requireNotNull(group.id)
+        val said = emojiOf(emoji)
+        return synchronized(locks.computeIfAbsent(groupId) { Any() }) {
+            writing.execute {
+                if (index < 0 || index >= history.findByConversationId(group.conversationId).size) throw GroupChatMessageNotFoundException(index)
+                val held = reactionRows.findByGroupChatIdAndMessageIndexOrderByIdAsc(groupId, index)
+                    .firstOrNull { it.emoji == said && it.userId == member.userId && it.agentId == member.agentId }
+                when {
+                    on && held == null -> {
+                        val name = member.userId?.let(::nameOf)
+                            ?: agents.findByIdOrNull(requireNotNull(member.agentId))?.name
+                            ?: "an agent"
+                        reactionRows.save(
+                            GroupChatReaction(
+                                groupChatId = groupId, messageIndex = index, userId = member.userId, agentId = member.agentId,
+                                authorName = name.take(TITLE_LENGTH), emoji = said,
+                            ),
+                        )
+                    }
+                    !on && held != null -> held.also { reactionRows.delete(it) }
+                    else -> null
+                }
+            }
+        }
     }
 
     companion object {
         /** Matches the column. */
         const val TITLE_LENGTH = 200
+
+        /** Matches the reaction's column. */
+        const val EMOJI_LENGTH = 32
+
+        /**
+         * [raw] as a reaction: one emoji, trimmed. A picture rather than a
+         * word - at least one symbol, no letters and no spaces - and short
+         * enough for its column; a flag, a skin tone or a family joined with
+         * zero-width joiners is still one. Anything else is refused.
+         */
+        fun emojiOf(raw: String): String {
+            val said = raw.trim()
+            if (said.isEmpty() || said.length > EMOJI_LENGTH) throw GroupChatReactionInvalidException()
+            val points = said.codePoints().toArray()
+            val pictured = points.any { Character.getType(it) == Character.OTHER_SYMBOL.toInt() || it == KEYCAP }
+            val worded = points.any { Character.isLetter(it) || Character.isWhitespace(it) || Character.isISOControl(it) }
+            if (!pictured || worded) throw GroupChatReactionInvalidException()
+            return said
+        }
+
+        /** The combining keycap that makes 1️⃣ of a digit. */
+        private const val KEYCAP = 0x20E3
 
         /**
          * Which of [names] a message @-mentions, by the name's position in the

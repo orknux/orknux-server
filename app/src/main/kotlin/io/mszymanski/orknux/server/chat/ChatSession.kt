@@ -62,7 +62,8 @@ class ChatSession(
     var modelId: Long? = null,
 
     /**
-     * The agent answering, when it is one rather than a bare model.
+     * The agent answering, when it is one. Null with [modelId] set and no
+     * [answeredBy] is a chat on the model alone; see [ModelChats].
      *
      * The model stays set alongside: an agent supplies one, and keeping what was
      * actually used means the history still says what answered it after the
@@ -88,8 +89,8 @@ class ChatSession(
      * opposite of what a session is for. It is bent only where a chat has
      * something a thread cannot hold, and bent as narrowly as it can be: the
      * key is this chat's conversation id, so nothing else can arrive at it even
-     * by accident. A chat with a bare model calls no tools, has nothing to
-     * keep, and still gets nothing at all.
+     * by accident. A chat on a model has one too: it answers through the
+     * same loop, as the bare agent [ModelChats] makes for it.
      *
      * Never moved once set, which is why nothing outside that one method
      * assigns it. What was already said is copied into this chat's thread when
@@ -326,10 +327,23 @@ class ChatTitleInvalidException : RuntimeException("A chat needs a title")
 
 class ChatMessageEmptyException : RuntimeException("There is nothing to send")
 
-/** Files are not carried to Claude Code: the channel carries text, and Claude Code reads the files on its own machine. */
+/**
+ * Files sent to a Claude Code whose plugin does not download them: one older
+ * than the `files` capability, which is handed text and nothing else. A newer
+ * plugin is handed a link per file ([io.mszymanski.orknux.server.claude.ClaudeCodeFiles]).
+ */
 class ChatClaudeCodeFilesException : RuntimeException(
-    "Files cannot be sent to your Claude Code from here. Put the file where Claude Code can read it on your computer, and tell it where.",
+    "Files cannot be sent to your Claude Code from here. Put the file where Claude Code can read it on your computer, and tell it where. " +
+        "Or update the Orknux plugin in Claude Code (/plugin marketplace update orknux, then start Claude Code again): a newer one takes files.",
 )
+
+/**
+ * A message written while My Claude Code was answering, with no Claude Code
+ * connected to take it: refused, and nothing written, so the page puts the
+ * words back in the composer. A turn's own message to a session that is not
+ * there is answered in the chat instead ([io.mszymanski.orknux.server.claude.ClaudeCodeChats.notConnected]).
+ */
+class ChatClaudeCodeNotConnectedException : RuntimeException(io.mszymanski.orknux.server.claude.ClaudeCodeChats.NOT_CONNECTED)
 
 class ChatDisabledException : RuntimeException("Chat is turned off for this installation")
 
@@ -390,6 +404,19 @@ class ChatCannotBeToldMidTurnException :
 class ChatModelUnusableException(val reason: String) : RuntimeException(reason), Refusal {
 
     override val arguments get() = mapOf("reason" to reason)
+}
+
+/** A model chosen for a chat that this workspace neither owns nor is lent, or one that is gone. */
+class ChatModelUnreachableException(val id: Long) :
+    RuntimeException("No model with id $id can be chatted with in this workspace"), Refusal {
+
+    override val arguments get() = mapOf("id" to id)
+}
+
+/** A model chosen for a chat that does not chat; the same sentence a task refuses one with. */
+class ChatModelNotChatException(val model: String) : RuntimeException("$model does not answer questions"), Refusal {
+
+    override val arguments get() = mapOf("model" to model)
 }
 
 /** [ChatSession.openedIn] for a chat opened in Orknux Shell. */

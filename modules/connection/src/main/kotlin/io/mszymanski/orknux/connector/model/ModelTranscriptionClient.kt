@@ -69,6 +69,15 @@ class ModelTranscriptionClient(
         val provider = providers.findByIdOrNull(model.providerId)
             ?: return Transcription.Failed("The provider ${model.name} belongs to has been removed")
 
+        // Google's OpenAI surface has no `/audio/transcriptions`: Gemini hears
+        // audio inside a chat, which is the chat model's Takes audio switch.
+        if (provider.type == ProviderType.GEMINI) {
+            return Transcription.Failed(
+                "${provider.name} is Gemini, whose OpenAI-compatible surface has no transcription. " +
+                    "Give a Gemini chat model audio instead, or add a provider that transcribes.",
+            )
+        }
+
         // Off the OpenAI surface rather than off the endpoint, for the reason
         // [ModelProvider.openAiBase] gives: on some types they are not the same place.
         val endpoint = "${provider.openAiBase()}/audio/transcriptions"

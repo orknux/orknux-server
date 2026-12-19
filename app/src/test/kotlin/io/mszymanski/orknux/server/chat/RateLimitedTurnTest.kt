@@ -151,6 +151,21 @@ class RateLimitedTurnTest(
     }
 
     @Test
+    fun `an answered round starts the count over, so a later stretch of refusals gets the whole allowance`() {
+        // One wait allowed. Refused, then a round that asks for a tool, then refused again, then the answer:
+        // the second refusal is the first of its own stretch, not the second of the turn - which gave up there.
+        tunables.set(Tunable.RATE_LIMIT_RETRIES, 1, "test")
+        val call = """{"choices":[{"message":{"role":"assistant","content":null,"tool_calls":[{"id":"c1","type":"function",""" +
+            """"function":{"name":"${DateTools.NOW}","arguments":"{}"}}]},"finish_reason":"tool_calls"}],"usage":{"prompt_tokens":3,"completion_tokens":1}}"""
+        val (modelId, agentId) = agent(limitedTimes = 0, script = listOf(429 to LIMITED, 200 to call, 429 to LIMITED))
+
+        val answer = conversation.answer(modelId, agentId, listOf(ChatTurn("user", "What time is it, then two and two?")))
+
+        assertThat(answer).describedAs(answer.toString()).isInstanceOf(ChatCompletion.Answered::class.java)
+        assertThat(calls.get()).isEqualTo(4)
+    }
+
+    @Test
     fun `Stop ends the wait at once`() {
         val (modelId, agentId) = agent(limitedTimes = 5)
         val hangup = Hangup()
@@ -165,12 +180,15 @@ class RateLimitedTurnTest(
     }
 
     /** An agent on a stub that answers 429, with no Retry-After, [limitedTimes] times and then "Four.". */
-    private fun agent(limitedTimes: Int): Pair<Long, Long> {
+    private fun agent(limitedTimes: Int, script: List<Pair<Int, String>> = emptyList()): Pair<Long, Long> {
         val stub = HttpServer.create(InetSocketAddress(InetAddress.getLoopbackAddress(), 0), 0)
         stub.createContext("/chat/completions") { exchange ->
             exchange.requestBody.reader(StandardCharsets.UTF_8).use { it.readText() }
-            val (status, body) = if (calls.getAndIncrement() < limitedTimes) {
-                429 to """{"error":{"code":"429","message":"Your requests to stub have exceeded token rate limit."}}"""
+            val at = calls.getAndIncrement()
+            val (status, body) = if (at < script.size) {
+                script[at]
+            } else if (at < limitedTimes) {
+                429 to LIMITED
             } else {
                 200 to """{"choices":[{"message":{"role":"assistant","content":"Four."},"finish_reason":"stop"}],""" +
                     """"usage":{"prompt_tokens":3,"completion_tokens":1}}"""
@@ -200,5 +218,9 @@ class RateLimitedTurnTest(
         graphQlTester.document("""mutation { updateAgent(id: $agentId, input: { name: "Limited", modelId: $modelId }) { id } }""")
             .execute().errors().verify()
         return modelId to agentId
+    }
+
+    private companion object {
+        const val LIMITED = """{"error":{"code":"429","message":"Your requests to stub have exceeded token rate limit."}}"""
     }
 }

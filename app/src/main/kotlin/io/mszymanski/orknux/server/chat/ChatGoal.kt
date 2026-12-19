@@ -87,6 +87,10 @@ class ChatGoal(
     @Column(name = "started_by", nullable = false, length = 200)
     val startedBy: String,
 
+    /** When the person put the finished goal away; the chat draws no card for it after that. */
+    @Column(name = "dismissed_at")
+    var dismissedAt: OffsetDateTime? = null,
+
     @Column(name = "created_at", nullable = false)
     val createdAt: OffsetDateTime = OffsetDateTime.now(),
 

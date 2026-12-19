@@ -113,8 +113,8 @@ class TaskWorker(
             orknuxAccess = agent?.orknuxAccess == true || TaskCapability.ORKNUX in held,
             // Whether it may ask is the agent's; a task asks through its own request either way.
             mayAskForTools = agent?.mayAskForTools ?: true,
-            // The boxes it may use come with it; a task asks for nothing wider.
-            boxLabelsText = agent?.boxLabelsText,
+            // The boxes it may use come with it, and the labels approved for this task with them.
+            boxLabelsText = merged(agent?.boxLabels, named(TaskCapability.BOX)).joinToString("\n").ifEmpty { null },
             mcpServers = merged(agent?.mcpServers, named(TaskCapability.MCP_SERVER)),
             memoryCatalogs = merged(agent?.memoryCatalogs, named(TaskCapability.MEMORY_CATALOG)),
             skillCatalogs = merged(agent?.skillCatalogs, named(TaskCapability.SKILL_CATALOG)),
@@ -125,6 +125,7 @@ class TaskWorker(
             recipeMarks = agent?.recipeMarks?.toMutableList() ?: mutableListOf(),
             hiddenSkills = agent?.hiddenSkills?.toMutableList() ?: mutableListOf(),
             requiredSkills = agent?.requiredSkills?.toMutableList() ?: mutableListOf(),
+            embeddedSkills = agent?.embeddedSkills?.toMutableList() ?: mutableListOf(),
             tools = merged(agent?.tools, named(TaskCapability.TOOL)),
             requiredTools = agent?.requiredTools?.toMutableList() ?: mutableListOf(),
             // What the agent switched off stays off in a task - built-ins and orknux_* tools alike.
@@ -133,6 +134,8 @@ class TaskWorker(
             connections = agent?.connections?.toMutableList() ?: mutableListOf(),
             agents = agent?.agents?.toMutableList() ?: mutableListOf(),
             icon = agent?.icon,
+            // The task's own turn, which asks through task_request_permission; see Agent.workingOnTask.
+            workingOnTask = task.id,
         )
     }
 

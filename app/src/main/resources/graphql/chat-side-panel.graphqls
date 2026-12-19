@@ -1,0 +1,130 @@
+# The panel on the right of a chat: the agents its conversation asked, and the
+# box sessions it worked in. Read off what the conversation already recorded -
+# nothing is asked of a box or a model - so it can be read every few seconds
+# while a turn runs.
+
+extend type Query {
+    """
+    What the chat's conversation has set going. Both lists are empty for a chat
+    with no session (a bare model, or one nothing has been said in yet). The
+    chat's owner only; anybody else is answered as for a chat that is not there.
+    """
+    chatSidePanel(chatId: ID!): ChatSidePanel!
+
+    """
+    One asked agent's newest steps, the oldest of them first, as its
+    `ChatSubagent.recent` would answer - for a row opened out, without reading
+    the whole panel again. A session that is not under this chat's, or that its
+    owner may not read, is answered as a chat that is not there.
+    """
+    chatSubagentSteps(chatId: ID!, sessionId: ID!, limit: Int = 6): [ChatSubagentStep!]!
+}
+
+type ChatSidePanel {
+    "Every session started under the chat's, at any depth, in the order they were started."
+    subagents: [ChatSubagent!]!
+    "The boxes the conversation's family opened sessions on, the most recently opened first."
+    boxes: [ChatBox!]!
+}
+
+"""
+WORKING while its turn is going; WAITING when started and waiting for one of
+the asker's other asks to finish first; DONE once it answered; FAILED when it
+could not; STOPPED when the asker stopped it.
+"""
+enum ChatSubagentStatus { WORKING WAITING DONE FAILED STOPPED }
+
+type ChatSubagent {
+    "The asked agent's own session."
+    sessionId: ID!
+    "What the asking agent called the task."
+    title: String!
+    "The agent answering in it, as its setup was recorded; null before anything was."
+    agentName: String
+    modelName: String
+    "The model's provider, where the recorded model is still the agent's own."
+    providerName: String
+    "The recorded model's kind of provider, drawn as the row's face: the agent's, or where the agent has gone, the one every model of that name in the workspace is on. Null where neither says."
+    providerType: ProviderType
+    "The asked agent's own icon where it chose one and is still there; null otherwise."
+    icon: String
+    status: ChatSubagentStatus!
+    """
+    One line, at most 120 characters, of what it is doing now or how it ended.
+    WORKING: the newest call still waiting for its tool as `<tool> · <argument>`
+    (the most telling of a short list of argument keys, nothing else), or else
+    the start of what it last wrote, or the end of the reasoning going on.
+    WAITING: null. DONE: the start of its answer. FAILED and STOPPED: the
+    sentence the session ended with. Null where there is nothing to say.
+    """
+    doing: String
+    "What kind of step `doing` is the line of: TOOL means it reads `<tool> · <argument>`."
+    doingKind: ChatSubagentStepKind
+    """
+    Its newest steps, the oldest of them first: at most `limit`, which is
+    capped at 50. Read only when asked for, so the panel's regular read does
+    not pay for it.
+    """
+    recent(limit: Int = 6): [ChatSubagentStep!]!
+    "1 for an agent the chat's agent asked, 2 for one that agent asked, and so on."
+    depth: Int!
+    startedAt: String!
+    lastActivityAt: String
+    inputTokens: Float!
+    outputTokens: Float!
+    "Its session page, relative."
+    url: String!
+}
+
+"What one line of an asked agent's session was."
+enum ChatSubagentStepKind { TOOL ANSWER THINKING NOTE }
+
+type ChatSubagentStep {
+    kind: ChatSubagentStepKind!
+    "The tool's name for TOOL; otherwise the kind's English word, for a client to translate by `kind`."
+    title: String!
+    """
+    At most 200 characters: a call's most telling argument, or the start of
+    what was written - the end, for reasoning still going. Never a value of an
+    argument outside a short list of keys that say what a call was about.
+    """
+    summary: String
+    at: String!
+    "A call still waiting for its tool, or reasoning still going, in an agent that is working."
+    running: Boolean!
+}
+
+type ChatBox {
+    "`local`, or the remote box's id."
+    id: ID!
+    "What the box was called when the newest of these sessions was opened."
+    name: String!
+    "Its label as it is now: `local` for the local box, null for a remote box since removed."
+    label: String
+    "The box's page, relative."
+    url: String!
+    "The conversation's sessions on it, newest first."
+    sessions: [ChatBoxSession!]!
+}
+
+type ChatBoxSession {
+    id: ID!
+    "The box's word for it as last recorded: creating, ready, stopping, stopped or failed."
+    status: String!
+    "Whether that word is one a session can still be used in."
+    active: Boolean!
+    openedAt: String!
+    lastUsedAt: String
+    "The agent that opened it."
+    openedBy: String
+    "The newest command the conversation ran in it, as the call gave it."
+    lastCommand: String
+    lastCommandAt: String
+    """
+    Whether a command is still running in it, as the conversation's calls say:
+    one being waited on, or one answered `running` and not seen to end since.
+    """
+    commandRunning: Boolean!
+    "The chat's session page with this box session open, relative."
+    url: String!
+}

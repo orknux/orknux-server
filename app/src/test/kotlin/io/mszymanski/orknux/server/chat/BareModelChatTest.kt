@@ -40,9 +40,10 @@ import java.nio.charset.StandardCharsets
  * `agent_id`, the chat opens, the thread renders, and the model answers exactly
  * as it did.
  *
- * The chats are built through the repository because there is no longer an API
- * call that makes one. That is not a workaround; it is the assertion the rest of
- * the class rests on.
+ * The chats are built through the repository, as such a chat was left. A chat
+ * on a model is something the API makes again now - `chooseChatModel`, see
+ * [ModelChatTest] - and these old ones are the same thing: a model and no
+ * agent, answered as the bare agent [ModelChats] makes for the turn.
  */
 @SpringBootTest
 @AutoConfigureGraphQlTester

@@ -324,10 +324,15 @@ class ModelService(
      * a provider that can be reached.
      */
     @Transactional
-    fun testProvider(id: Long): ModelProviderView {
+    fun testProvider(id: Long, swept: Boolean = false): ModelProviderView {
         val provider = providers.findByIdOrNull(id) ?: throw ModelProviderNotFoundException(id)
 
-        val result = probe.check(provider)
+        val listing = probe.list(provider)
+        val result = probe.checked(listing)
+        // What the listing said of each model - its context window and max output - for the app to fill in.
+        events.publishEvent(
+            ModelProviderListed(id, (listing as? ModelProviderProbe.Listing.Models)?.details ?: emptyMap(), swept),
+        )
         provider.status = when (result.outcome) {
             CheckOutcome.CONNECTED -> ProviderStatus.CONNECTED
             CheckOutcome.FAILED -> ProviderStatus.FAILED
@@ -363,8 +368,9 @@ class ModelService(
                 added = it in added,
                 contextWindow = listing.details[it]?.contextWindow,
                 selfHosted = listing.details[it]?.selfHosted ?: false,
+                maxOutput = listing.details[it]?.maxOutput,
             )
-        }
+        }.also { events.publishEvent(ModelProviderListed(providerId, listing.details, swept = false)) }
     }
 
     /** Takes the models with it, which is what the cascade is for. */
@@ -1253,6 +1259,8 @@ data class DiscoveredModelView(
     val contextWindow: Int? = null,
     /** A llama.cpp server's own model: free per token, so the form fills the prices with nothing. */
     val selfHosted: Boolean = false,
+    /** The most it writes in one answer, where its listing said - Anthropic's `max_tokens`. */
+    val maxOutput: Int? = null,
 )
 
 /** One day of the chart. */
