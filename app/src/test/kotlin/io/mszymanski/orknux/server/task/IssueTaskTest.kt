@@ -4,6 +4,7 @@ import io.mszymanski.orknux.connector.model.LlmModel
 import io.mszymanski.orknux.connector.model.LlmModelRepository
 import io.mszymanski.orknux.connector.model.ModelProvider
 import io.mszymanski.orknux.connector.model.ModelProviderRepository
+import io.mszymanski.orknux.connector.model.ProviderType
 import io.mszymanski.orknux.server.agent.Agent
 import io.mszymanski.orknux.server.agent.AgentRepository
 import io.mszymanski.orknux.server.agent.AgentType
@@ -13,12 +14,17 @@ import io.mszymanski.orknux.server.issue.Issue
 import io.mszymanski.orknux.server.issue.IssueComment
 import io.mszymanski.orknux.server.issue.IssueEventKind
 import io.mszymanski.orknux.server.issue.IssueEventRepository
+import io.mszymanski.orknux.server.issue.IssueNewsKind
 import io.mszymanski.orknux.server.issue.IssueNewsRepository
 import io.mszymanski.orknux.server.issue.IssueRepository
 import io.mszymanski.orknux.server.issue.IssueStatuses
 import io.mszymanski.orknux.server.llm.LlmSessionEventRepository
 import io.mszymanski.orknux.server.llm.LlmSessionRecorder
 import io.mszymanski.orknux.server.llm.LlmSessionRepository
+import io.mszymanski.orknux.server.security.WebProperties
+import io.mszymanski.orknux.server.user.AppUser
+import io.mszymanski.orknux.server.user.AppUserRepository
+import io.mszymanski.orknux.server.user.UserType
 import io.mszymanski.orknux.server.workspace.Workspace
 import io.mszymanski.orknux.server.workspace.WorkspaceAuditCategory
 import io.mszymanski.orknux.server.workspace.WorkspaceAuditRepository
@@ -61,6 +67,8 @@ class IssueTaskTest(
     @Autowired val news: IssueNewsRepository,
     @Autowired val audit: WorkspaceAuditRepository,
     @Autowired val workspaces: WorkspaceRepository,
+    @Autowired val users: AppUserRepository,
+    @Autowired val web: WebProperties,
 ) {
 
     private var workspaceId: Long = 0
@@ -109,6 +117,9 @@ class IssueTaskTest(
             ),
         )
 
+        // alice is somebody, so that a mention of her could be news - and is not.
+        users.findByUsername("alice") ?: users.save(AppUser(username = "alice", displayName = "alice", type = UserType.INTERNAL))
+
         val taskId = graphQlTester.document(
             """mutation { startIssueTask(issueId: ${issue.id}) { id title prompt agentId issueId createdBy } }""",
         ).execute()
@@ -146,7 +157,26 @@ class IssueTaskTest(
             .path("workspaceIssue.comments[2].content").entity(String::class.java)
             // The task is linked, because this comment is the only place the
             // issue mentions it and the work is happening on that page, live.
-            .isEqualTo("Started by AI. alice set me to work on this — [follow it](/workspace/$workspaceId/tasks/$taskId).")
+            // Absolute, from the configured base address: the thread is also an
+            // agent's prompt, and a path is not a link once a model copies it.
+            // Who pressed it is a mention, drawn as one on the page.
+            .isEqualTo(
+                "Started by AI. @alice set me to work on this — " +
+                    "[follow it](${web.baseUrl.trimEnd('/')}/workspace/$workspaceId/tasks/$taskId).",
+            )
+
+        // Named, not addressed: alice pressed the button, and is not told she
+        // was mentioned in the agent's announcement of it.
+        assertThat(news.findAll().filter { it.kind == IssueNewsKind.MENTIONED && it.audienceName == "alice" }).isEmpty()
+
+        // The agent it is assigned to carries its face: the kind of provider its model is on.
+        graphQlTester.document(
+            """query { workspaceIssue(workspaceId: $workspaceId, number: 1) { assignee { kind providerType } } }""",
+        ).execute()
+            .path("workspaceIssue.assignee.providerType").entity(String::class.java).isEqualTo(ProviderType.OPENAI.name)
+        graphQlTester.document("""query { issueAssignees(workspaceId: $workspaceId, search: "Responder") { name providerType } }""")
+            .execute()
+            .path("issueAssignees[0].providerType").entity(String::class.java).isEqualTo(ProviderType.OPENAI.name)
 
         val lines = audit.findAll()
         assertThat(lines.filter { it.category == WorkspaceAuditCategory.TASK }.map { it.message })

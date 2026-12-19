@@ -278,7 +278,9 @@ class SessionPrompt(
         if (turn.asked.isNotEmpty()) {
             node.putArray("asked").also { list ->
                 turn.asked.forEach { call ->
-                    list.addObject().put("id", call.id).put("name", call.name).put("arguments", call.arguments)
+                    val written = list.addObject().put("id", call.id).put("name", call.name).put("arguments", call.arguments)
+                    // Gemini 3's thought signature rides here, and a call sent back without it is refused.
+                    call.extra?.let { written.put("extra", it) }
                 }
             }
         }
@@ -322,7 +324,12 @@ class SessionPrompt(
             content = node.path("content").asString(""),
             images = texts("images").map(::seeable),
             asked = node.path("asked").values().map {
-                ToolCall(it.path("id").asString(), it.path("name").asString(), it.path("arguments").asString())
+                ToolCall(
+                    it.path("id").asString(),
+                    it.path("name").asString(),
+                    it.path("arguments").asString(),
+                    it.get("extra")?.takeUnless(JsonNode::isNull)?.asString(),
+                )
             },
             respondingTo = text("respondingTo"),
             reasoning = text("reasoning"),

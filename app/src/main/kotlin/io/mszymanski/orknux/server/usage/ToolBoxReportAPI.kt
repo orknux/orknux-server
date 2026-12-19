@@ -1,9 +1,12 @@
 package io.mszymanski.orknux.server.usage
 
 import io.mszymanski.orknux.server.box.BoxSession
+import io.mszymanski.orknux.server.llm.CHARS_PER_TOKEN
 import io.mszymanski.orknux.server.llm.LlmSession
+import io.mszymanski.orknux.server.llm.LlmSessionFrame
 import io.mszymanski.orknux.server.llm.LlmSessionEvent
 import io.mszymanski.orknux.server.llm.LlmSessionEventKind
+import io.mszymanski.orknux.server.llm.SessionFrames
 import io.mszymanski.orknux.server.security.WorkspaceAccess
 import io.mszymanski.orknux.server.workspace.WorkspaceRepository
 import jakarta.persistence.EntityManager
@@ -26,6 +29,21 @@ import java.time.format.DateTimeFormatter
  * session - a session several agents take turns in says so by a setup line at
  * each turn - or, where the period begins after that line, the agent that
  * answers next.
+ *
+ * **What a tool costs in tokens is estimated, not counted.** No provider says
+ * which part of a prompt was one tool's answer, so a call's result is counted
+ * from its characters at [CHARS_PER_TOKEN] - the figure the rest of the product
+ * turns characters into tokens with - rounded up per call. The result is the
+ * one the transcript keeps, which is the one a later turn carries; a payload
+ * [io.mszymanski.orknux.server.llm.SessionValueTrim] shortened is counted
+ * shortened. Those are input: the model reads every answer again on each later
+ * round. The other side is what the model *wrote* to make the call - its
+ * arguments, output tokens - counted the same way from the arguments the
+ * transcript keeps, which are redacted and may be shortened, so a call that
+ * carried a secret or a very long argument is counted as it was kept. What the tool's declaration costs is read off the frames of the
+ * sessions behind a row - the tool array as it was sent - and is what every
+ * request carrying it pays again; null where none of those sessions kept a
+ * frame declaring it (a workflow step, a tool reached through `tool_run`).
  */
 @Controller
 class ToolBoxReportAPI(
@@ -49,6 +67,10 @@ class ToolBoxReportAPI(
         val workspaceId: Long? = null,
         val agentId: Long? = null,
         val boxRef: String? = null,
+        /** Tools only: how many characters the call answered with; null for a box, or a call that has not answered. */
+        val resultChars: Int? = null,
+        /** Tools only: how many characters of arguments the model wrote to make the call; null for a box. */
+        val argumentChars: Int? = null,
     )
 
     @QueryMapping
@@ -64,7 +86,7 @@ class ToolBoxReportAPI(
         val uses = toolUses(filter)
         val origins = originsOf(uses)
         val kept = filter?.origin?.takeIf { it.isNotBlank() }?.let { wanted -> uses.filter { origins.getValue(it.subject).key == wanted } } ?: uses
-        return report(kept, filter, page, size, order, ascending, origins)
+        return report(kept, filter, page, size, order, ascending, origins, declaredIn(kept.map { it.sessionId }.toSet()))
             .copy(origins = origins.values.groupBy { it.key }.map { (key, held) -> UseOriginView(key, held.first().label, uses.count { origins.getValue(it.subject).key == key }) }
                 .sortedWith(compareBy({ ORIGIN_ORDER.indexOf(it.key.substringBefore(':')) }, { it.label.lowercase() })))
     }
@@ -93,7 +115,7 @@ class ToolBoxReportAPI(
         @Argument ascending: Boolean?,
     ): UseReportView {
         access.requireAdmin()
-        return report(boxUses(filter), filter, page, size, order, ascending, emptyMap())
+        return report(boxUses(filter), filter, page, size, order, ascending, emptyMap(), null)
     }
 
     @QueryMapping
@@ -141,14 +163,14 @@ class ToolBoxReportAPI(
                     LlmSessionEventKind.AGENT_DETAILS -> speaking = line.actor
                     // Calls made before any setup line in the period are the next answer's.
                     LlmSessionEventKind.AGENT -> if (speaking == null) {
-                        waiting.forEach { made += Use(sessionId, it.actor, line.actor, it.at, workspaceId) }
+                        waiting.forEach { made += Use(sessionId, it.actor, line.actor, it.at, workspaceId, resultChars = it.result?.length, argumentChars = it.content?.length ?: 0) }
                         waiting.clear()
                         speaking = line.actor
                     }
-                    else -> if (speaking == null) waiting += line else made += Use(sessionId, line.actor, speaking, line.at, workspaceId)
+                    else -> if (speaking == null) waiting += line else made += Use(sessionId, line.actor, speaking, line.at, workspaceId, resultChars = line.result?.length, argumentChars = line.content?.length ?: 0)
                 }
             }
-            made + waiting.map { Use(sessionId, it.actor, null, it.at, workspaceId) }
+            made + waiting.map { Use(sessionId, it.actor, null, it.at, workspaceId, resultChars = it.result?.length, argumentChars = it.content?.length ?: 0) }
         }.filter { matches(filter, it) }
     }
 
@@ -206,6 +228,33 @@ class ToolBoxReportAPI(
         }
     }
 
+    /**
+     * What each of [sessionIds]' frames declared: the session's tool array as
+     * it was last made, each tool to its declaration's estimated tokens, with
+     * when the frame was made so the newest declaration wins. The summary is
+     * left out, as a request leaves it out. A frame that cannot be read is
+     * left out too: it is an estimate missing, not a report failing.
+     */
+    private fun declaredIn(sessionIds: Set<Long>): Map<Long, Declared> {
+        if (sessionIds.isEmpty()) return emptyMap()
+        return sessionIds.chunked(CHUNK).flatMap { chunk ->
+            entities.createQuery("select f from LlmSessionFrame f where f.sessionId in :ids", LlmSessionFrame::class.java)
+                .setParameter("ids", chunk).resultList
+        }.mapNotNull { frame ->
+            runCatching {
+                frame.sessionId to Declared(
+                    frame.updatedAt,
+                    SessionFrames.decodeTools(frame.tools).associate { spec ->
+                        spec.name to tokensOf(SessionFrames.encodeTools(listOf(spec.copy(summary = null))).length)
+                    },
+                )
+            }.getOrNull()
+        }.toMap()
+    }
+
+    /** One session's frame, read for the report: when it was made, and each tool it declares to its tokens. */
+    private data class Declared(val at: OffsetDateTime, val tokens: Map<String, Long>)
+
     /** Where a tool comes from: [key] is what the filter sends back, [label] what it shows. */
     private data class Origin(val key: String, val label: String, val toolId: Long? = null, val toolWorkspaceId: Long? = null)
 
@@ -229,6 +278,8 @@ class ToolBoxReportAPI(
         order: UseOrder?,
         ascending: Boolean?,
         origins: Map<String, Origin>,
+        /** Tools only: the frames of the sessions behind the uses; null for boxes, which have no tokens to count. */
+        declared: Map<Long, Declared>?,
     ): UseReportView {
         val ids = agentIds(uses.filter { it.agentId == null })
         val names = workspaces.findAllById(uses.mapNotNull { it.workspaceId }.toSet()).associate { it.id to it.name }
@@ -237,6 +288,8 @@ class ToolBoxReportAPI(
             // An agent is linked where the row is one agent: one id across its uses, said by the line or found by name.
             val agents = held.mapNotNull { use -> use.agentId?.let { use.workspaceId to it } ?: use.workspaceId?.let { ws -> use.agent?.let { ids[ws to it]?.let { id -> ws to id } } } }.toSet()
             val origin = origins[key.first]
+            val resultTokens = declared?.let { held.sumOf { use -> use.resultChars?.let(::tokensOf) ?: 0L } }
+            val callTokens = declared?.let { held.sumOf { use -> use.argumentChars?.let(::tokensOf) ?: 0L } }
             UseRowView(
                 subject = key.first,
                 agent = key.second,
@@ -252,6 +305,15 @@ class ToolBoxReportAPI(
                 originLabel = origin?.label,
                 toolId = origin?.toolId,
                 toolWorkspaceId = origin?.toolWorkspaceId,
+                resultTokens = resultTokens,
+                averageResultTokens = resultTokens?.let { it.toDouble() / held.size },
+                callTokens = callTokens,
+                averageCallTokens = callTokens?.let { it.toDouble() / held.size },
+                // The newest frame among the row's own sessions that declared the tool.
+                definitionTokens = declared?.let { frames ->
+                    held.map { it.sessionId }.distinct().mapNotNull { frames[it] }
+                        .filter { key.first in it.tokens }.maxByOrNull { it.at }?.tokens?.get(key.first)
+                },
             )
         }
         val text = String.CASE_INSENSITIVE_ORDER
@@ -262,8 +324,17 @@ class ToolBoxReportAPI(
             UseOrder.AGENT -> compareBy(nullsLast(text)) { it.agent }
             UseOrder.WORKSPACE -> compareBy(nullsLast(text)) { it.workspaceName }
             UseOrder.LAST_AT -> compareBy { it.lastAt }
+            UseOrder.RESULT_TOKENS -> compareBy(nullsFirst()) { it.resultTokens }
+            UseOrder.AVERAGE_RESULT_TOKENS -> compareBy(nullsFirst()) { it.averageResultTokens }
+            UseOrder.DEFINITION_TOKENS -> compareBy(nullsFirst()) { it.definitionTokens }
+            UseOrder.CALL_TOKENS -> compareBy(nullsFirst()) { it.callTokens }
+            UseOrder.AVERAGE_CALL_TOKENS -> compareBy(nullsFirst()) { it.averageCallTokens }
         }
-        val defaultDown = (order ?: UseOrder.USES) in setOf(UseOrder.USES, UseOrder.SESSIONS, UseOrder.LAST_AT)
+        val defaultDown = (order ?: UseOrder.USES) in setOf(
+            UseOrder.USES, UseOrder.SESSIONS, UseOrder.LAST_AT,
+            UseOrder.RESULT_TOKENS, UseOrder.AVERAGE_RESULT_TOKENS, UseOrder.DEFINITION_TOKENS,
+            UseOrder.CALL_TOKENS, UseOrder.AVERAGE_CALL_TOKENS,
+        )
         val turned = if (ascending ?: !defaultDown) column else column.reversed()
         val sorted = rows.sortedWith(turned.thenBy(text) { it.subject }.thenBy(nullsLast(text)) { it.agent }.thenBy(nullsLast(text)) { it.workspaceName })
         val take = (size ?: DEFAULT_PAGE).coerceIn(1, MAX_PAGE)
@@ -273,6 +344,8 @@ class ToolBoxReportAPI(
             uses = uses.size,
             subjects = uses.map { it.subject }.distinct().size,
             agents = uses.mapNotNull { it.agent }.distinct().size,
+            resultTokens = declared?.let { rows.sumOf { it.resultTokens ?: 0L } },
+            callTokens = declared?.let { rows.sumOf { it.callTokens ?: 0L } },
             rows = sorted.drop(from).take(take),
             origins = emptyList(),
         )
@@ -311,11 +384,14 @@ class ToolBoxReportAPI(
         /** How many ids one `in` list carries: well under what either database takes. */
         const val CHUNK = 500
         val ISO: DateTimeFormatter = DateTimeFormatter.ISO_OFFSET_DATE_TIME
+
+        /** [chars] as tokens, rounded up: a call that answered anything put at least one into the conversation. */
+        fun tokensOf(chars: Int): Long = (chars.toLong() + CHARS_PER_TOKEN - 1) / CHARS_PER_TOKEN
     }
 }
 
 /** What a heading of the Tools or Boxes table orders by. */
-enum class UseOrder { USES, SESSIONS, SUBJECT, AGENT, WORKSPACE, LAST_AT }
+enum class UseOrder { USES, SESSIONS, SUBJECT, AGENT, WORKSPACE, LAST_AT, RESULT_TOKENS, AVERAGE_RESULT_TOKENS, DEFINITION_TOKENS, CALL_TOKENS, AVERAGE_CALL_TOKENS }
 
 data class UseReportView(
     /** Rows - tool or box and agent pairs - across pages. */
@@ -329,6 +405,10 @@ data class UseReportView(
     val rows: List<UseRowView>,
     /** Tools only: where the period's tools come from, for the type filter - each with its calls, before the filter. */
     val origins: List<UseOriginView>,
+    /** Tools only: the estimated tokens every call's result put into its conversation, across pages; null for boxes. */
+    val resultTokens: Long? = null,
+    /** Tools only: the estimated tokens the model wrote to make every call - its arguments, output - across pages; null for boxes. */
+    val callTokens: Long? = null,
 )
 
 /** One place tools come from: [key] to filter by, [label] to show, and the calls made to its tools. */
@@ -356,6 +436,14 @@ data class UseRowView(
     /** Tools only: a workspace's own tool's id and workspace, for a link. */
     val toolId: Long? = null,
     val toolWorkspaceId: Long? = null,
+    /** Tools only: the estimated tokens the calls' results put into their conversations, in all and per call. */
+    val resultTokens: Long? = null,
+    val averageResultTokens: Double? = null,
+    /** Tools only: the estimated tokens the tool's declaration adds to each request it is offered in; null where no frame says. */
+    val definitionTokens: Long? = null,
+    /** Tools only: the estimated tokens the model wrote to make the calls - their arguments, output - in all and per call. */
+    val callTokens: Long? = null,
+    val averageCallTokens: Double? = null,
 )
 
 data class UseSessionPageView(val total: Int, val items: List<UseSessionView>)

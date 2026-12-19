@@ -1470,6 +1470,7 @@ class ComponentImporter(
                     },
                     hiddenSkills = node.names("hiddenSkills").toMutableList(),
                     requiredSkills = node.names("requiredSkills").toMutableList(),
+                    embeddedSkills = node.names("embeddedSkills").toMutableList(),
                     maxTools = node.integer("maxTools"),
                     memoryShare = node.integer("memoryShare"),
                     maxRounds = node.integer("maxRounds"),

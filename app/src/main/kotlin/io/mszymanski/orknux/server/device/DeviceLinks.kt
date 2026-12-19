@@ -61,8 +61,21 @@ data class DeviceCommand(val id: String, val action: String, val arguments: Json
 /** What the client answered: a result, or a sentence saying why there is none. */
 data class DeviceAnswer(val result: JsonNode?, val error: String?)
 
-/** What is known about a person's connected device. */
-data class DevicePresence(val user: String, val kind: DeviceKind, val client: String?, val version: String?, val lastSeen: Instant)
+/**
+ * What is known about a person's connected device. [capabilities] is what it
+ * said on its last poll it can do beyond what every client of its kind does -
+ * the Claude Code plugin's `files`, say - and empty for a client that says
+ * nothing, which is every older one: what a client does not claim it is not
+ * handed.
+ */
+data class DevicePresence(
+    val user: String,
+    val kind: DeviceKind,
+    val client: String?,
+    val version: String?,
+    val lastSeen: Instant,
+    val capabilities: Set<String> = emptySet(),
+)
 
 /**
  * The devices people have connected - their Chrome, their Windows desktop - and
@@ -96,6 +109,8 @@ class DeviceLinks(
         val waiting = ConcurrentHashMap<String, CompletableFuture<DeviceAnswer>>()
         @Volatile var client: String? = null
         @Volatile var version: String? = null
+        /** What it said on its last poll it can take; see [DevicePresence.capabilities]. */
+        @Volatile var capabilities: Set<String> = emptySet()
         @Volatile var lastSeen: Instant = Instant.EPOCH
         @Volatile var asking: Int = 0
         /** When it began asking, after a while of not: which of two computers was connected last. */
@@ -162,7 +177,16 @@ class DeviceLinks(
      * [waitMillis] for one, or null when none came. Asking is what keeps a
      * device connected.
      */
-    fun next(user: String, kind: DeviceKind, client: String?, version: String?, waitMillis: Long, instance: String? = null): DeviceCommand? {
+    fun next(
+        user: String,
+        kind: DeviceKind,
+        client: String?,
+        version: String?,
+        waitMillis: Long,
+        instance: String? = null,
+        /** What the client says it can take, as of this poll; null or empty for one that says nothing. */
+        capabilities: Collection<String>? = null,
+    ): DeviceCommand? {
         forget()
         sweep()
         // A desktop client says which system it is and nothing more, and a person's Windows and Linux computers are
@@ -174,6 +198,7 @@ class DeviceLinks(
         if (arriving) link.since = clock.instant()
         link.client = client?.take(CLIENT_LENGTH)
         link.version = version?.take(CLIENT_LENGTH)
+        link.capabilities = capabilities.orEmpty().map { it.trim().take(CLIENT_LENGTH) }.filter { it.isNotEmpty() }.take(MOST_CAPABILITIES).toSet()
         link.lastSeen = clock.instant()
         if (arriving && !link.announced) {
             link.announced = true
@@ -212,6 +237,10 @@ class DeviceLinks(
     fun withdraw(user: String, kind: DeviceKind, command: DeviceCommand): Boolean =
         linksOf(user, kind).any { it.queue.remove(command) }
 
+    /** Whether [command] is still waiting here, not taken by the device yet; what [withdraw] would take back, without taking it. */
+    fun pending(user: String, kind: DeviceKind, command: DeviceCommand): Boolean =
+        linksOf(user, kind).any { command in it.queue }
+
     /** Hands the answer to the call waiting for it; false where nothing is waiting any more. */
     fun answer(user: String, kind: DeviceKind, id: String, answer: DeviceAnswer): Boolean {
         val waiting = linksOf(user, kind).firstNotNullOfOrNull { it.waiting.remove(id) } ?: return false
@@ -221,7 +250,7 @@ class DeviceLinks(
     /** The person's device of [kind], while it counts as connected; null otherwise. */
     fun presence(user: String, kind: DeviceKind): DevicePresence? {
         val link = newest(user, kind) ?: return null
-        return DevicePresence(link.user, link.kind, link.client, link.version, link.lastSeen)
+        return DevicePresence(link.user, link.kind, link.client, link.version, link.lastSeen, link.capabilities)
     }
 
     /**
@@ -346,6 +375,8 @@ class DeviceLinks(
         /** How often a client that stopped asking without a goodbye is looked for. */
         val SWEEP_EVERY: java.time.Duration = java.time.Duration.ofSeconds(15)
         const val CLIENT_LENGTH = 120
+        /** A client names a handful of things it can do; a poll naming hundreds is not one to keep them all of. */
+        const val MOST_CAPABILITIES = 20
         const val FORGOTTEN_SECONDS = 3600L
     }
 }

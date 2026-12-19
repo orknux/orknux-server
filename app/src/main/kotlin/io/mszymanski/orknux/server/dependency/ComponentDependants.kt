@@ -184,38 +184,38 @@ class ComponentDependants(
         val asking = function.workspaceId
             ?.let { conditions.findByWorkspaceIdAndFunctionId(it, id) }
             ?: conditions.findByFunctionId(id)
-        return actions.findByFunctionId(id).map { plain(DependencyKind.ACTION, it.id, it.name, it.workspaceId) } +
+        return actions.findByFunctionId(id).map { plain(DependencyKind.ACTION, it.id, it.name, it.workspaceId) }.byName() +
             asking
-                .map { plain(DependencyKind.CONDITION, it.id, it.name, it.workspaceId) } +
+                .map { plain(DependencyKind.CONDITION, it.id, it.name, it.workspaceId) }.byName() +
             triggers.findByAuthFunctionId(id)
-                .map { qualified(DependencyKind.TRIGGER, it.id, it.name, it.workspaceId, "the webhook ${it.name}") }
+                .map { qualified(DependencyKind.TRIGGER, it.id, it.name, it.workspaceId, "the webhook ${it.name}") }.byName()
     }
 
     /** Functions and tools whose code says its name. */
     fun importersOfFunction(id: Long): List<Dependant> =
-        functions.findByImportedFunctionId(id).map { plain(DependencyKind.FUNCTION, it.id, it.name, it.workspaceId) } +
+        functions.findByImportedFunctionId(id).map { plain(DependencyKind.FUNCTION, it.id, it.name, it.workspaceId) }.byName() +
             tools.findByImportedFunctionId(id)
-                .map { qualified(DependencyKind.TOOL, it.id, it.name, it.workspaceId, "the tool ${it.name}") }
+                .map { qualified(DependencyKind.TOOL, it.id, it.name, it.workspaceId, "the tool ${it.name}") }.byName()
 
     private fun ofTool(id: Long): List<Dependant> {
         val tool = tools.findByIdOrNull(id) ?: return emptyList()
-        return grants.toTool(tool.workspaceId, tool.name)
+        return grants.toTool(tool.workspaceId, tool.name).byName()
     }
 
     private fun ofSkillCatalog(id: Long): List<Dependant> {
         val catalog = skillCatalogs.findByIdOrNull(id) ?: return emptyList()
-        return grants.toSkillCatalog(catalog.workspaceId, catalog.name)
+        return grants.toSkillCatalog(catalog.workspaceId, catalog.name).byName()
     }
 
     private fun ofMemoryCatalog(id: Long): List<Dependant> {
         val catalog = memoryCatalogs.findByIdOrNull(id) ?: return emptyList()
-        return grants.toMemoryCatalog(catalog.workspaceId, catalog.name)
+        return grants.toMemoryCatalog(catalog.workspaceId, catalog.name).byName()
     }
 
     private fun ofAgent(id: Long): List<Dependant> {
         val workspaceId = agents.workspaceIdOf(id) ?: return emptyList()
         // The workflows that run it, and the agents that may ask it a question.
-        return references.toAgent(workspaceId, id) + grants.toAgent(workspaceId, id)
+        return references.toAgent(workspaceId, id) + grants.toAgent(workspaceId, id).byName()
     }
 
     /**
@@ -238,11 +238,11 @@ class ComponentDependants(
         val condition = conditions.findByIdOrNull(id) ?: return emptyList()
         val workspaceId = condition.workspaceId
         return actions.findByWorkspaceIdAndConditionId(workspaceId, id)
-            .map { plain(DependencyKind.ACTION, it.id, it.name, it.workspaceId) } +
+            .map { plain(DependencyKind.ACTION, it.id, it.name, it.workspaceId) }.byName() +
             conditions.groupsHolding(workspaceId, id)
-                .map { plain(DependencyKind.CONDITION, it.id, it.name, it.workspaceId) } +
+                .map { plain(DependencyKind.CONDITION, it.id, it.name, it.workspaceId) }.byName() +
             references.toCondition(workspaceId, id) +
-            triggers.findByConditionId(id).map { plain(DependencyKind.TRIGGER, it.id, it.name, it.workspaceId) }
+            triggers.findByConditionId(id).map { plain(DependencyKind.TRIGGER, it.id, it.name, it.workspaceId) }.byName()
     }
 
     private fun ofTrigger(id: Long): List<Dependant> {
@@ -260,9 +260,9 @@ class ComponentDependants(
          */
         return (held.workspaceId?.let(objects::findByWorkspaceId).orEmpty() + objects.findByPluginIdIsNotNull())
             .filter { it.id != id && it.properties.any { property -> id in property.references() } }
-            .map { plain(DependencyKind.OBJECT, it.id, it.name, it.workspaceId) } +
+            .map { plain(DependencyKind.OBJECT, it.id, it.name, it.workspaceId) }.byName() +
             triggers.findByObjectId(id)
-                .map { qualified(DependencyKind.TRIGGER, it.id, it.name, it.workspaceId, "the webhook ${it.name}") }
+                .map { qualified(DependencyKind.TRIGGER, it.id, it.name, it.workspaceId, "the webhook ${it.name}") }.byName()
     }
 
     /**
@@ -280,10 +280,10 @@ class ComponentDependants(
         val workspaceId = variable.workspaceId
         return functions.findByWorkspaceId(workspaceId)
             .filter { function -> function.externals.any { it.variableId == id } }
-            .map { plain(DependencyKind.FUNCTION, it.id, it.name, it.workspaceId) } +
+            .map { plain(DependencyKind.FUNCTION, it.id, it.name, it.workspaceId) }.byName() +
             actions.findByWorkspaceId(workspaceId)
                 .filter { action -> headers.reads(action, id) }
-                .map { plain(DependencyKind.ACTION, it.id, it.name, it.workspaceId) }
+                .map { plain(DependencyKind.ACTION, it.id, it.name, it.workspaceId) }.byName()
     }
 
     /**
@@ -344,7 +344,7 @@ class ComponentDependants(
                 published = false,
                 phrase = "${it.name} in ${named(it.workspaceId)}",
             )
-        } + tools.findByImportedLibraryId(id).map {
+        }.byName() + tools.findByImportedLibraryId(id).map {
             Dependant(
                 kind = DependencyKind.TOOL,
                 id = requireNotNull(it.id),
@@ -354,7 +354,7 @@ class ComponentDependants(
                 published = false,
                 phrase = "${it.name} in ${named(it.workspaceId)}",
             )
-        }
+        }.byName()
     }
 
     /** An entry a refusal names by its bare name, which is most of them. */
@@ -421,7 +421,7 @@ class ComponentDependants(
             settings +
             actions.findByWorkspaceId(workspaceId)
                 .filter { it.speechModelId == id }
-                .map { plain(DependencyKind.ACTION, it.id, it.name, it.workspaceId) } +
+                .map { plain(DependencyKind.ACTION, it.id, it.name, it.workspaceId) }.byName() +
             references.toModel(workspaceId, id)
     }
 
@@ -433,6 +433,16 @@ class ComponentDependants(
             .map { qualified(DependencyKind.MODEL, it.id, it.name, it.workspaceId, "the model ${it.name}") }
             .sortedBy { it.name }
     }
+
+    /**
+     * One finder's rows by name, then id: the order a query hands them back in
+     * is not one Postgres promises, and a list somebody reads - and a refusal
+     * assembled from it - should not change between two asks. Applied to each
+     * finder's own rows rather than to the whole answer, because the order
+     * between the finders is chosen - callers before importers, agents before
+     * the settings that name a model, published workflows first.
+     */
+    private fun List<Dependant>.byName(): List<Dependant> = sortedWith(compareBy({ it.name.lowercase() }, { it.id }))
 
     private fun plain(kind: DependencyKind, id: Long?, name: String, workspaceId: Long?) =
         qualified(kind, id, name, workspaceId, name)

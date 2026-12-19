@@ -3,7 +3,7 @@
 # these three; Orknux Shell uses them too.
 
 extend type Query {
-    "The chat's newest goal, whatever became of it; null where it never had one. The chat's owner only."
+    "The chat's newest goal, whatever became of it; null where it never had one or it was put away. The chat's owner only."
     chatGoal(chatId: ID!): ChatGoal
 }
 
@@ -17,6 +17,8 @@ extend type Mutation {
     startChatGoal(chatId: ID!, input: StartChatGoalInput!): ChatGoal!
     "Stops the chat's running goal. Answers the goal as it now stands, or null where there was none."
     stopChatGoal(chatId: ID!): ChatGoal
+    "Puts the chat's finished goal away, so chatGoal answers null until a new one is set. Refused while the goal runs. True where there was one."
+    dismissChatGoal(chatId: ID!): Boolean!
 }
 
 input StartChatGoalInput {

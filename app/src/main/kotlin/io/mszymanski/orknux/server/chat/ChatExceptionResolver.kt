@@ -21,6 +21,7 @@ class ChatExceptionResolver : DataFetcherExceptionResolverAdapter() {
             is ChatModelNotChosenException,
             is io.mszymanski.orknux.server.claude.ClaudeCodeUnavailableException,
             is ChatClaudeCodeFilesException,
+            is ChatClaudeCodeNotConnectedException,
             is ChatCannotBeToldMidTurnException,
             is ChatModelUnusableException,
             is ChatAgentUnusableException,
@@ -36,9 +37,12 @@ class ChatExceptionResolver : DataFetcherExceptionResolverAdapter() {
             is ChatAudioNotCarriedException,
             is ChatAudioFormatNotTakenException,
             is ChatAudioTooLargeException,
+            is ChatModelNotChatException,
             -> ErrorType.BAD_REQUEST
 
-            is ChatSessionNotFoundException -> ErrorType.NOT_FOUND
+            is ChatSessionNotFoundException,
+            is ChatModelUnreachableException,
+            -> ErrorType.NOT_FOUND
 
             is io.mszymanski.orknux.server.rating.ReviewRefusedException -> ErrorType.BAD_REQUEST
 

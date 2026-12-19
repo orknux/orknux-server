@@ -65,6 +65,7 @@ class AgentCopyGrantsTest(
                 requiredTools = mutableListOf("forecast", "orknux_issues", "jira_search"),
                 hiddenSkills = mutableListOf("escalating"),
                 requiredSkills = mutableListOf("answering"),
+                embeddedSkills = mutableListOf("tone"),
                 // By catalog and name, so a copy reads its own variable of that name.
                 recipeVariables = mutableListOf(io.mszymanski.orknux.server.agent.AgentRecipeVariable("git_token", "Vault", "GH_TOKEN")),
                 maxTools = 12, memoryShare = 30, maxRounds = 40, maxSubagentsAtOnce = 2,
@@ -82,6 +83,7 @@ class AgentCopyGrantsTest(
         assertThat(copy.requiredTools).containsExactly("forecast", "orknux_issues", "jira_search")
         assertThat(copy.hiddenSkills).containsExactly("escalating")
         assertThat(copy.requiredSkills).containsExactly("answering")
+        assertThat(copy.embeddedSkills).containsExactly("tone")
         assertThat(copy.recipeVariables).containsExactly(io.mszymanski.orknux.server.agent.AgentRecipeVariable("git_token", "Vault", "GH_TOKEN"))
         assertThat(copy.maxTools).isEqualTo(12)
         assertThat(copy.memoryShare).isEqualTo(30)
@@ -131,13 +133,19 @@ class AgentCopyGrantsTest(
             "maxSubagentsAtOnce", "reasoningEffort", "chattiness", "initiative", "maxTools", "orknuxAccess", "mayAskForTools",
             "boxLabelsText", "mcpServers", "memoryCatalogs", "skillCatalogs", "secretCatalogs", "variableCatalogs",
             // recipeMarks by box name and recipe id, kept where the boxes and recipes are there; AgentRecipeMarkTest round-trips it.
-            "recipeVariables", "recipeMarks", "hiddenSkills", "requiredSkills", "tools", "requiredTools", "hiddenTools", "delegatedTools",
+            "recipeVariables", "recipeMarks", "hiddenSkills", "requiredSkills", "embeddedSkills", "tools", "requiredTools", "hiddenTools", "delegatedTools",
             // What it is never shown to ask for, by the names tools_ungranted uses.
             "blockedTools",
             "creatableModelIds", "connections", "agents", "icon",
         )
         // Who and when, and what made a temporary agent: about the original, not the copy.
-        val left = setOf("id", "workspaceId", "temporary", "createdBySessionId", "createdByAgentId", "lastModifiedAt", "lastModifiedBy")
+        val left = setOf(
+            "id", "workspaceId", "temporary", "createdBySessionId", "createdByAgentId", "lastModifiedAt", "lastModifiedBy",
+            // Never on a saved agent: only the one a chat on a model answers as, made for the turn. See ModelChats.
+            "plainModel",
+            // Never on a saved agent: only the copy a task's own turn is taken by. See TaskWorker.
+            "workingOnTask",
+        )
         assertThat(fields - carried - left).describedAs("fields of Agent the transfer has not decided on").isEmpty()
     }
 }

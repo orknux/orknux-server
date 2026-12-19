@@ -426,6 +426,7 @@ allows, the variable is ignored and the default applies.
 | `ORKNUX_TUNING_GOAL_ITERATIONS_DEFAULT` | How many turns a goal gets when not told, in times. | `5` |
 | `ORKNUX_TUNING_GOAL_ITERATIONS_MOST` | The most turns one goal may take, in times. | `20` |
 | `ORKNUX_TUNING_GOAL_REVIEW_CHARS` | How much of a goal's work its reviewer reads, in characters. | `20000` |
+| `ORKNUX_TUNING_EMBEDDED_SKILLS_CHARACTERS` | How much of the skills marked Embedded one agent's system turn holds, in characters. | `20000` |
 | `ORKNUX_TUNING_GROUP_CHAT_AGENT_REPLIES` | How many times agents in a group chat may answer each other, in times. | `3` |
 | `ORKNUX_TUNING_GROUP_CHAT_CONTEXT_MESSAGES` | How much of a group chat an agent reads, in items. | `60` |
 | `ORKNUX_TUNING_GROUP_CHAT_FOLLOW_WAITING` | How far a page following a group chat may fall behind, in items. | `5000` |
@@ -436,6 +437,8 @@ allows, the variable is ignored and the default applies.
 | `ORKNUX_TUNING_ADMIN_WORKSPACE_PAGE_ROWS_DEFAULT` | How many rows an admin page read answers when not told, in items. | `50` |
 | `ORKNUX_TUNING_ADMIN_WORKSPACE_ROWS_MOST` | The most rows one admin workspace read answers, in items. | `100` |
 | `ORKNUX_TUNING_SESSION_FLAGS_MOST` | The most flags one conversation may hold open, in items. | `10` |
+| `ORKNUX_TUNING_SESSION_TRANSCRIPT_COPY_CHARACTERS` | How much of a transcript Copy to clipboard copies, in characters. | `20000000` |
+| `ORKNUX_TUNING_SESSION_TRANSCRIPT_COPY_FIELD_CHARACTERS` | How much of one tool call or answer Copy to clipboard keeps, in characters. | `4000` |
 | `ORKNUX_TUNING_TOOLS_SEARCHES_AT_ONCE` | How many names or searches one tool_find call may carry, in items. | `8` |
 | `ORKNUX_TUNING_TOOL_RESULT_WINDOW_PERCENT` | How much of the model's window one tool result may take, in percent. | `10` |
 | `ORKNUX_TUNING_TURN_WINDOW_CHARS_PER_TOKEN` | How many characters a token is counted as against the window, in characters. | `1` |
@@ -616,6 +619,9 @@ allows, the variable is ignored and the default applies.
 | `ORKNUX_TUNING_QUICK_CHAT_SUBJECT_CHARACTERS` | How much of what a page has open - an article in the reading pane - the quick chat hands its model, in characters. | `20000` |
 | `ORKNUX_TUNING_DEVICE_CONNECTED_SECONDS` | How long since it last asked for work a browser or computer still counts as connected, in seconds. | `45` |
 | `ORKNUX_TUNING_CLAUDE_CODE_TURN_SECONDS` | How long a chat with My Claude Code waits for its reply, in seconds. | `300` |
+| `ORKNUX_TUNING_CLAUDE_CODE_UNREAD_SECONDS` | How long a message to My Claude Code sits untaken before the chat says it is waiting for it, in seconds. | `4` |
+| `ORKNUX_TUNING_CLAUDE_CODE_FILE_MINUTES` | How long a file sent to My Claude Code can be downloaded by it, in minutes. | `30` |
+| `ORKNUX_TUNING_CLAUDE_CODE_HISTORY_MESSAGES` | How many messages of a chat My Claude Code reads back at once through the plugin's history tool - the default page and the most it can ask for, in items. | `50` |
 | `ORKNUX_TUNING_CLIENT_PAIRING_CODE_MINUTES` | How long a pairing code for an Orknux client stays valid, in minutes. | `5` |
 | `ORKNUX_TUNING_CLIENT_CREDENTIAL_IDLE_DAYS` | How long a directory account's connected client may go unused, in days. | `30` |
 | `ORKNUX_TUNING_SHEET_CELLS_MOST` | How many filled cells one sheet may hold, in items. | `50000` |

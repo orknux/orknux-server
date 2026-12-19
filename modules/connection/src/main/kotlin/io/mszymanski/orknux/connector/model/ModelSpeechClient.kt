@@ -91,6 +91,11 @@ class ModelSpeechClient(
         val provider = providers.findByIdOrNull(model.providerId)
             ?: return Speech.Failed("The provider ${model.name} belongs to has been removed")
 
+        // Google's OpenAI surface has no `/audio/speech`; sent there it is a 404.
+        if (provider.type == ProviderType.GEMINI) {
+            return Speech.Failed("${provider.name} is Gemini, whose OpenAI-compatible surface reads nothing aloud. Add a provider that offers speech.")
+        }
+
         // Off the OpenAI surface rather than off the endpoint, for the reason
         // [ModelProvider.openAiBase] gives: on some types they are not the same place.
         val endpoint = "${provider.openAiBase()}/audio/speech"

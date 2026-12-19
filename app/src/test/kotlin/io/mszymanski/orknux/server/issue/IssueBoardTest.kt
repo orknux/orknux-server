@@ -62,6 +62,11 @@ class IssueBoardTest(
         assertThat(count("created >= -1d AND updated <= now()")).isEqualTo(4)
         assertThat(count("number in (1, 2) ORDER BY number ASC")).isEqualTo(2)
         assertThat(count("labels is EMPTY")).isEqualTo(0)
+        assertThat(count("WHERE labels = p1")).isEqualTo(2)
+        assertThat(count("where status = Open AND labels = p1")).isEqualTo(2)
+        assertThat(count("WHERE status in (Open, \"In progress\") ORDER BY number ASC")).isEqualTo(3)
+        assertThat(count("WHERE NOT labels = p1")).isEqualTo(2)
+        assertThat(count("text ~ where")).isEqualTo(0)
     }
 
     @Test
@@ -73,6 +78,12 @@ class IssueBoardTest(
         check("colour = red").path("checkIssueQuery.message").entity(String::class.java).satisfies({ assertThat(it).startsWith("There is no field \"colour\"") })
             .path("checkIssueQuery.position").entity(Int::class.java).isEqualTo(1)
         check("labels = p1 AND").path("checkIssueQuery.valid").entity(Boolean::class.java).isEqualTo(false)
+        check("WHERE").path("checkIssueQuery.valid").entity(Boolean::class.java).isEqualTo(false)
+        check("WHERE ORDER BY number ASC").path("checkIssueQuery.valid").entity(Boolean::class.java).isEqualTo(false)
+        check("status = Open WHERE labels = p1").path("checkIssueQuery.valid").entity(Boolean::class.java).isEqualTo(false)
+        check("WHERE status = Nowhere").path("checkIssueQuery.valid").entity(Boolean::class.java).isEqualTo(false)
+            .path("checkIssueQuery.message").entity(String::class.java).isEqualTo("There is no status \"Nowhere\" here")
+            .path("checkIssueQuery.position").entity(Int::class.java).isEqualTo(16)
     }
 
     @Test

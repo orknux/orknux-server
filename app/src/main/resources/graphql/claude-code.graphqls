@@ -34,6 +34,8 @@ type ClaudeCodeChatStatus {
     reason: String
     "Whether the caller's Claude Code is connected through the channel plugin now."
     connected: Boolean!
+    "Whether the plugin connected now downloads a message's files; false for an older one, which a message with files is refused to."
+    files: Boolean!
 }
 
 input ClaudeCodeTurnInput {

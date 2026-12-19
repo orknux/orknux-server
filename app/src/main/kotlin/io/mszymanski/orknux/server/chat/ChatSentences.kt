@@ -72,6 +72,44 @@ class ChatSentences(
     }
 
     /**
+     * The words that would follow [typed] in a group chat's composer: the
+     * chat's suggestion, asked of the same model under the same limits, with
+     * the group chat's latest lines under each speaker's name - at most as
+     * many as a chat shows, each cut to the same sample. A newer request
+     * under the same [key] - the group chat and the person typing, since
+     * several people write in one - hangs this one up.
+     *
+     * @param title the channel's name, or null for a direct conversation.
+     * @param recent everything said, oldest first, as who said it and what.
+     * @param writer the name of the person typing.
+     */
+    fun inGroupChat(
+        workspaceId: Long,
+        key: String,
+        title: String?,
+        recent: List<Pair<String, String>>,
+        writer: String,
+        typed: String,
+    ): String? {
+        if (typed.isBlank()) return null
+        val keep = settings.chatCompletionContextTurns()
+        val shown = if (keep == 0) emptyList() else recent.filter { it.second.isNotBlank() }.takeLast(keep)
+        val context = buildString {
+            append(if (title == null) "A direct conversation between two people" else "A group chat called \"$title\"")
+            append(", of people and agents. ")
+            if (shown.isNotEmpty()) {
+                append("The conversation so far:\n")
+                shown.forEach { (who, said) -> append(who).append(": ").append(said.take(MESSAGE_SAMPLE)).append("\n\n") }
+            } else {
+                append("\n\n")
+            }
+            append(writer).append("'s next message, as far as they have typed it:\n")
+            append(typed)
+        }
+        return continuation(workspaceId, "group-completion:$key", INSTRUCTION, context, typed)
+    }
+
+    /**
      * What would follow the caret in a function's code: the function editor's
      * inline suggestion, asked of the same completion model under the same
      * time limit and token cap, and hung up by a newer request for the same

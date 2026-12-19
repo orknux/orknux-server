@@ -137,8 +137,9 @@ class AgentToolCallTest(
          */
         // The skill tools are built-ins like the rest: every agent holds the
         // server's own skills. Memory still comes with a catalog.
-        assertThat(received[0]).contains("skill_list").doesNotContain("memory_search")
-        assertThat(received[0]).doesNotContain("scratchpad_write").doesNotContain("ask_agent")
+        assertThat(received[0]).contains("\"name\":\"skill_list\"").doesNotContain("memory_search")
+        // Not declared - by name, since tools_request's description says what an accepted agent grant reaches (ask_agent).
+        assertThat(received[0]).doesNotContain("\"name\":\"scratchpad_write\"").doesNotContain("\"name\":\"ask_agent\"")
         assertThat(received[0]).contains("validate_format")
     }
 

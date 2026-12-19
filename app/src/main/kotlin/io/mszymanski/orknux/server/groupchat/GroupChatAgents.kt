@@ -8,6 +8,7 @@ import io.mszymanski.orknux.connector.model.ModelChatClient
 import io.mszymanski.orknux.server.agent.Agent
 import io.mszymanski.orknux.server.agent.AgentRepository
 import io.mszymanski.orknux.server.chat.AgentBriefing
+import io.mszymanski.orknux.server.chat.BuiltInTools
 import io.mszymanski.orknux.server.chat.ChatSendStart
 import io.mszymanski.orknux.server.chat.ChatService
 import io.mszymanski.orknux.server.chat.ItemLinks
@@ -33,8 +34,8 @@ import org.springframework.transaction.event.TransactionalEventListener
 import java.util.concurrent.ConcurrentHashMap
 
 /**
- * The agents of a group chat: which of them answers a message, one at a time,
- * and what a page sees while one works.
+ * The agents of a group chat: which of them answers a message, in which
+ * lane and in what order, and what a page sees while they work.
  *
  * ## Who answers
  *
@@ -61,12 +62,35 @@ import java.util.concurrent.ConcurrentHashMap
  * costs nothing from it: those turns are bounded already, by how many agents
  * are in the room, since each is queued once however often it is named.
  *
- * ## One at a time
+ * ## Two lanes, and the named one first
  *
- * The agents of one group chat answer in turn, never at once, each reading
+ * An agent named with @ - by a person, or by an agent within the allowance -
+ * is being asked, and is never kept waiting by one that was not: it answers
+ * in the [Lane.NAMED] lane, which starts at once even while an agent nobody
+ * named is reading the message (judging it) or answering it in the
+ * [Lane.OPEN] lane. A channel with three agents showed "Qwen is reading…",
+ * then two more waiting, and the one the person had named last of all.
+ *
+ * Inside each lane the agents answer in turn, never at once, each reading
  * what the one before it said - as people in a room do, and so that the
- * second answer can build on the first instead of repeating it. A message
- * written while one works queues whoever it wakes behind it.
+ * second answer can build on the first instead of repeating it. Named agents
+ * go in the order they were named. The open lane - agents that judged the
+ * message was for them, and agents woken by something they set or asked for
+ * without being named - is the lower priority: none of them starts while a
+ * named agent is queued or answering, so they read what the named ones said.
+ * One that had already started when somebody was named goes on beside the
+ * named lane, and may finish first; its answer lands when it is done. An
+ * agent is never in both lanes at once: one named while it works in the open
+ * lane answers in the named lane once that turn ends.
+ *
+ * A woken agent that was not named is in the open lane: what woke it is its
+ * own errand, and a person who names somebody is asking them now.
+ *
+ * The agents a person's message adds to the open lane are queued in an order
+ * drawn afresh for that message ([order]). In member order the agent that
+ * joined first always spoke first and every other built on it; shuffled, each
+ * gets to lead. Named agents are not shuffled, and one already queued keeps
+ * its place.
  */
 @Service
 class GroupChatAgents(
@@ -99,43 +123,100 @@ class GroupChatAgents(
      */
     private data class Ask(val named: Boolean, val woken: Boolean = false)
 
-    /** One group chat's queue of agents to answer, its allowance, and the turn being worked on. */
+    /**
+     * Which line an agent waits in: [NAMED] for one named with @, [OPEN] for
+     * one that judged the message was for it or was woken. Declared in the
+     * order they are started and shown.
+     */
+    enum class Lane { NAMED, OPEN }
+
+    /** One group chat's queue of agents to answer, its allowance, and the turn being worked on in each lane. */
     private class Round {
         /** Agent id to why it is to answer. */
         val queue = LinkedHashMap<Long, Ask>()
         var agentRepliesLeft = 0
-        var running = false
-        var working: Working? = null
+        /** The lanes with a thread working through the queue. */
+        val running: MutableSet<Lane> = java.util.EnumSet.noneOf(Lane::class.java)
+        /** The agent each lane took from the queue, from the moment it took it - reading included - until its turn ends. */
+        val current = java.util.EnumMap<Lane, Long>(Lane::class.java)
+        /** The turn being answered in each lane, once its agent has decided to answer. */
+        val working = java.util.EnumMap<Lane, Working>(Lane::class.java)
         /** Who set the agents going, for the turns' audit lines and for whose usage they are. */
         var asker: SecurityContext? = null
     }
 
     private val rounds = ConcurrentHashMap<Long, Round>()
 
+    /**
+     * What shuffles the agents nobody named into the order they judge a
+     * message in. A field rather than a bean so a test can seed it.
+     */
+    @Volatile
+    internal var order: java.util.Random = java.util.Random()
+
+    /** An agent deciding whether a message is for it, before it writes or passes: "is reading" on the page. */
+    class Reading(val agentId: Long, val name: String)
+
+    /**
+     * The agent reading in each group chat now, if one is. One per group chat
+     * is all there can be: only the open lane judges - a named agent is never
+     * asked whether a message is for it - and that lane takes one at a time.
+     */
+    private val reading = ConcurrentHashMap<Long, Reading>()
+
+    /** The agent deciding about a message in [groupId] now, if any - for a page that arrives in the middle of it. */
+    fun reading(groupId: Long): Reading? = reading[groupId]
+
     private fun round(groupId: Long) = rounds.computeIfAbsent(groupId) { Round() }
 
-    /** The turn being worked on in [groupId], if any. */
-    fun working(groupId: Long): Working? = rounds[groupId]?.let { synchronized(it) { it.working } }
+    /**
+     * The agents queued in [groupId] behind the ones working, in the order
+     * they will answer: "is waiting to answer" on the page.
+     */
+    fun queued(groupId: Long): List<Map<String, String?>> = rounds[groupId]?.let { round ->
+        synchronized(round) { queueView(round) }
+    }.orEmpty()
+
+    private fun queueView(round: Round): List<Map<String, String?>> =
+        inOrder(round).map { (id, _) -> mapOf("agentId" to id.toString(), "name" to agents.findByIdOrNull(id)?.name) }
+
+    /**
+     * The queue in the order it is answered: an agent the message named with @ before one that only
+     * judged it was for it, each kind in the order it came. A person who names somebody is asking them;
+     * the others may add to what they say, after it, rather than make them wait.
+     */
+    private fun inOrder(round: Round): List<Map.Entry<Long, Ask>> =
+        round.queue.entries.filter { it.value.named } + round.queue.entries.filterNot { it.value.named }
+
+    /** Tells every page following [groupId] who is queued now; called, under the round's lock, whenever that changes. */
+    private fun tellQueue(groupId: Long, round: Round) {
+        hub.post(groupId, "queued", mapOf("agents" to queueView(round)))
+    }
+
+    /** The turns being worked on in [groupId] - one per lane at most, the named lane's first. */
+    fun working(groupId: Long): List<Working> = rounds[groupId]?.let { synchronized(it) { it.working.values.toList() } }.orEmpty()
 
     /**
      * Something was said in [groupId]: decides which agents answer it, and
-     * starts them if none is running. Called by whoever wrote it, inside the
+     * starts each lane that has somebody to answer and is idle. Called by whoever wrote it, inside the
      * request that wrote it, so the person's security context is the one the
      * turns run under.
      */
     fun heard(groupId: Long, said: GroupSaid) {
         val round = round(groupId)
-        val group = chats.group(groupId) ?: return
+        chats.group(groupId) ?: return
         val agentMembers = chats.membersOf(groupId).filter { it.agentId != null }
         if (agentMembers.isEmpty()) return
         val named = agentMembers.map { member -> agents.findByIdOrNull(requireNotNull(member.agentId)) }
         val mentioned = GroupChats.mentioned(said.content, named.map { it?.name.orEmpty() })
         val fromPerson = said.userId != null
         synchronized(round) {
+            val before = round.queue.keys.toList()
             if (fromPerson) {
                 round.agentRepliesLeft = tuning[Tunable.GROUP_CHAT_AGENT_REPLIES]
                 round.asker = SecurityContextHolder.getContext()
             }
+            val judging = mutableListOf<Long>()
             agentMembers.forEachIndexed { at, member ->
                 val agentId = requireNotNull(member.agentId)
                 if (agentId == said.agentId || named[at] == null) return@forEachIndexed
@@ -143,18 +224,37 @@ class GroupChatAgents(
                     at in mentioned && fromPerson -> round.queue[agentId] = Ask(named = true, woken = round.queue[agentId]?.woken == true)
                     at in mentioned -> {
                         // An agent naming an agent spends the allowance; at nought it is not woken.
-                        if (round.queue[agentId]?.named == true || (round.working?.agentId == agentId)) return@forEachIndexed
+                        /*
+                         * Queued even while it works in the open lane - the writer is filtered out above, so
+                         * an agent at work here is one in the other lane - and it answers in the named lane
+                         * once that turn ends; skipping it dropped the mention without a word.
+                         */
+                        if (round.queue[agentId]?.named == true) return@forEachIndexed
                         if (round.agentRepliesLeft <= 0) {
-                            hub.post(groupId, "held", mapOf("agentId" to agentId.toString(), "name" to named[at]?.name))
+                            /*
+                             * Said with who named it and how many answers the agents had, and logged: a mention
+                             * drawn as a chip that wakes nobody otherwise reads as a bug, to the person and to
+                             * whoever looks into it afterwards.
+                             */
+                            val allowance = tuning[Tunable.GROUP_CHAT_AGENT_REPLIES]
+                            hub.post(
+                                groupId, "held",
+                                mapOf("agentId" to agentId.toString(), "name" to named[at]?.name, "by" to said.authorName, "allowance" to allowance),
+                            )
+                            log.info("Agent {} was named by {} in group chat {} and not woken: the agents' {} answers to each other are spent", agentId, said.authorName, groupId, allowance)
                             return@forEachIndexed
                         }
                         round.agentRepliesLeft--
                         round.queue[agentId] = Ask(named = true, woken = round.queue[agentId]?.woken == true)
                     }
-                    fromPerson && member.replies == GroupChatReplies.JUDGES -> round.queue.putIfAbsent(agentId, Ask(named = false))
+                    fromPerson && member.replies == GroupChatReplies.JUDGES -> judging += agentId
                 }
             }
-            startIfIdle(group, round)
+            // In an order of their own each message, so the agent that joined first does not always lead.
+            judging.shuffle(order)
+            judging.forEach { round.queue.putIfAbsent(it, Ask(named = false)) }
+            if (round.queue.keys.toList() != before) tellQueue(groupId, round)
+            startIdle(groupId, round)
         }
     }
 
@@ -165,11 +265,13 @@ class GroupChatAgents(
      * announces an event once, so one dropped here was never answered.
      */
     fun wake(groupId: Long, agentId: Long) {
-        val group = chats.group(groupId) ?: return
+        chats.group(groupId) ?: return
         val round = round(groupId)
         synchronized(round) {
+            val fresh = agentId !in round.queue
             round.queue[agentId] = Ask(named = round.queue[agentId]?.named == true, woken = true)
-            startIfIdle(group, round)
+            if (fresh) tellQueue(groupId, round)
+            startIdle(groupId, round)
         }
     }
 
@@ -180,10 +282,12 @@ class GroupChatAgents(
      */
     fun forget(group: GroupChat) {
         val groupId = requireNotNull(group.id)
+        reading.remove(groupId)
         rounds.remove(groupId)?.let { round ->
             synchronized(round) {
                 round.queue.clear()
-                round.working?.hangup?.hangUp()
+                tellQueue(groupId, round)
+                round.working.values.forEach { it.hangup.hangUp() }
             }
         }
         sessions.findByWorkspaceIdAndSessionKeyStartingWith(group.workspaceId, "$SESSION_PREFIX:$groupId:agent-")
@@ -203,49 +307,82 @@ class GroupChatAgents(
         val round = rounds[groupId] ?: return false
         synchronized(round) {
             val queued = round.queue.remove(agentId) != null
-            val working = round.working?.takeIf { it.agentId == agentId }
-            working?.hangup?.hangUp()
-            return queued || working != null
+            if (queued) tellQueue(groupId, round)
+            // Whichever lane holds it; an agent is never in both.
+            val working = round.working.values.filter { it.agentId == agentId }
+            working.forEach { it.hangup.hangUp() }
+            return queued || working.isNotEmpty()
         }
     }
 
-    private fun startIfIdle(group: GroupChat, round: Round) {
-        if (round.running || round.queue.isEmpty()) return
-        round.running = true
-        val asker = round.asker ?: SecurityContextHolder.getContext()
-        Thread.ofPlatform().name("group-chat-${group.id}").daemon().start {
-            SecurityContextHolder.setContext(asker)
-            try {
-                work(requireNotNull(group.id), round)
-            } finally {
-                SecurityContextHolder.clearContext()
+    /**
+     * Starts each lane that has somebody to answer and no thread working on it:
+     * the named lane whenever a named agent waits, the open lane only when no
+     * named agent is waiting or answering. Called under the round's lock.
+     */
+    private fun startIdle(groupId: Long, round: Round) {
+        Lane.entries.forEach { lane ->
+            if (lane in round.running || next(round, lane) == null) return@forEach
+            round.running += lane
+            val asker = round.asker ?: SecurityContextHolder.getContext()
+            Thread.ofPlatform().name("group-chat-$groupId-${lane.name.lowercase()}").daemon().start {
+                SecurityContextHolder.setContext(asker)
+                try {
+                    work(groupId, round, lane)
+                } finally {
+                    SecurityContextHolder.clearContext()
+                }
             }
         }
     }
 
-    private fun work(groupId: Long, round: Round) {
+    /**
+     * Who [lane] takes next, under the round's lock: the first named agent for
+     * the named lane, and for the open lane the first other one - but nobody
+     * while a named agent waits or answers, since they go first and the open
+     * lane reads what they said. Never an agent the other lane holds now: two
+     * turns of one agent at once would write one session twice.
+     */
+    private fun next(round: Round, lane: Lane): Map.Entry<Long, Ask>? {
+        val held = round.current.values
+        return when (lane) {
+            Lane.NAMED -> round.queue.entries.firstOrNull { it.value.named && it.key !in held }
+            Lane.OPEN ->
+                if (Lane.NAMED in round.running || round.queue.values.any { it.named }) null
+                else round.queue.entries.firstOrNull { !it.value.named && it.key !in held }
+        }
+    }
+
+    private fun work(groupId: Long, round: Round, lane: Lane) {
         while (true) {
             val (agentId, ask) = synchronized(round) {
-                val next = round.queue.entries.firstOrNull()
+                val next = next(round, lane)
                 if (next == null) {
-                    round.running = false
+                    round.running -= lane
+                    // The named lane emptied lets the open one go; the open one ending frees an agent the named lane skipped.
+                    startIdle(groupId, round)
                     return
                 }
                 round.queue.remove(next.key)
+                round.current[lane] = next.key
+                tellQueue(groupId, round)
                 next.key to next.value
             }
             try {
-                answer(groupId, agentId, ask)
+                answer(groupId, agentId, ask, lane)
             } catch (failure: Throwable) {
                 log.warn("Agent {} could not answer in group chat {}", agentId, groupId, failure)
                 hub.post(groupId, "failed", mapOf("agentId" to agentId.toString(), "reason" to (failure.message ?: failure.javaClass.simpleName)))
             } finally {
-                synchronized(round) { round.working = null }
+                synchronized(round) {
+                    round.working.remove(lane)
+                    round.current.remove(lane)
+                }
             }
         }
     }
 
-    private fun answer(groupId: Long, agentId: Long, ask: Ask) {
+    private fun answer(groupId: Long, agentId: Long, ask: Ask, lane: Lane) {
         val group = chats.group(groupId) ?: return
         val member = members.findByGroupChatIdAndAgentId(groupId, agentId) ?: return
         val agent = agents.findByIdOrNull(agentId) ?: return
@@ -255,19 +392,41 @@ class GroupChatAgents(
             return
         }
         val thread = chats.thread(group)
-        // Nothing new since its own last word: nothing to answer - unless what it is answering came to its inbox.
-        if (thread.isEmpty() || (!ask.woken && thread.last().agentId == agentId)) return
+        /*
+         * Nothing new since its last turn took the thread in but its own word: nothing to answer - unless what
+         * it is answering came to its inbox. Read off what that turn saw, not off the last line: with two lanes
+         * an agent can be named while its open-lane turn is under way, and that turn's answer, landing last,
+         * would otherwise swallow the mention it never read.
+         */
+        if (thread.isEmpty() || (!ask.woken && thread.drop(member.seen.coerceAtMost(thread.size)).all { it.agentId == agentId })) return
         /*
          * Woken and not named: what woke it may already have been read - by
          * the turn it was in the middle of when the event came - and a turn
          * with nothing to act on is a model asked to make something up.
          */
         if (ask.woken && !ask.named && !owed(group, agentId)) return
+        /*
+         * Its turn takes the thread in here, whatever it goes on to do with
+         * it: answer, pass, or judge that the message was not for it. That
+         * is what its read receipt says - it saw the message - and not that
+         * it had anything to say about it.
+         */
+        chats.read(member, thread.last().index)
         val asker = SecurityContextHolder.getContext().authentication?.name
         val prompter = asker?.let { Prompter(PromptSource.ORKNUX, it) } ?: Prompter.NOBODY
-        if (!ask.named && !ask.woken && !Prompting.by(prompter) { judges(groupId, agent, modelId, thread) }) {
-            hub.post(groupId, "passed", mapOf("agentId" to agentId.toString(), "name" to agent.name))
-            return
+        if (!ask.named && !ask.woken) {
+            val judging = Reading(agentId, agent.name)
+            reading[groupId] = judging
+            hub.post(groupId, "reading", readingView(judging))
+            val answers = try {
+                Prompting.by(prompter) { judges(groupId, agent, modelId, thread) }
+            } finally {
+                reading.remove(groupId, judging)
+            }
+            if (!answers) {
+                hub.post(groupId, "passed", mapOf("agentId" to agentId.toString(), "name" to agent.name))
+                return
+            }
         }
 
         val session = recorder.open(group.workspaceId, SESSION_PREFIX, sessionKey(groupId, agentId))
@@ -280,7 +439,7 @@ class GroupChatAgents(
 
         val working = Working(agentId, agent.name, session)
         val round = round(groupId)
-        synchronized(round) { round.working = working }
+        synchronized(round) { round.working[lane] = working }
         hub.post(groupId, "working", workingView(working))
         val watch = HubWatch(groupId, working)
         val start = ChatSendStart(
@@ -347,12 +506,15 @@ class GroupChatAgents(
                     "You decide whether the agent ${agent.name} should reply in a group chat of people and agents. " +
                         "What ${agent.name} is for:\n$about\n\n" +
                         "Answer YES when the latest messages ask ${agent.name} something, are addressed to it, or are squarely what it is for, " +
-                        "and it has something useful to add that nobody has said yet. Answer NO when they are for somebody else, are people talking " +
+                        "and it has something useful to add that nobody has said yet. A greeting, question or request put to the whole chat - " +
+                        "\"hi all\", \"guys\", \"anyone\", \"do you have any suggestions?\" - with nobody named is addressed to every agent in it, " +
+                        "${agent.name} included: answer YES. Answer NO when they are for somebody else by name, are people talking " +
                         "among themselves, have been answered already, or need nothing from ${agent.name}. Answer with the single word YES or NO.",
                 ),
                 ChatTurn(
                     "user",
                     recent.joinToString("\n\n") { "${it.authorName}: ${it.content}" } +
+                        "\n\n" + whoIsHere(groupId) +
                         "\n\nShould ${agent.name} reply now? YES or NO.",
                 ),
             ),
@@ -361,7 +523,8 @@ class GroupChatAgents(
         return when (asked) {
             is ChatCompletion.Answered -> asked.content.trim().trimStart('*', '"', '\'').uppercase().startsWith("YES")
             else -> {
-                log.debug("Agent {} could not judge a message in group chat {}: {}", agent.id, groupId, asked)
+                // Counted as NO, so the agent stays quiet: said where somebody wondering why will look.
+                log.info("Agent {} could not judge a message in group chat {}, so it stays quiet: {}", agent.id, groupId, asked)
                 false
             }
         }
@@ -379,12 +542,24 @@ class GroupChatAgents(
      * inside the window are written in among the lines where they happened,
      * in square brackets, so the agent knows who is there and since when.
      * They are context only: none of them is something to answer.
+     *
+     * The reactions on a line are written after it, compactly -
+     * `[👍 by Alice, Bob]` - so an agent knows a message was acknowledged
+     * without anybody having said so; those on its own lines follow its turn
+     * as a bracketed line of their own, since a reaction written into its own
+     * words is one it would learn to write. An agent that may react
+     * ([GroupChatReactTools]) is also shown each line's number, which is how
+     * it names the one it reacts to.
      */
     private fun turns(group: GroupChat, agent: Agent, thread: List<GroupSaid>, ask: Ask, session: Long): List<ChatTurn> {
         val system = listOfNotNull(briefing.of(agent, session = session), rules(agent)).joinToString("\n\n")
         val window = thread.takeLast(tuning[Tunable.GROUP_CHAT_CONTEXT_MESSAGES]).dropWhile { it.agentId == agent.id }
         val from = window.firstOrNull()?.index ?: thread.size
         val happened = chats.notices(group).filter { it.messageIndex >= from }.groupBy { it.messageIndex }
+        val numbered = reacts(agent)
+        val reacted = chats.reactions(group).filter { it.messageIndex >= from }.groupBy { it.messageIndex }
+        fun reactionsOn(index: Int): String? = reacted[index]?.groupBy { it.emoji }?.entries
+            ?.joinToString("; ") { (emoji, who) -> "$emoji by " + who.joinToString(", ") { it.authorName } }
         val turns = mutableListOf(ChatTurn("system", system))
         val others = StringBuilder()
         fun flush() {
@@ -397,8 +572,12 @@ class GroupChatAgents(
             if (line.agentId == agent.id) {
                 flush()
                 turns += ChatTurn("assistant", line.content)
+                reactionsOn(line.index)?.let { others.append("[Reactions to your message above: ").append(it).append(".]\n\n") }
             } else {
-                others.append(line.authorName).append(if (line.agentId != null) " (agent)" else "").append(": ").append(line.content).append("\n\n")
+                if (numbered) others.append("#").append(line.index).append(" ")
+                others.append(line.authorName).append(if (line.agentId != null) " (agent)" else "").append(": ").append(line.content)
+                reactionsOn(line.index)?.let { others.append(" [").append(it).append("]") }
+                others.append("\n\n")
             }
         }
         happened.keys.filter { it > (window.lastOrNull()?.index ?: -1) }.sorted().forEach(::noticesAt)
@@ -415,21 +594,51 @@ class GroupChatAgents(
             } else if (ask.named) {
                 "\nYou were named in the latest message: answer it."
             } else {
-                "\nNobody named you. Answer only if you have something the others need; otherwise answer with exactly PASS."
+                "\nNobody named you. If the latest message asks the whole chat something - a greeting, a question, a request " +
+                    "to nobody in particular - it is asked of you too: answer it with what you would add. Answer with exactly PASS " +
+                    "only when it is for somebody else by name, has been answered already, or needs nothing from you."
             },
         )
         flush()
         return turns
     }
 
-    /** The rules of the room, the same for every turn so the system turn stays as it was sent. */
-    private fun rules(agent: Agent): String =
-        "You are ${agent.name}, taking part in a group chat with people and other agents. " +
-            "Each message somebody else wrote reaches you as `Name: what they said`; your own earlier replies are yours. " +
+    /**
+     * Who is in the chat, for the judge: one person and two agents is a person
+     * talking to the agents, and a message to nobody in particular is for them.
+     * Without it the judge read "do you have any suggestions?" as addressed to
+     * nobody, and every agent in a channel of one person stayed quiet.
+     */
+    private fun whoIsHere(groupId: Long): String {
+        val members = chats.membersOf(groupId)
+        val people = members.count { it.userId != null }
+        val agentsHere = members.count { it.agentId != null }
+        val alone = if (people <= 1) " The person writing is the only person here, so what they say to nobody in particular is said to the agents." else ""
+        return "[In this chat: $people ${if (people == 1) "person" else "people"} and $agentsHere ${if (agentsHere == 1) "agent" else "agents"}.$alone]"
+    }
+
+    /**
+     * The rules of the room, the same for every turn so the system turn stays
+     * as it was sent - which is why whether it may react is read off its grant,
+     * fixed for the session, and not off anything said.
+     */
+    private fun rules(agent: Agent): String {
+        val reacting = reacts(agent)
+        return "You are ${agent.name}, taking part in a group chat with people and other agents. " +
+            (if (reacting) "Each message somebody else wrote reaches you as `#12 Name: what they said`, numbered by its place in the chat; "
+            else "Each message somebody else wrote reaches you as `Name: what they said`; ") +
+            "your own earlier replies are yours. " +
             "What happened in the chat - somebody added, somebody leaving, a new name - reaches you in [square brackets]; it is not something to answer. " +
+            "Reactions people and agents put on a message follow it in brackets, like [👍 by Alice]: the message was seen and acknowledged. " +
             "Write only your own reply, with no name in front of it. To address somebody, write @ and their name. " +
             "Answer only what is yours to answer, and keep it short: several people are reading. " +
+            (if (reacting) "When all you would say is an acknowledgement - ok, thanks, done, noted, agreed, on it - react to the message with " +
+                "${GroupChatReactTools.REACT} instead (👍, ✅, 🙏, 👀) and then answer $PASS, rather than writing it as a message. " else "") +
             "When you have nothing to add, answer with exactly $PASS and nothing else - it is not shown to anybody."
+    }
+
+    /** Whether [agent] may react to messages, so is shown their numbers and told when to: its grant, as its tool array has it. */
+    private fun reacts(agent: Agent): Boolean = BuiltInTools.granted(agent, GroupChatReactTools.REACT)
 
     /** The turn's round, told to every page following the group chat as `work` frames under the agent's id. */
     private inner class HubWatch(private val groupId: Long, private val working: Working) : RoundWatch {
@@ -490,6 +699,11 @@ class GroupChatAgents(
 
         /** Whether an answer is the agent passing: the word alone, give or take its punctuation and case. */
         fun passes(text: String): Boolean = text.trim().trim('.', '!', '*', '"', '\'', '`', ' ').equals(PASS, ignoreCase = true)
+
+        fun readingView(reading: Reading) = mapOf(
+            "agentId" to reading.agentId.toString(),
+            "name" to reading.name,
+        )
 
         fun workingView(working: Working) = mapOf(
             "agentId" to working.agentId.toString(),

@@ -107,9 +107,9 @@ test('stepping goes round at both ends', () => {
 const actions = (url) => linkMenu(classify(url, PORT)).map(({ action }) => action);
 const labels = (url) => linkMenu(classify(url, PORT)).map(({ label }) => label);
 
-test('a link of ours opens in a new tab or a new window, never in the browser', () => {
-  assert.deepEqual(actions('http://localhost:8080/workspace/1'), ['tab', 'window', 'copy']);
-  assert.deepEqual(labels('http://127.0.0.1:8080/workspace/1'), ['Open link in new tab', 'Open link in new window', 'Copy link address']);
+test('a link of ours opens in a new tab, on the side or in a new window, never in the browser', () => {
+  assert.deepEqual(actions('http://localhost:8080/workspace/1'), ['tab', 'side', 'window', 'copy']);
+  assert.deepEqual(labels('http://127.0.0.1:8080/workspace/1'), ['Open link in new tab', 'Open link on the side', 'Open link in new window', 'Copy link address']);
 });
 
 test('the web still opens outside, mail and phone are opened, and the rest is only copied', () => {

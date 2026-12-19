@@ -243,6 +243,8 @@ class TaskStreamAPI(
         var shown = opening.status
         var waiting = openRequestOf(opening)
         var unread = unreadOf(opening)
+        // What it has spent moves at every model call, and the header says it.
+        var spent = opening.spent
         var lastWord = System.currentTimeMillis()
 
         while (System.currentTimeMillis() < until) {
@@ -266,11 +268,12 @@ class TaskStreamAPI(
                 sse.send("end", mapOf("reason" to "gone"))
                 return
             }
-            if (state.status != shown || openRequestOf(state) != waiting || unreadOf(state) != unread) {
+            if (state.status != shown || openRequestOf(state) != waiting || unreadOf(state) != unread || state.spent != spent) {
                 sse.send("state", state)
                 shown = state.status
                 waiting = openRequestOf(state)
                 unread = unreadOf(state)
+                spent = state.spent
                 lastWord = System.currentTimeMillis()
             }
 

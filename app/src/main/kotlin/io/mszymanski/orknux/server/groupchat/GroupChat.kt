@@ -129,7 +129,25 @@ class GroupChatMember(
      */
     @Column(nullable = false)
     var hidden: Boolean = false,
-)
+
+    /**
+     * The place in the thread of the newest message this member has read -
+     * what a read receipt is drawn under. V760. Not [seen]: an agent's seen
+     * counts what was written into its own session, and an agent that only
+     * judged whether a message was for it has read it without that. Null
+     * where nothing was read since the column came; a person's is then read
+     * off [seen].
+     */
+    @Column(name = "read_index")
+    var readIndex: Int? = null,
+
+    @Column(name = "read_at")
+    var readAt: OffsetDateTime? = null,
+) {
+    /** The newest message read, by its place in the thread, or null where none is known to be. */
+    val readThrough: Int?
+        get() = readIndex ?: if (userId != null && seen > 0) seen - 1 else null
+}
 
 /**
  * Who said one message of a group chat's thread.
@@ -168,6 +186,47 @@ class GroupChatLine(
 
     @Column(name = "said_at", nullable = false)
     val saidAt: OffsetDateTime = OffsetDateTime.now(),
+)
+
+/**
+ * An emoji a member put on one message of a group chat. V761.
+ *
+ * The message is addressed by its place in the thread, as a [GroupChatLine]
+ * is, and the member as a [GroupChatMember] is - a person by username or an
+ * agent by id, the database's `CHECK` holding the two apart. One of each emoji
+ * per member per message; taking it back deletes the row. [authorName] is the
+ * name they had then, as a line keeps its author's.
+ *
+ * Not audited, as a message is not: it is part of the conversation, and the
+ * conversation is its own record.
+ */
+@Entity
+@Table(name = "group_chat_reaction")
+class GroupChatReaction(
+    @Id
+    @GeneratedValue(strategy = GenerationType.IDENTITY)
+    val id: Long? = null,
+
+    @Column(name = "group_chat_id", nullable = false)
+    val groupChatId: Long,
+
+    @Column(name = "message_index", nullable = false)
+    val messageIndex: Int,
+
+    @Column(name = "user_id", length = 120)
+    val userId: String? = null,
+
+    @Column(name = "agent_id")
+    val agentId: Long? = null,
+
+    @Column(name = "author_name", nullable = false, length = 200)
+    val authorName: String,
+
+    @Column(nullable = false, length = 32)
+    val emoji: String,
+
+    @Column(name = "reacted_at", nullable = false)
+    val reactedAt: OffsetDateTime = OffsetDateTime.now(),
 )
 
 /** What a [GroupChatNotice] says happened. */
@@ -310,6 +369,11 @@ interface GroupChatLineRepository : JpaRepository<GroupChatLine, Long> {
     fun findByGroupChatIdOrderByMessageIndexAsc(groupChatId: Long): List<GroupChatLine>
 }
 
+interface GroupChatReactionRepository : JpaRepository<GroupChatReaction, Long> {
+    fun findByGroupChatIdOrderByMessageIndexAscIdAsc(groupChatId: Long): List<GroupChatReaction>
+    fun findByGroupChatIdAndMessageIndexOrderByIdAsc(groupChatId: Long, messageIndex: Int): List<GroupChatReaction>
+}
+
 /** The most a person may ask the sidebar to list, and the least. */
 val GROUP_CHATS_SHOWN_RANGE = 1..50
 
@@ -321,6 +385,16 @@ class GroupChatNotFoundException(val id: Long) : RuntimeException("No group chat
 class GroupChatTitleInvalidException : RuntimeException("A group chat needs a title")
 
 class GroupChatMessageEmptyException : RuntimeException("There is nothing to send")
+
+/** A reaction to a place in the thread nothing was said at. */
+class GroupChatMessageNotFoundException(val index: Int) :
+    RuntimeException("There is no message $index in this group chat"), Refusal {
+    override val arguments get() = mapOf("index" to index)
+}
+
+/** A reaction is one emoji - a picture, not a word - and short. */
+class GroupChatReactionInvalidException :
+    RuntimeException("A reaction is one emoji, such as 👍")
 
 /** A person who is not a user of this installation, or cannot open the group chat's workspace. */
 class GroupChatPersonUnknownException(val username: String) :

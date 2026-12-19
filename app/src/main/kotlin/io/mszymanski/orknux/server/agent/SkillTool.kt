@@ -111,9 +111,13 @@ class SkillTool(
     /**
      * One skill in full, by name or by id, spelled how the model managed.
      *
-     * A name that is not in the granted list reads as absent rather than
-     * refused: an agent guessing at a skill it was never given should learn that
-     * there is no such skill, not that there is one it may not have.
+     * A name that is not in the granted list is not found here. What the agent
+     * is then told is the caller's: a skill of its own workspace, or of a
+     * catalog the installation could give it, is named with the catalog that
+     * holds it and how to ask for that - an agent that said "there is no such
+     * command" of a skill the person could see was wrong, not discreet - and
+     * anything else, another workspace's included, reads as absent. See
+     * [io.mszymanski.orknux.server.chat.UngrantedSkills].
      *
      * Asked forgivingly on purpose. What arrives is whatever a model typed from
      * a list it read a few turns ago, and it will not always be the exact id:
@@ -302,7 +306,8 @@ class SkillTool(
      */
     fun always(agent: Agent): List<GrantedSkill> {
         if (agent.requiredSkills.isEmpty()) return emptyList()
-        val wanted = agent.requiredSkills.map { it.lowercase() }.toSet()
+        // One written out already is not one to load as well; the save keeps the two apart, this holds it anyway.
+        val wanted = agent.requiredSkills.map { it.lowercase() }.toSet() - agent.embeddedSkills.map { it.lowercase() }.toSet()
         return granted(agent)
             .filter { it.key.lowercase() in wanted }
             .distinctBy { it.catalog + "/" + it.key }
@@ -318,6 +323,30 @@ class SkillTool(
                 } else {
                     runCatching { skill.copy(content = read(skill)) }
                         .onFailure { log.warn("MCP prompt {} could not be read for Always: {}", skill.key, it.message) }
+                        .getOrNull()
+                }
+            }
+    }
+
+    /**
+     * The skills written out in full in this agent's system turn: the Embedded
+     * state. The same rule as [always] - a mark on a skill the agent cannot see
+     * does nothing - with the page itself read, an MCP prompt's included, and
+     * in the order the agent lists them, since that is the order a cap on the
+     * total cuts them in.
+     */
+    fun embedded(agent: Agent): List<GrantedSkill> {
+        if (agent.embeddedSkills.isEmpty()) return emptyList()
+        val order = agent.embeddedSkills.map { it.lowercase() }.distinct()
+        val held = granted(agent).filter { it.key.lowercase() in order }.distinctBy { it.catalog + "/" + it.key }
+        return held
+            .sortedBy { order.indexOf(it.key.lowercase()) }
+            .mapNotNull { skill ->
+                if (skill.prompt == null) {
+                    skill
+                } else {
+                    runCatching { skill.copy(content = read(skill)) }
+                        .onFailure { log.warn("MCP prompt {} could not be read for Embedded: {}", skill.key, it.message) }
                         .getOrNull()
                 }
             }

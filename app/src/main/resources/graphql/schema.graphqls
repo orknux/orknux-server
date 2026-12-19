@@ -2311,15 +2311,20 @@ type Mutation {
     """
     setChatReasoningEffort(id: ID!, effort: String): ChatSession!
     """
-    Hands the chat to one of the workspace's agents.
-
-    There is no null, and there is no `chooseChatModel` beside this any more.
-    Both said the same thing - take the agent off and leave the model - which is
-    a chat on a bare model made in one press. A chat that already answers on a
-    bare model is untouched: it still opens, still renders and still answers, and
-    this is how it is handed to an agent when somebody wants it to be.
+    Hands the chat to one of the workspace's agents. `chooseChatModel` hands it
+    to a model instead.
     """
     chooseChatAgent(id: ID!, agentId: ID!): ChatSession!
+    """
+    Hands the chat to one of the workspace's chat models, to talk to directly:
+    the agent comes off and the model answers by itself, with no tools, no
+    skills, no memory and no instructions - what the model says and nothing
+    else. A model on a provider another workspace lends this one will do.
+    Refused for a model this workspace cannot use (ChatModelUnreachable) and
+    for one that does not answer questions (ChatModelNotChat). Only the chat's
+    owner.
+    """
+    chooseChatModel(id: ID!, modelId: ID!): ChatSession!
     "Deletes the chat and the history with it."
     deleteChat(id: ID!): Boolean!
     "Reads the chat up to now, which clears the count beside its name. Only the chat's owner."
@@ -3872,6 +3877,8 @@ type Agent {
     modelId: ID
     "What that model is called, or null when it has been removed."
     modelName: String
+    "The kind of provider that model is served by - what an interface draws as the agent's face. Null with no model."
+    providerType: ProviderType
     "MCP servers this agent may connect to."
     mcpServers: [String!]!
     """
@@ -3929,6 +3936,12 @@ type Agent {
     on a skill the agent cannot see does nothing.
     """
     requiredSkills: [String!]!
+    """
+    The skills written out in full in its system turn, by id: the Embedded
+    state. In force like Always, with nothing to load; a skill is in at most one
+    of the two. Capped in total by the EMBEDDED_SKILLS_CHARACTERS limit.
+    """
+    embeddedSkills: [String!]!
     "Which of the workspace's tools it may call."
     tools: [String!]!
     """
@@ -4509,6 +4522,8 @@ enum TaskCapability {
     MCP_SERVER
     SKILL_CATALOG
     MEMORY_CATALOG
+    "The boxes of one label, named in `subject`; their orkbox_* tools come with it."
+    BOX
 }
 
 "What the agent stopped for."
@@ -4590,6 +4605,13 @@ type Task {
     grants: [TaskGrant!]!
     "What people have said to it while it worked, oldest first."
     messages: [TaskMessage!]!
+    """
+    What its session has spent so far: tokens, how many of the input tokens
+    were reused from the provider's cache, and the cost where its models carry
+    a price. The same numbers the session's own page shows. Null before the
+    task has a session.
+    """
+    spent: SessionSpend
 }
 
 """
@@ -4814,7 +4836,9 @@ type ChatSession {
     "Which model answers; null once the model it named has been removed."
     modelId: ID
     modelName: String
-    "Set when an agent is answering rather than a bare model."
+    "The kind of provider that model is served by, for the answerer's face. Null with no model."
+    providerType: ProviderType
+    "Set when an agent is answering. Null with a model and no `answeredBy`: the model answers by itself."
     agentId: ID
     "What that agent is called, or null once it has been deleted."
     agentName: String
@@ -5000,19 +5024,21 @@ input StartChatInput {
     """
     The agent to talk to.
 
-    Where a `modelId` used to be. A chat is opened on an agent or it is not
-    opened: an agent carries the tools, the skills, the grants, the memory and
-    the system prompt that make a conversation worth having, and a bare model is
-    that same agent with every one of them taken off. It was offered beside
-    agents as though it were a peer, and it never was.
-
-    Absent does not mean a bare model. It means nobody was named, which is what
-    the sidebar's "+ New" sends, and the answer is whichever agent this person
-    last talked to in this workspace - or, where they have not, the first agent
-    the workspace has that could answer. A workspace with no agent at all is
-    refused with `ChatAgentMissing`, which is the screen's cue to say to add one.
+    Absent, with no `modelId` either, means nobody was named, and the answer is
+    the agent this person last talked to in this workspace - or, where they
+    have not, the first agent the workspace has that could answer. A chat on a
+    model is not repeated this way: a page that wants one names the model. A
+    workspace with no agent at all is refused with `ChatAgentMissing`, which is
+    the screen's cue to say to add one or to pick a model.
     """
     agentId: ID
+    """
+    A chat model to talk to directly, in place of an agent: the chat answers on
+    the model alone, as `chooseChatModel` leaves it. Refused with
+    `ChatModelUnreachable` or `ChatModelNotChat` as that is. Ignored where
+    `agentId` is given too.
+    """
+    modelId: ID
     """
     The LLM session this chat continues, when it was opened from one.
 
@@ -5329,6 +5355,8 @@ input UpdateAgentInput {
     hiddenSkills: [String!]
     "Skills whose page is in front of it every turn, by id; null leaves them alone."
     requiredSkills: [String!]
+    "Skills written out in full in its system turn, with nothing to load, by id; null leaves them alone. A skill named here leaves requiredSkills."
+    embeddedSkills: [String!]
     "Which tools it may call; null leaves the grant alone."
     tools: [String!]
     "Which of the workspace's connections it may name; null leaves the grant alone."
@@ -6210,6 +6238,13 @@ enum ProviderType {
     user:password it was started with.
     """
     STABLE_DIFFUSION_WEBUI
+    """
+    Google's Gemini API, through the OpenAI-compatible surface Google serves at
+    https://generativelanguage.googleapis.com/v1beta/openai/ with the API key as
+    a bearer token. Chat models only: the surface has no speech, transcription,
+    picture edits or video. Listed ids lose their `models/` prefix.
+    """
+    GEMINI
 }
 
 "How a provider is authenticated. ENTRA_ID is Azure OpenAI only."
@@ -6378,6 +6413,14 @@ type DiscoveredModel {
     contextWindow: Int
     "Whether it is a llama.cpp server's own model, which costs nothing per token."
     selfHosted: Boolean!
+    "The most it writes in one answer, where its listing says - Anthropic's Models API does; null otherwise."
+    maxOutput: Int
+    """
+    What kind of model it probably is: a ModelKind name, OTHER for an agent or tool
+    that is no model to chat with, or null where the id says nothing - most chat
+    models. Read off the id.
+    """
+    kindGuess: String
 }
 
 "One model the workspace may use, with the quotas the workspace put on it."
@@ -6386,6 +6429,8 @@ type Model {
     providerId: ID!
     workspaceId: ID!
     providerName: String!
+    "The kind of provider it is served by."
+    providerType: ProviderType
     "What a person calls it."
     name: String!
     "What the provider's API is given, e.g. claude-3-5-sonnet-20241022."
@@ -10797,6 +10842,10 @@ type Assignee {
     name: String!
     "The second line: a username, a provider, or what kind of thing it is."
     hint: String!
+    "For an agent, the kind of provider its model is on - what an interface draws as its face. Null for anybody else."
+    providerType: ProviderType
+    "For an agent, its own node icon where it chose one. Null for anybody else."
+    icon: String
 }
 
 """

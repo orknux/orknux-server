@@ -1,6 +1,9 @@
 package io.mszymanski.orknux.server.usage
 
 import io.mszymanski.orknux.connector.connection.WorkspaceConnectionRepository
+import io.mszymanski.orknux.connector.model.LlmModel
+import io.mszymanski.orknux.connector.model.LlmModelRepository
+import io.mszymanski.orknux.connector.model.ModelProviderRepository
 import io.mszymanski.orknux.server.attachment.InstallationSettings
 import io.mszymanski.orknux.server.llm.LlmSessionRepository
 import io.mszymanski.orknux.server.security.WorkspaceAccess
@@ -38,6 +41,9 @@ class UsageReportAPI(
     private val workspaces: WorkspaceRepository,
     private val connections: WorkspaceConnectionRepository,
     private val tracking: UsageTracking,
+    private val modelPattern: ModelPattern,
+    private val models: LlmModelRepository,
+    private val providers: ModelProviderRepository,
 ) {
 
     @QueryMapping
@@ -96,6 +102,151 @@ class UsageReportAPI(
                 )
             },
         )
+    }
+
+    /**
+     * The same ledger by model rather than by person: one row per model called
+     * in the period, with what its calls used and cost, and how many sessions
+     * and people they came from. The totals cover every model the filter
+     * matches, not only the page; the person search is the Usage report's and
+     * is not applied here.
+     *
+     * A row is a model row, which belongs to one workspace through its
+     * provider, so the workspace is the model's. A model removed since is still
+     * a row - its calls happened - named by nothing but its number.
+     */
+    @QueryMapping
+    @Transactional(readOnly = true)
+    fun modelUsageReport(
+        @Argument filter: UsageReportFilter?,
+        @Argument page: Int?,
+        @Argument size: Int?,
+        @Argument order: String?,
+        @Argument ascending: Boolean?,
+    ): ModelUsageReportView {
+        access.requireAdmin()
+        val period = Period.of(filter)
+        val narrowed = filter?.copy(search = null)
+        val (where, parameters) = conditions(period, narrowed)
+        val callers = query(
+            "SELECT DISTINCT u.modelId, u.source, u.personKey FROM PersonUsage u WHERE $where AND u.source <> :nobody",
+            parameters + ("nobody" to PromptSource.NONE),
+        )
+        val peopleOf = callers.groupBy({ it[0] as Long }, { (it[1] as PromptSource) to (it[2] as String) })
+        val heldModels = mutableMapOf<Long, LlmModel>()
+        val totals = query(
+            "SELECT u.modelId, MAX(u.workspaceId), COUNT(u.id), " +
+                "COUNT(DISTINCT CASE WHEN u.sessionId <> ${UsageTracking.NO_SESSION} THEN u.sessionId END), " +
+                "SUM(u.inputTokens), SUM(u.cachedInputTokens), SUM(u.outputTokens), SUM(u.cost), " +
+                "MAX(CASE WHEN u.unpriced = true THEN 1 ELSE 0 END), MAX(u.at) " +
+                "FROM PersonUsage u WHERE $where GROUP BY u.modelId",
+            parameters,
+        ).map {
+            ModelTotal(
+                modelRowId = it[0] as Long,
+                workspaceId = it[1] as Long,
+                calls = (it[2] as Number).toInt(),
+                sessions = (it[3] as Number).toInt(),
+                people = peopleOf[it[0] as Long].orEmpty().distinct().size,
+                input = (it[4] as Number).toLong(),
+                cached = (it[5] as Number).toLong(),
+                output = (it[6] as Number).toLong(),
+                cost = (it[7] as BigDecimal?) ?: BigDecimal.ZERO,
+                unpriced = (it[8] as Number).toInt() == 1,
+                lastAt = it[9] as OffsetDateTime,
+            )
+        }
+        models.findAllById(totals.map { it.modelRowId }).forEach { model -> model.id?.let { heldModels[it] = model } }
+        val heldProviders = providers.findAllById(heldModels.values.map { it.providerId }.toSet()).associateBy { it.id }
+        val places = workspaces.findAllById(totals.map { it.workspaceId }.toSet()).associate { it.id to it.name }
+        val rows = totals.map { one ->
+            val model = heldModels[one.modelRowId]
+            val provider = model?.let { heldProviders[it.providerId] }
+            one.named(model?.name, model?.modelId, provider?.name, provider?.type?.name, places[one.workspaceId])
+        }
+        val arranged = arrangedModels(rows, order, ascending)
+        val (at, take) = paging(page, size, DEFAULT_PEOPLE)
+        return ModelUsageReportView(
+            inputTokens = rows.sumOf { it.input }.toDouble(),
+            cachedInputTokens = rows.sumOf { it.cached }.toDouble(),
+            outputTokens = rows.sumOf { it.output }.toDouble(),
+            cost = costOf(rows.fold(BigDecimal.ZERO) { sum, one -> sum + one.cost }),
+            partlyUnpriced = rows.any { it.unpriced },
+            calls = rows.sumOf { it.calls },
+            sessions = sessionCount(period, narrowed),
+            people = callers.map { (it[1] as PromptSource) to (it[2] as String) }.distinct().size,
+            total = rows.size,
+            rows = arranged.drop(at * take).take(take).map { one ->
+                ModelUsageRowView(
+                    id = one.modelRowId,
+                    name = one.name,
+                    modelId = one.modelId,
+                    providerName = one.providerName,
+                    providerType = one.providerType,
+                    workspaceId = one.workspaceId,
+                    workspaceName = one.workspaceName,
+                    calls = one.calls,
+                    inputTokens = one.input.toDouble(),
+                    cachedInputTokens = one.cached.toDouble(),
+                    outputTokens = one.output.toDouble(),
+                    cost = costOf(one.cost),
+                    partlyUnpriced = one.unpriced,
+                    sessions = one.sessions,
+                    people = one.people,
+                    lastUsedAt = one.lastAt.format(DateTimeFormatter.ISO_OFFSET_DATE_TIME),
+                )
+            },
+        )
+    }
+
+    /**
+     * The model rows in the order a heading asked for; tokens, biggest first,
+     * where none did. Names sort as they read, a removed model's last among
+     * them; ties fall back to the row's number so a page boundary is stable.
+     */
+    private fun arrangedModels(rows: List<ModelTotal>, order: String?, ascending: Boolean?): List<ModelTotal> {
+        val key: (ModelTotal) -> Comparable<*>? = when (order?.uppercase()) {
+            "MODEL" -> { one -> one.name?.lowercase() ?: "\uffff" }
+            "MODEL_ID" -> { one -> one.modelId?.lowercase() ?: "\uffff" }
+            "PROVIDER" -> { one -> one.providerName?.lowercase() ?: "\uffff" }
+            "WORKSPACE" -> { one -> one.workspaceName?.lowercase() ?: "\uffff" }
+            "CALLS" -> { one -> one.calls }
+            "INPUT" -> { one -> one.input }
+            "CACHED" -> { one -> one.cached }
+            "OUTPUT" -> { one -> one.output }
+            "COST" -> { one -> one.cost }
+            "SESSIONS" -> { one -> one.sessions }
+            "PEOPLE" -> { one -> one.people }
+            "LAST_USED" -> { one -> one.lastAt }
+            else -> { one -> one.input + one.output }
+        }
+        @Suppress("UNCHECKED_CAST")
+        val comparator = compareBy<ModelTotal, Comparable<Any>?>(nullsFirst()) { key(it) as Comparable<Any>? }
+            .thenBy { it.modelRowId }
+        val up = ascending ?: (order?.uppercase() in setOf("MODEL", "MODEL_ID", "PROVIDER", "WORKSPACE"))
+        return rows.sortedWith(if (up) comparator else comparator.reversed())
+    }
+
+    private data class ModelTotal(
+        val modelRowId: Long,
+        val workspaceId: Long,
+        val calls: Int,
+        val sessions: Int,
+        val people: Int,
+        val input: Long,
+        val cached: Long,
+        val output: Long,
+        val cost: BigDecimal,
+        val unpriced: Boolean,
+        val lastAt: OffsetDateTime,
+        val name: String? = null,
+        val modelId: String? = null,
+        val providerName: String? = null,
+        val providerType: String? = null,
+        val workspaceName: String? = null,
+    ) {
+        fun named(name: String?, modelId: String?, providerName: String?, providerType: String?, workspaceName: String?) =
+            copy(name = name, modelId = modelId, providerName = providerName, providerType = providerType, workspaceName = workspaceName)
     }
 
     @QueryMapping
@@ -372,9 +523,15 @@ class UsageReportAPI(
             .single()[0] as Number).toInt()
     }
 
-    /** A filter's conditions, written only for what it sets - see AGENTS.md on optional parameters. */
+    /**
+     * A filter's conditions, written only for what it sets - see AGENTS.md on optional parameters.
+     *
+     * The model pattern arrives as the ids of the models it matched ([ModelPattern]); none matched
+     * is a condition nothing meets, since an empty IN list is not something both engines accept.
+     */
     private fun conditions(period: Period, filter: UsageReportFilter?): Pair<String, Map<String, Any>> {
         val parameters = mutableMapOf<String, Any>("from" to period.from, "to" to period.to)
+        val matched = modelPattern.matching(filter?.modelPattern)
         val where = buildList {
             add("u.at >= :from AND u.at < :to")
             filter?.workspaceId?.let {
@@ -384,6 +541,14 @@ class UsageReportAPI(
             filter?.source?.let {
                 add("u.source = :source")
                 parameters["source"] = it
+            }
+            when {
+                matched == null -> Unit
+                matched.isEmpty() -> add("u.id IS NULL")
+                else -> {
+                    add("u.modelId IN :models")
+                    parameters["models"] = matched.toList()
+                }
             }
         }.joinToString(" AND ")
         return where to parameters
@@ -477,6 +642,8 @@ data class UsageReportFilter(
     val search: String? = null,
     /** The Tools report alone: where the tools come from, as a [UseOriginView.key]. */
     val origin: String? = null,
+    /** A regular expression found, ignoring case, in a model's name or its model id; see [ModelPattern]. */
+    val modelPattern: String? = null,
 )
 
 data class UsageTrackingView(val enabled: Boolean, val changedAt: String?, val changedBy: String?)
@@ -539,4 +706,37 @@ data class UsageSessionShareView(
     /** When they last prompted it. */
     val lastActiveAt: String?,
     val others: List<String>,
+)
+
+data class ModelUsageReportView(
+    val inputTokens: Double,
+    val cachedInputTokens: Double,
+    val outputTokens: Double,
+    val cost: String?,
+    val partlyUnpriced: Boolean,
+    val calls: Int,
+    val sessions: Int,
+    val people: Int,
+    val total: Int,
+    val rows: List<ModelUsageRowView>,
+)
+
+/** One model's use over the period; the names are null once the model, its provider or its workspace is gone. */
+data class ModelUsageRowView(
+    val id: Long,
+    val name: String?,
+    val modelId: String?,
+    val providerName: String?,
+    val providerType: String?,
+    val workspaceId: Long,
+    val workspaceName: String?,
+    val calls: Int,
+    val inputTokens: Double,
+    val cachedInputTokens: Double,
+    val outputTokens: Double,
+    val cost: String?,
+    val partlyUnpriced: Boolean,
+    val sessions: Int,
+    val people: Int,
+    val lastUsedAt: String,
 )

@@ -114,7 +114,7 @@ class RevisionChanges(
             "agentIds" -> agents.findByIdOrNull(id)?.name
             "connectionIds" -> connections.workspaceConnection(id)?.name
             "modelId" -> models.findByIdOrNull(id)?.name
-            "hiddenSkills", "requiredSkills" -> skills.findByIdOrNull(id)?.name
+            "hiddenSkills", "requiredSkills", "embeddedSkills" -> skills.findByIdOrNull(id)?.name
             "catalogId" -> catalogs.findByIdOrNull(id)?.name
             else -> return text
         }
@@ -127,6 +127,6 @@ class RevisionChanges(
         val PROSE = setOf("systemPrompt", "content", "source", "typescript", "document")
 
         /** The keys whose values are ids of something with a name. */
-        val NAMED = setOf("agentIds", "connectionIds", "modelId", "hiddenSkills", "requiredSkills", "catalogId")
+        val NAMED = setOf("agentIds", "connectionIds", "modelId", "hiddenSkills", "requiredSkills", "embeddedSkills", "catalogId")
     }
 }

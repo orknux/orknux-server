@@ -96,7 +96,7 @@ class OpenAiChat(
         val calls = said?.toolCalls()?.orElse(null).orEmpty()
             .filter { it.isFunction() }
             .map { it.asFunction() }
-            .map { ToolCall(it.id(), it.function().name(), it.function().arguments()) }
+            .map { ToolCall(it.id(), it.function().name(), it.function().arguments(), extraOf(it._additionalProperties())) }
 
         /*
          * A tool call the model did not finish is handed on, as the streaming
@@ -303,8 +303,17 @@ class OpenAiChat(
                 // A call arrives in pieces too: the name once, the arguments a
                 // fragment at a time, paired up by index rather than by id.
                 delta.toolCalls().orElse(null).orEmpty().forEach { call ->
-                    val into = gathered.getOrPut(call.index()) { Gathering() }
+                    // Gemini's OpenAI-compatible stream leaves the index off, and the SDK's index()
+                    // throws "`index` is not set" - which ended every call a Gemini agent made. Without
+                    // one, a new id starts a new call and a fragment without an id goes on the last.
+                    val index = call._index().asKnown().orElse(null) ?: run {
+                        val id = call.id().orElse(null)
+                        if (id != null && gathered.values.none { it.id == id }) gathered.size.toLong()
+                        else gathered.keys.maxOrNull() ?: 0L
+                    }
+                    val into = gathered.getOrPut(index) { Gathering() }
                     call.id().orElse(null)?.let { into.id = it }
+                    extraOf(call._additionalProperties())?.let { into.extra = it }
                     call.function().orElse(null)?.let { function ->
                         function.name().orElse(null)?.let { into.name = it }
                         function.arguments().orElse(null)?.let { into.arguments.append(it) }
@@ -367,12 +376,13 @@ class OpenAiChat(
     private class Gathering {
         var id: String? = null
         var name: String? = null
+        var extra: String? = null
         val arguments = StringBuilder()
 
         fun asCall(): ToolCall? {
             val id = id ?: return null
             val name = name ?: return null
-            return ToolCall(id, name, arguments.toString())
+            return ToolCall(id, name, arguments.toString(), extra)
         }
     }
 
@@ -493,6 +503,12 @@ class OpenAiChat(
                                     .arguments(asked.arguments)
                                     .build(),
                             )
+                            // The provider's own record on the call, back as it came; see [ToolCall.extra].
+                            .apply {
+                                asked.extra?.let { extra ->
+                                    putAdditionalProperty(EXTRA_CONTENT, JsonValue.fromJsonNode(jsonMapper().readTree(extra)))
+                                }
+                            }
                             .build(),
                     )
                 }
@@ -613,6 +629,13 @@ class OpenAiChat(
      * of several names - each vendor picked its own - and is read off the
      * message rather than parsed out of the text. Absent is the ordinary case.
      */
+    /** A call's `extra_content`, as JSON text, or null where the provider attached none. */
+    private fun extraOf(properties: Map<String, JsonValue>?): String? {
+        val extra = properties?.get(EXTRA_CONTENT) ?: return null
+        if (extra.isMissing() || extra.isNull()) return null
+        return jsonMapper().writeValueAsString(extra)
+    }
+
     private fun reasoning(properties: Map<String, JsonValue>?): String {
         if (properties == null) return ""
         return REASONING_FIELDS
@@ -676,6 +699,9 @@ class OpenAiChat(
 
         /** Three spellings, because three vendors chose three. */
         private val REASONING_FIELDS = listOf("reasoning", "reasoning_content", "thinking")
+
+        /** Where Google's OpenAI surface hangs what it wants back with a call: Gemini 3's thought signature. */
+        private const val EXTRA_CONTENT = "extra_content"
 
         /**
          * What a call that was given up on says.

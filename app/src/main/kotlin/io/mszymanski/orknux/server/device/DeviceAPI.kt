@@ -57,11 +57,22 @@ class DeviceAPI(
         @RequestParam(required = false) instance: String?,
         /** Read for the Clients report's Computer column: the system a browser runs on. */
         @org.springframework.web.bind.annotation.RequestHeader(name = "User-Agent", required = false) agent: String? = null,
+        /**
+         * What this client can take beyond what every client of its kind does,
+         * comma-separated: `files` from a Claude Code plugin that downloads a
+         * message's attachments. Absent from an older client, which is then
+         * handed nothing it did not ask for. Last, after the
+         * User-Agent, so a call written before it still binds as it did.
+         */
+        @RequestParam(required = false) capabilities: String? = null,
     ): ResponseEntity<DeviceCommand> {
         val seconds = (wait ?: LONGEST_WAIT_SECONDS).coerceIn(0, LONGEST_WAIT_SECONDS)
         // Written down for the Clients report; never the reason a client's poll fails.
         runCatching { uses.seen(currentUser(), kindOf(device), client, version, instance, agent) }
-        val command = links.next(currentUser(), kindOf(device), client, version, seconds * 1000L, instance)
+        val command = links.next(
+            currentUser(), kindOf(device), client, version, seconds * 1000L, instance,
+            capabilities?.split(',')?.map { it.trim() }?.filter { it.isNotEmpty() },
+        )
             ?: return ResponseEntity.noContent().build()
         return ResponseEntity.ok(command)
     }

@@ -48,6 +48,10 @@ class TaskTools(
      * model's and why a size arrives as two numbers.
      */
     private val parameters: DrawToolParameters,
+    /** The boxes there are, whose labels a task may ask for. */
+    private val boxes: io.mszymanski.orknux.server.box.Boxes,
+    /** What the agent could be granted, which a tool asked for has to be among. A provider: it reaches far. */
+    private val grantables: org.springframework.beans.factory.ObjectProvider<io.mszymanski.orknux.server.chat.GrantRequestTools>,
 ) {
 
     private val log = org.slf4j.LoggerFactory.getLogger(javaClass)
@@ -77,9 +81,19 @@ class TaskTools(
          * it is refused as something that is not there, as a chat refuses it.
          */
         blocked: Set<String> = emptySet(),
-    ): ToolShed = Shed(task, mayLink, blocked)
+        /**
+         * The worker taking the turn, for what a tool asked for has to be: one
+         * it holds or could be given. Null asks nothing of a tool's name.
+         */
+        agent: io.mszymanski.orknux.server.agent.Agent? = null,
+    ): ToolShed = Shed(task, mayLink, blocked, agent)
 
-    private inner class Shed(private val task: Task, private val mayLink: Boolean, private val blocked: Set<String>) : ToolShed {
+    private inner class Shed(
+        private val task: Task,
+        private val mayLink: Boolean,
+        private val blocked: Set<String>,
+        private val agent: io.mszymanski.orknux.server.agent.Agent?,
+    ) : ToolShed {
 
         /**
          * What this task is offered, which is not always all of them.
@@ -147,12 +161,35 @@ class TaskTools(
             PERMISSION -> {
                 val asked = argument(call, "capability")
                 val capability = TaskCapability.offered.firstOrNull { it.name.equals(asked?.trim(), true) }
-                val name = argument(call, "name")?.trim()
+                val given = argument(call, "name")?.trim()
+                // A box is named by its label; box:local is how the briefing lists it, and means the same.
+                val name = if (capability == TaskCapability.BOX) given?.removePrefix(BOX_PREFIX)?.trim() else given
                 val why = argument(call, "why")?.trim()
+                val labels = if (capability == TaskCapability.BOX) boxLabels() else emptyList()
                 when {
                     capability == null -> refuse(
                         "There is nothing called $asked to ask for. It is one of: " +
                             TaskCapability.offered.joinToString { it.name.lowercase() } + ".",
+                    )
+
+                    /*
+                     * Session 127 asked for a tool named box:local when box was
+                     * not a capability, and a person approved a grant of a tool
+                     * that does not exist. A box is asked for as a box.
+                     */
+                    capability == TaskCapability.TOOL && given != null && given.startsWith(BOX_PREFIX) -> refuse(
+                        "There is no tool called $given. To ask for a box, use capability box with its label as name: " +
+                            "{\"capability\": \"box\", \"name\": \"${given.removePrefix(BOX_PREFIX)}\", \"why\": \"...\"}.",
+                    )
+
+                    capability == TaskCapability.TOOL && !given.isNullOrBlank() && !aTool(given) -> refuse(
+                        "There is no tool called $given that this task could be given. Ask for one of this workspace's " +
+                            "tools by its name; a box is asked for with capability box, a server with mcp_server.",
+                    )
+
+                    capability == TaskCapability.BOX && !name.isNullOrBlank() && labels.none { it.equals(name, true) } -> refuse(
+                        "There is no box labelled $name. " +
+                            (if (labels.isEmpty()) "This installation has no box to give." else "The labels there are: ${labels.joinToString(", ")}."),
                     )
 
                     blockedFor(capability, name) -> refuse(
@@ -168,7 +205,14 @@ class TaskTools(
                         "Say why you need it. Somebody has to read that before deciding.",
                     )
 
-                    else -> park(TaskRequestKind.PERMISSION, capability, name.takeIf { capability.named }, why)
+                    else -> park(
+                        TaskRequestKind.PERMISSION,
+                        capability,
+                        // A box by its label as the boxes carry it, which is what the worker is granted.
+                        (if (capability == TaskCapability.BOX) labels.first { it.equals(name, true) } else name)
+                            .takeIf { capability.named },
+                        why,
+                    )
                 }
             }
 
@@ -179,7 +223,34 @@ class TaskTools(
         private fun blockedFor(capability: TaskCapability, name: String?): Boolean = when (capability) {
             TaskCapability.ORKNUX -> "orknux" in blocked
             TaskCapability.TOOL, TaskCapability.MCP_SERVER -> name != null && blocked.any { it.equals(name, ignoreCase = true) }
+            // Blocked as the agent page and tools_ungranted name it.
+            TaskCapability.BOX -> name != null && blocked.any { it.equals("$BOX_PREFIX$name", ignoreCase = true) }
             else -> false
+        }
+
+        /** Every label a box carries now, each once. */
+        private fun boxLabels(): List<String> = boxes.all().mapNotNull { it.label }.distinct().sorted()
+
+        /**
+         * Whether [name] is a tool the worker holds or could be given by name -
+         * the workspace's, a plugin's, or a built-in that is granted by adding
+         * it. Without the worker it is not asked.
+         */
+        private fun aTool(name: String): Boolean {
+            val worker = agent ?: return true
+            if (worker.tools.any { it.equals(name, true) }) return true
+            val grants = grantables.ifAvailable ?: return true
+            return runCatching {
+                grants.everything(worker).any { one ->
+                    one.name.equals(name, true) && when (one.kind) {
+                        io.mszymanski.orknux.server.chat.GrantRequestTools.Kind.WORKSPACE_TOOL,
+                        io.mszymanski.orknux.server.chat.GrantRequestTools.Kind.PLUGIN_TOOL -> true
+                        io.mszymanski.orknux.server.chat.GrantRequestTools.Kind.BUILT_IN ->
+                            io.mszymanski.orknux.server.chat.BuiltInTools.reaches(one.name)
+                        else -> false
+                    }
+                }
+            }.getOrDefault(true)
         }
 
         /**
@@ -315,6 +386,9 @@ class TaskTools(
     }
 
     companion object {
+        /** How a box is written where it is listed beside tools; see GrantRequestTools.BOX_PREFIX. */
+        private const val BOX_PREFIX = io.mszymanski.orknux.server.chat.GrantRequestTools.BOX_PREFIX
+
         const val DONE = "task_done"
         const val ASK = "task_ask"
         const val PERMISSION = "task_request_permission"
@@ -387,15 +461,17 @@ class TaskTools(
                     "Stops and asks for something you have not been given, then waits for a decision. " +
                         "`capability` is one of: orknux (asking this application about itself and starting " +
                         "workflows), tool (one of this workspace's own tools), mcp_server, skill_catalog, " +
-                        "memory_catalog. The last four name one thing, which goes in `name`. Say in `why` what you " +
-                        "need it for: a person reads that and decides, and they are deciding for this task only.",
+                        "memory_catalog, box (a sandbox with a shell, by its label - local, say; its orkbox_* tools " +
+                        "come with it). All but orknux name one thing, which goes in `name`. Say in `why` what you " +
+                        "need it for: a person reads that and decides - for this task only, except a box, which is " +
+                        "added to your settings for good.",
                 parameters = listOf(
                     ToolParameterSpec(
                         "capability",
-                        "orknux, tool, mcp_server, skill_catalog or memory_catalog.",
+                        "orknux, tool, mcp_server, skill_catalog, memory_catalog or box.",
                         required = true,
                     ),
-                    ToolParameterSpec("name", "Which one, for the four that name something.", required = false),
+                    ToolParameterSpec("name", "Which one, for all but orknux; a box's label.", required = false),
                     ToolParameterSpec("why", "What you need it for.", required = true),
                 ),
             ),

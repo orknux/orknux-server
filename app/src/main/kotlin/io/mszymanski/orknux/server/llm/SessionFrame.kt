@@ -103,7 +103,9 @@ interface LlmSessionFrameRepository : JpaRepository<LlmSessionFrame, Long> {
  *
  * **When it is made again**: for a new session; for another agent or another
  * model taking a turn in it; for an agent edited since, other than by a grant
- * made in this conversation; and when the messages are rewritten anyway - a
+ * made in this conversation or a change to only what it holds, which is said
+ * instead ([PermissionChanges][io.mszymanski.orknux.server.chat.PermissionChanges]);
+ * and when the messages are rewritten anyway - a
  * compaction, or what was kept outgrowing its ceiling - since a prompt that is
  * read again from the start costs nothing more for a new frame, and the tools
  * that arrived late then go into the array. [SessionPrompt.reset] drops it.

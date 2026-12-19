@@ -369,6 +369,8 @@ class SlackLinkListener(
         val code = SlackLinkMessages.codeIn(event)
         if (code == null) {
             if (!SlackLinkMessages.isDirect(event.context)) return
+            // `!claude` is answered by SlackClaudeListener, which offers the button itself where nobody is linked.
+            if (SlackClaudeMessages.command(event.text) != null) return
             // Asked in their own words: the button now, beside the agent's answer.
             if (SlackLinkMessages.mentionsLinking(event) && buttons.unlinked(event)) {
                 buttons.offerTo(event, SlackLinkButtons.ASKED, unlessRecent = true)

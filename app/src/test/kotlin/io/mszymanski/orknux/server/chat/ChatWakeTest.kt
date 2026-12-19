@@ -85,7 +85,10 @@ class ChatWakeTest(
     }
 
     @AfterEach
-    fun stop() = server.stop(0)
+    fun stop() {
+        // A test of the waiting alone serves no model.
+        if (::server.isInitialized) server.stop(0)
+    }
 
     @Test
     fun `a reminder that comes due after the turn wakes the chat, and it answers`() {
@@ -237,5 +240,30 @@ class ChatWakeTest(
         graphQlTester.document("""mutation { chooseChatAgent(id: $chatId, agentId: $agentId) { id } }""")
             .execute().path("chooseChatAgent.id").hasValue()
         return chatId
+    }
+
+    /**
+     * A woken claim that found nothing to answer is taken back, and a page
+     * waiting is never handed it: it would draw a turn that says nothing, with
+     * Stop on it, between the real ones. The turn woken after it is handed over.
+     */
+    @Test
+    fun `a woken claim taken back is not handed to a page waiting, and the turn after it is`() {
+        val chatId = 9_000_000_000L + System.nanoTime() % 1_000_000
+        val claim = ChatGeneration(woken = true, durable = false)
+        check(generations.registerIfIdle(chatId, claim))
+        generations.withdraw(chatId, claim)
+
+        val gone = java.util.concurrent.atomic.AtomicBoolean(false)
+        val page = java.util.concurrent.CompletableFuture.supplyAsync { generations.awaitWoken(chatId, 0) { gone.get() } }
+        val turn = ChatGeneration(woken = true, durable = false)
+        try {
+            Thread.sleep(200)
+            check(generations.registerIfIdle(chatId, turn))
+            assertThat(page.get(5, java.util.concurrent.TimeUnit.SECONDS)).isSameAs(turn)
+        } finally {
+            gone.set(true)
+            generations.release(chatId, turn)
+        }
     }
 }

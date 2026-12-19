@@ -71,6 +71,33 @@ class TemporaryAgents(
         creator.tools.toSet() + creator.requiredTools + creator.delegatedTools + BuiltInTools.grantedTo(creator) +
             (if (creator.orknuxAccess) builtIns.orknuxNames().filter { it !in creator.hiddenTools } else emptyList())
 
+    /**
+     * The boxes lent to an agent [creator] makes: labels it holds itself, as it said them. Naming a box's tools with
+     * no box lent is refused with the labels it could lend, rather than "you do not hold" a tool it is using.
+     */
+    private fun lent(creator: Agent, boxes: List<String>?, namedBoxTools: Boolean): List<String> {
+        val holding = creator.boxLabels
+        val asked = boxes.orEmpty().map { it.trim() }.filter { it.isNotEmpty() }.distinct()
+        if (asked.isEmpty()) {
+            if (namedBoxTools) {
+                refuse(
+                    if (holding.isEmpty()) "Box tools come with a box, and you hold none to lend. Nothing was created."
+                    else "Box tools come with a box: lend one with boxes, by its label - you hold: " +
+                        holding.joinToString(", ") + ". Nothing was created.",
+                )
+            }
+            return emptyList()
+        }
+        val unknown = asked.filter { wanted -> holding.none { it.equals(wanted, ignoreCase = true) } }
+        if (unknown.isNotEmpty()) {
+            refuse(
+                "You do not hold the box " + unknown.joinToString(", ") + ", so you cannot lend it" +
+                    (if (holding.isEmpty()) "." else ". You hold: " + holding.joinToString(", ") + ".") + " Nothing was created.",
+            )
+        }
+        return asked.map { wanted -> holding.first { it.equals(wanted, ignoreCase = true) } }
+    }
+
     /** The models [creator] may make agents with, with their names, in the order it was given them. */
     fun creatableModels(creator: Agent): List<Pair<Long, String>> =
         creator.creatableModelIds.mapNotNull { id -> models.model(id)?.let { id to it.name } }
@@ -91,6 +118,8 @@ class TemporaryAgents(
         modelId: Long?,
         tools: List<TemporaryTool>?,
         description: String? = null,
+        /** The labels of boxes the creator holds, lent to the new agent with their tools; see [lent]. */
+        boxes: List<String>? = null,
     ): Agent {
         if (creator.temporary) refuse("A temporary agent cannot create agents.")
         val allowed = creatableModels(creator)
@@ -145,7 +174,15 @@ class TemporaryAgents(
                 (if (creator.delegatedTools.isEmpty()) "" else ", and the ones you hold only to hand on: " + creator.delegatedTools.sorted().joinToString(", ")) +
                 " - or tools: [] for none, so it answers from what it knows alone. Nothing was created.",
         )
-        val given = said0.distinctBy { it.name.trim() }.map { it.copy(name = it.name.trim()) }.filter { it.name.isNotEmpty() }
+        /*
+         * A box's tools come with the box, not from a tool list: named here they were "not held" by an agent using
+         * them in the same breath, and a helper could not be given a box at all. So a box is lent by its label, and
+         * its tools named in the list are taken as the box asked for by another name.
+         */
+        val boxTools = io.mszymanski.orknux.server.box.BoxTools.NAMES
+        val lentBoxes = lent(creator, boxes, said0.any { it.name.trim() in boxTools })
+        val given = said0.distinctBy { it.name.trim() }.map { it.copy(name = it.name.trim()) }
+            .filter { it.name.isNotEmpty() && it.name !in boxTools }
         val missing = given.map { it.name }.filterNot { it in held }
         if (missing.isNotEmpty()) {
             refuse(
@@ -183,12 +220,12 @@ class TemporaryAgents(
                 createdBySessionId = session,
                 createdByAgentId = creator.id,
                 lastModifiedBy = creator.name,
-            ),
+            ).apply { if (lentBoxes.isNotEmpty()) boxLabels = lentBoxes },
         )
         audit.recordAutomated(
             creator.workspaceId,
             WorkspaceAuditCategory.AGENT,
-            "Temporary agent ${agent.name} created by ${creator.name}",
+            "Temporary agent ${agent.name} created by ${creator.name}" + (if (lentBoxes.isEmpty()) "" else ", lent the box " + lentBoxes.joinToString(", ")),
             creator.name,
         )
         return agent

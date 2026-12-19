@@ -74,6 +74,11 @@ data class ChatParameterSpec(
  * - **ANTHROPIC** - the Messages body built in [ModelChatClient]:
  *   `temperature` (held to 1.0 at most), `top_p` and `top_k`; it has no
  *   min-p and no repeat penalty.
+ * - **GEMINI** - the same SDK call to Google's OpenAI-compatible surface,
+ *   which documents `temperature`, `top_p` and `reasoning_effort` and none of
+ *   the llama.cpp sampler fields. Its efforts are its own list (see
+ *   [GEMINI_REASONING_EFFORT_SPEC]). It takes audio as an `input_audio` part,
+ *   which Google documents, and video as the `video_url` part described below.
  * - **SYSTEM_ONE** - answers questions rather than chatting; nothing.
  *
  * **Takes video** and **Takes audio** are the switches here, and they are
@@ -84,8 +89,9 @@ data class ChatParameterSpec(
  * alias of its `input_video` (tools/server/server-common.cpp,
  * `type == "input_video" || type == "video_url"`, any `data:video/...;base64`
  * URL accepted). So it is declared where those servers live - **LLAMA_CPP** and
- * **OPENAI anywhere but OpenAI's own host**, which is also where Gemini's
- * OpenAI-compatible endpoint is registered. OpenAI's own chat completions,
+ * **OPENAI anywhere but OpenAI's own host** - and **GEMINI**, whose
+ * OpenAI-compatible endpoint was registered there until it had a type of its
+ * own, so a model moved over keeps its switch. OpenAI's own chat completions,
  * Azure, Ollama's `/v1` and Anthropic have no video part at all, so a model
  * there never holds the switch on and is never sent one.
  *
@@ -93,7 +99,7 @@ data class ChatParameterSpec(
  * [AudioInput] for the formats each server decodes and the sources). OpenAI's
  * chat completions read it for its audio models, llama.cpp's server for a
  * model loaded with an audio projector, and vLLM for its audio models - so it
- * is declared for **OPENAI** on any host and **LLAMA_CPP**. Azure is reached
+ * is declared for **OPENAI** on any host, **LLAMA_CPP** and **GEMINI**. Azure is reached
  * through its Responses API by default, which has no audio part; Ollama's `/v1`
  * and Anthropic have none either.
  *
@@ -143,7 +149,21 @@ object ChatParameters {
         listOf("none", "minimal", "low", "medium", "high", "xhigh", "max"),
     )
 
+    /**
+     * The efforts Google's OpenAI surface documents for `reasoning_effort`.
+     * `none` is for the 2.5 models only - Gemini 3 cannot stop thinking - and
+     * `minimal` and `xhigh` only on some models; which a model honours is the
+     * model's, and it says so in a 400 where it does not, as OpenAI's do. No
+     * `max`: Google has no such word.
+     */
+    val GEMINI_REASONING_EFFORT_SPEC = ChatParameterSpec(
+        REASONING_EFFORT,
+        ChatParameterKind.CHOICE,
+        listOf("none", "minimal", "low", "medium", "high", "xhigh"),
+    )
+
     private val AZURE = listOf(temperature, topP, REASONING_EFFORT_SPEC)
+    private val GEMINI = listOf(temperature, topP, GEMINI_REASONING_EFFORT_SPEC, takesVideo, takesAudio)
     private val OPENAI_HOSTED = listOf(temperature, topP, OPEN_REASONING_EFFORT_SPEC, takesAudio)
     private val OPENAI_SHAPED =
         listOf(temperature, topP, topK, minP, repeatPenalty, OPEN_REASONING_EFFORT_SPEC, takesVideo, takesAudio)
@@ -165,6 +185,7 @@ object ChatParameters {
         // llama.cpp's own sampler: top-k, min-p and the repeat penalty, as any OpenAI-shaped server takes.
         ProviderType.LLAMA_CPP -> OPENAI_SHAPED
         ProviderType.ANTHROPIC -> ANTHROPIC
+        ProviderType.GEMINI -> GEMINI
         // Neither chats: a decision model answers questions, an image server draws.
         ProviderType.SYSTEM_ONE, ProviderType.STABLE_DIFFUSION_CPP, ProviderType.STABLE_DIFFUSION_WEBUI -> emptyList()
     }

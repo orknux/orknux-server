@@ -772,6 +772,9 @@ class AgentRunTools(
     /** Whether the ask that opened [session] is still working: its turn is going, and reads its inbox between rounds. */
     fun working(session: Long): Boolean = running[session]?.isDone == false
 
+    /** Whether the ask that opened [session] has started and is still waiting for a slot; the chat's side panel says waiting. */
+    fun waitsForSlot(session: Long): Boolean = session in waitingForSlot
+
     fun stillWorking(parent: Long?): Int {
         if (parent == null) return 0
         return held.findByParentSessionIdOrderByCreatedAtAscIdAsc(parent)

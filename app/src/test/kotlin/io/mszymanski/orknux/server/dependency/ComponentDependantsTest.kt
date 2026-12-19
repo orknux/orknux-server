@@ -372,9 +372,10 @@ class ComponentDependantsTest(
             .path("componentDependants.entries[*].name").entityList(String::class.java)
             .containsExactly("Page", "Either")
 
+        // By name within a finder's rows, not in the order they were saved.
         graphQlTester.document(dependants("FUNCTION", checked)).execute()
             .path("componentDependants.entries[*].name").entityList(String::class.java)
-            .containsExactly("Urgent", "Quiet")
+            .containsExactly("Quiet", "Urgent")
     }
 
     private fun group(name: String, vararg members: Long) = WorkflowCondition(

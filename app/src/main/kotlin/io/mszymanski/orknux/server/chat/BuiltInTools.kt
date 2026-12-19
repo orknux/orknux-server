@@ -366,6 +366,20 @@ class BuiltInTools(
              * an opinion about - and only an Always mark would need writing.
              */
             McpStatusTools.STATUS,
+            /*
+             * Offering the person a connection to fill in where they are, the
+             * credential typed on a card the agent never reads. At Offer
+             * (STARTS_OFFERED), like mcp_status, so no migration marks it.
+             * See ConnectionOffers.
+             */
+            ConnectionOffers.OFFER,
+            /*
+             * Reacting to a message in a group chat with an emoji, rather than
+             * writing "ok". Offered only in a group agent's own session. At
+             * Offer (STARTS_OFFERED), like mcp_status, so no migration marks
+             * it. See GroupChatReactTools.
+             */
+            io.mszymanski.orknux.server.groupchat.GroupChatReactTools.REACT,
         )
 
         private val GRANTED_SET = GRANTED.toSet()
@@ -472,6 +486,10 @@ class BuiltInTools(
             AgentTools.VALIDATE,
             // Asked when an MCP tool fails, which is rare: found then rather than carried every turn.
             McpStatusTools.STATUS,
+            // Wanted when a task needs a connection nobody has made, which is rare too.
+            ConnectionOffers.OFFER,
+            // Only a group chat's agents are offered it; found there rather than carried by every agent everywhere.
+            io.mszymanski.orknux.server.groupchat.GroupChatReactTools.REACT,
         )
 
         /** The box tools, which follow Offer and Always like the orknux_* tools while the agent holds a box label. */
@@ -622,9 +640,33 @@ class BuiltInTools(
              * seen instead, and never looked.
              */
             if (name == HTTP_ALLOW_LIST) HTTP.any { it in agent.tools } else
+            briefed(name) ||
             (name !in GRANTED_SET && name !in REACHING_SET && !orknux(name) && !box(name)) ||
                 ceiling == null ||
                 name in agent.requiredTools
+
+        /**
+         * Whether the briefing makes this tool a first step, so that it is in
+         * the array from the first request whatever is marked, whatever the
+         * ceiling and whatever the workspace says about fixing its built-ins -
+         * offered at all, it is carried. The one place this is decided: [carried]
+         * answers it for every caller, and [ToolCeilings.split] keeps these
+         * ahead of anything a cut to the request's size reaches.
+         *
+         * The skill tools because the briefing tells an agent with a skill in
+         * force to skill_load it before its first answer, and lists skills to be
+         * found with skill_list and skill_search. [FIXED_ALWAYS] held them at
+         * Always only while the workspace kept its built-ins fixed; elsewhere an
+         * agent with them at Offer under a ceiling was sent a request with
+         * `"tools": []`, every tool marked "load it first", skill_load among
+         * them - so the first round went on tool_load for the tool the briefing
+         * had named as the first step. Carried for any agent that holds them,
+         * since the server's own skills reach every agent: one that can call
+         * skill_load is one the briefing lists skills to. And `finish_answer`
+         * for the reason V330 marked it: an agent that has to find the way to
+         * end its turn promises to come back and cannot.
+         */
+        fun briefed(name: String): Boolean = name in FIXED_ALWAYS
 
         /**
          * Whether this is one of the orknux_* tools, which follow the same
@@ -748,6 +790,14 @@ class BuiltInTools(
 
         fun lentTo(agent: Agent, shed: ToolShed?): ToolShed? {
             if (shed == null) return null
+            /*
+             * Nothing lent to a model's plain agent, not even what a shed lends
+             * regardless - a chat's widgets and attachments, the session's
+             * scratchpads, a mode's paragraph - and so none of their briefings
+             * either. Every door's lending passes here, which is why the check
+             * is here and not at each door. See [Agent.plainModel].
+             */
+            if (agent.plainModel) return null
             return object : ToolShed {
                 override fun specs(): List<ToolSpec> = shed.specs().filter { granted(agent, it.name) || shed.lentRegardless(it.name) }
 

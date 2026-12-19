@@ -49,6 +49,8 @@ class Boxes(
     /** The address guard every outbound call is put past; see [RemoteBoxClient]. */
     private val probe: io.mszymanski.orknux.connector.connection.ConnectionProbe,
     private val agents: io.mszymanski.orknux.server.agent.AgentRepository,
+    /** What a task was approved, whose boxes are its worker's too; see [labelsNow]. */
+    private val taskGrants: io.mszymanski.orknux.server.task.TaskGrantRepository,
 ) {
 
     /** The local box while it is switched on, then the remote ones by name. */
@@ -98,9 +100,17 @@ class Boxes(
      * the agent fresh, and not the box tools: the watcher fired on a box that
      * `orkbox_list` then said was not there, and `orkbox_open` refused it, in
      * the same turn - and the agent concluded the box was flapping.
+     *
+     * And, for a task's own turn, the labels approved for that task: they are
+     * the task's and not the row's, so reading the row alone refused every
+     * box a person had just approved.
      */
     fun labelsNow(agent: Agent): Set<String> =
-        (agent.id?.takeIf(agents::existsById)?.let { id -> Agent.parseBoxLabels(agents.boxLabelsTextOf(id)) } ?: agent.boxLabels).toSet()
+        (agent.id?.takeIf(agents::existsById)?.let { id -> Agent.parseBoxLabels(agents.boxLabelsTextOf(id)) } ?: agent.boxLabels).toSet() +
+            agent.workingOnTask?.let { task ->
+                taskGrants.findByTaskIdOrderByGrantedAtAscIdAsc(task)
+                    .filter { it.capability == io.mszymanski.orknux.server.task.TaskCapability.BOX }.mapNotNull { it.subject }
+            }.orEmpty()
 
     /**
      * How full [box] is: the sessions working on it against the most it takes,

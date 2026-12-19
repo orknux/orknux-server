@@ -343,22 +343,21 @@ class ChatInSessionTest(
     }
 
     /**
-     * A chat continuing nothing names nobody.
-     *
-     * There is no session to have carried anything out of, so every turn is the
-     * chat's own - which is also the chat that existed before any of this, and
-     * it must read exactly as it did.
+     * A chat on a model continuing nothing reads its turns off a session of its
+     * own, as a chat on an agent does: the person's under their name and the
+     * answers under the model's. It used to keep no session and name nobody;
+     * it answers through the same loop as an agent now (see [ModelChats]).
      */
     @Test
-    fun `an ordinary chat attributes none of its turns`() {
+    fun `a chat on a model names its turns as a chat on an agent does`() {
         val chatId = bareChat(llmSessionId = null, endpoint = serveAnswer("Hello."))
 
         send(chatId, "Anyone there?")
 
         graphQlTester.document("""{ chatMessages(id: $chatId) { role content actor } }""")
             .execute()
-            .path("chatMessages[0].actor").valueIsNull()
-            .path("chatMessages[1].actor").valueIsNull()
+            .path("chatMessages[0].actor").entity(String::class.java).isEqualTo("alice")
+            .path("chatMessages[1].actor").entity(String::class.java).isEqualTo("Stub")
     }
 
     /**
@@ -378,9 +377,11 @@ class ChatInSessionTest(
 
         assertThat(sessions.findAll()).hasSize(1)
         val lines = events.findAll().sortedBy { it.id }
+        // The model's setup is said where its turn starts, as an agent's is: it answers as the bare agent ModelChats makes.
         assertThat(lines.map { it.kind }).containsExactly(
             LlmSessionEventKind.AGENT,
             LlmSessionEventKind.USER,
+            LlmSessionEventKind.AGENT_DETAILS,
             LlmSessionEventKind.AGENT,
         )
         // Whoever typed it, by name - so a run reading this hears a person
@@ -388,8 +389,8 @@ class ChatInSessionTest(
         assertThat(lines[1].actor).isEqualTo("alice")
         assertThat(lines[1].content).isEqualTo("So what do we do about it?")
         // And what answered, under what the chat was talking to.
-        assertThat(lines[2].actor).isEqualTo("Stub")
-        assertThat(lines[2].content).isEqualTo("Raise the pool size.")
+        assertThat(lines[3].actor).isEqualTo("Stub")
+        assertThat(lines[3].content).isEqualTo("Raise the pool size.")
     }
 
     /**
@@ -603,20 +604,21 @@ class ChatInSessionTest(
     }
 
     /**
-     * A chat started any other way still belongs to no session.
-     *
-     * Every chat there has ever been is this chat, and it must cost nothing: no
-     * session opened, no line written, and no key invented on anybody's behalf.
+     * A chat on a model continuing nothing opens one session, its own - on
+     * its conversation's key, which nothing else can arrive at - as a chat on
+     * an agent does. It used to open none: a bare model answered in one call
+     * with nothing to keep. It answers through the agent loop now, which reads
+     * a message written mid-turn, and a goal, out of that session.
      */
     @Test
-    fun `a chat started the ordinary way records nothing`() {
+    fun `a chat on a model continuing nothing opens a session of its own`() {
         val chatId = bareChat(llmSessionId = null, endpoint = serveAnswer("Hello."))
 
         send(chatId, "Anyone there?")
 
-        assertThat(chats.findAll().single().llmSessionId).isNull()
-        assertThat(sessions.findAll()).isEmpty()
-        assertThat(events.findAll()).isEmpty()
+        val chat = chats.findAll().single()
+        assertThat(chat.llmSessionId).isNotNull()
+        assertThat(sessions.findAll().single().sessionKey).endsWith(chat.conversationId)
     }
 
     /**
@@ -1090,14 +1092,6 @@ class ChatInSessionTest(
     }
 
     /**
-     * And a chat with a bare model still opens nothing.
-     *
-     * The rule being bent above is that a chat computes no key, and it is bent
-     * only where a chat has something its thread cannot hold. A bare model
-     * calls no tools, so there is nothing to keep and nothing is invented on
-     * anybody's behalf.
-     */
-    /**
      * Naming a chat asks a model, and nothing else may wait for that.
      *
      * It was one @Transactional method, so on SQLite the database's one writer
@@ -1374,14 +1368,15 @@ class ChatInSessionTest(
     }
 
     @Test
-    fun `a chat with no agent opens no session even after it is used`() {
+    fun `a chat on a model keeps the one session it opened`() {
         val chatId = bareChat(llmSessionId = null, endpoint = serveAnswer("Hello."))
 
         send(chatId, "Anyone there?")
+        val first = chats.findAll().single().llmSessionId
         send(chatId, "Still there?")
 
-        assertThat(chats.findAll().single().llmSessionId).isNull()
-        assertThat(sessions.findAll()).isEmpty()
+        assertThat(chats.findAll().single().llmSessionId).isNotNull().isEqualTo(first)
+        assertThat(sessions.findAll()).hasSize(1)
     }
 
     private fun session(prefix: String, key: String): Long = recorder.open(workspaceId, prefix, key)

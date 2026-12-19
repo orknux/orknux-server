@@ -161,8 +161,9 @@ class ChatOpensOnLastUsedTest(
      * answer would make one old chat enough to keep manufacturing new bare ones
      * indefinitely, which is exactly the door that was being closed.
      *
-     * Built through the repository because there is no longer an API call that
-     * makes one — which is the point being tested.
+     * A chat on a model picked today - `chooseChatModel` - is the same row and
+     * is skipped the same way: the row cannot say whether the model was picked
+     * or its agent deleted, and the page names the model where one was picked.
      */
     @Test
     fun `a chat already on a bare model is skipped rather than repeated`() {

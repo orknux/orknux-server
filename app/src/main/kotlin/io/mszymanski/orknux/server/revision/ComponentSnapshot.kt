@@ -193,6 +193,7 @@ object ComponentSnapshot {
             "agentIds" to agent.agents.toList(),
             "hiddenSkills" to agent.hiddenSkills.toList(),
             "requiredSkills" to agent.requiredSkills.toList(),
+            "embeddedSkills" to agent.embeddedSkills.toList(),
             "requiredTools" to agent.requiredTools.toList(),
             "hiddenTools" to agent.hiddenTools.toList(),
             // Held only to hand on, and the models it may make agents with.
@@ -513,6 +514,7 @@ object ComponentSnapshot {
         }
         if (held.has("hiddenSkills")) agent.hiddenSkills = names(held, "hiddenSkills")
         if (held.has("requiredSkills")) agent.requiredSkills = names(held, "requiredSkills")
+        if (held.has("embeddedSkills")) agent.embeddedSkills = names(held, "embeddedSkills")
         if (held.has("requiredTools")) agent.requiredTools = names(held, "requiredTools")
         if (held.has("hiddenTools")) agent.hiddenTools = names(held, "hiddenTools")
         // A version written before these could hand on nothing and create nothing, which is what it held.

@@ -125,13 +125,16 @@ class IssueNewsDesk(
      * that outlives the saying of it.
      */
     @Transactional
-    fun commented(issue: Issue, actor: String, said: String, commentId: Long? = null) {
+    fun commented(issue: Issue, actor: String, said: String, commentId: Long? = null, unmentioned: String? = null) {
         write(issue, IssueNewsKind.COMMENT, actor, says = said, to = watchers(issue), commentId = commentId)
         // A name written into a comment is addressed to that person whether or
         // not they have anything to do with the issue, which is the whole point
         // of writing it - so it is its own event, and it reaches somebody the
-        // watcher list never would.
-        write(issue, IssueNewsKind.MENTIONED, actor, says = said, to = mentioned(said), commentId = commentId)
+        // watcher list never would. [unmentioned] is a username named for the
+        // record rather than addressed: whoever pressed Start by AI is named in
+        // the agent's announcement, and is not to be told they were mentioned.
+        val addressed = mentioned(said).filterNot { unmentioned != null && it.name.equals(unmentioned, ignoreCase = true) }
+        write(issue, IssueNewsKind.MENTIONED, actor, says = said, to = addressed, commentId = commentId)
     }
 
     /**
@@ -164,6 +167,13 @@ class IssueNewsDesk(
      * rather than as a marker holding an id, so finding them means matching
      * names against what exists. Longest first, or `@Ann` would match inside
      * `@Anna` and tell the wrong person.
+     *
+     * By display name, which is what the composer writes, or by username,
+     * which is what the server writes when it names somebody (the Start by AI
+     * announcement) and what the page draws as a mention too. A username is
+     * matched whole - `@bob` is not `@bobby` - since it has no spaces to make
+     * a prefix unlikely. `everyone` is a username like any other here: the
+     * open-access identity, never a word for everybody.
      */
     private fun mentioned(said: String): List<NewsReader> {
         if (!said.contains('@')) return emptyList()
@@ -172,7 +182,10 @@ class IssueNewsDesk(
         val people = users.findAll().sortedByDescending { it.displayName.length }
         for (person in people) {
             val name = person.displayName
-            if (said.contains("@$name", ignoreCase = true)) found += NewsReader(AssigneeKind.USER, person.username)
+            val byUsername = Regex("(^|[^\\w@])@${Regex.escape(person.username)}(?![\\w-])", RegexOption.IGNORE_CASE)
+            if (said.contains("@$name", ignoreCase = true) || byUsername.containsMatchIn(said)) {
+                found += NewsReader(AssigneeKind.USER, person.username)
+            }
         }
         return found
     }

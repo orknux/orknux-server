@@ -74,7 +74,8 @@ class QuestionTools(
         )
     }.getOrNull()
 
-    private fun readInOrknux(session: Long): Boolean =
+    /** Whether a person reads [session] in Orknux, where a card in it can be pressed: a chat, or the quick chat. */
+    fun readInOrknux(session: Long): Boolean =
         chats.findFirstByLlmSessionId(session) != null ||
             sessions.findById(session).map { it.keyPrefix == io.mszymanski.orknux.server.mcp.QuickChat.SESSION_PREFIX }.orElse(false)
 

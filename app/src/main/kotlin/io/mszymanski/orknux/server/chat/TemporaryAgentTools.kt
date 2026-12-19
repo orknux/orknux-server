@@ -80,6 +80,7 @@ class TemporaryAgentTools(
                         // Null for the parameter left out, which the service refuses: [] is none on purpose.
                         tools = if (args.has(TOOLS)) toolsIn(args.path(TOOLS)) else null,
                         description = text(args, DESCRIPTION),
+                        boxes = args.path(BOXES).takeIf { it.isArray }?.mapNotNull { one -> one.stringValueOpt().orElse(null) },
                     )
                     // A question given with it is put at once, exactly as ask_agent would put it - the same path, the
                     // same session under this one, the same answer to wait for - saving a round that only asked.
@@ -97,6 +98,7 @@ class TemporaryAgentTools(
                             }
                             put("tools", (made.tools + made.requiredTools).distinct().sorted())
                             put("handOn", made.delegatedTools.sorted())
+                            if (made.boxLabels.isNotEmpty()) put("boxes", made.boxLabels)
                             // Said, since a model often leaves tools out by accident and then wonders why nothing was fetched.
                             if ((made.tools + made.requiredTools + made.delegatedTools).isEmpty()) {
                                 put("noTools", "It was given no tools, so it can only answer from what it knows. Give it tools by dismissing it and creating it again with them.")
@@ -169,6 +171,7 @@ class TemporaryAgentTools(
         private const val INSTRUCTIONS = "instructions"
         private const val MODEL_ID = "modelId"
         private const val TOOLS = "tools"
+        private const val BOXES = "boxes"
         private const val VISIBILITY = "visibility"
         private const val DESCRIPTION = "description"
         private const val AGENT = "agent"
@@ -214,6 +217,13 @@ class TemporaryAgentTools(
                                 "required" to listOf(NAME),
                             ),
                         ),
+                    ),
+                    ToolParameterSpec(
+                        BOXES,
+                        "Boxes to lend it, by label - only boxes you hold. A box's tools (orkbox_exec, orkbox_read and " +
+                            "the rest) come with the box: lend the box rather than naming them in tools. Optional.",
+                        required = false,
+                        schema = mapOf("type" to "array", "items" to mapOf("type" to "string")),
                     ),
                     ToolParameterSpec(DESCRIPTION, "A line saying what it does. Optional.", required = false),
                     ToolParameterSpec(

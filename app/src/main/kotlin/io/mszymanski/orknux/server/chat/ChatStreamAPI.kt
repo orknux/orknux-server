@@ -3,7 +3,6 @@ package io.mszymanski.orknux.server.chat
 import com.fasterxml.jackson.annotation.JsonCreator
 import com.fasterxml.jackson.annotation.JsonProperty
 import io.mszymanski.orknux.connector.model.ChatCompletion
-import io.mszymanski.orknux.connector.model.ModelChatClient
 import io.mszymanski.orknux.connector.model.ModelService
 import io.mszymanski.orknux.server.attachment.ChatAttachments
 import io.mszymanski.orknux.server.attachment.InstallationSettings
@@ -71,7 +70,6 @@ class ChatStreamAPI(
     /** "My Claude Code": a chat the person's own Claude Code answers, through the channel plugin. */
     private val claudeCode: io.mszymanski.orknux.server.claude.ClaudeCodeChats,
     private val chats: ChatService,
-    private val client: ModelChatClient,
     /** Only to cost an answer: the prices are the model's. */
     private val models: ModelService,
     private val titles: ChatTitles,
@@ -135,8 +133,19 @@ class ChatStreamAPI(
 
         // Answered by the person's own Claude Code: text in, text out, and no model of ours asked.
         if (claudeCode.isClaudeCode(session)) {
-            if (request.attachmentIds.isNotEmpty()) throw ChatClaudeCodeFilesException()
-            return claudeCodeAnswering(id, request.text, response, session)
+            /*
+             * Files go as download links the plugin fetches with its own credential - only to a plugin that says it
+             * does, and refused before anything is written to one that does not, so they stay in the composer. To a
+             * Claude Code that is not connected they go with the message, whose answer says so, and "Send it again"
+             * sends them too.
+             */
+            val files = if (request.attachmentIds.isEmpty()) {
+                emptyList()
+            } else {
+                if (claudeCode.connected(session.userId) && !claudeCode.takesFiles(session.userId)) throw ChatClaudeCodeFilesException()
+                attachments.claimable(session, request.attachmentIds).onEach { settings.requireUploadable(it.filename, it.sizeBytes) }
+            }
+            return claudeCodeAnswering(id, request.text, response, session, files)
         }
 
         // A video the model may not be sent is refused before anything is claimed or written.
@@ -195,17 +204,30 @@ class ChatStreamAPI(
      * [ChatGeneration], as a model's turn is, so Stop stops the wait and a page
      * that comes back while it waits sees it arrive.
      */
-    private fun claudeCodeAnswering(id: Long, text: String, response: HttpServletResponse, session: ChatSession): StreamingResponseBody {
+    private fun claudeCodeAnswering(
+        id: Long,
+        text: String,
+        response: HttpServletResponse,
+        session: ChatSession,
+        files: List<io.mszymanski.orknux.server.attachment.ChatAttachment> = emptyList(),
+    ): StreamingResponseBody {
         response.setHeader("Cache-Control", "no-cache, no-transform")
         response.setHeader("X-Accel-Buffering", "no")
         // One turn at a time here too: a second message while Claude Code is still answering the first is refused before it is written.
         if (generations.answering(id)) throw ChatAnsweringException()
-        val started = chats.beginClaudeCode(id, text)
-        return claudeCodeStream(id, started, text, response, session)
+        val started = claudeCode.inOrder(id) { chats.beginClaudeCode(id, text, files.mapNotNull { it.id }) }
+        return claudeCodeStream(id, started, text, response, session, files)
     }
 
     /** Claude Code's answer, relayed as a model's is: the half a send and an "ask again" share. */
-    private fun claudeCodeStream(id: Long, started: ChatSession, text: String, response: HttpServletResponse, session: ChatSession): StreamingResponseBody {
+    private fun claudeCodeStream(
+        id: Long,
+        started: ChatSession,
+        text: String,
+        response: HttpServletResponse,
+        session: ChatSession,
+        files: List<io.mszymanski.orknux.server.attachment.ChatAttachment> = emptyList(),
+    ): StreamingResponseBody {
         val asker = SecurityContextHolder.getContext()
         return StreamingResponseBody { _ ->
             val stream = ServerSentEvents(response, mapper)
@@ -219,8 +241,9 @@ class ChatStreamAPI(
                 val begun = System.currentTimeMillis()
                 try {
                     if (started.title != session.title) generation.post("titled", mapOf("title" to started.title))
-                    val answer = claudeCode.ask(started, text, generation.hangup)
-                    chats.finishSend(id, answer)
+                    val answer = claudeCode.ask(started, text, generation.hangup, files)
+                    // Never beside a reply or a message written into the thread at the same moment; see ClaudeCodeChats.inOrder.
+                    claudeCode.inOrder(id) { chats.finishSend(id, answer) }
                     generation.post("chunk", mapOf("text" to answer))
                     generation.post("answered", mapOf<String, Any>())
                     generation.post("done", mapOf("millis" to System.currentTimeMillis() - begun))
@@ -254,8 +277,11 @@ class ChatStreamAPI(
         if (claudeCode.isClaudeCode(session)) {
             response.setHeader("Cache-Control", "no-cache, no-transform")
             response.setHeader("X-Accel-Buffering", "no")
-            val (started, question) = chats.beginClaudeCodeAgain(id)
-            return claudeCodeStream(id, started, question, response, session)
+            // What came with the question goes again with it, and is refused, as a send is, to a plugin that takes no files.
+            val files = chats.filesOfLastQuestion(id)
+            if (files.isNotEmpty() && claudeCode.connected(session.userId) && !claudeCode.takesFiles(session.userId)) throw ChatClaudeCodeFilesException()
+            val (started, question) = claudeCode.inOrder(id) { chats.beginClaudeCodeAgain(id) }
+            return claudeCodeStream(id, started, question, response, session, files)
         }
         return answering(id, { chats.beginRegenerate(id) }, said = null, response = response, session = session, voice = voice) {
             chats.abandonRegenerate(id)
@@ -409,8 +435,9 @@ class ChatStreamAPI(
              * turn, which is what this used to fall back to. The turn found
              * running may end between the claim failing and the join, leaving
              * nothing to join and the chat idle, so the claim is tried again a
-             * few times. A join that is refused - a bare model, which reads
-             * nothing mid-turn - is said in words, and nothing is written.
+             * few times. A join that is refused - a chat nobody of ours
+             * answers, which reads nothing mid-turn - is said in words, and
+             * nothing is written.
              */
             var claimed = false
             var refusal: Throwable? = null
@@ -499,25 +526,11 @@ class ChatStreamAPI(
                      * back, and what it thought on the way - and those are the
                      * things somebody watching a minute of silence wanted. So
                      * the answer lands whole and the working lands as it
-                     * happens. A bare model calls no tools; what it can have is
-                     * thinking, and that streams beside the answer.
+                     * happens. A chat on a model answers through the same loop,
+                     * as the bare agent it stands for (see [ModelChats]), so its
+                     * answer lands the same way.
                      */
-                    val answer = if (start.agentId == null) {
-                        // A bare model on llama.cpp reads its prompt for as long as an agent's does.
-                        val reading = WritingProgress(
-                            generation.watch(links),
-                            settings.writingProgressMillis().toLong(),
-                            settings.readingShownAfterSeconds() * 1000L,
-                        )
-                        client.stream(
-                            start.modelId,
-                            start.turns,
-                            onThinking = { piece -> send("thinking", mapOf("text" to piece)) },
-                            hangup = hangup,
-                            onReading = reading::reading,
-                            reasoningEffort = start.reasoningEffort,
-                        ) { piece -> send("chunk", mapOf("text" to piece)) }
-                    } else {
+                    val answer = run {
                         /*
                          * The watcher is built once and lent twice: to the round
                          * itself, and to the tools, because the drawing tool has
@@ -696,6 +709,8 @@ class ChatStreamAPI(
         @PathVariable id: Long,
         response: HttpServletResponse,
         @RequestParam(defaultValue = "false") wait: Boolean = false,
+        /** With `wait`: the `woken` of the turn this page followed last, so one woken since is not missed between two waits. */
+        @RequestParam(required = false) after: Long? = null,
     ): StreamingResponseBody {
         pages.require(io.mszymanski.orknux.server.modules.OrknuxModule.CHATS)
         val session = chats.session(id) ?: throw ChatSessionNotFoundException(id)
@@ -706,12 +721,14 @@ class ChatStreamAPI(
         val current = generations.current(id)
         return StreamingResponseBody { _ ->
             val stream = ServerSentEvents(response, mapper)
-            val generation = if (wait) awaitWoken(stream, id) ?: return@StreamingResponseBody else current
+            val generation = if (wait) awaitWoken(stream, id, after) ?: return@StreamingResponseBody else current
             if (generation == null) {
                 runCatching { stream.send("idle", mapOf<String, Any>()) }
                 return@StreamingResponseBody
             }
-            if (runCatching { stream.send("following", mapOf<String, Any>()) }.isFailure) return@StreamingResponseBody
+            // A woken turn says which it is, for the page's next wait to start after.
+            val announced: Map<String, Any> = if (generation.woken) mapOf("woken" to generation.wokenSeq) else emptyMap()
+            if (runCatching { stream.send("following", announced) }.isFailure) return@StreamingResponseBody
             relay(stream, generation) {}
         }
     }
@@ -723,11 +740,11 @@ class ChatStreamAPI(
      * `waiting` says so at once, pings keep the connection and notice the page
      * leaving, and the turn is then followed exactly as an asked one.
      */
-    private fun awaitWoken(stream: ServerSentEvents, id: Long): ChatGeneration? {
+    private fun awaitWoken(stream: ServerSentEvents, id: Long, after: Long?): ChatGeneration? {
         if (runCatching { stream.send("waiting", mapOf<String, Any>()) }.isFailure) return null
         val gone = java.util.concurrent.atomic.AtomicBoolean(false)
         return try {
-            readers.whileReading(stream, gone = { gone.set(true) }) { generations.awaitWoken(id) { gone.get() } }
+            readers.whileReading(stream, gone = { gone.set(true) }) { generations.awaitWoken(id, after) { gone.get() } }
         } catch (_: InterruptedException) {
             null
         }

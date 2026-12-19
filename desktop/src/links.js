@@ -67,8 +67,8 @@ function classify(target, port) {
 }
 
 /**
- * What a link's right-click menu offers, in order: `tab` and `window` for a
- * page of ours, `outside` for what only the operating system can open, and
+ * What a link's right-click menu offers, in order: `tab`, `side` and `window`
+ * for a page of ours, `outside` for what only the operating system can open, and
  * `copy` for every link.
  *
  * A page of ours opens in a new tab or a new window of this app, never in the
@@ -76,15 +76,18 @@ function classify(target, port) {
  * there signs in again. The web is the opposite - a site opened inside the app
  * has no address bar and no way back - so it still goes out, and is the only
  * thing that does. A file the page made (blob:) has no address a second page
- * could load, so it is only copied.
+ * could load, so it is only copied. `side` - a pane beside the page, tabs.js's
+ * openOnSide - is ours alone for the same reason as a tab: the web is never
+ * shown inside the app, so its link offers the browser and nothing on the side.
  *
  * @param {{kind: string, url: string}} link what classify() said
- * @returns {{action: 'tab'|'window'|'outside'|'copy', label: string}[]}
+ * @returns {{action: 'tab'|'side'|'window'|'outside'|'copy', label: string}[]}
  */
 function linkMenu(link) {
   const items = [];
   if (link.kind === 'ours' && !link.url.startsWith('blob:')) {
     items.push({ action: 'tab', label: 'Open link in new tab' });
+    items.push({ action: 'side', label: 'Open link on the side' });
     items.push({ action: 'window', label: 'Open link in new window' });
   } else if (link.kind === 'outside') {
     items.push({ action: 'outside', label: /^https?:/.test(link.url) ? 'Open link in browser' : 'Open link' });

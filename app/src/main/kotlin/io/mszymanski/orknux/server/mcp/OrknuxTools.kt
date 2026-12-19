@@ -1512,6 +1512,7 @@ class OrknuxTools(
                 "skillCatalogs" to view.skillCatalogs,
                 "hiddenSkills" to view.hiddenSkills,
                 "alwaysSkills" to view.requiredSkills,
+                "embeddedSkills" to view.embeddedSkills,
                 "memoryCatalogs" to view.memoryCatalogs,
                 "secretCatalogs" to view.secretCatalogs,
                 "variableCatalogs" to view.variableCatalogs,

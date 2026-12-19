@@ -32,6 +32,8 @@ class TaskWorkerTest {
         // The copy is never saved, so it was never saved by anybody.
         "lastModifiedAt",
         "lastModifiedBy",
+        // The copy is the task's own turn, which the agent's row is not.
+        "workingOnTask",
     )
 
     private val agents = mock(AgentRepository::class.java)
@@ -102,5 +104,22 @@ class TaskWorkerTest {
 
         assertThat(copy.mcpServers).containsExactly("grafana", "kibana")
         assertThat(agent.mcpServers).containsExactly("grafana")
+    }
+
+    /** A box approved for the task is the worker's, beside the agent's own, and the copy says whose turn it is. */
+    @Test
+    fun `an approved box joins the agent's own labels`() {
+        val agent = Agent(id = 7, workspaceId = 3, name = "Ops", type = AgentType.LLM, modelId = 11, boxLabelsText = "linux")
+        `when`(agents.findById(7)).thenReturn(Optional.of(agent))
+        `when`(models.findById(11)).thenReturn(Optional.of(LlmModel(id = 11, providerId = 1, name = "Stub", modelId = "stub")))
+        `when`(grants.findByTaskIdOrderByGrantedAtAscIdAsc(1)).thenReturn(
+            listOf(TaskGrant(taskId = 1, requestId = null, capability = TaskCapability.BOX, subject = "local", grantedBy = "alice")),
+        )
+
+        val copy = worker.of(Task(id = 1, workspaceId = 3, title = "Build", prompt = "Build", agentId = 7, modelId = 11, createdBy = "alice", turnsAllowed = 10, secondsAllowed = 600)).agent
+
+        assertThat(copy.boxLabels).containsExactly("linux", "local")
+        assertThat(copy.workingOnTask).isEqualTo(1L)
+        assertThat(agent.boxLabels).containsExactly("linux")
     }
 }

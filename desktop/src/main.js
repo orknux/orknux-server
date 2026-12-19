@@ -673,6 +673,7 @@ function contextMenu(tabs, tab, params, contents) {
     const link = classify(params.linkURL, remote ?? (server === null ? null : server.port));
     const actions = {
       tab: () => open(tabs, link.url, { after: tab }),
+      side: () => tabs.openOnSide(link.url, tab),
       window: () => openWindow(link.url),
       outside: () => follow(link),
       // A mail link copies as the address, which is what gets pasted into a mail.

@@ -32,7 +32,7 @@ class AnthropicListingTest {
         server.createContext("/v1/models") { exchange ->
             val body = """
                 {"data":[
-                  {"type":"model","id":"claude-sonnet-5-5","display_name":"Claude Sonnet 5.5","created_at":"2026-09-01T00:00:00Z"},
+                  {"type":"model","id":"claude-sonnet-5-5","display_name":"Claude Sonnet 5.5","created_at":"2026-09-01T00:00:00Z","max_input_tokens":1000000,"max_tokens":128000},
                   {"type":"model","id":"claude-haiku-5-5","display_name":"Claude Haiku 5.5","created_at":"2026-09-01T00:00:00Z"}
                 ],"has_more":false,"first_id":"claude-sonnet-5-5","last_id":"claude-haiku-5-5"}
             """.trimIndent().toByteArray()
@@ -54,6 +54,10 @@ class AnthropicListingTest {
 
             assertThat(listed).describedAs(listed.toString()).isInstanceOf(ModelProviderProbe.Listing.Models::class.java)
             assertThat((listed as ModelProviderProbe.Listing.Models).ids).containsExactly("claude-sonnet-5-5", "claude-haiku-5-5")
+            // The limits Anthropic's Models API says per model, which Add Model and Test Connection fill in.
+            assertThat(listed.details["claude-sonnet-5-5"]?.contextWindow).isEqualTo(1_000_000)
+            assertThat(listed.details["claude-sonnet-5-5"]?.maxOutput).isEqualTo(128_000)
+            assertThat(listed.details["claude-haiku-5-5"]).isNull()
         } finally {
             server.stop(0)
         }

@@ -103,13 +103,14 @@ class AgentAPI(
      */
     /**
      * The skills a fresh agent has in front of it every turn rather than on
-     * offer. Watchers, because the user asked for it to be Always: checking
-     * something periodically is a choice an agent makes in the middle of a
-     * task, and one that has to decide to read the skill first reaches for
-     * finish_answer with a wake-up instead. V338 gives it to the agents that
-     * predate this.
+     * offer. None: Watchers was here (V338) so an agent would read it before
+     * reaching for a wake-up, and it cost every conversation - a "hi"
+     * included - a skill_load before the first answer. The briefing's
+     * [io.mszymanski.orknux.server.chat.AgentBriefing.HOW_YOU_RUN] says what a
+     * watcher is and points at the skill instead, and V757 takes it off the
+     * agents V338 gave it to.
      */
-    private val STARTING_ALWAYS_SKILLS = listOf("watchers")
+    private val STARTING_ALWAYS_SKILLS = emptyList<String>()
 
     private fun startingCatalogs(): MutableList<String> = defaultGrants.pluginSkillCatalogs()
 
@@ -560,6 +561,20 @@ class AgentAPI(
         if (input.requiredSkills != null) {
             agent.requiredSkills =
                 input.requiredSkills.map { it.trim() }.filter { it.isNotEmpty() }.distinct().toMutableList()
+            val always = agent.requiredSkills.map { it.lowercase() }.toSet()
+            agent.embeddedSkills = agent.embeddedSkills.filterNot { it.lowercase() in always }.toMutableList()
+        }
+        /*
+         * Always and Embedded are two answers to one question - how a skill is
+         * put in force - so a skill holds one of them. The list a request names
+         * takes the skill from the other, and where a request names both,
+         * Embedded is the one kept.
+         */
+        if (input.embeddedSkills != null) {
+            agent.embeddedSkills =
+                input.embeddedSkills.map { it.trim() }.filter { it.isNotEmpty() }.distinct().toMutableList()
+            val embedded = agent.embeddedSkills.map { it.lowercase() }.toSet()
+            agent.requiredSkills = agent.requiredSkills.filterNot { it.lowercase() in embedded }.toMutableList()
         }
         /*
          * A mark on a skill that is hidden says two things at once, and the
@@ -569,6 +584,7 @@ class AgentAPI(
          */
         val hiddenIds = agent.hiddenSkills.map { it.lowercase() }.toSet()
         agent.requiredSkills = agent.requiredSkills.filterNot { it.lowercase() in hiddenIds }.toMutableList()
+        agent.embeddedSkills = agent.embeddedSkills.filterNot { it.lowercase() in hiddenIds }.toMutableList()
         if (input.tools != null) {
             /*
              * One list in, two out. Issue #455.
@@ -1422,6 +1438,8 @@ data class UpdateAgentInput(
     val hiddenSkills: List<String>? = null,
     /** Skills whose page is in front of it every turn, by id; null leaves them alone. Issue #480. */
     val requiredSkills: List<String>? = null,
+    /** Skills whose page is written out in its system turn, by id; null leaves them alone. A skill named here leaves [requiredSkills]. */
+    val embeddedSkills: List<String>? = null,
     /** Which of the workspace's tools it may call; null leaves the grant alone. */
     val tools: List<String>? = null,
     /** Which of the workspace's connections it may name; null leaves the grant alone. */
@@ -1509,6 +1527,8 @@ data class AgentView(
     val hiddenSkills: List<String>,
     /** And the ones in front of it every turn. Issue #480. */
     val requiredSkills: List<String>,
+    /** And the ones written out in its system turn, with nothing to load. */
+    val embeddedSkills: List<String>,
     val tools: List<String>,
     /** Which of the workspace's connections it may name when a tool takes one. */
     val connectionIds: List<Long>,
@@ -1572,6 +1592,7 @@ data class AgentView(
         skillCatalogs = agent.skillCatalogs.toList(),
         hiddenSkills = agent.hiddenSkills.toList(),
         requiredSkills = agent.requiredSkills.toList(),
+        embeddedSkills = agent.embeddedSkills.toList(),
         // Its grants and the built-ins it has not hidden, as one list: what the
         // form draws its rows from, and what it sends back. Issue #455.
         // And the orknux_* tools it has not hidden, while the grant is on.
@@ -1664,7 +1685,7 @@ private class AgentLists(private val loaded: List<Pair<KMutableProperty1<Agent, 
         private val LISTS = listOf(
             Agent::mcpServers, Agent::memoryCatalogs, Agent::secretCatalogs, Agent::variableCatalogs, Agent::recipeVariables,
             Agent::skillCatalogs, Agent::hiddenSkills,
-            Agent::requiredSkills, Agent::tools, Agent::requiredTools, Agent::hiddenTools,
+            Agent::requiredSkills, Agent::embeddedSkills, Agent::tools, Agent::requiredTools, Agent::hiddenTools,
             Agent::connections, Agent::agents, Agent::delegatedTools, Agent::blockedTools, Agent::creatableModelIds,
         ) as List<KMutableProperty1<Agent, MutableList<*>>>
 

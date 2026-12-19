@@ -181,6 +181,10 @@ class SessionFlagConcealedTest(
         val bobsFile = asBob { String(requireNotNull(csv.download(session, null, null).body), StandardCharsets.UTF_8) }
         assertThat(bobsFile).contains(LOOKUP).doesNotContain(SessionFlagTools.FLAG).doesNotContain(NOTE).doesNotContain(ToolSearchTools.FIND)
         assertThat(String(requireNotNull(csv.download(session, null, null).body), StandardCharsets.UTF_8)).contains(SessionFlagTools.FLAG)
+        // And as text to copy, which reads the CSV's own lines.
+        val bobsText = asBob { requireNotNull(csv.text(session, null, null, null).body) }
+        assertThat(bobsText).contains(LOOKUP).doesNotContain(SessionFlagTools.FLAG).doesNotContain(NOTE).doesNotContain(ToolSearchTools.FIND)
+        assertThat(requireNotNull(csv.text(session, null, null, null).body)).contains(SessionFlagTools.FLAG)
 
         /* ---- orknux_session, which an agent or an MCP client reads and may hand to a person ---- */
         val read = orknux.run(OrknuxScope(workspaceId = workspaceId), "orknux_session", """{"id":$session,"limit":100}""")

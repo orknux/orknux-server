@@ -178,9 +178,18 @@ class ChatWake(
                     generation.post("chunk", mapOf("text" to said.content))
                 }
                 is ChatCompletion.Failed -> {
-                    log.warn("Chat {} woke and could not answer: {}", id, said.reason)
-                    // Said to a page following it, as a turn somebody sent says its failure.
-                    if (!ledger.stopping) generation.post("error", mapOf("reason" to said.reason))
+                    /*
+                     * Stopped on purpose - Stop pressed, which hangs the turn up - is not a failure: the typed
+                     * path says nothing of it either. A goal's iteration stopped this way showed "Nobody was left
+                     * to read the answer" in red under the conversation.
+                     */
+                    if (generation.hangup.hungUp) {
+                        log.debug("Chat {} woke and was stopped while answering", id)
+                    } else {
+                        log.warn("Chat {} woke and could not answer: {}", id, said.reason)
+                        // Said to a page following it, as a turn somebody sent says its failure.
+                        if (!ledger.stopping) generation.post("error", mapOf("reason" to said.reason))
+                    }
                 }
                 is ChatCompletion.CalledTools -> Unit
             }

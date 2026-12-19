@@ -226,6 +226,21 @@ object SkillFormat {
         return FormatCheck(true)
     }
 
+    /**
+     * The skill without its frontmatter: what is written into a system turn
+     * under the skill's name, where the name and description fenced at the top
+     * would only say again what the heading already says. Content that does
+     * not open with a closed fence is returned as it is, trimmed.
+     */
+    fun body(content: String): String {
+        val lines = content.lines()
+        val first = lines.indexOfFirst { it.isNotBlank() }
+        if (first == -1 || lines[first].trim() != FENCE) return content.trim()
+        val closing = lines.drop(first + 1).indexOfFirst { it.trim() == FENCE }
+        if (closing == -1) return content.trim()
+        return lines.drop(first + closing + 2).joinToString("\n").trim()
+    }
+
     /** What a new skill starts as: the shape, with the parts named. */
     fun starter(name: String, description: String?): String = """
         $FENCE

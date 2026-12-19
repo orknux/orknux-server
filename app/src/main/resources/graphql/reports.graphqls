@@ -32,6 +32,15 @@ extend type Query {
     matches, as it does the totals. Administrators.
     """
     usageSeries(filter: UsageReportFilter): [UsageDay!]!
+    """
+    Tokens by model over a period, a page at a time: one row per model called,
+    with its provider and workspace. The totals cover every model the filter
+    matches, not only the page; `search` is the people report's and is not
+    applied. `order` is one of MODEL, MODEL_ID, PROVIDER, WORKSPACE, CALLS,
+    INPUT, CACHED, OUTPUT, COST, SESSIONS, PEOPLE, LAST_USED, or left out for
+    tokens, biggest first. Administrators.
+    """
+    modelUsageReport(filter: UsageReportFilter, page: Int, size: Int, order: String, ascending: Boolean): ModelUsageReport!
 }
 
 extend type Mutation {
@@ -67,6 +76,12 @@ input UsageReportFilter {
     search: String
     "The Tools report alone: where the tools come from, as one of its origins' keys."
     origin: String
+    """
+    A regular expression, found ignoring case in a model's name or its model
+    id; only those models' calls are counted, by every usage report and series.
+    One that is not a regular expression, or takes too long, is refused.
+    """
+    modelPattern: String
 }
 
 type UsageReport {
@@ -105,6 +120,50 @@ type UsagePerson {
     cost: String
     partlyUnpriced: Boolean!
     lastActiveAt: String!
+}
+
+type ModelUsageReport {
+    inputTokens: Float!
+    cachedInputTokens: Float!
+    outputTokens: Float!
+    "From the prices on each model called, as a decimal; null where none was priced."
+    cost: String
+    "Whether some call's model had no price, so cost is part of the whole."
+    partlyUnpriced: Boolean!
+    "Model calls - every round of every turn."
+    calls: Int!
+    sessions: Int!
+    "How many people prompted these models, Unattributed not counted."
+    people: Int!
+    "How many models there are across every page."
+    total: Int!
+    rows: [ModelUsageRow!]!
+}
+
+"One model's use over the period."
+type ModelUsageRow {
+    "The model's own id in this installation."
+    id: ID!
+    "What the model is called here; null once it was removed."
+    name: String
+    "What its provider's API is given, e.g. gpt-4o; null once it was removed."
+    modelId: String
+    "Null once the model or its provider was removed."
+    providerName: String
+    providerType: ProviderType
+    workspaceId: ID!
+    "Null once the workspace was removed."
+    workspaceName: String
+    calls: Int!
+    inputTokens: Float!
+    cachedInputTokens: Float!
+    outputTokens: Float!
+    cost: String
+    partlyUnpriced: Boolean!
+    sessions: Int!
+    "People who prompted its calls, Unattributed not counted."
+    people: Int!
+    lastUsedAt: String!
 }
 
 "One day of the report, in the server's zone."

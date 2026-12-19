@@ -7,7 +7,7 @@
     <parent>
         <groupId>io.mszymanski</groupId>
         <artifactId>orknux-server</artifactId>
-        <version>1.6.3</version>
+        <version>1.7.0</version>
         <relativePath>../pom.xml</relativePath>
     </parent>
 
@@ -1018,6 +1018,11 @@
                             own tests (ScriptGuardTest) set their bounds directly and are unaffected.
                         -->
                         <orknux.script.heap-pressure-percent>100</orknux.script.heap-pressure-percent>
+                        <!-- And the same for plugins, which read their own setting: left at 85 it
+                             stopped PythonPluginTest's plugin as "taking more of the heap than the
+                             server could spare" on 1.6.3's tag build, a test the suite's own cached
+                             contexts had filled the heap for. -->
+                        <orknux.plugin.heap-pressure-percent>100</orknux.plugin.heap-pressure-percent>
                         <!-- No cluster lease. One JVM here holds several contexts
                              on one database, and they are not replicas of each
                              other: on the inline engine the second would wait a

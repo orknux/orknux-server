@@ -1011,6 +1011,8 @@ orknux:
     goal.iterations.default: ${ORKNUX_TUNING_GOAL_ITERATIONS_DEFAULT:5}
     goal.iterations.most: ${ORKNUX_TUNING_GOAL_ITERATIONS_MOST:20}
     goal.review.chars: ${ORKNUX_TUNING_GOAL_REVIEW_CHARS:20000}
+    # The total of an agent's Embedded skills written into its system turn; the rest are cut and loaded instead.
+    embedded.skills.characters: ${ORKNUX_TUNING_EMBEDDED_SKILLS_CHARACTERS:20000}
     # Group chats: how often agents may answer each other after a person speaks, and how much of the chat an agent reads.
     group.chat.agent.replies: ${ORKNUX_TUNING_GROUP_CHAT_AGENT_REPLIES:3}
     group.chat.context.messages: ${ORKNUX_TUNING_GROUP_CHAT_CONTEXT_MESSAGES:60}
@@ -1022,6 +1024,10 @@ orknux:
     admin.workspace.rows.most: ${ORKNUX_TUNING_ADMIN_WORKSPACE_ROWS_MOST:100}
     # How many flags an agent may hold open on one conversation, for Admin > Reports > Flags.
     session.flags.most: ${ORKNUX_TUNING_SESSION_FLAGS_MOST:10}
+    # The copy's last resort: a clipboard takes tens of MB. The CSV download is never cut.
+    session.transcript.copy.characters: ${ORKNUX_TUNING_SESSION_TRANSCRIPT_COPY_CHARACTERS:20000000}
+    # A tool's arguments or answer longer than this is shortened in the copy, so every line still fits.
+    session.transcript.copy.field.characters: ${ORKNUX_TUNING_SESSION_TRANSCRIPT_COPY_FIELD_CHARACTERS:4000}
     tools.searches.at.once: ${ORKNUX_TUNING_TOOLS_SEARCHES_AT_ONCE:8}
     tool.result.window.percent: ${ORKNUX_TUNING_TOOL_RESULT_WINDOW_PERCENT:10}
     # One character a token: an SVG measured 1.3 on Qwen, so two let a 10% share take 15%.
@@ -1243,6 +1249,12 @@ orknux:
     shell.command.seconds: ${ORKNUX_TUNING_SHELL_COMMAND_SECONDS:900}
     # A chat answered by the person's own Claude Code, through the Orknux channel plugin.
     claude.code.turn.seconds: ${ORKNUX_TUNING_CLAUDE_CODE_TURN_SECONDS:300}
+    # A message the plugin has not taken after this long: the chat says it is waiting for Claude Code.
+    claude.code.unread.seconds: ${ORKNUX_TUNING_CLAUDE_CODE_UNREAD_SECONDS:4}
+    # The download links a message's files go to the person's Claude Code plugin with: used once, then gone.
+    claude.code.file.minutes: ${ORKNUX_TUNING_CLAUDE_CODE_FILE_MINUTES:30}
+    # How much of a chat's thread the plugin's history tool reads back at once, for a Claude Code session started again.
+    claude.code.history.messages: ${ORKNUX_TUNING_CLAUDE_CODE_HISTORY_MESSAGES:50}
     # Connecting the Orknux clients with a one-time code instead of an access token.
     client.pairing.code.minutes: ${ORKNUX_TUNING_CLIENT_PAIRING_CODE_MINUTES:5}
     client.credential.idle.days: ${ORKNUX_TUNING_CLIENT_CREDENTIAL_IDLE_DAYS:30}

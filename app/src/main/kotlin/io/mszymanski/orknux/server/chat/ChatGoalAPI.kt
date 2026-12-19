@@ -30,7 +30,7 @@ class ChatGoalAPI(
     @QueryMapping
     fun chatGoal(@Argument chatId: Long): ChatGoalView? {
         own(chatId)
-        return goals.current(chatId)?.let(::ChatGoalView)
+        return goals.current(chatId)?.takeIf { it.dismissedAt == null }?.let(::ChatGoalView)
     }
 
     @MutationMapping
@@ -56,6 +56,13 @@ class ChatGoalAPI(
     fun stopChatGoal(@Argument chatId: Long): ChatGoalView? {
         own(chatId)
         return goals.stop(chatId, currentUser())?.let(::ChatGoalView)
+    }
+
+    /** Puts the chat's finished goal away; refused while it runs. Answers true where there was one to put away. */
+    @MutationMapping
+    fun dismissChatGoal(@Argument chatId: Long): Boolean {
+        own(chatId)
+        return goals.dismiss(chatId) != null
     }
 
     private fun own(chatId: Long) {

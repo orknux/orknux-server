@@ -32,6 +32,8 @@ class GroupChatAPI(
     private val audit: WorkspaceAuditRecorder,
     /** Whether this door is switched off in Admin -> Settings -> Modules. */
     private val pages: io.mszymanski.orknux.server.modules.ModuleSwitches,
+    /** The composer's sentence completion, asked as a chat's is; see [groupChatCompletion]. */
+    private val sentences: io.mszymanski.orknux.server.chat.ChatSentences,
 ) {
 
     @QueryMapping
@@ -82,10 +84,55 @@ class GroupChatAPI(
         return describe(group)
     }
 
+    /** The thread, each message with the reactions on it. */
     @QueryMapping
     fun groupChatMessages(@Argument id: Long): List<GroupChatMessageView> {
         val group = chats.requireMember(id)
-        return chats.thread(group).map(GroupChatMessageView::of)
+        val reacted = chats.reactions(group).groupBy { it.messageIndex }
+        return chats.thread(group).map { GroupChatMessageView.of(it, reacted[it.index].orEmpty().map(GroupChatReactionView::of)) }
+    }
+
+    /**
+     * Puts an emoji on a message, or takes the caller's own back with
+     * [on] false; the message's reactions as they now are. A member's, as
+     * reading is: anybody else is answered as though there were no such group
+     * chat. Every page following it is told with a `reaction` frame. Not
+     * audited, as a message is not - it is the conversation.
+     */
+    @MutationMapping
+    fun reactToGroupChatMessage(
+        @Argument groupChatId: Long,
+        @Argument messageIndex: Int,
+        @Argument emoji: String,
+        @Argument on: Boolean,
+    ): List<GroupChatReactionView> {
+        pages.require(io.mszymanski.orknux.server.modules.OrknuxModule.GROUP_CHATS)
+        val group = chats.requireMember(groupChatId)
+        val me = chats.membersOf(groupChatId).first { it.userId == chats.currentUser() }
+        chats.react(group, me, messageIndex, emoji, on)?.let { hub.post(groupChatId, "reaction", GroupChatReactionFrame.of(it, on)) }
+        return chats.reactionsOn(groupChatId, messageIndex).map(GroupChatReactionView::of)
+    }
+
+    /**
+     * How the sentence the caller is typing in a group chat might go on, from
+     * the workspace's completion model - the one-to-one composer's suggestion,
+     * asked with the channel's latest lines. A query: nothing is written. A
+     * member's only, as reading the thread is; null where there is nothing to
+     * suggest or Channels is switched off.
+     */
+    @QueryMapping
+    fun groupChatCompletion(@Argument id: Long, @Argument text: String): String? {
+        val group = chats.requireMember(id)
+        if (!pages.allows(io.mszymanski.orknux.server.modules.OrknuxModule.GROUP_CHATS)) return null
+        val me = chats.currentUser()
+        return sentences.inGroupChat(
+            workspaceId = group.workspaceId,
+            key = "$id:$me",
+            title = if (group.direct) null else group.title,
+            recent = chats.thread(group).map { it.authorName to it.content },
+            writer = chats.nameOf(me),
+            typed = text,
+        )
     }
 
     /**
@@ -96,6 +143,17 @@ class GroupChatAPI(
     fun groupChatNotices(@Argument id: Long): List<GroupChatNoticeView> {
         val group = chats.requireMember(id)
         return chats.notices(group).map(GroupChatNoticeView::of)
+    }
+
+    /**
+     * Where each member of a group chat - people and agents - has read up to:
+     * the read receipts under its messages. One entry per member who has read
+     * anything, at the newest message they have.
+     */
+    @QueryMapping
+    fun groupChatReads(@Argument id: Long): List<GroupChatReadView> {
+        val group = chats.requireMember(id)
+        return chats.reads(group)
     }
 
     @QueryMapping
@@ -356,6 +414,20 @@ data class GroupChatMemberView(
     val mention: String,
 )
 
+/**
+ * How far one member has read, and when they got there; also what the `read`
+ * frame carries. [index] is the newest message's place in the thread.
+ */
+data class GroupChatReadView(
+    val memberId: String,
+    val kind: GroupChatMemberKind,
+    val username: String?,
+    val agentId: String?,
+    val name: String,
+    val index: Int,
+    val at: String?,
+)
+
 /** One message as the page draws it; also what the `message` frame carries. */
 data class GroupChatMessageView(
     val index: Int,
@@ -364,16 +436,58 @@ data class GroupChatMessageView(
     val agentId: String?,
     val authorName: String,
     val at: String?,
+    /** The emoji put on it, in the order they were; empty on a message just said. */
+    val reactions: List<GroupChatReactionView> = emptyList(),
 ) {
     companion object {
-        fun of(said: GroupSaid) = GroupChatMessageView(
+        fun of(said: GroupSaid, reactions: List<GroupChatReactionView> = emptyList()) = GroupChatMessageView(
             index = said.index,
             content = said.content,
             username = said.userId,
             agentId = said.agentId?.toString(),
             authorName = said.authorName,
             at = said.at?.format(DateTimeFormatter.ISO_OFFSET_DATE_TIME),
+            reactions = reactions,
         )
+    }
+}
+
+/** One emoji one member put on a message, as the page groups them into chips. */
+data class GroupChatReactionView(
+    val emoji: String,
+    val kind: GroupChatMemberKind,
+    val username: String?,
+    val agentId: String?,
+    val name: String,
+    val at: String,
+) {
+    companion object {
+        fun of(reaction: GroupChatReaction) = GroupChatReactionView(
+            emoji = reaction.emoji,
+            kind = if (reaction.userId != null) GroupChatMemberKind.PERSON else GroupChatMemberKind.AGENT,
+            username = reaction.userId,
+            agentId = reaction.agentId?.toString(),
+            name = reaction.authorName,
+            at = reaction.reactedAt.format(DateTimeFormatter.ISO_OFFSET_DATE_TIME),
+        )
+    }
+}
+
+/** What the `reaction` frame carries: a reaction put on ([on]) or taken back, and the message's place. */
+data class GroupChatReactionFrame(
+    val index: Int,
+    val on: Boolean,
+    val emoji: String,
+    val kind: GroupChatMemberKind,
+    val username: String?,
+    val agentId: String?,
+    val name: String,
+    val at: String,
+) {
+    companion object {
+        fun of(reaction: GroupChatReaction, on: Boolean): GroupChatReactionFrame = GroupChatReactionView.of(reaction).let {
+            GroupChatReactionFrame(reaction.messageIndex, on, it.emoji, it.kind, it.username, it.agentId, it.name, it.at)
+        }
     }
 }
 

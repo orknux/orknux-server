@@ -205,6 +205,43 @@ app.whenReady().then(async () => {
   check('merging the outermost line leaves one pane with every tab', across.layoutTree.panes().length === 1 && across.layoutTree.root.tabs.length === 4, across.layoutTree.root.tabs);
   check('and one page fills the window', across.list.filter((tab) => tab.view.getVisible()).length === 1 && across.active.view.getBounds().width === place.width);
 
+  // "Open link on the side": the page the link was on stays on the left, the link opens in a pane on the right.
+  const reading = across.active;
+  const sideTab = across.openOnSide(page('S1'), reading);
+  await pause(800);
+  const sidePanes = () => across.layoutTree.panes();
+  check('a link on the side cuts a pane on the right of the page it was on', sidePanes().length === 2
+    && sidePanes()[0].tabs.includes(reading.id) && JSON.stringify(sidePanes()[1].tabs) === JSON.stringify([sideTab.id]), sidePanes().map((one) => one.tabs));
+  check('and shows the link there, beside the page', sideTab.contents.getURL() === page('S1') && sideTab.view.getVisible() && reading.view.getVisible()
+    && sideTab.view.getBounds().x > reading.view.getBounds().x + reading.view.getBounds().width - 1, { left: reading.view.getBounds(), right: sideTab.view.getBounds() });
+  const shutters = () => broad.webContents.executeJavaScript(`[...document.querySelectorAll('.close-pane')].filter((one) => !one.hidden).length`);
+  check('each pane of a split window has its own close', (await shutters()) === 2);
+
+  // The line between them dragged, then another link: it replaces what is on the side, at the width it was given.
+  const line = across.arranged().dividers[0];
+  await drag({ x: place.x + line.x + 2, y: place.y + 400 }, { x: place.x + line.x + 2 + 200, y: place.y + 400 });
+  await release();
+  const dragged = across.layoutTree.root.ratio;
+  check('the line between the page and the side drags', dragged > 0.6, dragged);
+  const again = across.openOnSide(page('S2'), reading);
+  await pause(800);
+  check('a second link on the side replaces the first, in the same pane', again === sideTab && sidePanes().length === 2 && sideTab.contents.getURL() === page('S2'), sideTab.contents.getURL());
+  check('which keeps the width it was dragged to', across.layoutTree.root.ratio === dragged, across.layoutTree.root.ratio);
+
+  // Its ×, pressed with the pointer: the side goes and the page has the window again.
+  const shut = await broad.webContents.executeJavaScript(
+    `(() => { const r = [...document.querySelectorAll('.close-pane')].filter((one) => !one.hidden)[1].getBoundingClientRect(); return { x: r.x + r.width / 2, y: r.y + r.height / 2 }; })()`,
+  );
+  await pointer('mousemove', place.x + Math.round(shut.x), place.y + Math.round(shut.y));
+  await pointer('click', 1);
+  await pause(600);
+  check('the side pane\'s close takes it away', sidePanes().length === 1 && !across.list.includes(sideTab), sidePanes().map((one) => one.tabs));
+  check('and leaves no close on a window of one pane', (await shutters()) === 0);
+  check('the page has the whole window again', reading.view.getBounds().width === place.width, reading.view.getBounds());
+  const fresh = across.openOnSide(page('S3'), reading);
+  await pause(600);
+  check('with the side closed, the next link opens a new one', sidePanes().length === 2 && fresh !== sideTab && fresh.contents.getURL() === page('S3'));
+
   console.log(failures === 0 ? 'ALL PASSED' : `${failures} FAILED`);
   app.exit(failures === 0 ? 0 : 1);
 }).catch((failure) => {

@@ -91,6 +91,26 @@ class ChatAPITest(
     }
 
     @Test
+    fun `searching what was said finds the chat whatever the case, and only that chat`() {
+        val foundry = startChat("Azure setup")
+        startChat("Something else")
+        val conversation = sessions.findAll().single { it.id == foundry }.conversationId
+        history.saveAll(conversation, listOf(UserMessage("Put the budget on orknux-foundry"), AssistantMessage("Done: 100% of it.")))
+
+        // It ran ILIKE, which SQLite does not know: every search there failed, and the page showed nothing found.
+        graphQlTester.document("""{ chatsMentioning(workspaceId: $workspaceId, text: "FOUNDRY") }""")
+            .execute()
+            .path("chatsMentioning").entityList(String::class.java).containsExactly(foundry.toString())
+        graphQlTester.document("""{ chatsMentioning(workspaceId: $workspaceId, text: "foundryD") }""")
+            .execute()
+            .path("chatsMentioning").entityList(String::class.java).hasSize(0)
+        // A percent sign is searched for, not taken as a wildcard.
+        graphQlTester.document("""{ chatsMentioning(workspaceId: $workspaceId, text: "100%") }""")
+            .execute()
+            .path("chatsMentioning").entityList(String::class.java).containsExactly(foundry.toString())
+    }
+
+    @Test
     fun `pinning, renaming and the order the sidebar draws in`() {
         val first = startChat("Write unit tests")
         val second = startChat("Setup CI pipeline")

@@ -51,6 +51,16 @@ class ModelAPI(
     private val limits: ModelCallLimits,
 ) {
 
+    /**
+     * What kind of model a listed id probably is, for the Add Model dialog to
+     * put the ones of the chosen Type first and mark the rest - Gemini lists
+     * embeddings, image and video makers and research agents beside its chat
+     * models, and nothing in a listing says which is which. Read off the id;
+     * null where it says nothing.
+     */
+    @SchemaMapping(typeName = "DiscoveredModel", field = "kindGuess")
+    fun kindGuess(model: DiscoveredModelView): String? = guessKind(model.modelId)
+
     /** What an empty answer limit on a model's page means; read per request, as the limit is. Issue #644. */
     @SchemaMapping(typeName = "Model", field = "answerLimitMinutesInherited")
     fun answerLimitMinutesInherited(model: LlmModelView): Int = limits.answer().toMinutes().toInt()
@@ -541,3 +551,22 @@ class UsageRangeInvalidException(val which: String, val said: String) : RuntimeE
 
 /** What a draft check said: whether the provider answered, and its words. */
 data class ModelProviderCheck(val connected: Boolean, val message: String)
+
+/**
+ * A listed id's likely kind, read off the words vendors put in their ids: a
+ * [ModelKind] name, OTHER for an agent or tool that is no model to chat with,
+ * or null where the id says nothing - most chat models.
+ */
+fun guessKind(modelId: String): String? {
+    val id = modelId.lowercase().substringAfterLast('/')
+    fun has(vararg words: String) = words.any { id.contains(it) }
+    return when {
+        has("embed") -> ModelKind.EMBEDDING.name
+        has("whisper", "transcribe", "speech-to-text") -> ModelKind.TRANSCRIPTION.name
+        has("tts", "text-to-speech") -> ModelKind.SPEECH.name
+        has("dall-e", "imagen", "image") -> ModelKind.IMAGE.name
+        has("veo", "sora", "video") -> ModelKind.VIDEO.name
+        has("deep-research", "antigravity", "robotics", "live", "realtime", "moderation", "computer-use", "decision", "genie", "lyria", "aqa") -> "OTHER"
+        else -> null
+    }
+}
