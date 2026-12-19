@@ -28,7 +28,7 @@
     "dist:win:store": "electron-builder --win nsis msi -c.extraMetadata.orknux.packageUpdate=false"
   },
   "devDependencies": {
-    "electron": "44.5.1",
+    "electron": "44.9.1",
     "electron-builder": "26.16.1"
   },
   "dependencies": {
