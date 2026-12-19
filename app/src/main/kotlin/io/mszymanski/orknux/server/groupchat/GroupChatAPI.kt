@@ -89,7 +89,11 @@ class GroupChatAPI(
     fun groupChatMessages(@Argument id: Long): List<GroupChatMessageView> {
         val group = chats.requireMember(id)
         val reacted = chats.reactions(group).groupBy { it.messageIndex }
-        return chats.thread(group).map { GroupChatMessageView.of(it, reacted[it.index].orEmpty().map(GroupChatReactionView::of)) }
+        val thread = chats.thread(group)
+        val replies = thread.mapNotNull { it.parentIndex }.groupingBy { it }.eachCount()
+        return thread.map {
+            GroupChatMessageView.of(it, reacted[it.index].orEmpty().map(GroupChatReactionView::of), replies[it.index] ?: 0)
+        }
     }
 
     /**
@@ -314,10 +318,10 @@ class GroupChatAPI(
      * are in, and everybody following hears them at once.
      */
     @MutationMapping
-    fun sendGroupChatMessage(@Argument id: Long, @Argument text: String): GroupChatMessageView {
+    fun sendGroupChatMessage(@Argument id: Long, @Argument text: String, @Argument parentIndex: Int?): GroupChatMessageView {
         pages.require(io.mszymanski.orknux.server.modules.OrknuxModule.GROUP_CHATS)
         chats.requireMember(id)
-        val said = chats.sayAsPerson(id, chats.currentUser(), text)
+        val said = chats.sayAsPerson(id, chats.currentUser(), text, replyTo = parentIndex)
         val view = GroupChatMessageView.of(said)
         hub.post(id, "message", view)
         answering.heard(id, said)
@@ -438,9 +442,16 @@ data class GroupChatMessageView(
     val at: String?,
     /** The emoji put on it, in the order they were; empty on a message just said. */
     val reactions: List<GroupChatReactionView> = emptyList(),
+    /** Where it is a reply: the place of the message whose thread it is in. Null on a message of the channel itself. */
+    val parentIndex: Int? = null,
+    /**
+     * How many replies the thread this message opened holds. Nought on a message just said, and on a reply:
+     * a page counts a `message` frame carrying a [parentIndex] against that parent as it arrives.
+     */
+    val replyCount: Int = 0,
 ) {
     companion object {
-        fun of(said: GroupSaid, reactions: List<GroupChatReactionView> = emptyList()) = GroupChatMessageView(
+        fun of(said: GroupSaid, reactions: List<GroupChatReactionView> = emptyList(), replyCount: Int = 0) = GroupChatMessageView(
             index = said.index,
             content = said.content,
             username = said.userId,
@@ -448,6 +459,8 @@ data class GroupChatMessageView(
             authorName = said.authorName,
             at = said.at?.format(DateTimeFormatter.ISO_OFFSET_DATE_TIME),
             reactions = reactions,
+            parentIndex = said.parentIndex,
+            replyCount = replyCount,
         )
     }
 }

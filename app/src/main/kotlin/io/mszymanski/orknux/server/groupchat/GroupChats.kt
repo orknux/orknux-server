@@ -30,6 +30,8 @@ data class GroupSaid(
     val agentId: Long?,
     val authorName: String,
     val at: OffsetDateTime?,
+    /** The place of the message this is a reply to, or null for a message of the channel itself. */
+    val parentIndex: Int? = null,
 )
 
 /**
@@ -287,6 +289,7 @@ class GroupChats(
                 agentId = line?.agentId,
                 authorName = line?.authorName ?: if (message.messageType == MessageType.USER) "somebody" else "an agent",
                 at = line?.saidAt,
+                parentIndex = line?.parentIndex,
             )
         }
     }
@@ -327,30 +330,53 @@ class GroupChats(
         }
     }
 
-    /** What [username] says, put on the end of the thread. */
-    fun sayAsPerson(groupId: Long, username: String, text: String): GroupSaid {
+    /**
+     * What [username] says, put on the end of the thread - as a reply under
+     * [replyTo] when that is given. [replyTo] is any message of the channel; a
+     * reply to a reply is a reply under the message that opened its thread.
+     */
+    fun sayAsPerson(groupId: Long, username: String, text: String, replyTo: Int? = null): GroupSaid {
         val message = text.trim()
         if (message.isEmpty()) throw GroupChatMessageEmptyException()
-        return append(groupId, message, userId = username, agentId = null, name = nameOf(username))
+        return append(groupId, message, userId = username, agentId = null, name = nameOf(username), replyTo = replyTo)
     }
 
-    /** What an agent answered, put on the end of the thread. */
-    fun sayAsAgent(groupId: Long, agent: Agent, text: String): GroupSaid =
-        append(groupId, text.trim(), userId = null, agentId = agent.id, name = agent.name)
+    /** What an agent answered, put on the end of the thread - under [replyTo]'s thread when it answered one. */
+    fun sayAsAgent(groupId: Long, agent: Agent, text: String, replyTo: Int? = null): GroupSaid =
+        append(groupId, text.trim(), userId = null, agentId = agent.id, name = agent.name, replyTo = replyTo)
 
-    private fun append(groupId: Long, text: String, userId: String?, agentId: Long?, name: String): GroupSaid =
+    /**
+     * The message that opened the thread [index] belongs to: [index] itself
+     * where it is a message of the channel, its parent where it is a reply.
+     * Null where nothing was said at [index].
+     */
+    fun rootOf(groupId: Long, index: Int): Int? {
+        val group = groups.findByIdOrNull(groupId) ?: return null
+        if (index < 0 || index >= history.findByConversationId(group.conversationId).size) return null
+        return lines.findByGroupChatIdOrderByMessageIndexAsc(groupId).firstOrNull { it.messageIndex == index }?.parentIndex ?: index
+    }
+
+    private fun append(groupId: Long, text: String, userId: String?, agentId: Long?, name: String, replyTo: Int? = null): GroupSaid =
         synchronized(locks.computeIfAbsent(groupId) { Any() }) {
             requireNotNull(
                 writing.execute {
                     val group = groups.findByIdOrNull(groupId) ?: throw GroupChatNotFoundException(groupId)
                     val thread = history.findByConversationId(group.conversationId)
+                    /*
+                     * Threads are a channel's. A direct conversation is one line of talk between two people, and a
+                     * reply there is refused rather than quietly stored as a message of the conversation.
+                     */
+                    val parent = replyTo?.let { at ->
+                        if (group.direct) throw DirectChatNoThreadsException()
+                        rootOf(groupId, at) ?: throw GroupChatMessageNotFoundException(at)
+                    }
                     val message = if (userId != null) UserMessage(text) else AssistantMessage(text)
                     history.saveAll(group.conversationId, thread + message)
                     val now = OffsetDateTime.now()
                     lines.save(
                         GroupChatLine(
                             groupChatId = groupId, messageIndex = thread.size, userId = userId, agentId = agentId,
-                            authorName = name.take(TITLE_LENGTH), saidAt = now,
+                            authorName = name.take(TITLE_LENGTH), saidAt = now, parentIndex = parent,
                         ),
                     )
                     group.lastMessageAt = now
@@ -367,7 +393,7 @@ class GroupChats(
                         if (userId != null) it.seen = thread.size + 1
                         read(it, thread.size)
                     }
-                    GroupSaid(thread.size, text, userId, agentId, name, now)
+                    GroupSaid(thread.size, text, userId, agentId, name, now, parent)
                 },
             )
         }

@@ -52,8 +52,8 @@ extend type Mutation {
     "The caller leaves. The last person cannot. On a direct conversation it hides it for the caller until somebody writes in it again."
     leaveGroupChat(id: ID!): Boolean!
 
-    "Says something. The agents it wakes answer afterwards, and every page following the group chat hears both."
-    sendGroupChatMessage(id: ID!, text: String!): GroupChatMessage!
+    "Says something. The agents it wakes answer afterwards, and every page following the group chat hears both. With parentIndex it is a reply in the thread of that message - a channel's only; a direct conversation refuses it."
+    sendGroupChatMessage(id: ID!, text: String!, parentIndex: Int): GroupChatMessage!
 
     "Puts an emoji on a message of a group chat, or with on false takes the caller's own back; the message's reactions as they now are. Members only; every page following it hears a reaction frame."
     reactToGroupChatMessage(groupChatId: ID!, messageIndex: Int!, emoji: String!, on: Boolean!): [GroupChatReaction!]!
@@ -126,6 +126,10 @@ type GroupChatMessage {
     agentId: ID
     authorName: String!
     at: String
+    "Where it is a reply: the place of the message whose thread it is in. Null for a message of the channel itself."
+    parentIndex: Int
+    "How many replies are in the thread this message opened; nought on a reply, which opens none."
+    replyCount: Int!
     "The emoji put on it, in the order they were put on: one per member per emoji."
     reactions: [GroupChatReaction!]!
 }
