@@ -47,6 +47,7 @@ class ChatAPI(
     /** Whether this door is switched off in Admin -> Settings -> Modules. */
     private val pages: io.mszymanski.orknux.server.modules.ModuleSwitches,
     private val errorRecords: io.mszymanski.orknux.server.errors.ErrorRecordRepository,
+    private val mapper: tools.jackson.databind.ObjectMapper,
 ) {
 
     /**
@@ -387,6 +388,55 @@ class ChatAPI(
         val session = chats.session(id) ?: return false
         requireOwn(session)
         return chats.delete(id)
+    }
+
+    /**
+     * Lists conversations held inside a Claude export without saving anything.
+     * Used by the import dialog for both single files and bulk folder scans.
+     */
+    @QueryMapping
+    fun claudeChatImportPreview(
+        @Argument workspaceId: Long,
+        @Argument content: String,
+        @Argument filename: String?,
+    ): List<ClaudeChatImportPreviewView> {
+        requireChat()
+        requireWorkspaceAccess(workspaceId)
+        val maxBytes = settings.maxFileSizeMb().coerceAtLeast(1L) * 1024L * 1024L
+        return ClaudeChatImport.parse(mapper, content, filename, maxBytes).map { conv ->
+            ClaudeChatImportPreviewView(
+                id = conv.id,
+                title = conv.title,
+                format = conv.format,
+                messageCount = conv.messages.size,
+                updatedAt = (conv.updatedAt ?: conv.createdAt)?.format(DateTimeFormatter.ISO_OFFSET_DATE_TIME),
+            )
+        }
+    }
+
+    /**
+     * Imports one or more conversations from a Claude.ai JSON/ZIP export or
+     * Claude Code JSONL transcript as new chats owned by the caller.
+     */
+    @MutationMapping
+    fun importClaudeChats(@Argument input: ImportClaudeChatInput): List<ChatSessionView> {
+        requireChat()
+        requireWorkspaceAccess(input.workspaceId)
+        val maxBytes = settings.maxFileSizeMb().coerceAtLeast(1L) * 1024L * 1024L
+        val parsed = ClaudeChatImport.parse(mapper, input.content, input.filename, maxBytes)
+        val selected = input.conversationIds?.takeIf { it.isNotEmpty() }?.toSet()
+            ?.let { wanted -> parsed.filter { it.id in wanted } }
+            ?: parsed
+        if (selected.isEmpty()) throw ChatImportEmptyException()
+        val names = Names()
+        return chats.importClaudeChats(
+            workspaceId = input.workspaceId,
+            userId = currentUser(),
+            imported = selected,
+            agentId = input.agentId,
+            modelId = input.modelId.takeIf { input.agentId == null },
+            useClaudeCode = input.claudeCode == true,
+        ).map { describe(it, names, unread = 0) }
     }
 
     /**

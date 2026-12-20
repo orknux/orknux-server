@@ -1,0 +1,43 @@
+# Importing conversations from Claude (claude.ai exports and Claude Code transcripts).
+
+"Which Claude export format a file held."
+enum ClaudeChatImportFormat {
+    "A claude.ai conversation export (conversations.json, a single conversation JSON, or its .zip)."
+    CLAUDE_AI
+    "A Claude Code session transcript (.jsonl)."
+    CLAUDE_CODE
+}
+
+"One conversation found in a Claude export, shown before importing."
+type ClaudeChatImportPreview {
+    id: String!
+    title: String!
+    format: ClaudeChatImportFormat!
+    messageCount: Int!
+    updatedAt: String
+}
+
+input ImportClaudeChatInput {
+    workspaceId: ID!
+    "The exported file content: raw JSON/JSONL text, or a base64 data URL (including for .zip exports)."
+    content: String!
+    filename: String
+    "Which conversation ids from the export to import; all of them where omitted."
+    conversationIds: [String!]
+    "Optional agent to continue the imported chat(s) with."
+    agentId: ID
+    "Optional chat model to continue the imported chat(s) with, when no agentId is given."
+    modelId: ID
+    "When true, hand the imported chat(s) to the caller's My Claude Code session."
+    claudeCode: Boolean
+}
+
+extend type Query {
+    "Lists conversations inside a Claude export without saving anything."
+    claudeChatImportPreview(workspaceId: ID!, content: String!, filename: String): [ClaudeChatImportPreview!]!
+}
+
+extend type Mutation {
+    "Imports one or more conversations from a Claude export as new chats owned by the caller."
+    importClaudeChats(input: ImportClaudeChatInput!): [ChatSession!]!
+}
