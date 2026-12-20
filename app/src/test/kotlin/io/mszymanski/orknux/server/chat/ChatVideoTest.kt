@@ -145,7 +145,9 @@ class ChatVideoTest(
         assertThat(history.findByConversationId(conversation).map { it.text.orEmpty() }).noneMatch { it.contains("base64") }
         val before = sent.size
         stream(chatId, "And after that?")
-        assertThat(sent.drop(before)).isNotEmpty().allSatisfy { body ->
+        // This turn's requests only: the chat's title is asked for from its first message, video and
+        // all, and that request can land after the next turn has begun.
+        assertThat(sent.drop(before).filter { it.contains("And after that?") }).allSatisfy { body ->
             assertThat(body).doesNotContain("video_url").doesNotContain("data:video/")
         }
     }
