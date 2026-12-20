@@ -162,7 +162,8 @@ class TaskPauseTest(
         switchModel(false)
 
         assertThat(loop.advance(taskId)).isInstanceOf(TaskTurn.Paused::class.java)
-        assertThat(requireNotNull(tasks.findByIdOrNull(taskId)).status).isEqualTo(TaskStatus.RUNNING)
+        // Held before it ever took a place, so it is still what it was made as: a place is what makes it RUNNING (#41).
+        assertThat(requireNotNull(tasks.findByIdOrNull(taskId)).status).isEqualTo(TaskStatus.QUEUED)
         assertThat(asked.get()).isZero()
         val paused = graphQlTester.document("{ task(id: $taskId) { paused { kind reason modelName } } }").execute()
         paused.path("task.paused.kind").entity(String::class.java).isEqualTo("MODEL_OFF")
@@ -231,7 +232,8 @@ class TaskPauseTest(
 
         assertThat(off).contains("\"tasks_paused\":[$taskId]")
         assertThat(loop.advance(taskId)).isInstanceOf(TaskTurn.Paused::class.java)
-        assertThat(requireNotNull(tasks.findByIdOrNull(taskId)).status).isEqualTo(TaskStatus.RUNNING)
+        // Held before it ever took a place, so it is still what it was made as: a place is what makes it RUNNING (#41).
+        assertThat(requireNotNull(tasks.findByIdOrNull(taskId)).status).isEqualTo(TaskStatus.QUEUED)
 
         val on = orknuxTools.run(
             OrknuxScope(workspaceId = workspaceId, mayWrite = true),

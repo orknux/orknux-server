@@ -150,7 +150,13 @@ class TaskLoop(
          * on. Before the allowance is checked, so a held task is not also
          * reported out of turns. Issue #40.
          */
-        pauses.holding(task)?.let { return TaskTurn.Paused(pauses.pollFor(task)) }
+        pauses.holding(task)?.let {
+            // Held, so it is not asking for a place: left in the queue it would keep the head of it,
+            // and every task behind it, until its silence was noticed. It keeps the time it began to
+            // wait, so it comes back where it stood. Issues #40 and #41.
+            bulkheads.forget(taskId)
+            return TaskTurn.Paused(pauses.pollFor(task))
+        }
 
         spent(task)?.let { return end(task, TaskStatus.FAILED, it, said = null) }
 
