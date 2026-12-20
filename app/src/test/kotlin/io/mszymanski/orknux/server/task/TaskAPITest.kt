@@ -235,6 +235,50 @@ class TaskAPITest(
     }
 
     /**
+     * A task mid-turn says so through the API. Issue #42.
+     *
+     * `turnsSpent` is finished turns, so the list read 0 of 5000 for a task an
+     * hour into its first. Beside it now: the rounds of the turn in progress,
+     * and when the newest line of its log was written - and neither for a task
+     * that is in no turn and has written nothing.
+     */
+    @Test
+    fun `a task mid-turn says its rounds and when its last step was recorded, alone and in a list`() {
+        val busy = parked("Busy")
+        val idle = parked("Idle")
+        val row = tasks.findById(busy).orElseThrow()
+        row.status = TaskStatus.RUNNING
+        row.waitingUntil = null
+        row.turnRounds = 37
+        tasks.save(row)
+        val sessionId = requireNotNull(row.sessionId)
+        recorder.userSaid(sessionId, "alice", "Do the thing")
+        recorder.note(sessionId, "A step.")
+        val last = requireNotNull(sessions.findById(sessionId).orElseThrow().lastEventAt)
+        val newest = events.findAll().filter { it.sessionId == sessionId }.maxBy { requireNotNull(it.id) }
+        assertThat(last.toInstant()).isEqualTo(newest.at.toInstant())
+
+        graphQlTester.document(
+            """query { task(id: $busy) { turnsSpent turnsAllowed roundsThisTurn lastStepAt } }""",
+        ).execute()
+            .path("task.turnsSpent").entity(Int::class.java).isEqualTo(0)
+            .path("task.turnsAllowed").entity(Int::class.java).isEqualTo(10)
+            .path("task.roundsThisTurn").entity(Int::class.java).isEqualTo(37)
+            .path("task.lastStepAt").entity(String::class.java)
+            .satisfies { assertThat(java.time.OffsetDateTime.parse(it).toInstant()).isEqualTo(last.toInstant()) }
+
+        graphQlTester.document(
+            """query { workspaceTasks(workspaceId: $workspaceId) { content { id roundsThisTurn lastStepAt } } }""",
+        ).execute()
+            .path("workspaceTasks.content[*].id").entityList(Long::class.java).containsExactly(idle, busy)
+            .path("workspaceTasks.content[0].roundsThisTurn").valueIsNull()
+            .path("workspaceTasks.content[0].lastStepAt").valueIsNull()
+            .path("workspaceTasks.content[1].roundsThisTurn").entity(Int::class.java).isEqualTo(37)
+            .path("workspaceTasks.content[1].lastStepAt").entity(String::class.java)
+            .satisfies { assertThat(java.time.OffsetDateTime.parse(it).toInstant()).isEqualTo(last.toInstant()) }
+    }
+
+    /**
      * Approving grants the one thing that was asked for, and says who said yes.
      *
      * The absence of an "approve everything" is the point of the feature, so

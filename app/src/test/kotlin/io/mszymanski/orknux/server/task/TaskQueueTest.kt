@@ -292,6 +292,29 @@ class TaskQueueTest(
         assertThat(bulkheads.queuedTasks()).doesNotContain(taskId)
     }
 
+    @Test
+    fun `a queued task whose agent is switched off leaves the queue, and the task behind it takes the place`() {
+        val first = taskFor(serve { finishing("Done.") })
+        val second = taskFor(serve { finishing("Done.") })
+        val release = hold()
+        assertThat(loop.advance(first)).isInstanceOf(TaskTurn.Queued::class.java)
+        assertThat(loop.advance(second)).isInstanceOf(TaskTurn.Queued::class.java)
+        assertThat(bulkheads.queuedTasks()).containsExactly(first, second)
+
+        val agent = requireNotNull(agents.findByIdOrNull(requireNotNull(requireNotNull(tasks.findByIdOrNull(first)).agentId)))
+        agent.enabled = false
+        agents.save(agent)
+
+        assertThat(loop.advance(first)).isInstanceOf(TaskTurn.Paused::class.java)
+        assertThat(bulkheads.queuedTasks()).describedAs("a held task asks for no place").containsExactly(second)
+        release()
+
+        // Not behind the held one any longer: the place that came free is its to take.
+        assertThat(loop.advance(second)).isNotInstanceOf(TaskTurn.Queued::class.java)
+        assertThat(requireNotNull(tasks.findByIdOrNull(second)).status).isEqualTo(TaskStatus.DONE)
+        assertThat(requireNotNull(tasks.findByIdOrNull(first)).status).isEqualTo(TaskStatus.QUEUED)
+    }
+
     private fun Task.queuePosition(): Int = views.of(this).queuePosition!!
 
     /** Takes the one place by an agent turn on a thread of its own, until the returned function is called. */

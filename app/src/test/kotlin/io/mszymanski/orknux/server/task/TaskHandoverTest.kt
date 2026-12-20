@@ -17,6 +17,7 @@ import io.mszymanski.orknux.server.workspace.WorkspaceRepository
 import org.assertj.core.api.Assertions.assertThat
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
+import org.mockito.Answers
 import org.mockito.ArgumentMatchers.anyLong
 import org.mockito.Mockito.doAnswer
 import org.mockito.Mockito.mock
@@ -223,6 +224,14 @@ class TaskHandoverTest(
         assertThat(tasks.findByIdOrNull(id)?.status).isEqualTo(TaskStatus.DONE)
     }
 
+    @Test
+    fun `a turn before the test installs its answer is held even when the mock is reset`() {
+        val starting = RecordingLoop().recordingTaskLoop()
+        assertThat(starting.advance(31L)).isInstanceOf(TaskTurn.Paused::class.java)
+        reset(starting)
+        assertThat(starting.advance(31L)).isInstanceOf(TaskTurn.Paused::class.java)
+    }
+
     /** A task stopped for permission, with the request still open. */
     private fun parked(): Long {
         val task = tasks.save(
@@ -289,7 +298,12 @@ class TaskHandoverTest(
 
         @Bean
         @Primary
-        fun recordingTaskLoop(): TaskLoop = mock(TaskLoop::class.java)
+        fun recordingTaskLoop(): TaskLoop = mock(TaskLoop::class.java, Answer<Any?> { call ->
+            // The engine can pick up a carried task before @BeforeEach, or during reset.
+            // Hold it without touching another test's row. A default answer survives reset.
+            if (call.method.name == TaskLoop::advance.name) TaskTurn.Paused(TaskProperties().patience)
+            else Answers.RETURNS_DEFAULTS.answer(call)
+        })
     }
 
     private companion object {

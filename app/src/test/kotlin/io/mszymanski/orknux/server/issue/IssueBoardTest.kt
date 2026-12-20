@@ -9,6 +9,9 @@ import org.springframework.beans.factory.annotation.Autowired
 import org.springframework.boot.graphql.test.autoconfigure.tester.AutoConfigureGraphQlTester
 import org.springframework.boot.test.context.SpringBootTest
 import org.springframework.graphql.test.tester.ExecutionGraphQlServiceTester
+import org.springframework.security.authentication.UsernamePasswordAuthenticationToken
+import org.springframework.security.core.authority.SimpleGrantedAuthority
+import org.springframework.security.core.context.SecurityContextHolder
 import org.springframework.security.test.context.support.WithMockUser
 
 /**
@@ -138,5 +141,72 @@ class IssueBoardTest(
         drawnAfterMove.path("issueBoard.columns[?(@.status == 'IN_PROGRESS')].issues[*].title").entityList(String::class.java).hasSize(0)
         drawnAfterMove.path("issueBoard.columns[?(@.status == 'CLOSED')].issues[*].title").entityList(String::class.java)
             .containsExactly("Filed in progress")
+    }
+    /**
+     * Export: a row per issue the board's query finds, column by column and
+     * then in the query's order, as rows for a CSV and as a workbook from the
+     * reports' writer - the number a number, the headings the caller's.
+     */
+    @Test
+    fun `a board exports the issues it shows, by column and then in its order, as rows and as a workbook`() {
+        val id = graphQlTester.document(
+            """mutation { createIssueBoard(workspaceId: $workspaceId, name: "Urgent: p1/p2", query: "labels = p1 OR status = In_progress ORDER BY number DESC") { id } }""",
+        ).execute().errors().verify().path("createIssueBoard.id").entity(Long::class.java).get()
+
+        val exported = graphQlTester.document("""{ issueBoardExport(id: $id) { name columns rows workbook } }""").execute().errors().verify()
+        exported.path("issueBoardExport.columns").entityList(String::class.java)
+            .containsExactly("Number", "Title", "Type", "Status", "Assignee", "Reporter", "Labels", "Created", "Updated", "URL")
+        @Suppress("UNCHECKED_CAST")
+        val rows = exported.path("issueBoardExport.rows").entity(List::class.java).get() as List<List<String?>>
+        // Open before In progress, as the columns stand; within Open, the query's order - number, descending.
+        assertThat(rows.map { it[1] }).containsExactly("Crash when saving a draft", "Login fails on Safari", "Export is slow")
+        assertThat(rows.map { it[3] }).containsExactly("Open", "Open", "In progress")
+        val safari = rows[1]
+        assertThat(safari[0]).isEqualTo("1")
+        assertThat(safari[2]).isNull()
+        assertThat(safari[4]).isNull()
+        assertThat(safari[5]).isEqualTo("alice")
+        assertThat(safari[6]).isEqualTo("p1, web")
+        assertThat(safari[7]).matches("""\d{4}-\d\d-\d\dT\d\d:\d\d(:\d\d)?(Z|[+-]\d\d:\d\d)""")
+        assertThat(safari[8]).matches("""\d{4}-\d\d-\d\dT\d\d:\d\d(:\d\d)?(Z|[+-]\d\d:\d\d)""")
+        assertThat(safari[9]).endsWith("/workspace/$workspaceId/issues/1")
+
+        val encoded = exported.path("issueBoardExport.workbook").entity(String::class.java).get()
+        org.apache.poi.xssf.usermodel.XSSFWorkbook(java.io.ByteArrayInputStream(java.util.Base64.getDecoder().decode(encoded))).use { book ->
+            val sheet = book.getSheetAt(0)
+            assertThat(sheet.sheetName).isEqualTo("Urgent  p1 p2")
+            assertThat(sheet.lastRowNum).isEqualTo(3)
+            assertThat(sheet.getRow(0).getCell(1).stringCellValue).isEqualTo("Title")
+            assertThat(sheet.getRow(2).getCell(0).numericCellValue).isEqualTo(1.0)
+            assertThat(sheet.getRow(2).getCell(1).stringCellValue).isEqualTo("Login fails on Safari")
+            assertThat(sheet.getRow(3).getCell(3).stringCellValue).isEqualTo("In progress")
+        }
+
+        // The page's own headings are written over the same rows; a list of another length is refused.
+        val polish = listOf("Numer", "Tytuł", "Typ", "Status", "Przypisane do", "Zgłaszający", "Etykiety", "Utworzono", "Zmieniono", "URL")
+        graphQlTester.document("""query(${'$'}c: [String!]) { issueBoardExport(id: $id, columns: ${'$'}c) { columns rows } }""").variable("c", polish)
+            .execute().errors().verify().path("issueBoardExport.columns").entityList(String::class.java).containsExactly(*polish.toTypedArray())
+        graphQlTester.document("""{ issueBoardExport(id: $id, columns: ["Number"]) { rows } }""").execute().errors().satisfy { assertThat(it).isNotEmpty() }
+    }
+
+    /** Whoever cannot open the board cannot export it either: the same refusal, and no rows. */
+    @Test
+    fun `a board is not exported to somebody who cannot see its workspace`() {
+        val id = graphQlTester.document(
+            """mutation { createIssueBoard(workspaceId: $workspaceId, name: "Everything", query: "") { id } }""",
+        ).execute().errors().verify().path("createIssueBoard.id").entity(Long::class.java).get()
+
+        // The workspace names no role, so it is the administrators' alone.
+        val admin = SecurityContextHolder.getContext().authentication
+        SecurityContextHolder.getContext().authentication =
+            UsernamePasswordAuthenticationToken("bob", "n/a", listOf(SimpleGrantedAuthority("ROLE_USERS")))
+        try {
+            graphQlTester.document("""{ issueBoard(id: $id) { total } }""").execute()
+                .errors().satisfy { assertThat(it.single().message).isEqualTo("No board with id $id") }
+            graphQlTester.document("""{ issueBoardExport(id: $id) { rows workbook } }""").execute()
+                .errors().satisfy { assertThat(it.single().message).isEqualTo("No board with id $id") }
+        } finally {
+            SecurityContextHolder.getContext().authentication = admin
+        }
     }
 }

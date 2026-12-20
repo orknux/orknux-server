@@ -28,6 +28,9 @@ import org.junit.jupiter.api.Test
 import org.springframework.beans.factory.annotation.Autowired
 import org.springframework.boot.graphql.test.autoconfigure.tester.AutoConfigureGraphQlTester
 import org.springframework.boot.test.context.SpringBootTest
+import org.springframework.boot.test.context.TestConfiguration
+import org.springframework.context.annotation.Bean
+import org.springframework.context.annotation.Primary
 import org.springframework.data.repository.findByIdOrNull
 import org.springframework.graphql.test.tester.ExecutionGraphQlServiceTester
 import org.springframework.security.test.context.support.WithMockUser
@@ -46,6 +49,13 @@ import java.util.concurrent.TimeUnit
  * these deterministic: an engine runs a task on a thread of its own, and a test
  * that waits for one is a test that is either slow or flaky. What an engine adds
  * is when the next turn happens, and that is not what is worth pinning here.
+ *
+ * And the engine is told nothing, which is the other half of that. Approving a
+ * request, answering a question and saying something to a task all end by
+ * nudging the engine, and the engine takes a nudge as it should: it runs the
+ * task's next turn on a worker of its own. Here that was a second turn beside
+ * the one the test was about to take by hand - see [ByHand], which is what
+ * these run on instead.
  *
  * The model is a stub that answers the way a real one would - a tool call, then
  * whatever the tool's result leads to - because everything interesting about a
@@ -76,6 +86,7 @@ class TaskLoopTest(
     @Autowired val settings: InstallationSettings,
     @Autowired val issueRows: IssueRepository,
     @Autowired val shutdown: TaskShutdown,
+    @Autowired val views: TaskViews,
 ) {
 
     private var workspaceId: Long = 0
@@ -398,13 +409,16 @@ class TaskLoopTest(
 
         assertThat(requireNotNull(tasks.findByIdOrNull(taskId)).status).isEqualTo(TaskStatus.RUNNING)
 
-        // And the next turn is actually offered the thing that was granted.
+        // And the next turn is actually offered the thing that was granted:
+        // the turn's own request, found by the words it was resumed with
+        // rather than by being the last one the stub was sent.
         received.clear()
         loop.advance(taskId)
-        assertThat(received).isNotEmpty()
-        // A request of that turn offers it - not "the last request seen", which on a slower engine can be
-        // another test's task still finishing its own turn in the background.
-        assertThat(received).anyMatch { it.contains("orknux_workflows") }
+        val resumed = received.filter { it.contains("has given you orknux") }
+        assertThat(resumed)
+            .describedAs("the turn after the approval asked the model once, with the approval in front of it")
+            .hasSize(1)
+        assertThat(resumed.single()).contains("orknux_workflows")
     }
 
     /**
@@ -1019,6 +1033,63 @@ class TaskLoopTest(
     }
 
     /** A finished task is not started again by a second delivery of the same turn. */
+    /**
+     * A turn in progress says how far into it the task is. Issue #42.
+     *
+     * The turn count moves when a turn ends, and a turn can be an hour of
+     * rounds, so fourteen tasks hard at work read "0/5000" - the reading a
+     * stuck one has. What is read here is the task as the API describes it,
+     * from inside each model call: the round being asked, a count of finished
+     * turns that has not moved, and a last step that is the newest line of the
+     * log rather than when the task started. Two turns, so the count is seen
+     * to start again, and to be gone between them and at the end.
+     */
+    @Test
+    fun `a turn in progress says the round it has reached and when its last step was, and nothing once it is over`() {
+        val running = AtomicLong()
+        val seen = CopyOnWriteArrayList<TaskView>()
+        val taskId = taskFor(
+            serve { _ ->
+                seen += views.of(requireNotNull(tasks.findByIdOrNull(running.get())))
+                when (seen.size) {
+                    1 -> calling("current_time", "{}")
+                    // Text and no task_done: the first turn ends, and the task carries on.
+                    2 -> saying("Halfway.")
+                    else -> finishing("Done.")
+                }
+            },
+        )
+        running.set(taskId)
+        // Whole milliseconds, which is the least either database keeps of an instant.
+        val begun = java.time.OffsetDateTime.now().truncatedTo(java.time.temporal.ChronoUnit.MILLIS)
+
+        assertThat(loop.advance(taskId)).isEqualTo(TaskTurn.Working)
+        val between = views.of(requireNotNull(tasks.findByIdOrNull(taskId)))
+        assertThat(between.roundsThisTurn)
+            .describedAs("no turn is in progress between two turns")
+            .isNull()
+        assertThat(loop.advance(taskId)).isEqualTo(TaskTurn.Over)
+
+        assertThat(seen.map { it.roundsThisTurn })
+            .describedAs("the round being asked, in each call, starting again with the second turn")
+            .containsExactly(1, 2, 1)
+        assertThat(seen.map { it.turnsSpent })
+            .describedAs("beside a count of finished turns that does not move inside a turn")
+            .containsExactly(0, 0, 1)
+        assertThat(java.time.OffsetDateTime.parse(seen[1].lastStepAt).toInstant())
+            .describedAs("the last step is what the round before wrote - its tool call - not the task's start")
+            .isAfterOrEqualTo(begun.toInstant())
+            .isAfter(java.time.OffsetDateTime.parse(seen[0].lastStepAt).toInstant())
+
+        val task = requireNotNull(tasks.findByIdOrNull(taskId))
+        assertThat(task.status).isEqualTo(TaskStatus.DONE)
+        assertThat(task.turnRounds).describedAs("and a finished task is in no turn").isNull()
+        val newest = events.findAll().filter { it.sessionId == task.sessionId }.maxBy { requireNotNull(it.id) }
+        assertThat(java.time.OffsetDateTime.parse(views.of(task).lastStepAt).toInstant())
+            .describedAs("its last step is the newest line of its log")
+            .isEqualTo(newest.at.toInstant())
+    }
+
     @Test
     fun `advancing a task that is over does nothing`() {
         val taskId = taskFor(serve { finishing("Done.") })
@@ -1054,6 +1125,48 @@ class TaskLoopTest(
      */
     private fun said(taskId: Long, body: String = MESSAGE, by: String = "alice") {
         messages.save(TaskMessage(taskId = taskId, saidBy = by, body = body))
+    }
+
+    /**
+     * An engine that hears a nudge and does nothing about it.
+     *
+     * [TaskService.approve], `answer` and `say` each end by nudging the engine,
+     * and the real one - [InlineTaskEngine], which is what the suite runs on -
+     * picks the task up on a worker thread as soon as the decision is
+     * committed. These tests then take the same turn by hand, so the task had
+     * two turns running against one row and one session.
+     *
+     * That is what failed the permission test when this class ran alone on
+     * SQLite. A grant is said to the agent once: the first turn after it is
+     * told what it holds now, and the session's frame records that it was
+     * told. The engine's turn got there first and took the telling, so the
+     * request the test went on to read - its own turn's - carried the approval
+     * and no `orknux_workflows`. Not the engine misbehaving: in production a
+     * task is in the engine's hands for its whole life and nothing else turns
+     * it.
+     *
+     * In the full suite it passed, and by luck. The context it shared with
+     * other classes had been paused and restarted by Spring's context cache by
+     * the time this class ran, and an [InlineTaskEngine] that has been stopped
+     * has shut its workers down and refuses every nudge after. Alone, the
+     * engine was alive.
+     *
+     * Primary rather than the only one, so the real engine is still built by
+     * the context it stands in for. It costs this class a context of its own,
+     * which is the point: nothing here depends on what ran before it.
+     */
+    @TestConfiguration
+    class ByHand {
+
+        @Bean
+        @Primary
+        fun taskEngineThatLeavesTheTurnsToTheTest(): TaskEngine = object : TaskEngine {
+            override fun begin(taskId: Long) = Unit
+
+            override fun nudge(taskId: Long) = Unit
+
+            override fun recover(taskId: Long): Boolean = false
+        }
     }
 
     private fun taskFor(endpoint: String, turns: Int = 10, issueId: Long? = null): Long {

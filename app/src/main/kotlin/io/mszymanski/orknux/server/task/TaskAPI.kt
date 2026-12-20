@@ -47,6 +47,7 @@ class TaskAPI(
     private val access: WorkspaceAccess,
     private val auditRecorder: WorkspaceAuditRecorder,
     private val views: TaskViews,
+    private val pauses: TaskPauses,
 ) {
 
     /**
@@ -193,6 +194,19 @@ class TaskAPI(
         val issue = issues.findByIdOrNull(issueId) ?: return emptyList()
         if (!access.canSee(issue.workspaceId)) return emptyList()
         return fromIssues.startedBy(issue).map(::describe)
+    }
+
+    /**
+     * What an agent is doing that is not over yet, oldest first. Issue #40.
+     *
+     * What the page asks before it switches an agent off, so it can name the
+     * tasks that will pause. Empty for an agent that cannot be seen.
+     */
+    @QueryMapping
+    @Transactional(readOnly = true)
+    fun agentTasksInFlight(@Argument agentId: Long): List<TaskView> {
+        val found = pauses.onAgent(agentId).filter { access.canSee(it.workspaceId) }
+        return views.all(found)
     }
 
     /**
@@ -352,6 +366,7 @@ class TaskViews(
     private val agents: AgentRepository,
     private val pictures: TaskPictures,
     private val sessions: LlmSessionRepository,
+    private val pauses: TaskPauses,
     /** What a queued task is waiting for; see [io.mszymanski.orknux.server.agent.Bulkheads.placeReason]. Issue #41. */
     private val bulkheads: io.mszymanski.orknux.server.agent.Bulkheads,
     private val tasks: TaskRepository,
@@ -391,6 +406,15 @@ class TaskViews(
             expectedFinishAt = task.expectedFinishAt?.format(DateTimeFormatter.ISO_OFFSET_DATE_TIME),
             turnsSpent = task.turnsSpent,
             turnsAllowed = task.turnsAllowed,
+            /*
+             * What it is doing now, which the two numbers above do not say: the
+             * rounds of a turn that has not ended, and when its log was last
+             * written to. The second is the session's own fact and costs
+             * nothing here - the session is already in hand for the spend.
+             * Issue #42.
+             */
+            roundsThisTurn = task.turnRounds,
+            lastStepAt = session?.lastEventAt?.format(DateTimeFormatter.ISO_OFFSET_DATE_TIME),
             workedSeconds = task.workedSeconds.toInt(),
             secondsAllowed = task.secondsAllowed.toInt(),
             waitingUntil = task.waitingUntil?.format(DateTimeFormatter.ISO_OFFSET_DATE_TIME),
@@ -414,6 +438,7 @@ class TaskViews(
             grants = grants.findByTaskIdOrderByGrantedAtAscIdAsc(id).map(::of),
             messages = messages.findByTaskIdOrderBySentAtAscIdAsc(id).map(::of),
             spent = session?.let(SessionSpendView::of),
+            paused = pauses.of(task),
             lastActivity = session?.let { activityOf(requireNotNull(it.id)) },
         )
     }
@@ -529,8 +554,26 @@ data class TaskView(
      * field, so the live stream's frames carry it as the query does.
      */
     val spent: SessionSpendView? = null,
+    /**
+     * Why it is not moving, where it is not over and the reason is not a
+     * person: its agent or its model switched off, or the model out of reach.
+     * Null for a task at work. Read off the agent and the model when asked, so
+     * it is never out of step with them. Issue #40.
+     */
+    val paused: TaskPauseView? = null,
     /** The newest line of its session, or null while it has written none. */
     val lastActivity: TaskActivityView? = null,
+    /**
+     * Rounds begun in the turn in progress, and null when no turn is: the turn
+     * being worked on is `turnsSpent + 1`, and this is how far into it the task
+     * is. Issue #42.
+     */
+    val roundsThisTurn: Int? = null,
+    /**
+     * When the newest line of its log was written - the last thing it did, not
+     * when it or its turn started. Null before its session has a line. #42.
+     */
+    val lastStepAt: String? = null,
 )
 
 /** One line of a task's session, as the task list shows what it is doing now. */

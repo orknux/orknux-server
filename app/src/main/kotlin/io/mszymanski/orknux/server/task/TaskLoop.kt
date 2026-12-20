@@ -34,6 +34,14 @@ sealed interface TaskTurn {
     /** Stopped for a person. Ask again after this, and not before. */
     data class Parked(val after: Duration) : TaskTurn
 
+    /**
+     * Held, and not for a person: its agent or its model is switched off. The
+     * task is still RUNNING on its row; ask again after this, or when nudged.
+     * Issue #40. Its own answer rather than [Parked] because an engine tells a
+     * parked task from a working one by its status, and this one has not moved.
+     */
+    data class Paused(val after: Duration) : TaskTurn
+
     /** Finished, failed, given up on or stopped. Nothing further to ask. */
     data object Over : TaskTurn
 
@@ -99,6 +107,8 @@ class TaskLoop(
     private val shutdown: TaskShutdown,
     /** Where a task's last word was written, to tell a task a restart left behind. */
     private val sessionRows: io.mszymanski.orknux.server.llm.LlmSessionRepository,
+    /** Whether the agent or the model is switched off, which holds the task rather than failing it. #40. */
+    private val pauses: TaskPauses,
     /** Moves the issue a task came from when the task ends; see [IssueTaskOutcome]. */
     private val outcomes: IssueTaskOutcome,
     /** Where a turn gets its place, or does not and the task is Queued. Issue #41. */
@@ -134,6 +144,22 @@ class TaskLoop(
             TaskStatus.QUEUED -> Unit
 
             TaskStatus.RUNNING -> restarted(task)
+        }
+
+        /*
+         * Its agent, or its model, is switched off: not a turn, and not a
+         * failure. The task stands where it is - nothing is written on its row,
+         * because the fact is the agent's and is read from there - and whatever
+         * carries it looks again later, or at once when the agent is switched
+         * on. Before the allowance is checked, so a held task is not also
+         * reported out of turns. Issue #40.
+         */
+        pauses.holding(task)?.let {
+            // Held, so it is not asking for a place: left in the queue it would keep the head of it,
+            // and every task behind it, until its silence was noticed. It keeps the time it began to
+            // wait, so it comes back where it stood. Issues #40 and #41.
+            bulkheads.forget(taskId)
+            return TaskTurn.Paused(pauses.pollFor(task))
         }
 
         spent(task)?.let { return end(task, TaskStatus.FAILED, it, said = null) }
@@ -188,9 +214,11 @@ class TaskLoop(
             reached(task)
             reconsider(task) ?: end(task, TaskStatus.DONE, "finished", finished.summary, finished.delivered)
         } catch (unrunnable: TaskNotRunnableException) {
-            // The agent was deleted, switched off, or its model is gone. Not
-            // something another turn will fix, and not a failure of the model.
-            end(task, TaskStatus.FAILED, unrunnable.message ?: "it could not be run", said = null)
+            // The agent was deleted, or its model is gone. Not something
+            // another turn will fix, and not a failure of the model. One
+            // switched off between the look above and the worker's is held.
+            pauses.holding(task)?.let { TaskTurn.Paused(pauses.pollFor(task)) }
+                ?: end(task, TaskStatus.FAILED, unrunnable.message ?: "it could not be run", said = null)
         }
     }
 
@@ -353,6 +381,15 @@ class TaskLoop(
          */
         val watching = io.mszymanski.orknux.server.llm.SessionThinking(session, agent.name, sessions)
 
+        /*
+         * A turn is in progress from here, and says so on the row: nought
+         * rounds until the first is asked, then the count at each. What a list
+         * reads instead of a turn count that has not moved for an hour. Cleared
+         * where the turn is counted, in [record]. Issue #42.
+         */
+        val counting = TurnRounds(task, tasks, watching)
+        counting.round(0)
+
         val begun = System.nanoTime()
         val hangup = hangups.open(taskId)
         val answer = try {
@@ -364,7 +401,7 @@ class TaskLoop(
                     turns,
                     session,
                     shed,
-                    watching,
+                    counting,
                     hangup = hangup,
                     interjections = { pickUp(taskId, session) },
                     // The turn already holds its place, taken in [advance] without waiting. Issue #41.
@@ -457,6 +494,18 @@ class TaskLoop(
                 )
                 log.info("Task {} could not reach its model, try {}: {}", taskId, task.modelRetries, answer.reason)
                 TaskTurn.Parked(wait)
+            }
+
+            /*
+             * Switched off while the turn was in flight - the agent, or the
+             * model under it - which is what the model then refused over. Held
+             * like any other switched-off task, and the turn given back: it
+             * was lost to a switch, not spent. Issue #40.
+             */
+            is ChatCompletion.Failed if pauses.holding(task) != null -> {
+                task.turnsSpent = (task.turnsSpent - 1).coerceAtLeast(0)
+                tasks.save(task)
+                TaskTurn.Paused(pauses.pollFor(task))
             }
 
             is ChatCompletion.Failed ->
@@ -701,6 +750,8 @@ class TaskLoop(
 
     private fun record(task: Task, took: Duration) {
         task.turnsSpent += 1
+        // The turn is over, however it ended: no round is in progress. #42.
+        task.turnRounds = null
         task.workedSeconds += took.toSeconds()
         /*
          * The row as it is now, not as the turn found it: a task stopped while
@@ -811,5 +862,29 @@ class TaskLoop(
         const val CLOSE_POLLS = 10L
 
         val log = LoggerFactory.getLogger(TaskLoop::class.java)
+    }
+}
+
+/**
+ * Counts the rounds of a task's turn onto its row, and is otherwise the watcher
+ * it wraps. Issue #42.
+ *
+ * The count goes on the copy of the row the turn holds as well as into the
+ * table: the loop saves that copy during a turn - a retry count put back to
+ * nought, a message picked up - and a save that still said nought rounds would
+ * take the count back with it.
+ */
+internal class TurnRounds(
+    private val task: Task,
+    private val tasks: TaskRepository,
+    private val inner: io.mszymanski.orknux.server.chat.RoundWatch,
+) : io.mszymanski.orknux.server.chat.RoundWatch by inner {
+
+    /** [number] is nought where the turn has started and asked nothing yet, which only the loop says. */
+    override fun round(number: Int) {
+        task.turnRounds = number
+        // Its own failure, never the turn's: a count that could not be written is a stale number on a list.
+        runCatching { tasks.reachedRound(requireNotNull(task.id), number) }
+        if (number > 0) inner.round(number)
     }
 }

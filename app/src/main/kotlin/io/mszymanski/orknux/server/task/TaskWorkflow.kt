@@ -140,6 +140,13 @@ class TaskActivitiesImpl(
                 turnTimeoutSeconds = timeout,
                 heartbeatSeconds = beat,
             )
+            // Held for a switched-off agent or model: the same sleep, and the same look at the row afterwards. #40.
+            is TaskTurn.Paused -> TaskTurnReport(
+                going = true,
+                askAgainAfterSeconds = turn.after.toSeconds(),
+                turnTimeoutSeconds = timeout,
+                heartbeatSeconds = beat,
+            )
             // No place for it: asked again after a wait, as a parked task is. Issue #41.
             is TaskTurn.Queued -> TaskTurnReport(
                 going = true,

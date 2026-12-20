@@ -229,6 +229,7 @@ class ChatStreamAPI(
         files: List<io.mszymanski.orknux.server.attachment.ChatAttachment> = emptyList(),
     ): StreamingResponseBody {
         val asker = SecurityContextHolder.getContext()
+        ServerSentEvents.open(response)
         return StreamingResponseBody { _ ->
             val stream = ServerSentEvents(response, mapper)
             val generation = ChatGeneration(durable = false)
@@ -374,6 +375,7 @@ class ChatStreamAPI(
          */
         val asker = SecurityContextHolder.getContext()
 
+        ServerSentEvents.open(response)
         return StreamingResponseBody { _ ->
             /*
              * The frames themselves are [ServerSentEvents]', which is also what
@@ -719,6 +721,7 @@ class ChatStreamAPI(
         response.setHeader("X-Accel-Buffering", "no")
 
         val current = generations.current(id)
+        ServerSentEvents.open(response)
         return StreamingResponseBody { _ ->
             val stream = ServerSentEvents(response, mapper)
             val generation = if (wait) awaitWoken(stream, id, after) ?: return@StreamingResponseBody else current

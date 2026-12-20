@@ -75,6 +75,8 @@ class AgentAPI(
     private val frames: io.mszymanski.orknux.server.llm.SessionFrames,
     @param:org.springframework.context.annotation.Lazy
     private val boxRecipeRows: io.mszymanski.orknux.server.box.BoxRecipeRepository,
+    /** What switching an agent does to the tasks running on it. Issue #40. */
+    private val taskPauses: io.mszymanski.orknux.server.task.TaskPauses,
 ) {
 
     /**
@@ -983,6 +985,14 @@ class AgentAPI(
             WorkspaceAuditCategory.AGENT,
             "Agent ${agent.name} ${if (enabled) "enabled" else "disabled"}",
         )
+        // Its tasks pause rather than fail, and carry on when it is back. #40.
+        taskPauses.agentSwitched(agent, enabled, currentUser()).forEach { task ->
+            auditRecorder.record(
+                agent.workspaceId,
+                WorkspaceAuditCategory.TASK,
+                "Task ${task.title} ${if (enabled) "resumed: ${agent.name} switched on" else "paused: ${agent.name} switched off"}",
+            )
+        }
         return describe(agent)
     }
 
