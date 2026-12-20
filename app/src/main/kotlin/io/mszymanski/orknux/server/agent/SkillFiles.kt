@@ -305,7 +305,7 @@ object SkillFiles {
         // Under commands or agents at any depth: a command in a folder of commands is a namespaced command.
         val (notSkills, others) = outside.partition { it.text != null && kindOf(it) != null }
         val notes = mutableListOf<String>()
-        notSkillsNote(notSkills)?.let { notes.add("$it are not skills, and were not imported") }
+        notSkillsNote(notSkills)?.let { notes.add(if (notSkills.size == 1) "$it is not a skill, and was not imported" else "$it are not skills, and were not imported") }
         if (others.isNotEmpty()) notes.add("${counted(others.size, "file")} outside any skill's folder ${if (others.size == 1) "was" else "were"} not imported: ${listed(others.map { it.path })}")
         return SkillFile(SkillDialect.CLAUDE, refuseTwins(skills), notes)
     }
@@ -325,7 +325,7 @@ object SkillFiles {
             orknux(entry.path, entry.folder.substringAfterLast('/').takeIf { it.isNotEmpty() }, stem.takeIf(SkillKeys::usable), entry.text.orEmpty())
         }
         val notes = mutableListOf<String>()
-        notSkillsNote(notSkills)?.let { notes.add("$it are not skills, and were not imported") }
+        notSkillsNote(notSkills)?.let { notes.add(if (notSkills.size == 1) "$it is not a skill, and was not imported" else "$it are not skills, and were not imported") }
         val others = entries.filter { it.text == null }
         if (others.isNotEmpty()) notes.add("${counted(others.size, "file")} that ${if (others.size == 1) "is" else "are"} not Markdown ${if (others.size == 1) "was" else "were"} not imported: ${listed(others.map { it.path })}")
         return SkillFile(SkillDialect.ORKNUX, refuseTwins(skills), notes)
@@ -416,7 +416,7 @@ object SkillFiles {
         }
         val refused = when {
             name.isEmpty() -> "it has no name: neither in its header nor a folder to be named after"
-            description.isEmpty() -> "it has no description: - an agent decides whether to load a skill by its description, so one without is not imported"
+            description.isEmpty() -> "it has no description - an agent decides whether to load a skill by its description, so one without is not imported"
             header.body.isBlank() -> "it has a header but no body"
             else -> unfit(name)
         }
