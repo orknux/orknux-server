@@ -144,6 +144,20 @@ class TaskStreamAPITest(
         }
     }
 
+    @Test
+    fun `progress reaches a page already following without a status change`() {
+        val frames = follow(after = 0)
+        try {
+            assertThat(nextOf(frames, "state")).contains("\"progressPercent\":null")
+            val at = OffsetDateTime.now()
+            tasks.publishProgress(taskId, TaskStatus.RUNNING, 25, "Plan ready", at, at.plusMinutes(12))
+            assertThat(nextOf(frames, "state"))
+                .contains("\"status\":\"RUNNING\"", "\"progressPercent\":25", "Plan ready", "expectedFinishAt")
+        } finally {
+            frames.close()
+        }
+    }
+
     /**
      * A call arrives when it is made, and again once its tool answers.
      *
