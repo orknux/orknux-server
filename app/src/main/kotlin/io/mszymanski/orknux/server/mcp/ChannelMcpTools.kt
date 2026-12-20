@@ -36,9 +36,12 @@ class ChannelMcpTools(
     private val address: InstallationAddress,
     private val web: WebProperties,
     private val mapper: ObjectMapper,
+    /** Woken as a message is put in a channel, for [WAIT]. */
+    private val bell: io.mszymanski.orknux.server.groupchat.ChannelBell,
+    private val tuning: io.mszymanski.orknux.server.tuning.Tuning,
 ) {
 
-    fun handles(name: String): Boolean = name == READ || name == SEND
+    fun handles(name: String): Boolean = name == READ || name == SEND || name == WAIT
 
     fun specs(scope: OrknuxScope): List<ToolSpec> = buildList {
         add(
@@ -51,6 +54,20 @@ class ChannelMcpTools(
                     ToolParameterSpec("channel", "The channel's id, or its name.", required = true),
                     ToolParameterSpec("after", "Only messages after this id; omit to read from the beginning.", required = false),
                     ToolParameterSpec("limit", "At most this many messages, $SOME by default and $MOST at most; the newest ones when there are more.", required = false),
+                ),
+                readOnly = true,
+            ),
+        )
+        add(
+            ToolSpec(
+                name = WAIT,
+                description = "Waits for a channel's next message from somebody else and answers with it, as $READ does - or with " +
+                    "none after about ${tuning[io.mszymanski.orknux.server.tuning.Tunable.CHANNEL_WAIT_SECONDS]} seconds, when you ask again with the same \"after\" " +
+                    "(the \"next\" of the last answer). This is how a client that cannot be pushed to - Codex, say - hears a channel as it " +
+                    "happens, without looking now and then: call it in a loop, say something with $SEND when a message is for you.",
+                parameters = listOf(
+                    ToolParameterSpec("channel", "The channel's id, or its name.", required = true),
+                    ToolParameterSpec("after", "Wait for messages after this id, as $READ's \"next\" gives it; omit to wait for what is said from now on.", required = false),
                 ),
                 readOnly = true,
             ),
@@ -81,6 +98,7 @@ class ChannelMcpTools(
         val group = channel(scope, args) ?: return refuse("There is no channel ${text(args, "channel") ?: ""} you are in, in this workspace".replace("  ", " "))
         return when (name) {
             READ -> read(group, args)
+            WAIT -> waitFor(group, args)
             SEND -> send(group, args)
             else -> refuse("There is no tool called $name")
         }
@@ -109,6 +127,28 @@ class ChannelMcpTools(
                 // Where to go on from, also on an empty page; and whether the page left older ones out.
                 "next" to (page.lastOrNull()?.index ?: after),
                 "more" to (unseen.size > page.size),
+            ),
+        )
+    }
+
+    /**
+     * The next message from somebody else, waited for. The caller's own words are not "next": they were
+     * there when they said them. A message is answered as [read] answers it, and the place to go on from.
+     */
+    private fun waitFor(group: GroupChat, args: JsonNode): String {
+        val id = requireNotNull(group.id)
+        val me = chats.currentUser()
+        val after = number(args, "after")?.toInt() ?: chats.lastIndex(id) ?: -1
+        val seconds = tuning[io.mszymanski.orknux.server.tuning.Tunable.CHANNEL_WAIT_SECONDS].toLong()
+        val found = bell.waitFor(id, seconds) { if (chats.saidByOthersAfter(id, after, me)) true else null }
+        val page = if (found == true) api.groupChatMessages(id).filter { it.index > after }.takeLast(MOST) else emptyList()
+        if (page.isNotEmpty()) chats.markRead(group, me)
+        return json(
+            mapOf(
+                "channel" to mapOf("id" to id, "name" to group.title, "url" to link("/chat/group/$id")),
+                "messages" to page.map { message(id, it) },
+                "next" to (page.lastOrNull()?.index ?: after),
+                "waited" to page.isEmpty(),
             ),
         )
     }
@@ -189,6 +229,7 @@ class ChannelMcpTools(
     companion object {
         const val READ = "orknux_channel_read"
         const val SEND = "orknux_channel_send"
+        const val WAIT = "orknux_channel_wait"
 
         /** How many messages a read answers by default, and at most. */
         const val SOME = 50

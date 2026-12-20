@@ -1249,6 +1249,11 @@ orknux:
     shell.command.seconds: ${ORKNUX_TUNING_SHELL_COMMAND_SECONDS:900}
     # A chat answered by the person's own Claude Code, through the Orknux channel plugin.
     claude.code.turn.seconds: ${ORKNUX_TUNING_CLAUDE_CODE_TURN_SECONDS:300}
+    # Channel messages that name nobody are pushed to a member's client in one delivery after this long.
+    channel.push.batch.seconds: ${ORKNUX_TUNING_CHANNEL_PUSH_BATCH_SECONDS:20}
+    channel.wait.seconds: ${ORKNUX_TUNING_CHANNEL_WAIT_SECONDS:25}
+    # Filing an issue compares it with the open ones of this many days.
+    issue.duplicate.days: ${ORKNUX_TUNING_ISSUE_DUPLICATE_DAYS:7}
     # A message the plugin has not taken after this long: the chat says it is waiting for Claude Code.
     claude.code.unread.seconds: ${ORKNUX_TUNING_CLAUDE_CODE_UNREAD_SECONDS:4}
     # The download links a message's files go to the person's Claude Code plugin with: used once, then gone.

@@ -1250,6 +1250,21 @@ enum class Tunable(
         "How long a chat with My Claude Code waits for its reply",
         "Claude Code may work for longer; then the turn ends saying so, and the reply arrives in the chat as a message of its own when it comes.",
     ),
+    ISSUE_DUPLICATE_DAYS(
+        "issue.duplicate.days", 7, 1, null, TuningSection.AGENTS, TuningUnit.DAYS,
+        "How many days back a new issue is compared with the open ones to see whether it is a duplicate",
+        "Filing an issue first looks at the open issues of this many days for ones with a similar title or text, and shows them instead of filing, unless it is filed anyway.",
+    ),
+    CHANNEL_PUSH_BATCH_SECONDS(
+        "channel.push.batch.seconds", 20, 1, null, TuningSection.AGENTS, TuningUnit.SECONDS,
+        "How long channel messages that do not name a person are held before they are pushed to their client",
+        "A Claude Code session or the desktop app of a person in a channel is handed a message that names them at once, and the rest of what was said there in one delivery after this long.",
+    ),
+    CHANNEL_WAIT_SECONDS(
+        "channel.wait.seconds", 25, 1, null, TuningSection.MCP, TuningUnit.SECONDS,
+        "How long orknux_channel_wait waits for a channel's next message",
+        "A client that cannot be pushed to - Codex, say - asks a channel for its next message and is answered when one comes, or with nothing after this long, and asks again.",
+    ),
     CLAUDE_CODE_UNREAD_SECONDS(
         "claude.code.unread.seconds", 4, 1, null, TuningSection.AGENTS, TuningUnit.SECONDS,
         "How long a message to My Claude Code sits untaken before the chat says it is waiting for it",

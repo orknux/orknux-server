@@ -22,6 +22,9 @@ import org.springframework.transaction.support.TransactionTemplate
 import java.time.OffsetDateTime
 import java.util.concurrent.ConcurrentHashMap
 
+/** A message was put on the end of channel [groupId], at [index]; what waits for one looks again. */
+data class ChannelSaid(val groupId: Long, val index: Int)
+
 /** One message of a group chat, with who said it. */
 data class GroupSaid(
     val index: Int,
@@ -90,6 +93,8 @@ class GroupChats(
     private val hub: GroupChatHub,
     /** The bell, for the author of a message somebody quoted; see [notifyQuoted]. */
     private val desk: io.mszymanski.orknux.server.issue.IssueNewsDesk,
+    /** Told once a message is in the thread, so what waits for one - a push, a long poll - looks; see [ChannelSaid]. */
+    private val publisher: org.springframework.context.ApplicationEventPublisher,
 ) {
 
     private val writing = TransactionTemplate(transactions)
@@ -410,10 +415,30 @@ class GroupChats(
     }
 
     /** What [username] says, put on the end of the thread. */
-    fun sayAsPerson(groupId: Long, username: String, text: String, replyTo: Int? = null): GroupSaid {
+    fun sayAsPerson(groupId: Long, username: String, text: String, replyTo: Int? = null, asName: String? = null): GroupSaid {
         val message = text.trim()
         if (message.isEmpty()) throw GroupChatMessageEmptyException()
-        return append(groupId, message, userId = username, agentId = null, name = nameOf(username), replyTo = replyTo)
+        return append(groupId, message, userId = username, agentId = null, name = asName ?: nameOf(username), replyTo = replyTo)
+    }
+
+    /**
+     * One short line from the tracker - "Claude claimed #44" - put on the end of the thread under the tracker's own
+     * name, with nobody and no agent behind it: it wakes no agent, and reaches a member's Claude Code as any
+     * message not meant for it does.
+     */
+    fun sayAsTracker(groupId: Long, text: String): GroupSaid =
+        append(groupId, text.trim().take(TRACKER_LINE), userId = null, agentId = null, name = TRACKER_NAME)
+
+    /** The place of the newest message of [groupId], or null where none was said. */
+    fun lastIndex(groupId: Long): Int? = lines.lastIndex(groupId)
+
+    /** Whether anybody but [user] said something in [groupId] after the place [after]. */
+    fun saidByOthersAfter(groupId: Long, after: Int, user: String): Boolean = lines.saidByOthersAfter(groupId, after, user)
+
+    /** Links the channel to the tracker, or takes the link away. */
+    fun linkToTracker(group: GroupChat, linked: Boolean): GroupChat {
+        group.trackerLinked = linked
+        return groups.save(group)
     }
 
     /** What an agent answered, put on the end of the thread. */
@@ -423,7 +448,7 @@ class GroupChats(
 
     private fun append(groupId: Long, text: String, userId: String?, agentId: Long?, name: String, replyTo: Int? = null): GroupSaid =
         synchronized(locks.computeIfAbsent(groupId) { Any() }) {
-            requireNotNull(
+            val said = requireNotNull(
                 writing.execute {
                     val group = groups.findByIdOrNull(groupId) ?: throw GroupChatNotFoundException(groupId)
                     val thread = history.findByConversationId(group.conversationId)
@@ -473,7 +498,30 @@ class GroupChats(
                     GroupSaid(thread.size, text, userId, agentId, name, now, quote = replyTo?.let { at -> quoteOf(line, thread.size + 1, listOfNotNull(lines.findByGroupChatIdAndMessageIndex(groupId, at)).associateBy { it.messageIndex }) })
                 },
             )
+            // Committed by now, where this was not called inside a transaction of somebody's: what waits may look.
+            announce(groupId, said.index)
+            said
         }
+
+    /** Tells what waits on [groupId] that message [index] is there, once it is committed; at once where nothing is being committed. */
+    private fun announce(groupId: Long, index: Int) {
+        val event = ChannelSaid(groupId, index)
+        if (org.springframework.transaction.support.TransactionSynchronizationManager.isSynchronizationActive()) {
+            org.springframework.transaction.support.TransactionSynchronizationManager.registerSynchronization(
+                object : org.springframework.transaction.support.TransactionSynchronization {
+                    override fun afterCommit() = publisher.publishEvent(event)
+                },
+            )
+        } else {
+            publisher.publishEvent(event)
+        }
+    }
+
+    /** Message [index] of [group] with who said it, or null where there is none. */
+    fun said(group: GroupChat, index: Int): GroupSaid? = thread(group).getOrNull(index)
+
+    /** What was said in [group] after the place [after], oldest first. */
+    fun since(group: GroupChat, after: Int): List<GroupSaid> = thread(group).filter { it.index > after }
 
     /** The group chat read up to now by [user]. */
     fun markRead(group: GroupChat, user: String) {
@@ -566,6 +614,10 @@ class GroupChats(
     companion object {
         /** Matches the column. */
         const val TITLE_LENGTH = 200
+
+        /** What the tracker is called where it speaks in a channel, and the most one of its lines says. */
+        const val TRACKER_NAME = "Tracker"
+        const val TRACKER_LINE = 300
 
         /** Matches the reaction's column. */
         const val EMOJI_LENGTH = 32

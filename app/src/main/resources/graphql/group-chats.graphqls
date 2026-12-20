@@ -29,6 +29,9 @@ extend type Query {
 }
 
 extend type Mutation {
+    "Links the channel to the tracker, or takes the link away: a claim, a filing and a status change in the workspace post one short line to it. Members only. Issue #47."
+    linkGroupChatToTracker(id: ID!, linked: Boolean!): GroupChat!
+
     "Starts a group chat with the caller in it, and whoever else is named."
     createGroupChat(input: CreateGroupChatInput!): GroupChat!
 
@@ -95,6 +98,8 @@ type GroupChat {
     mayDelete: Boolean!
     "A direct conversation between two people rather than a channel; its title is then the other person's name."
     direct: Boolean!
+    "Whether the tracker posts a line here for a claim, a filing and a status change. Issue #47."
+    trackerLinked: Boolean!
 }
 
 type GroupChatMember {

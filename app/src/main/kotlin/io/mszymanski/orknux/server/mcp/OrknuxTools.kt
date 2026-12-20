@@ -636,6 +636,12 @@ class OrknuxTools(
                             required = false,
                         ),
                         ToolParameterSpec(
+                            "file_anyway",
+                            "true to file it although open issues of the last few days look like it. Without it, a likely duplicate is " +
+                                "answered with those issues instead of filing - read them first, and claim or comment on one if it is the same thing.",
+                            required = false,
+                        ),
+                        ToolParameterSpec(
                             "observers",
                             "Who should hear about it, comma separated - people or agents, by name. They are " +
                                 "told it exists and hear everything said on it afterwards, without being given " +
@@ -645,6 +651,15 @@ class OrknuxTools(
                             required = false,
                         ),
                     ),
+                ),
+            )
+            add(
+                ToolSpec(
+                    name = "orknux_claim_issue",
+                    description = "Takes an issue for yourself so that nobody else starts it: it is assigned to you only if nobody holds it " +
+                        "(or you already do), decided atomically. If somebody else has it you are told who and since when, and nothing changes - " +
+                        "pick another issue. Claim before you start work, and before you file one that may already be somebody's.",
+                    parameters = listOf(ToolParameterSpec("issue", "Its number in this workspace.", required = true)),
                 ),
             )
             add(
@@ -1167,6 +1182,7 @@ class OrknuxTools(
             "orknux_issue_labels" -> issueTools.labels(scope)
             "orknux_issue_types" -> issueTools.types(scope)
             "orknux_open_issue" -> issueTools.open(scope, arguments)
+            "orknux_claim_issue" -> issueTools.claim(scope, arguments)
             "orknux_comment_on_issue" -> issueTools.comment(scope, arguments)
             "orknux_set_issue_status" -> issueTools.setStatus(scope, arguments)
             "orknux_update_issue" -> issueTools.update(scope, arguments)

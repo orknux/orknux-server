@@ -82,6 +82,13 @@ class IssueAPI(
     private val statuses: IssueStatusCatalogue,
     /** Where a deleted issue is written down, files and all, before it goes. */
     private val issueBin: IssueBin? = null,
+    /** Claiming an issue so that two cannot; see [claimIssue]. */
+    private val claims: IssueClaims,
+    /** What looks like an issue about to be filed; see [similarIssues]. */
+    private val similar: IssueSimilarity,
+    /** The channels linked to the tracker, where a filing and a status change leave a line. */
+    private val tracker: io.mszymanski.orknux.server.groupchat.TrackerLines,
+    private val txm: org.springframework.transaction.PlatformTransactionManager,
 ) {
 
     /*
@@ -289,6 +296,7 @@ class IssueAPI(
         audit.record(workspaceId, WorkspaceAuditCategory.WORKSPACE, "Issue #${made.number} \"$title\" opened")
         newsDesk.assigned(made, currentUser())
         newsDesk.opened(made, currentUser())
+        tracker.say(workspaceId, "${personName(currentUser())} filed #${made.number} ${made.title.take(120)}")
         /*
          * The labels an issue is filed with are recorded like any other.
          *
@@ -301,6 +309,38 @@ class IssueAPI(
          */
         history.labelsChanged(made, emptySet(), made.labels.toSet(), currentUser())
         return describe(made)
+    }
+
+    /** What the tracker calls whoever acted in a line: the name on their card. */
+    private fun personName(actor: String): String = users.findByUsername(actor)?.displayName?.takeIf { it.isNotBlank() } ?: actor
+
+    /**
+     * The "Claim" button: the issue is the caller's if nobody holds it - or they do - and otherwise the answer says
+     * who does and since when. Decided by the database in one statement; see [IssueClaims].
+     */
+    @MutationMapping
+    fun claimIssue(@Argument id: Long): IssueClaimView {
+        val held = issues.findByIdOrNull(id)?.takeIf { access.canSee(it.workspaceId) } ?: throw IssueNotFoundException(id)
+        val me = users.findByUsername(currentUser()) ?: throw IssueAssigneeInvalidException("only a person or an agent can claim an issue")
+        val taken = claims.claim(requireNotNull(held.id), Assignee(AssigneeKind.USER, requireNotNull(me.id).toString()), me.displayName.ifBlank { me.username }, me.username)
+        return when (taken) {
+            is IssueClaim.Yours -> IssueClaimView(true, taken.already, null, null, describeInTransaction(taken.issue.id!!))
+            is IssueClaim.Held -> IssueClaimView(false, false, taken.by, taken.since.format(DateTimeFormatter.ISO_OFFSET_DATE_TIME), describeInTransaction(taken.issue.id!!))
+        }
+    }
+
+    private fun describeInTransaction(id: Long): IssueView =
+        org.springframework.transaction.support.TransactionTemplate(txm).execute { describe(requireNotNull(issues.findByIdOrNull(id))) }!!
+
+    /**
+     * Open issues of the last few days that look like one about to be filed with this title and text, for the
+     * form's "these look similar" list; the same look [orknux_open_issue] takes before it files.
+     */
+    @QueryMapping
+    @Transactional(readOnly = true)
+    fun similarIssues(@Argument workspaceId: Long, @Argument title: String, @Argument description: String?): List<IssueRefView> {
+        requireWorkspaceAccess(workspaceId)
+        return similar.like(workspaceId, title, description).map { IssueRefView(requireNotNull(it.id), it.number, it.title, it.status) }
     }
 
     @MutationMapping
@@ -374,6 +414,8 @@ class IssueAPI(
         val saved = issues.save(held)
         if (handedOver) newsDesk.assigned(saved, currentUser())
         if (statusChanged) newsDesk.statusChanged(saved, currentUser())
+        if (statusChanged) tracker.say(saved.workspaceId, "${personName(currentUser())} moved #${saved.number} to ${statuses.labelOf(saved.workspaceId, saved.status)}")
+        if (handedOver && saved.assignee != null) tracker.say(saved.workspaceId, "${personName(currentUser())} assigned #${saved.number} to ${nameFor(saved)?.name}")
         /*
          * The history is written from what changed rather than from what was
          * sent: the page posts the whole form on every save, so an issue saved
@@ -1388,6 +1430,15 @@ data class IssueRelationView(
  * the mutation is given. Not the whole issue - the list is ten of them, and
  * nine will be scrolled past.
  */
+/** What asking to claim an issue came to: [claimed] it is the caller's; otherwise [heldBy] has it, since [since]. */
+data class IssueClaimView(
+    val claimed: Boolean,
+    val alreadyYours: Boolean,
+    val heldBy: String?,
+    val since: String?,
+    val issue: IssueView,
+)
+
 data class IssueRefView(
     val id: Long,
     val number: Int,

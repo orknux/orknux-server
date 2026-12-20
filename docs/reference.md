@@ -619,6 +619,9 @@ allows, the variable is ignored and the default applies.
 | `ORKNUX_TUNING_QUICK_CHAT_SUBJECT_CHARACTERS` | How much of what a page has open - an article in the reading pane - the quick chat hands its model, in characters. | `20000` |
 | `ORKNUX_TUNING_DEVICE_CONNECTED_SECONDS` | How long since it last asked for work a browser or computer still counts as connected, in seconds. | `45` |
 | `ORKNUX_TUNING_CLAUDE_CODE_TURN_SECONDS` | How long a chat with My Claude Code waits for its reply, in seconds. | `300` |
+| `ORKNUX_TUNING_CHANNEL_PUSH_BATCH_SECONDS` | How long channel messages that do not name a person are held before they are pushed to their client, in seconds. | `20` |
+| `ORKNUX_TUNING_CHANNEL_WAIT_SECONDS` | How long `orknux_channel_wait` waits for a channel's next message, in seconds. | `25` |
+| `ORKNUX_TUNING_ISSUE_DUPLICATE_DAYS` | How many days back a new issue is compared with the open ones to see whether it is a duplicate. | `7` |
 | `ORKNUX_TUNING_CLAUDE_CODE_UNREAD_SECONDS` | How long a message to My Claude Code sits untaken before the chat says it is waiting for it, in seconds. | `4` |
 | `ORKNUX_TUNING_CLAUDE_CODE_FILE_MINUTES` | How long a file sent to My Claude Code can be downloaded by it, in minutes. | `30` |
 | `ORKNUX_TUNING_CLAUDE_CODE_HISTORY_MESSAGES` | How many messages of a chat My Claude Code reads back at once through the plugin's history tool - the default page and the most it can ask for, in items. | `50` |
