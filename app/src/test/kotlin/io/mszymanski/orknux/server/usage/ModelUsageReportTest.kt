@@ -41,6 +41,7 @@ class ModelUsageReportTest(
     private var first: Long = 0
     private var second: Long = 0
     private var writer: Long = 0
+    private var openAiId: Long = 0
     private var reader: Long = 0
     private val today: LocalDate = LocalDate.now()
 
@@ -52,6 +53,7 @@ class ModelUsageReportTest(
         val openAi = requireNotNull(
             providers.save(ModelProvider(workspaceId = workspaceId, name = "Main $stamp", type = ProviderType.OPENAI, endpoint = "https://api.openai.invalid")).id,
         )
+        openAiId = openAi
         val anthropic = requireNotNull(
             providers.save(ModelProvider(workspaceId = workspaceId, name = "Other $stamp", type = ProviderType.ANTHROPIC, endpoint = "https://api.anthropic.invalid")).id,
         )
@@ -90,7 +92,7 @@ class ModelUsageReportTest(
              modelUsageReport(filter: ${'$'}filter, order: ${'$'}order, ascending: ${'$'}ascending) {
                inputTokens cachedInputTokens outputTokens cost partlyUnpriced calls sessions people total
                rows {
-                 id name modelId providerName providerType workspaceId workspaceName calls
+                 id name modelId providerId providerWorkspaceId providerName providerType workspaceId workspaceName calls
                  inputTokens cachedInputTokens outputTokens cost partlyUnpriced sessions people lastUsedAt
                }
              } }""",
@@ -116,6 +118,8 @@ class ModelUsageReportTest(
 
         read.path("modelUsageReport.rows[0].id").entity(String::class.java).isEqualTo(writer.toString())
         read.path("modelUsageReport.rows[0].modelId").entity(String::class.java).isEqualTo("gpt-4o-$stamp")
+        read.path("modelUsageReport.rows[0].providerId").entity(String::class.java).isEqualTo(openAiId.toString())
+        read.path("modelUsageReport.rows[0].providerWorkspaceId").entity(String::class.java).isEqualTo(workspaceId.toString())
         read.path("modelUsageReport.rows[0].providerName").entity(String::class.java).isEqualTo("Main $stamp")
         read.path("modelUsageReport.rows[0].providerType").entity(String::class.java).isEqualTo("OPENAI")
         read.path("modelUsageReport.rows[0].workspaceName").entity(String::class.java).isEqualTo("model-usage-$stamp")
