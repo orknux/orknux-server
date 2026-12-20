@@ -12,6 +12,7 @@ const path = require('node:path');
 
 const { readSettings, writeConnection, prepare } = require('./data');
 const { PROBE_MILLIS, addressesOf, isPlainText, judged } = require('./connect');
+const { keepSignedIn } = require('./cookies');
 const { Log } = require('./logs');
 const { Server } = require('./server');
 const { PackageUpdate, installKind, refusalFor } = require('./package-update');
@@ -78,6 +79,7 @@ let home = null;
 let tray = null;
 let server = null;
 let quitting = false;
+let cookiesFlushed = false;
 let log = null;
 /** The server this app is connected to, by its origin, or null where it runs its own. */
 let remote = null;
@@ -196,6 +198,7 @@ async function start() {
     remote = await connection(settings);
     home = remote;
     title = `Orknux — ${new URL(remote).host}`;
+    keepSignedIn(session.defaultSession, remote);
     createWindow(chatsWaiting.length > 0 ? chatAddress(remote, chatsWaiting.shift()) : remote);
     chatsWaiting.splice(0).forEach((id) => open(windows.get(first()), chatAddress(remote, id)));
     registerOpenWith({ client: true, log, packaged: app.isPackaged });
@@ -1060,6 +1063,15 @@ function quit() {
  */
 app.on('before-quit', (event) => {
   quitting = true;
+  if (isClient && remote !== null && !cookiesFlushed) {
+    event.preventDefault();
+    cookiesFlushed = true;
+    Promise.resolve()
+      .then(() => session.defaultSession.cookies.flushStore())
+      .catch(() => undefined)
+      .finally(() => app.quit());
+    return;
+  }
   if (server === null || server.child === null) return;
   event.preventDefault();
   log?.note('stopping the server');
