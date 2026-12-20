@@ -463,6 +463,12 @@ interface TaskRepository : JpaRepository<Task, Long>, org.springframework.data.j
         pageable: Pageable,
     ): Page<Task>
 
+    /** What this agent is doing that is not over yet: what switching it off pauses. Issue #40. */
+    fun findByAgentIdAndStatusInOrderByIdAsc(agentId: Long, statuses: Collection<TaskStatus>): List<Task>
+
+    /** The same for a model. */
+    fun findByModelIdAndStatusInOrderByIdAsc(modelId: Long, statuses: Collection<TaskStatus>): List<Task>
+
     /** Everything this issue started, for the link back the tracker draws. */
     fun findByIssueIdOrderByCreatedAtDescIdDesc(issueId: Long): List<Task>
 

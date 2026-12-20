@@ -68,6 +68,50 @@ class InlineTaskEngineWakeTest {
         assertThat(engine.queued()).describedAs("wakes once the task is over").isZero()
     }
 
+    /**
+     * A task held for a switched-off agent is still RUNNING on its row, which is
+     * what the last look after letting go picks a task back up on. Issue #40:
+     * picked up, it would be asked again at once, and again, for as long as the
+     * agent stayed off.
+     */
+    @Test
+    fun `a held task is asked once and left on the clock, not picked straight back up`() {
+        val running = Task(
+            workspaceId = 1,
+            title = "Held",
+            prompt = "Held",
+            createdBy = "alice",
+            turnsAllowed = 10,
+            secondsAllowed = 600,
+            status = TaskStatus.RUNNING,
+        )
+        `when`(tasks.findById(anyLong())).thenReturn(Optional.of(running))
+        turns.put(TaskTurn.Paused(Duration.ofDays(7)))
+
+        engine.nudge(TASK)
+
+        org.mockito.Mockito.verify(loop, org.mockito.Mockito.timeout(10_000)).advance(TASK)
+        // Long enough for a second turn to have been taken, were one coming.
+        Thread.sleep(300)
+        org.mockito.Mockito.verify(loop, org.mockito.Mockito.times(1)).advance(TASK)
+        assertThat(engine.queued()).describedAs("the wake a held task is left with").isEqualTo(1)
+    }
+
+    /** Switching the agent on nudges: the held task is asked again at once, not at its wake. */
+    @Test
+    fun `a held task that is nudged is asked again at once`() {
+        turns.put(TaskTurn.Paused(Duration.ofDays(7)))
+        engine.nudge(TASK)
+        org.mockito.Mockito.verify(loop, org.mockito.Mockito.timeout(10_000)).advance(TASK)
+
+        turns.put(TaskTurn.Over)
+        engine.nudge(TASK)
+
+        org.mockito.Mockito.verify(loop, org.mockito.Mockito.timeout(10_000).times(2)).advance(TASK)
+        awaitTurn()
+        assertThat(engine.queued()).describedAs("wakes once the held task is over").isZero()
+    }
+
     private fun awaitTurn() {
         assertThat(letGo.poll(10, TimeUnit.SECONDS)).isEqualTo(TASK)
     }

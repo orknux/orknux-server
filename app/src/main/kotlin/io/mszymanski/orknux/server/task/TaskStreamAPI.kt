@@ -246,6 +246,8 @@ class TaskStreamAPI(
         var unread = unreadOf(opening)
         // What it has spent moves at every model call, and the header says it.
         var spent = opening.spent
+        // Its agent switched off or on: nothing on the task's row moves, and the page has to hear it. #40.
+        var paused = opening.paused
         var lastWord = System.currentTimeMillis()
 
         while (System.currentTimeMillis() < until) {
@@ -269,12 +271,13 @@ class TaskStreamAPI(
                 sse.send("end", mapOf("reason" to "gone"))
                 return
             }
-            if (state.status != shown || openRequestOf(state) != waiting || unreadOf(state) != unread || state.spent != spent) {
+            if (state.status != shown || openRequestOf(state) != waiting || unreadOf(state) != unread || state.spent != spent || state.paused != paused) {
                 sse.send("state", state)
                 shown = state.status
                 waiting = openRequestOf(state)
                 unread = unreadOf(state)
                 spent = state.spent
+                paused = state.paused
                 lastWord = System.currentTimeMillis()
             }
 

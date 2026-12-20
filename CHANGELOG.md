@@ -19,6 +19,7 @@ have failed.
 
 ### ✨ Added
 
+- **A task says when its agent is switched off:** its page header, the Tasks list's state column and the issue's task row read "Paused - gpt-x is switched off" instead of Working, with a link to the agent's settings and a Switch it on button on the task page. The same for a model that is switched off, and for a model that could not be reached and is being tried again. For a script: `paused { kind reason agentId agentName modelId modelName }` on `Task` - the status itself does not change, a paused task is still `RUNNING` - and `agentTasksInFlight(agentId)`.
 - **Export a board:** a board has Export beside Board settings, with the two formats the reports have - CSV and an Excel workbook. The file holds a row per issue the board's query finds - every one, not only the 500 cards a board draws - by column and then in the board's order: number, title, type, status, assignee, reporter, labels, created, updated and the issue's address, under headings in your language. Whoever can open the board can export it, and each export is in the workspace's audit. A board of more than 100,000 issues is refused; narrow its query. For a script: `issueBoardExport(id, columns)`.
 - **Search on a board**: narrows the cards by title, number, label, type or assignee. Each column reads how many match out of how many it holds, and Escape clears it.
 - **Auto scroll on a task's log**, its own button beside the order arrow: each new entry is scrolled into view as it arrives. It is remembered per browser.
@@ -36,6 +37,7 @@ have failed.
 
 ### 🔧 Changed
 
+- **Switching an agent or a model off pauses its tasks instead of failing them.** A task whose agent was switched off used to end Failed ("… is switched off") at its next turn. It now stands where it is, spends no turns, and carries on by itself when the agent is switched on again - so an agent switched off to stop the work for good needs its tasks stopped as well. Switching an agent off from the Agents list asks first when it has tasks in flight, naming them; `orknux_set_agent_enabled` answers which tasks it paused or resumed; each is a line in the task's log and in the audit.
 - **The Issues menu's first item reads "All issues"**, with a line between it and the boards.
 - **Usage tracking is on by default**, so Admin > Reports has something to show. An installation where an administrator switched it off stays off; one where nobody chose starts recording who prompted each model call from this release. Switch it off in Admin > Settings > Reports.
 - **A task may take 5000 turns by default** (was 40), so honest long work is not stopped by the count; its working time still bounds it. A workspace's own limit, and `ORKNUX_TASK_MAX_TURNS`, still win.
