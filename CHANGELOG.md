@@ -17,6 +17,10 @@ have failed.
 
 ## Unreleased
 
+### ✨ Added
+
+- **Reply to a channel message by quoting it, as Teams does:** hovering a message offers Reply beside the reaction button (and in its new ⋯ menu); with a message focused, R does it. The box then shows what you are answering - author, time and its first lines, with a cross (or Escape) to leave it unquoted - and the sent message draws it as a card above its words: a bar on the left, the author's name and time, the text cut to three lines. Clicking the card scrolls to the original and flashes it; if the original was deleted the card says so and shows none of its words. The quote is the message it answers plus a copy of its words as they were, so editing the original does not rewrite what was answered. Its author is told as a mention tells them (bell, mail, phone), and an agent whose message is quoted answers as if named; an agent answering reads what was quoted. Over MCP, `orknux_channel_send` takes `reply_to` (a message id) and `orknux_channel_read` shows each message's quote inline - id, author, snippet - in the same answer. For a script: `replyTo` on `sendGroupChatMessage` and `quote` on `GroupChatMessage`. Adds seven nullable columns to `group_chat_line` (Postgres V766, SQLite V445), so an older jar still starts on it.
+
 ### 🐛 Fixed
 
 - **A provider with no credits left is no longer treated as a rate limit.** OpenAI's 429 `insufficient_quota` ("You have no credits remaining"), Anthropic's "credit balance is too low" and Gemini's `RESOURCE_EXHAUSTED` with billing wording were waited out and asked again - five times, two minutes apart on a task - for something that cannot succeed until a person adds money. The call is now made once and fails for good, saying so ("OpenAI has no credits left for this key - add credits, then ask again.") with the provider's billing link where it gave one; a task stops waiting on it and a chat turn ends with it. A real rate limit - a 429 without that wording, or with a Retry-After - still waits and retries as before.
