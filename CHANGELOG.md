@@ -17,8 +17,19 @@ have failed.
 
 ## Unreleased
 
+### ✨ Added
+
+- **A box's page says who holds each session:** the sessions table has a Task column, linking the task a session works for, and a Branch column, beside the agent and the last activity - so when a box is full a person can tell a task in the middle of a build from one that ended an hour ago. The branch is read after an agent's git commands and kept on the session as the label `orknux.branch`, the task as `orknux.task`; nothing is added to the database. For a script: `taskId`, `taskTitle`, `taskStatus`, `taskUrl` and `branch` on `boxSessions`.
+
+### 🔧 Changed
+
+- **A full box is waited for instead of handed to a person.** `orkbox_open` on a box holding as many sessions as it takes used to fail at once with `too_many_sessions`, and agents asked a person to "free a session or raise the limit" - which nobody can usefully answer. It now waits in line, in the order callers came, and says so in the conversation's log ("Waiting for a box session on dev: 12 of 12 in use, 2nd in line"); the wait is not charged to a task's working time, and ends when the task is stopped or a person presses Stop. When no session comes free in time the error tells the agent to carry on and try later, not to ask a person. Two new Limits: how long it waits (`ORKNUX_TUNING_BOX_OPEN_WAIT_SECONDS`, 20 minutes; 0 fails at once as before - keep it under the workflow step timeout) and how often the box is asked again (`ORKNUX_TUNING_BOX_OPEN_RETRY_SECONDS`, 5 s).
+- **A task that ends closes its box sessions.** Done, failed or stopped, a task no longer leaves its sessions - or those the agents it asked opened - holding a place until the box idles them out. Whether the work in each was pushed is looked at first and said in the task's last line. **A session whose clone holds commits no remote has, or changes not committed, is not closed on the spot: it is kept for an hour and then stops by itself** (`ORKNUX_TUNING_BOX_UNPUSHED_KEPT_SECONDS`; 0 closes it with the task, and the work with it), so work left in a box for a person to fetch has to be fetched within that hour. A task asked to carry on opens a new session.
+
 ### 🐛 Fixed
 
+- **`orkbox_list` no longer says a full box has room.** An orkbox server from before idle sessions stopped counting refuses on every open session, and was counted here as a newer one is - so a box with twelve sessions open and three working read "9 free" while it refused every `orkbox_open`. A box seen to refuse with room counted is counted its own way from then on, until this server restarts or the box takes more sessions than its limit.
+- **A box session lost when its box restarted is said in words.** A box server keeps its sessions in memory, so a restart drops them, and the next tool call answered "No session ses_..." - an id the agent was never shown. It now reads "Box session 43 no longer exists - box dev was restarted ... Open a new one with orkbox_open", on every box tool and still under the code `session_not_found`, the session is recorded as stopped rather than left reading ready, and `orkbox_sessions` no longer lists it.
 - **A provider with no credits left is no longer treated as a rate limit.** OpenAI's 429 `insufficient_quota` ("You have no credits remaining"), Anthropic's "credit balance is too low" and Gemini's `RESOURCE_EXHAUSTED` with billing wording were waited out and asked again - five times, two minutes apart on a task - for something that cannot succeed until a person adds money. The call is now made once and fails for good, saying so ("OpenAI has no credits left for this key - add credits, then ask again.") with the provider's billing link where it gave one; a task stops waiting on it and a chat turn ends with it. A real rate limit - a 429 without that wording, or with a Retry-After - still waits and retries as before.
 
 ## 1.7.0
