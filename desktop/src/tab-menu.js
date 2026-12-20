@@ -6,12 +6,36 @@
  * is left alone - and ignores the cache, because a page that came up wrong is
  * the usual reason somebody reaches for it.
  */
-function tabMenuTemplate({ tab, canRight, canBottom, split, extra = [] }) {
+function tabMenuTemplate({
+  tab,
+  canRight,
+  canBottom,
+  split,
+  canDetach = false,
+  moveToNewWindow = null,
+  otherWindows = [],
+  moveToWindow = null,
+  extra = [],
+}) {
+  const windowItems = [];
+  if (moveToNewWindow !== null) {
+    windowItems.push({ label: 'Move to new window', enabled: canDetach, click: () => moveToNewWindow(tab) });
+  }
+  if (moveToWindow !== null && otherWindows.length > 0) {
+    windowItems.push({
+      label: 'Move to window',
+      submenu: otherWindows.map((target) => ({
+        label: target.label,
+        click: () => moveToWindow(tab, target.id),
+      })),
+    });
+  }
   return [
     { label: 'Refresh', click: () => tab.contents.reloadIgnoringCache() },
     { type: 'separator' },
     { label: 'Split horizontally', enabled: canRight, click: () => split(tab, 'right') },
     { label: 'Split vertically', enabled: canBottom, click: () => split(tab, 'bottom') },
+    ...(windowItems.length > 0 ? [{ type: 'separator' }, ...windowItems] : []),
     ...extra,
   ];
 }

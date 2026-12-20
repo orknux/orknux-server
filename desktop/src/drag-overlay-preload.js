@@ -24,7 +24,12 @@ window.addEventListener('DOMContentLoaded', () => {
    * A plain move is the pointer with no button down, so the drag is over. The
    * strip normally says so, but not when the tab it started from has gone since.
    */
-  document.addEventListener('mousemove', () => ipcRenderer.send('overlay:end'));
+  document.addEventListener('mousemove', (event) => {
+    // Showing the overlay can emit a synthetic mousemove with zero delta; only a real move with no button held ends the drag.
+    if (event.buttons === 0 && (event.movementX !== 0 || event.movementY !== 0)) {
+      ipcRenderer.send('overlay:end');
+    }
+  });
 
   ipcRenderer.on('overlay:light', (_event, rect) => {
     if (rect === null) {

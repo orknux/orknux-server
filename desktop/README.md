@@ -30,7 +30,11 @@ The main process (`src/main.js`) is what `docker/one/entrypoint.sh` and
    in a browser, and closing the last tab closes the window. Next and previous
    tab are also Ctrl+PageDown and Ctrl+PageUp, or whatever Preferences says
    (`src/page-preload.js` is how the interface tells the app). Right-click on a
-   link into Orknux, or Shift+click, opens it in a new window. Web, mail and
+   link into Orknux, or Shift+click, opens it in a new window; Ctrl+N and the
+   tray's New window open one on the home page. A tab's right-click offers
+   Move to new window and Move to window (keeping the live page intact), and a
+   tab can be dragged into another window or outside all windows to open it in
+   a window of its own. Web, mail and
    phone links to anywhere else go to the system's browser or mail program;
    any other kind is refused and said so (`src/links.js`). The window remembers
    its size and position.
