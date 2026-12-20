@@ -48,6 +48,11 @@ class InlineTaskEngine(
     private val loop: TaskLoop,
     private val tasks: TaskRepository,
     private val properties: TaskProperties,
+    /**
+     * Where a task with no place waiting for one hears that one came free.
+     * Null in a test that builds the engine over a stand-in loop. Issue #41.
+     */
+    private val bulkheads: io.mszymanski.orknux.server.agent.Bulkheads? = null,
 ) : TaskEngine, SmartLifecycle {
 
     /**
@@ -81,6 +86,12 @@ class InlineTaskEngine(
      * row.
      */
     private val inHand = ConcurrentHashMap.newKeySet<Long>()
+
+    /**
+     * Tasks of this process that are Queued for a place, so that a place coming
+     * free wakes them now rather than at their next look. Issue #41.
+     */
+    private val queuedHere = ConcurrentHashMap.newKeySet<Long>()
 
     private var running = false
 
@@ -123,16 +134,29 @@ class InlineTaskEngine(
      */
     override fun start() {
         running = true
+        bulkheads?.onPlaceFree(::wakeQueued)
         val carried = tasks.inState(listOf(TaskStatus.QUEUED, TaskStatus.RUNNING, TaskStatus.WAITING))
         if (carried.isEmpty()) return
         log.info("Picking up {} task(s) left running", carried.size)
         carried.mapNotNull { it.id }.forEach(::submit)
     }
 
+    /**
+     * A turn let go of its place: the tasks waiting for one are asked again at
+     * once, oldest first, rather than at the end of their wait. Issue #41.
+     */
+    private fun wakeQueued() {
+        if (!running || queuedHere.isEmpty()) return
+        val order = bulkheads?.queuedTasks().orEmpty()
+        val ranked = order.filter { it in queuedHere } + queuedHere.filter { it !in order }
+        ranked.forEach { if (queuedHere.remove(it)) pickUp(it) }
+    }
+
     override fun stop() {
         running = false
         workers.shutdownNow()
         wakes.clear()
+        queuedHere.clear()
     }
 
     /** How many callbacks are on the clock, for the test that a task holds one at most. Issue #616. */
@@ -188,6 +212,7 @@ class InlineTaskEngine(
         if (!inHand.add(taskId)) return false
         // Being worked on now; a turn that parks it again sets a fresh wake.
         wakes.remove(taskId)?.cancel(false)
+        queuedHere.remove(taskId)
         return try {
             workers.execute { work(taskId) }
             true
@@ -211,10 +236,22 @@ class InlineTaskEngine(
     private fun work(taskId: Long) {
         try {
             while (running) {
-                when (loop.advance(taskId)) {
+                when (val turn = loop.advance(taskId)) {
                     is TaskTurn.Working -> Unit
                     is TaskTurn.Over -> {
                         wakes.remove(taskId)?.cancel(false)
+                        queuedHere.remove(taskId)
+                        return
+                    }
+                    /*
+                     * No place for the turn. The thread is let go - a queue of
+                     * tasks must not be a queue of threads - and the task asks
+                     * again shortly, or sooner when a place frees. Issue #41.
+                     */
+                    is TaskTurn.Queued -> {
+                        val again = workers.schedule({ submit(taskId) }, turn.after.toMillis(), TimeUnit.MILLISECONDS)
+                        wakes.put(taskId, again)?.cancel(false)
+                        queuedHere.add(taskId)
                         return
                     }
                     is TaskTurn.Parked -> {

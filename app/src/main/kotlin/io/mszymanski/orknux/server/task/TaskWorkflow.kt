@@ -88,6 +88,8 @@ class TaskActivitiesImpl(
         return when (val turn = loop.advance(plan.taskId)) {
             is TaskTurn.Working -> TaskTurnReport(going = true, turnTimeoutSeconds = timeout)
             is TaskTurn.Parked -> TaskTurnReport(going = true, askAgainAfterSeconds = turn.after.toSeconds(), turnTimeoutSeconds = timeout)
+            // No place for it: asked again after a wait, as a parked task is. Issue #41.
+            is TaskTurn.Queued -> TaskTurnReport(going = true, askAgainAfterSeconds = turn.after.toSeconds(), turnTimeoutSeconds = timeout)
             is TaskTurn.Over -> TaskTurnReport(going = false)
         }
     }

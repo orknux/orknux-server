@@ -17,6 +17,10 @@ have failed.
 
 ## Unreleased
 
+### 🔧 Changed
+
+- **Tasks queue instead of failing when the server is busy:** when the server is already running as many agent turns as Admin → Settings → Bulkheads allows, a task's next turn no longer waits a couple of minutes and then fails with "the server was already running N agent turns at once", reading Working all the while. The task is **Queued** - not Working, never Failed for that - and takes its turn as soon as a place frees, in the order tasks queued; a person's chat or Slack reply still goes before a task's turn. The Tasks list and a task's page say why ("waiting for a free place - 8 agent turns are running") and its place in the queue, and the list's state filter finds them. A queued task survives a restart and is picked up on start-up. New **Tasks at once** (Admin → Settings → Limits, `ORKNUX_TUNING_TASKS_AT_ONCE`, 0 = off, the default) holds tasks to fewer places than Agent turns at once, so they cannot take every place and starve chats. A workflow's agent step is unchanged: it still waits and is retried by its node.
+
 ### 🐛 Fixed
 
 - **OpenAI providers can use the Responses API:** an OpenAI provider now chooses its chat API, Responses or Chat completions, as an Azure one does - on the provider's page, in `createModelProvider`/`updateModelProvider` and in `modelProvider`. Left unset, a request that carries tools and asks for reasoning goes over Responses on OpenAI's own host, where the newest models refuse that pairing over chat completions (`Function tools with reasoning_effort are not supported ... use /v1/responses`); every other request stays on chat completions. Anywhere else, a 400 with that wording is asked again once over Responses and the model is remembered until the server restarts. Nothing changes for an installation that does not use a reasoning effort with tools, and an agent set to `none` as a stopgap can have its effort back.

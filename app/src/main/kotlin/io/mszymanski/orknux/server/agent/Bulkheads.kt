@@ -4,6 +4,8 @@ import io.mszymanski.orknux.connector.model.ChatTurn
 import io.mszymanski.orknux.server.attachment.InstallationSetting
 import io.mszymanski.orknux.server.attachment.InstallationSettingRepository
 import io.mszymanski.orknux.server.graphql.Refusal
+import io.mszymanski.orknux.server.tuning.Tunable
+import io.mszymanski.orknux.server.tuning.Tuning
 import org.slf4j.LoggerFactory
 import org.springframework.stereotype.Component
 import org.springframework.transaction.annotation.Transactional
@@ -52,6 +54,8 @@ import kotlin.concurrent.withLock
 @Component
 class Bulkheads(
     private val settings: InstallationSettingRepository,
+    /** Where Tasks at once comes from; see [taskTurn]. */
+    private val tuning: Tuning,
     /**
      * Whether the real heap is read at all. Off only in the test build, whose
      * one JVM holds a cache of Spring contexts and sits above any sensible line
@@ -68,6 +72,30 @@ class Bulkheads(
     private var running = 0
     private val lock = ReentrantLock()
     private val freed = lock.newCondition()
+
+    /**
+     * Turns that are waiting, blocked, for a place: a chat, a Slack reply, a
+     * workflow's agent step. Guarded by [lock]. A task never waits that way, and
+     * it never takes a place one of these is waiting for. Issue #41.
+     */
+    private var peopleWaiting = 0
+
+    /** Of the [running] turns, how many are a task's. Guarded by [lock]. */
+    private var tasksRunning = 0
+
+    /**
+     * Tasks that asked for a place and were told to come back, oldest first -
+     * first in, first out. Guarded by [lock]. It is a copy of what each task's
+     * `queued_at` says, kept in memory so that taking a place is a decision made
+     * under the lock; a restart rebuilds it as the tasks ask again, in the order
+     * the engine picks them up. Issue #41.
+     */
+    private val queue = ArrayList<Waiting>()
+
+    private class Waiting(val taskId: Long, val since: OffsetDateTime, var seen: Long)
+
+    /** Told, outside the lock, that a place has come free; see [onPlaceFree]. */
+    private val whenFree = java.util.concurrent.CopyOnWriteArrayList<() -> Unit>()
 
     /** Where the heap reading comes from; replaced in tests, which cannot fill a real heap on purpose. */
     internal var heapAfterGc: () -> Int? = if (readHeap) ::oldGenerationAfterGcPercent else { -> null }
@@ -119,19 +147,24 @@ class Bulkheads(
         if (!asked.turnsEnabled) return body()
         val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(asked.turnWaitSeconds.toLong())
         lock.withLock {
-            while (running >= values().turnsAtOnce.coerceAtLeast(1)) {
-                val left = deadline - System.nanoTime()
-                if (left <= 0L) {
-                    log.warn("An agent turn was refused: {} were already running", running)
-                    return refused(
-                        "the server was already running ${asked.turnsAtOnce} agent turns at once and this one " +
-                            "waited ${asked.turnWaitSeconds} seconds for a place - it can be asked again, and " +
-                            "an administrator can raise Agent turns at once under Admin, Settings, Bulkheads",
-                    )
+            peopleWaiting += 1
+            try {
+                while (running >= values().turnsAtOnce.coerceAtLeast(1)) {
+                    val left = deadline - System.nanoTime()
+                    if (left <= 0L) {
+                        log.warn("An agent turn was refused: {} were already running", running)
+                        return refused(
+                            "the server was already running ${asked.turnsAtOnce} agent turns at once and this one " +
+                                "waited ${asked.turnWaitSeconds} seconds for a place - it can be asked again, and " +
+                                "an administrator can raise Agent turns at once under Admin, Settings, Bulkheads",
+                        )
+                    }
+                    // Woken by a turn ending, and at least every second, so a cap raised
+                    // on the screen lets a waiting turn in without one having to end.
+                    freed.await(minOf(left, TimeUnit.SECONDS.toNanos(1)), TimeUnit.NANOSECONDS)
                 }
-                // Woken by a turn ending, and at least every second, so a cap raised
-                // on the screen lets a waiting turn in without one having to end.
-                freed.await(minOf(left, TimeUnit.SECONDS.toNanos(1)), TimeUnit.NANOSECONDS)
+            } finally {
+                peopleWaiting -= 1
             }
             running += 1
         }
@@ -142,7 +175,144 @@ class Bulkheads(
                 running -= 1
                 freed.signalAll()
             }
+            placeFreed()
         }
+    }
+
+    /**
+     * Runs [body] - one turn of a task - in a place if there is one for it now,
+     * and otherwise does not wait: answers [queued] with why, and the task is
+     * Queued. Issue #41.
+     *
+     * A task is background work and nobody is on the other end of it, so it
+     * never blocks a thread waiting, and it is never failed for there being no
+     * place. It asks again - a few seconds on, and at once when a place frees,
+     * see [onPlaceFree] - and takes its turn when it is its turn:
+     *
+     * - **First in, first out.** Only the task at the head of the queue, the one
+     *   that has waited longest, may take a place; one that has not been here
+     *   before waits behind those that have.
+     * - **People first.** While a chat, a Slack reply or a step is blocked for a
+     *   place, no task takes one. A person arriving when a place is free is
+     *   never held up by the tasks queued: [turn] does not look at the queue.
+     * - **Tasks at once.** Where [Tunable.TASKS_AT_ONCE] is set, no more tasks
+     *   than that hold a place together, so they cannot take all of them.
+     *
+     * With the turns wall off the places are not counted at all - only the
+     * Tasks at once number still applies, being an administrator's own choice.
+     *
+     * @param since when this task began waiting, which is its place in the queue;
+     *   now where it has not been waiting.
+     */
+    fun <T> taskTurn(taskId: Long, since: OffsetDateTime, queued: (String) -> T, body: () -> T): T {
+        val asked = values()
+        val tasksCap = tuning[Tunable.TASKS_AT_ONCE]
+        val counted = asked.turnsEnabled
+        lock.withLock {
+            prune()
+            val full = counted && running >= asked.turnsAtOnce.coerceAtLeast(1)
+            val tasksFull = tasksCap > 0 && tasksRunning >= tasksCap
+            val head = queue.firstOrNull()
+            val behind = head != null && head.taskId != taskId
+            val people = counted && peopleWaiting > 0
+            if (full || tasksFull || behind || people) {
+                queue.firstOrNull { it.taskId == taskId }?.also { it.seen = System.nanoTime() }
+                    ?: Waiting(taskId, since, System.nanoTime()).also { entered ->
+                        queue.add(entered)
+                        queue.sortWith(compareBy<Waiting> { it.since }.thenBy { it.taskId })
+                    }
+                return queued(why(asked, tasksCap))
+            }
+            queue.removeAll { it.taskId == taskId }
+            if (counted) running += 1
+            tasksRunning += 1
+        }
+        try {
+            return body()
+        } finally {
+            lock.withLock {
+                if (counted) running -= 1
+                tasksRunning -= 1
+                freed.signalAll()
+            }
+            placeFreed()
+        }
+    }
+
+    /** Why a task has no place now, in the words the task page shows. Under [lock]. */
+    private fun why(asked: BulkheadValues, tasksCap: Int): String {
+        fun turns(n: Int) = if (n == 1) "1 agent turn is" else "$n agent turns are"
+        fun tasks(n: Int) = if (n == 1) "1 task is" else "$n tasks are"
+        return "waiting for a free place - " + when {
+            tasksCap > 0 && tasksRunning >= tasksCap -> "${tasks(tasksRunning)} running, the most that tasks may at once ($tasksCap)"
+            asked.turnsEnabled && running >= asked.turnsAtOnce.coerceAtLeast(1) -> "${turns(running)} running"
+            asked.turnsEnabled && peopleWaiting > 0 -> "people are waiting for a place and go first"
+            else -> "tasks that were waiting before it go first"
+        }
+    }
+
+    /**
+     * What holds a queued task back right now, for a page that says why: the
+     * words [taskTurn] answered it with, but read afresh, and said kindly of the
+     * one at the head of the queue that has only to be woken. Issue #41.
+     */
+    fun placeReason(taskId: Long): String {
+        val asked = values()
+        val tasksCap = tuning[Tunable.TASKS_AT_ONCE]
+        return lock.withLock {
+            val head = queue.firstOrNull()?.taskId == taskId
+            val full = (asked.turnsEnabled && running >= asked.turnsAtOnce.coerceAtLeast(1)) ||
+                (tasksCap > 0 && tasksRunning >= tasksCap)
+            if (head && !full && !(asked.turnsEnabled && peopleWaiting > 0)) {
+                "waiting for a free place - one has just come free and it is next"
+            } else {
+                why(asked, tasksCap)
+            }
+        }
+    }
+
+    /**
+     * Puts tasks that were waiting before a restart back in the queue, in the
+     * order they were waiting in, so the first to ask again is not the first to
+     * be let in. Issue #41.
+     */
+    fun seed(waiting: List<Pair<Long, OffsetDateTime>>) {
+        lock.withLock {
+            waiting.forEach { (id, since) ->
+                if (queue.none { it.taskId == id }) queue.add(Waiting(id, since, System.nanoTime()))
+            }
+            queue.sortWith(compareBy<Waiting> { it.since }.thenBy { it.taskId })
+        }
+    }
+
+    /** Forgets a task that is not going to ask again - over, stopped, deleted. */
+    fun forget(taskId: Long) {
+        lock.withLock { queue.removeAll { it.taskId == taskId } }
+    }
+
+    /**
+     * Drops tasks that stopped asking, so one that was stopped or lost does not
+     * hold the head of the queue for ever. A task waiting asks every few
+     * seconds, so a minute and a half of silence is a task gone.
+     */
+    private fun prune() {
+        val now = System.nanoTime()
+        queue.removeAll { now - it.seen > TimeUnit.SECONDS.toNanos(QUEUE_SILENCE_SECONDS) }
+    }
+
+    /** Tasks holding a place now, for the screen and for tests. */
+    fun runningTasks(): Int = lock.withLock { tasksRunning }
+
+    /** Tasks waiting for a place now, in the order they will be let in. */
+    fun queuedTasks(): List<Long> = lock.withLock { prune(); queue.map { it.taskId } }
+
+    /** Called, outside the lock, whenever a turn lets go of its place: how waiting tasks hear of it at once. */
+    fun onPlaceFree(listener: () -> Unit) {
+        whenFree.add(listener)
+    }
+
+    private fun placeFreed() {
+        whenFree.forEach { runCatching { it() }.onFailure { why -> log.warn("A place-freed listener failed", why) } }
     }
 
     /**
@@ -242,6 +412,9 @@ class Bulkheads(
         )
 
         /** What a cut result says, so a second pass leaves it alone. */
+        /** How long a queued task may go without asking again before it is taken to be gone. */
+        const val QUEUE_SILENCE_SECONDS = 90L
+
         const val CUT_MARK = " more characters of this result were not kept: one"
 
         /** How a dropped result begins, so a second pass leaves it alone. */

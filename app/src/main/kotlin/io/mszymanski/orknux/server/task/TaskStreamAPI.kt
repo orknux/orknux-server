@@ -241,6 +241,8 @@ class TaskStreamAPI(
     private fun relay(id: Long, watch: SessionWatch, sse: ServerSentEvents, opening: TaskView) {
         val until = System.currentTimeMillis() + STINT.toMillis()
         var shown = opening.status
+        var queuedWhy = opening.queuedBecause
+        var queuedAt = opening.queuePosition
         var waiting = openRequestOf(opening)
         var unread = unreadOf(opening)
         // What it has spent moves at every model call, and the header says it.
@@ -268,9 +270,11 @@ class TaskStreamAPI(
                 sse.send("end", mapOf("reason" to "gone"))
                 return
             }
-            if (state.status != shown || openRequestOf(state) != waiting || unreadOf(state) != unread || state.spent != spent) {
+            if (state.status != shown || state.queuedBecause != queuedWhy || state.queuePosition != queuedAt || openRequestOf(state) != waiting || unreadOf(state) != unread || state.spent != spent) {
                 sse.send("state", state)
                 shown = state.status
+                queuedWhy = state.queuedBecause
+                queuedAt = state.queuePosition
                 waiting = openRequestOf(state)
                 unread = unreadOf(state)
                 spent = state.spent

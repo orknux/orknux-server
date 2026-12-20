@@ -36,6 +36,12 @@ sealed interface TaskTurn {
 
     /** Finished, failed, given up on or stopped. Nothing further to ask. */
     data object Over : TaskTurn
+
+    /**
+     * No free place for a turn yet, so the task is Queued. Ask again after this
+     * - or sooner, where the engine hears that a place has come free. Issue #41.
+     */
+    data class Queued(val after: Duration) : TaskTurn
 }
 
 /**
@@ -81,7 +87,12 @@ class TaskLoop(
     private val prompt: io.mszymanski.orknux.server.llm.SessionPrompt,
     /** How many times, and how long, a task waits for a model it could not reach. */
     private val tuning: io.mszymanski.orknux.server.tuning.Tuning,
+    /** Where a turn gets its place, or does not and the task is Queued. Issue #41. */
+    private val bulkheads: io.mszymanski.orknux.server.agent.Bulkheads,
 ) {
+
+    /** Whether the queue as a restart left it has been read back into [bulkheads]. */
+    private val seeded = java.util.concurrent.atomic.AtomicBoolean(false)
 
     /**
      * Takes the task one turn further, or says why it did not.
@@ -91,23 +102,47 @@ class TaskLoop(
      * not start a finished task again.
      */
     fun advance(taskId: Long): TaskTurn {
-        val task = tasks.findByIdOrNull(taskId) ?: return TaskTurn.Over
+        val task = tasks.findByIdOrNull(taskId) ?: run {
+            bulkheads.forget(taskId)
+            return TaskTurn.Over
+        }
 
         when (task.status) {
-            TaskStatus.DONE, TaskStatus.FAILED, TaskStatus.STOPPED -> return TaskTurn.Over
+            TaskStatus.DONE, TaskStatus.FAILED, TaskStatus.STOPPED -> {
+                // Over, so it is not in the queue for a place any longer.
+                bulkheads.forget(taskId)
+                return TaskTurn.Over
+            }
 
             TaskStatus.WAITING -> return waiting(task)
 
-            TaskStatus.QUEUED -> {
-                task.status = TaskStatus.RUNNING
-                task.startedAt = OffsetDateTime.now()
-                tasks.save(task)
-            }
-
-            TaskStatus.RUNNING -> Unit
+            // Both ask for a place below; a task that was queued takes it as running.
+            TaskStatus.QUEUED, TaskStatus.RUNNING -> Unit
         }
 
         spent(task)?.let { return end(task, TaskStatus.FAILED, it, said = null) }
+
+        /*
+         * A place for the turn, or the queue. Issue #41.
+         *
+         * The server runs only so many agent turns at once (Admin, Settings,
+         * Bulkheads). A task past that used to wait inside the turn for a
+         * couple of minutes and then fail, with the page reading Working all
+         * the while. It does not wait here and it does not fail: the task
+         * becomes Queued, says why, and is asked again when a place frees -
+         * first in, first out, and after any person who is waiting for one.
+         */
+        seedQueue()
+        val since = task.queuedAt ?: OffsetDateTime.now()
+        return bulkheads.taskTurn(taskId, since, { why -> queue(task, since, why) }) { turn(taskId) }
+    }
+
+    /** The turn itself, once there is a place for it. */
+    private fun turn(taskId: Long): TaskTurn {
+        // Running from here, and no longer waiting for a place. Not if somebody
+        // stopped it while it waited, which is not for this to undo.
+        if (tasks.place(taskId, OffsetDateTime.now()) == 0) return TaskTurn.Over
+        val task = tasks.findByIdOrNull(taskId) ?: return TaskTurn.Over
 
         return try {
             take(task)
@@ -141,6 +176,30 @@ class TaskLoop(
             // something another turn will fix, and not a failure of the model.
             end(task, TaskStatus.FAILED, unrunnable.message ?: "it could not be run", said = null)
         }
+    }
+
+    /**
+     * No place for the turn: the task is Queued, from [since], and asks again soon.
+     * Not a failure and not a turn spent. Nothing is written into the session -
+     * the task page says why, from [io.mszymanski.orknux.server.agent.Bulkheads].
+     */
+    private fun queue(task: Task, since: OffsetDateTime, why: String): TaskTurn {
+        val taskId = requireNotNull(task.id)
+        if (tasks.queue(taskId, since) == 0) return TaskTurn.Over
+        if (task.queuedAt == null) log.info("Task {} is queued: {}", taskId, why)
+        return TaskTurn.Queued(QUEUE_POLL)
+    }
+
+    /**
+     * Reads the queue as a restart left it into [io.mszymanski.orknux.server.agent.Bulkheads],
+     * once, so tasks come back in the order they were waiting in and not in the
+     * order the engine happens to pick them up.
+     */
+    private fun seedQueue() {
+        if (!seeded.compareAndSet(false, true)) return
+        runCatching {
+            bulkheads.seed(tasks.waitingForAPlace().mapNotNull { one -> one.queuedAt?.let { requireNotNull(one.id) to it } })
+        }.onFailure { seeded.set(false) }
     }
 
     /**
@@ -270,6 +329,8 @@ class TaskLoop(
                     shed,
                     watching,
                     interjections = { pickUp(taskId, session) },
+                    // The turn already holds its place, taken in [advance] without waiting. Issue #41.
+                    gated = false,
                 )
             }
         } finally {
@@ -580,6 +641,9 @@ class TaskLoop(
     }
 
     private companion object {
+        /** How long a task with no place waits before asking again, if no place frees and wakes it first. */
+        val QUEUE_POLL: Duration = Duration.ofSeconds(10)
+
         /** The first wait for a model that could not be reached; each after is twice the last. */
         const val FIRST_RETRY_SECONDS = 30L
 
