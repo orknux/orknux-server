@@ -4581,6 +4581,14 @@ type Task {
     createdAt: String!
     startedAt: String
     finishedAt: String
+    "The agent's latest percentage complete, or null before it publishes."
+    progressPercent: Int
+    "The short note accompanying the latest estimate."
+    progressNote: String
+    "When the estimate was published, as an ISO-8601 offset date-time."
+    progressAt: String
+    "Estimated finish instant, as an ISO-8601 offset date-time."
+    expectedFinishAt: String
     "How many times the model has been asked, and how many it may be."
     turnsSpent: Int!
     turnsAllowed: Int!

@@ -1,6 +1,9 @@
 package io.mszymanski.orknux.server.task
 
 import com.sun.net.httpserver.HttpServer
+import io.mszymanski.orknux.connector.model.ToolCall
+import io.mszymanski.orknux.server.tuning.Tunable
+import io.mszymanski.orknux.server.tuning.Tunables
 import io.mszymanski.orknux.connector.model.LlmModelRepository
 import io.mszymanski.orknux.connector.model.ModelProviderRepository
 import io.mszymanski.orknux.server.agent.AgentRepository
@@ -54,6 +57,8 @@ import java.util.concurrent.TimeUnit
 class TaskLoopTest(
     @Autowired val graphQlTester: ExecutionGraphQlServiceTester,
     @Autowired val loop: TaskLoop,
+    @Autowired val taskTools: TaskTools,
+    @Autowired val tuning: Tunables,
     @Autowired val service: TaskService,
     @Autowired val tasks: TaskRepository,
     @Autowired val requests: TaskRequestRepository,
@@ -118,6 +123,7 @@ class TaskLoopTest(
         assertThat(task.status).isEqualTo(TaskStatus.DONE)
         assertThat(task.outcome).isEqualTo("The report is in /tmp/report.md")
         assertThat(task.endedBecause).isEqualTo("finished")
+        assertThat(task.progressPercent).isEqualTo(100)
         assertThat(task.turnsSpent).isEqualTo(1)
 
         // The whole account of it is one LLM session and not a second log: the
@@ -127,6 +133,59 @@ class TaskLoopTest(
         assertThat(log.first { it.kind == LlmSessionEventKind.USER }.content).isEqualTo(PROMPT)
         assertThat(log.map { it.content.orEmpty() + it.result.orEmpty() })
             .anyMatch { it.contains("The report is in /tmp/report.md") }
+    }
+
+    @Test
+    fun `progress stores replaces and refuses invalid reports and is visible through GraphQL`() {
+        val taskId = taskFor(serve { saying("Working") })
+        val task = requireNotNull(tasks.findByIdOrNull(taskId))
+        task.status = TaskStatus.RUNNING
+        tasks.save(task)
+        val shed = taskTools.shed(task)
+        assertThat(shed.specs().map { it.name }).contains("task_progress")
+        fun publish(args: String) = shed.run(ToolCall("call", "task_progress", args))
+        // The database keeps milliseconds on SQLite, so compare at that precision.
+        val before = java.time.OffsetDateTime.now().truncatedTo(java.time.temporal.ChronoUnit.MILLIS)
+        assertThat(publish("""{"percent":10,"remaining":20,"note":"Planned"}""")).contains("published")
+        val first = requireNotNull(tasks.findByIdOrNull(taskId))
+        assertThat(first.progressPercent).isEqualTo(10)
+        assertThat(first.progressNote).isEqualTo("Planned")
+        assertThat(first.progressAt).isAfterOrEqualTo(before)
+        assertThat(first.expectedFinishAt).isEqualTo(first.progressAt!!.plusMinutes(20))
+        assertThat(publish("""{"percent":40,"remaining":12}""")).contains("published")
+        val second = requireNotNull(tasks.findByIdOrNull(taskId))
+        assertThat(second.progressPercent).isEqualTo(40)
+        assertThat(second.progressNote).isNull()
+        assertThat(second.expectedFinishAt).isEqualTo(second.progressAt!!.plusMinutes(12))
+        assertThat(publish("""{"percent":101,"remaining":1}""")).contains("between 0 and 100")
+        assertThat(publish("""{"percent":-1,"remaining":1}""")).contains("between 0 and 100")
+        assertThat(publish("""{"percent":30,"remaining":1}""")).contains("backwards")
+        assertThat(publish("""{"percent":45,"remaining":-1}""")).contains("non-negative")
+        assertThat(requireNotNull(tasks.findByIdOrNull(taskId)).progressPercent).isEqualTo(40)
+        graphQlTester.document("""query(${'$'}id: ID!) { task(id: ${'$'}id) { progressPercent progressNote progressAt expectedFinishAt } }""")
+            .variable("id", taskId).execute()
+            .path("task.progressPercent").entity(Int::class.java).isEqualTo(40)
+            .path("task.progressAt").hasValue()
+            .path("task.expectedFinishAt").hasValue()
+        assertThat(publish("""{"percent":36,"remaining":10,"note":"Adjusted"}""")).contains("published")
+        assertThat(requireNotNull(tasks.findByIdOrNull(taskId)).progressPercent).isEqualTo(36)
+        val stopped = requireNotNull(tasks.findByIdOrNull(taskId))
+        stopped.status = TaskStatus.STOPPED
+        tasks.save(stopped)
+        assertThat(publish("""{"percent":60,"remaining":2}""")).contains("no longer working")
+        assertThat(requireNotNull(tasks.findByIdOrNull(taskId)).status).isEqualTo(TaskStatus.STOPPED)
+    }
+
+    @Test
+    fun `instructions use the configured progress step`() {
+        tuning.set(Tunable.TASK_PROGRESS_STEP, 17, "alice")
+        try {
+            val taskId = taskFor(serve { finishing("Done.") })
+            loop.advance(taskId)
+            assertThat(received.joinToString()).contains("task_progress", "17 percentage")
+        } finally {
+            tuning.set(Tunable.TASK_PROGRESS_STEP, null, "alice")
+        }
     }
 
     /**

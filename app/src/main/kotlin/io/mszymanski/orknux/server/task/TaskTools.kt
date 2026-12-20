@@ -37,6 +37,7 @@ import tools.jackson.databind.ObjectMapper
 @Service
 class TaskTools(
     private val mapper: ObjectMapper,
+    private val progressTasks: TaskRepository,
     private val pictures: TaskPictures,
     /**
      * Where a drawn picture's bytes go so that something else can send them:
@@ -60,13 +61,10 @@ class TaskTools(
     /**
      * The shed for one task's round.
      *
-     * It writes nothing about the task. What a park has to record is written by
-     * the loop that catches [TaskParked], because the loop is what owns the
-     * task's row and its transaction — a tool that wrote its own would be
-     * writing from inside a model call that holds none. A drawn picture is the
-     * exception and [TaskPictures.draw] says why: it is bytes that have already
-     * been paid for, and deferring them to the end of a round that may still
-     * throw is losing them.
+     * A park is recorded by the loop that catches [TaskParked]. Progress is
+     * saved immediately with a narrow update, so a long turn is visible while
+     * it happens without overwriting a stop made by somebody watching it.
+     * A drawn picture is also kept immediately; [TaskPictures.draw] says why.
      */
     fun shed(
         task: Task,
@@ -147,6 +145,8 @@ class TaskTools(
                     }
                 }
             }
+
+            PROGRESS -> progress(call)
 
             DONE -> finishing(call)
 
@@ -396,6 +396,47 @@ class TaskTools(
             else -> null
         }
 
+        /** Write immediately so people following a long turn see the estimate while it is being worked. */
+        private fun progress(call: ToolCall): String {
+            val args = runCatching { mapper.readTree(call.arguments) }.getOrNull()
+                ?: return refuse("Pass percent and remaining as whole numbers.")
+            fun integer(name: String): Int? {
+                val value = args.path(name)
+                return when {
+                    value.isIntegralNumber -> value.asText().toIntOrNull()
+                    value.isTextual -> value.stringValue()?.toIntOrNull()
+                    else -> null
+                }
+            }
+            val percent = integer("percent")
+                ?: return refuse("Pass percent as a whole number from 0 to 100.")
+            if (percent !in 0..100) return refuse("Percent must be between 0 and 100.")
+            val previous = task.progressPercent
+            if (previous != null && percent < previous - 5) {
+                return refuse("Progress cannot go backwards by more than 5 percentage points (it was $previous%).")
+            }
+            val minutes = integer("remaining")
+                ?: return refuse("Pass remaining as a non-negative whole number of minutes.")
+            if (minutes < 0) return refuse("Remaining must be a non-negative number of minutes.")
+            val noteNode = args.path("note")
+            if (!noteNode.isMissingNode && !noteNode.isNull && !noteNode.isTextual) {
+                return refuse("The note must be one short line of text.")
+            }
+            val note = if (noteNode.isTextual) noteNode.stringValue().trim().takeIf { it.isNotEmpty() } else null
+            if (note != null && (note.length > 200 || note.contains('\n') || note.contains('\r'))) {
+                return refuse("The note must be one short line of at most 200 characters.")
+            }
+            val now = java.time.OffsetDateTime.now()
+            val finish = now.plusMinutes(minutes.toLong())
+            val saved = progressTasks.publishProgress(requireNotNull(task.id), TaskStatus.RUNNING, percent, note, now, finish)
+            if (saved == 0) return refuse("This task is no longer working, so progress was not published.")
+            task.progressPercent = percent
+            task.progressNote = note
+            task.progressAt = now
+            task.expectedFinishAt = finish
+            return mapper.writeValueAsString(mapOf("published" to true, "percent" to percent))
+        }
+
         private fun park(
             kind: TaskRequestKind,
             capability: TaskCapability?,
@@ -414,6 +455,7 @@ class TaskTools(
         /** How a box is written where it is listed beside tools; see GrantRequestTools.BOX_PREFIX. */
         private const val BOX_PREFIX = io.mszymanski.orknux.server.chat.GrantRequestTools.BOX_PREFIX
 
+        const val PROGRESS = "task_progress"
         const val DONE = "task_done"
 
         /** Said when `delivered` is given and is neither shape: the agent is asked to send it again. */
@@ -433,7 +475,7 @@ class TaskTools(
          */
         const val LINK = "task_picture_link"
 
-        val NAMES = setOf(DONE, ASK, PERMISSION, DRAW, LINK)
+        val NAMES = setOf(PROGRESS, DONE, ASK, PERMISSION, DRAW, LINK)
 
         /**
          * What an agent calls when it wants the picture *in* what it writes.
@@ -460,6 +502,16 @@ class TaskTools(
         )
 
         val SPECS = listOf(
+            ToolSpec(
+                name = PROGRESS,
+                description = "Publish this task's progress and updated estimate together. Remaining is the " +
+                    "estimated number of whole minutes left, counted from now. A later call replaces the last.",
+                parameters = listOf(
+                    ToolParameterSpec("percent", "Whole percentage of the work done, from 0 to 100.", required = true, schema = mapOf("type" to "integer")),
+                    ToolParameterSpec("remaining", "Estimated whole minutes left, zero or more.", required = true, schema = mapOf("type" to "integer")),
+                    ToolParameterSpec("note", "Optional short line on what was just done (at most 200 characters)."),
+                ),
+            ),
             ToolSpec(
                 name = DONE,
                 description =

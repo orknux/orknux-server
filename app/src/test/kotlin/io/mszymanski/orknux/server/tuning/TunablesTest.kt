@@ -90,6 +90,7 @@ class TunablesTest(
         assertThat(Tunable.entries.filter { it.most != null }.associate { it.key to it.most })
             .isEqualTo(
                 mapOf(
+                    "task.progress.step" to 100,
                     "tool.result.window.percent" to 90,
                     "large.files.heap.percent" to 90,
                     "turn.window.reserve.percent" to 75,

@@ -262,6 +262,7 @@ class TaskService(
                 task.status = TaskStatus.RUNNING
                 task.finishedAt = null
                 task.endedBecause = null
+                tasks.clearProgress(requireNotNull(task.id))
                 tasks.save(task)
                 sessions.note(sessionId, "Something the task was waiting on arrived, so it carried on.")
                 engine.begin(requireNotNull(task.id))
@@ -309,6 +310,7 @@ class TaskService(
         task.endedBecause = null
         task.finishedAt = null
         task.waitingUntil = null
+        tasks.clearProgress(requireNotNull(task.id))
         tasks.save(task)
 
         task.sessionId?.let { sessions.note(it, "The task was asked to carry on.") }

@@ -506,6 +506,12 @@ class TaskLoop(
                 "what you are doing differently, and carry on.",
         )
         appendLine(
+            "Once you have a plan, call task_progress with your first percent and estimate in minutes. " +
+                "Call it again whenever progress has moved by ${tuning[Tunable.TASK_PROGRESS_STEP]} percentage " +
+                "points or more since you last published, each time with an updated estimate of minutes left. " +
+                "Not more often.",
+        )
+        appendLine(
             "When the work is finished, call task_done with a summary. Until you do, whatever you write is " +
                 "recorded as progress and you will be asked to carry on.",
         )
@@ -671,6 +677,11 @@ class TaskLoop(
         task.endedBecause = because.take(Task.TITLE_LENGTH)
         task.outcome = said
         task.finishedAt = OffsetDateTime.now()
+        if (status == TaskStatus.DONE) {
+            task.progressPercent = 100
+            task.expectedFinishAt = null
+            tasks.finishProgress(requireNotNull(task.id))
+        }
         tasks.save(task)
 
         task.sessionId?.let {

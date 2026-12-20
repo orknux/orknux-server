@@ -213,6 +213,19 @@ class Task(
     @Column(name = "finished_at")
     var finishedAt: OffsetDateTime? = null,
 
+    /** The agent's most recent estimate, absent until it publishes one. */
+    @Column(name = "progress_percent", insertable = false, updatable = false)
+    var progressPercent: Int? = null,
+
+    @Column(name = "progress_note", length = 200, insertable = false, updatable = false)
+    var progressNote: String? = null,
+
+    @Column(name = "progress_at", insertable = false, updatable = false)
+    var progressAt: OffsetDateTime? = null,
+
+    @Column(name = "expected_finish_at", insertable = false, updatable = false)
+    var expectedFinishAt: OffsetDateTime? = null,
+
     @Column(name = "turns_spent", nullable = false)
     var turnsSpent: Int = 0,
 
@@ -414,6 +427,28 @@ class TaskMessage(
 }
 
 interface TaskRepository : JpaRepository<Task, Long>, org.springframework.data.jpa.repository.JpaSpecificationExecutor<Task> {
+
+    /** Narrow writes: a model turn holds a detached task while people can stop it. */
+    @org.springframework.data.jpa.repository.Modifying
+    @org.springframework.transaction.annotation.Transactional
+    @Query("""update Task t set t.progressPercent = :percent, t.progressNote = :note,
+        t.progressAt = :at, t.expectedFinishAt = :finish where t.id = :id and t.status = :status""")
+    fun publishProgress(
+        @Param("id") id: Long, @Param("status") status: TaskStatus,
+        @Param("percent") percent: Int, @Param("note") note: String?,
+        @Param("at") at: OffsetDateTime, @Param("finish") finish: OffsetDateTime,
+    ): Int
+
+    @org.springframework.data.jpa.repository.Modifying
+    @org.springframework.transaction.annotation.Transactional
+    @Query("update Task t set t.progressPercent = 100, t.expectedFinishAt = null where t.id = :id")
+    fun finishProgress(@Param("id") id: Long): Int
+
+    @org.springframework.data.jpa.repository.Modifying
+    @org.springframework.transaction.annotation.Transactional
+    @Query("""update Task t set t.progressPercent = null, t.progressNote = null,
+        t.progressAt = null, t.expectedFinishAt = null where t.id = :id""")
+    fun clearProgress(@Param("id") id: Long): Int
 
     /** The task whose conversation this is, for something arriving at it; see [TaskService.wake]. */
     fun findFirstBySessionId(sessionId: Long): Task?
