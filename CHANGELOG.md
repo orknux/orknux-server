@@ -17,6 +17,10 @@ have failed.
 
 ## Unreleased
 
+### ✨ Added
+
+- **A box session can push to GitHub with a connection its agent holds, and the token never reaches the box.** A session opened for an agent granted a bearer-token connection to `https://api.github.com` is given one git setting - `pushInsteadOf` for `https://github.com/`, pointing at this server's `/api/box-git/<nonce>/` - and no credential at all: no token, helper or file. The server adds the connection's token on the way to GitHub, so what leaks from the box is worthless outside that session. The nonce is random per session, kept only as a hash, and dead the moment the session closes or its box stops it; every request asks again whether the agent still holds the connection. Only pushing is served (no clone or fetch through it, which go direct as before), and not to `main`/`master`, not deleting a ref; each push is in the audit log as "Box session N pushed to owner/repo branch X". Needs Admin → Settings → Address (`ORKNUX_BASE_URL`) to be an address the box can reach, and a box with network; `orknux.box-git.upstream` points it at a mirror.
+
 ### 🐛 Fixed
 
 - **OpenAI providers can use the Responses API:** an OpenAI provider now chooses its chat API, Responses or Chat completions, as an Azure one does - on the provider's page, in `createModelProvider`/`updateModelProvider` and in `modelProvider`. Left unset, a request that carries tools and asks for reasoning goes over Responses on OpenAI's own host, where the newest models refuse that pairing over chat completions (`Function tools with reasoning_effort are not supported ... use /v1/responses`); every other request stays on chat completions. Anywhere else, a 400 with that wording is asked again once over Responses and the model is remembered until the server restarts. Nothing changes for an installation that does not use a reasoning effort with tools, and an agent set to `none` as a stopgap can have its effort back.
@@ -61,6 +65,7 @@ have failed.
 - **A new provider's form fills itself in:** the address, where it is the same for everybody (Anthropic, OpenAI, Gemini) - changing the type swaps it, an address you typed is kept, and a type whose address is your own (Azure, Ollama, llama.cpp, Stable Diffusion) leaves the box empty with its example beside it - and the name, after the type, renamed with it unless you typed one. A disabled Test Connection says on hover what is missing.
 - **Settings pages' titles above their menu:** on Agent Settings, Workspace Settings, Preferences, Admin Settings and a box's page, the breadcrumb and title run across the top, above the settings search and the form.
 
+
 ### 🐛 Fixed
 
 - **Two things ended a Claude chat for good:** a single blank turn - a wake-up or an attachment with no words - made Anthropic refuse every later request ("user messages must have non-empty content"), and so did a tool call left without its result by a turn stopped mid-call or a message written while a tool ran ("tool_use ids were found without tool_result blocks"). Blank turns are left out of what is sent, and every call is answered in the next message.
@@ -76,6 +81,7 @@ have failed.
 - **Pinned documents and wireframes were all called "Document editor" or "Wireframe editor":** a pin is named after what is open.
 
 ## 1.6.3
+
 
 ### 🐛 Fixed
 
@@ -111,6 +117,7 @@ have failed.
 - **The install links come from orknux.ai.** The Chrome extension's Install (the corner, and what an agent says) is the Chrome Web Store listing orknux.ai names, asked at most hourly, falling back to `https://orknux.ai/install/chrome`; Orknux for Windows' is `https://orknux.ai/install/windows`. `ORKNUX_CHROME_INSTALL_URL` pins your own - an internal store, a managed Chrome policy.
 - **A Slack direct message's session is private.** It is shown to the person who wrote it and to administrators only; other members of the workspace no longer see it in the session list.
 
+
 ### 🐛 Fixed
 
 - **An agent could not hand a file over where attachments are off, and did not know why.** With attachments switched off, `chat_attach_file` was simply missing, so an agent that had made a file searched, found nothing and told the person it could not be done. A tool search now finds it and says it is switched off and that an administrator turns attachments on under Admin → Settings → Attachments; calling it says the same, and nothing runs.
@@ -125,6 +132,7 @@ have failed.
 - **A Chrome extension that disconnected stayed "connected" for up to a minute.** Extension 1.0.10 tells the server when it disconnects; one that simply stops is noticed within about a minute, and the Slack Home tab is drawn again either way.
 
 ## 1.6.1
+
 
 ### 🐛 Fixed
 
@@ -142,6 +150,7 @@ have failed.
 
 - The line saying what a model is writing in a chat is drawn in your accent colour, with a light running along the words, instead of a grey card that stood apart from the theme.
 
+
 ### 🐛 Fixed
 
 - A Slack mention trigger now also answers direct messages to the bot. Slack sends no mention event in a DM, so writing to the bot directly started nothing; the Slack app needs the `message.im` event and the `im:history` scope for it (reinstall the app after adding them).
@@ -152,17 +161,20 @@ have failed.
 
 ## 1.5.11
 
+
 ### 🐛 Fixed
 
 - **1.5.8, 1.5.9 and 1.5.10 were tagged but never published:** in each, a test that depended on the order the suite ran in, or on the time of day it ran at, stopped the build before any image or jar was made. 1.5.11 is 1.5.8 with those tests fixed - everything new in it is under 1.5.8 in CHANGELOG.md (https://github.com/orknux/orknux-server/blob/main/CHANGELOG.md) - so upgrade from 1.5.7 straight to it.
 
 ## 1.5.10
 
+
 ### 🐛 Fixed
 
 - **1.5.8 and 1.5.9 were tagged but never published:** in each, a test that depended on the order the suite ran in stopped the build before any image or jar was made. 1.5.10 is 1.5.8 with those tests fixed - everything new in it is under 1.5.8 in CHANGELOG.md (https://github.com/orknux/orknux-server/blob/main/CHANGELOG.md) - so upgrade from 1.5.7 straight to it.
 
 ## 1.5.9
+
 
 ### 🐛 Fixed
 
@@ -210,6 +222,7 @@ have failed.
 - **The interface works on a phone.** Below 900px wide the top bar keeps a menu button, the search as an icon, the workspace's badge, the bell and the avatar; the sections and each page's own menu (Admin, the workspace, the chat list) open in a drawer from that button and close on the way out; the footer's client pills and *Ask AI* are icons; tables scroll sideways inside their box, filters and buttons wrap, catalogs become a row of chips, and a feed article opens over the whole screen with a *Back* button. Wider windows are unchanged.
 
 - **Who sees a feed source is decided by its list.** A source is seen - with its entries - by everybody in the workspace when the list its adder keeps it in is shared, and by them alone otherwise; there is no setting on a source. A new source lands in the list being read, or the default list, which starts private, and *Add a source* says which and whether it is shared. Sharing a list shares the sources in it, making it private hides them again, and moving a source into another list gives it that list's visibility - moving a shared source into a private list asks first, since it disappears for everybody else, wherever they had filed it. Only a source's adder, or an administrator of the workspace while it is shared, edits or removes it. The agents' `orknux_feeds` and `orknux_feed_items`, Quick Chat and the OPML export follow the same rule; an agent working with nobody signed in reads shared sources only. The workspace's audit log names a private source or list only as *a private feed source* or *a private feed list*. **On upgrade nobody loses anything they could read:** every existing source stays visible to the workspace, placed in a new shared list, *Shared feeds*, of the person who added it (always recorded) - each adder gets one per workspace. From then on only that person, or an administrator of the workspace, can rename, change or remove it; anybody else who could before can no longer. To make one private, its adder moves it into a private list. A workspace export or copy carries every source and every person's lists as they were.
+
 
 ### 🐛 Fixed
 
@@ -262,6 +275,7 @@ have failed.
 - **Folded thinking and tool rows in a chat are slimmer** - as wide as what they say, tinted rather than boxed, dimmer until pointed at - and evenly spaced, and an opened one is as wide as the answers; your own messages are darker, and no longer repeat "Attached: …" under the file they sent.
 - **A page opened signed out redirects to sign-in** (`302` to `/login?from=…`); the API still answers `401`.
 
+
 ### 🐛 Fixed
 
 - **A `code_run` program stopped by its statement limit said "the sandbox failed inside itself - running it again may work"**, an `IllegalMonitorStateException` from GraalPy's top-level handler hiding the real stop; it now says how many statements it ran.
@@ -273,6 +287,7 @@ have failed.
 ## 1.5.6
 
 The same product as 1.5.5, which was published in full; this release brings the browser suite back in line with it.
+
 
 ### 🐛 Fixed
 
@@ -298,6 +313,7 @@ The same product as 1.5.5, which was published in full; this release brings the 
 - **Test Connection is in the bottom bar** on a model provider, a connection and an MCP server, beside Discard, with what the last test found right before it. An MCP server's *Check* is now *Test Connection*.
 - **The recipes on an agent's boxes are listed five at a time**, scrolling to the rest, with a handle to drag the list taller; each recipe's parameters are folded under it.
 - **An agent asking what its session cost is told the currency** - US dollars.
+
 
 ### 🐛 Fixed
 
@@ -332,6 +348,7 @@ The same product as 1.5.5, which was published in full; this release brings the 
 - **The desktop app keeps its port between starts**, so lists keep their page size and panes their width when another program holds 8080.
 - The open feed entry is marked more strongly, and recipe cards are plainer.
 
+
 ### 🐛 Fixed
 
 - **An agent edited in the panel beside a workflow is saved.** A model picked or a tool switched there was lost; the panel now saves a moment after each edit and when it closes.
@@ -348,11 +365,13 @@ The same product as 1.5.5, which was published in full; this release brings the 
 
 - **Send now beside a queued message is a button.** It is drawn as voice mode's Send now, rather than as a link.
 
+
 ### 🐛 Fixed
 
 - **The desktop app no longer notifies about a chat that is open on screen.** A chat in a visible window, focused or not, or in either half of a split, is left alone; a chat in a background tab or a minimised window still notifies.
 
 ## 1.5.1
+
 
 ### 🐛 Fixed
 
@@ -399,6 +418,7 @@ The same product as 1.5.5, which was published in full; this release brings the 
 - `tool_find` ranks the way a full-text search does: each word of a search counts by how rare it is among the agent's tools, so padding such as "the", "read" or "page" no longer outranks the word that names the thing, and every match says how well it matches, in percent. A search for something the agent does not hold now shows low percentages instead of confident-looking unrelated tools. A word also matches inside a part of a name ("box" in `orkbox_exec`) and its plural ("run" and "runs").
 - When an agent step fails and its retry policy will try again - a provider's rate limit, say - its conversation now says when: "Trying again at <time>, in <n>s: attempt 2 of 3." Before, the conversation said only that the agent could not answer, and a run waiting out its backoff looked the same as one that had given up.
 
+
 ### 🐛 Fixed
 
 - **Signing in goes back to the page asked for.** A link to a page of Orknux opened while signed out - from a mail, a notification, a bookmark - led to sign-in and then to the account's home, and what it was for was gone. It now goes on to that page, its query and fragment kept.
@@ -435,12 +455,14 @@ The same product as 1.5.5, which was published in full; this release brings the 
 - An agent holding secret or variable catalogs is told to read every one's description before it works - before it opens a box, where it has one - and to choose what it hands a command by the description rather than by a name that looks right. The description is the one already on Workspace → Variables.
 - A connection's custom header can read one of the workspace's variables or secrets instead of holding typed text: each header row has **Value** and **Reference**, as the token does, and a reference is read every time a request is sent - change the variable and every connection using it follows, with nothing kept in the header column or shown on the form. A variable a header reads cannot be deleted, a workspace copy points the header at the copy's own variable, and an exported file carries the header empty for the importing workspace to point. An existing connection's page now edits its headers too; until now they could only be set when it was added.
 
+
 ### 🐛 Fixed
 
 - A connection's Export dialog opens at Without credentials every time. It used to show the previous export's choice for a moment, and a quick press could export with credentials when you meant without.
 - An interrupted desktop release can be run again. Before, orknux.ai refused a package it already held whole, because a rebuild never has quite the same bytes.
 
 ## 1.4.12
+
 
 ### 🐛 Fixed
 
@@ -454,6 +476,7 @@ The same product as 1.5.5, which was published in full; this release brings the 
 - Somebody who signs in with a password this installation holds can change it under Preferences → Password, with the card's Change Password or the page's Save; the current one is asked for, what is still lacking is said under the fields, and their other sessions are signed out.
 - An administrator can give somebody who signs in through LDAP or an identity provider roles on top of what their directory groups give them, from their page under Admin → Users; the groups' own roles are shown ticked and locked beside them, and sign-in never takes the added ones away.
 
+
 ### 🐛 Fixed
 
 - Workspace Settings → Sharing: a share chosen in the pickers is made by the page's Save Changes as well as by its own Share button, half a share is refused in words rather than silently dropped, and Discard clears it.
@@ -462,6 +485,7 @@ The same product as 1.5.5, which was published in full; this release brings the 
 - On import, a workflow node pointing at an agent, trigger, action or condition the workspace already has no longer offers Leave out on that row; leaving out is for what is missing, and the node keeps pointing at the one here.
 
 ## 1.4.10
+
 
 ### 🐛 Fixed
 
@@ -481,6 +505,7 @@ The same product as 1.5.5, which was published in full; this release brings the 
 - **Opening a chat puts the cursor in its message box**, as starting one already did - unless something else on the page is being typed in.
 - **A box command still running moves.** In a box session's log, a command that has started and not finished has a beating dot on its chip and a light passing along its line; a running `orkbox_*` call in a chat or a session has the dot beside its Running.
 
+
 ### 🐛 Fixed
 - **"Just now" meant up to 45 minutes ago** on the Workflows list's Last Run and Modified and on the Tools page: the time was counted in the wrong unit, so thirteen minutes read as thirteen seconds.
 - **Importing says it is working.** A large workflow's import showed nothing between pressing Import and the result; the dialog now shows a loader while it reads the file and while it imports, and cannot be closed or pressed again meanwhile.
@@ -493,6 +518,7 @@ The same product as 1.5.5, which was published in full; this release brings the 
 - **The eye that shows a secret looks like an eye.** It was an outline with no pupil, which at its size read as a solid shape.
 
 ## 1.4.8
+
 
 ### 🐛 Fixed
 - **A PDF with only an owner password is read.** Most "protected" PDFs - reports, papers - open in every viewer without a password, and all of them were refused as "that pdf is encrypted". They are read now, keeping what the document restricts: text is not taken out of one whose author forbade copying it, and one that needs a real password says so rather than that it is damaged.
@@ -522,6 +548,7 @@ The same product as 1.5.5, which was published in full; this release brings the 
 - A new agent carries only the tools marked Always and finds the rest by search: Tools carried at once starts at 0 rather than empty. Existing agents keep what they have, and emptying the field now really goes back to every tool - before, an emptied field was ignored and the old number stayed.
 - An app's Slack message - an Opsgenie alert, a CI result, a poll - now reaches agents and triggers with its card: the attachment's title, fields and footer, the blocks' sections, and its buttons and menus said as `Buttons: [Acknowledge] [Close]`. Before, only its notification line arrived, which for most alerts was nothing. This applies to reading a thread, a linked message, a search result, and the text a Slack trigger matches against.
 
+
 ### 🐛 Fixed
 - **A tool call read back out of a chat's history shows what it returned.** Only a call watched live drew its result; after a reload the same call showed its arguments and nothing else. The history now carries the result the session recorded.
 - **+ New in Chat puts the cursor in the message box.** The new chat opened with nothing focused, so typing went nowhere until the box was clicked; a chat Chat starts by itself already did this.
@@ -534,6 +561,7 @@ The same product as 1.5.5, which was published in full; this release brings the 
 - **A link card's words take a colour and a style.** The side panel's Text row now works on link cards as well - bold, italic, underline, strikethrough and a colour - and an export draws the card's name in that colour.
 - **A click on the diagram's map goes there.** The spot clicked comes to the middle of the canvas; dragging the map still moves the view.
 - **A plugin can list a Slack channel's members.** The server's Slack door now reads `conversations.members`, which the Slack plugin's new `channelMembers` tool uses; the scopes are the ones listing channels and users already take.
+
 
 ### 🐛 Fixed
 - **The diagram's custom colour picker kept the old colour.** A colour picked from the browser's own picker - for a fill, a line or text - was put back to the previous one as it was handed over.
@@ -560,6 +588,7 @@ The same product as 1.5.5, which was published in full; this release brings the 
 - **A new line looks like the line made or restyled last**: its style, ends, routing, colour and thickness. The first line of a diagram is still a curved arrow.
 - **The text size field steps from the size it shows.** Its − and + buttons, and Up or Down, start from that size in the empty field (14 gives 15), not from the field's least.
 - **A diagram shape's or line's text is no longer refused past 500 characters.** It is kept up to 5,000 and trimmed beyond, a number set in Admin → Settings under Limits (`ORKNUX_TUNING_DIAGRAM_LABEL_CHARACTERS`); a long note no longer stops a diagram saving.
+
 
 ### 🐛 Fixed
 
@@ -592,6 +621,7 @@ The same product as 1.5.5, which was published in full; this release brings the 
 - **A shape's handles are easier to hit.** The handles a line is drawn from and the corners a shape is resized by can be taken hold of from a few pixels off, mostly on the outside.
 - **A selected line's properties fit the panel** without scrolling: style and route share a row, and so do the two ends. The values in the diagram's panel are a size smaller, a step above their labels rather than shouting over them.
 
+
 ### 🐛 Fixed
 
 - **A diagram line with no arrowhead no longer shows arrowheads moving along it** when it is lit; only a line that points one way does.
@@ -619,6 +649,7 @@ The same product as 1.5.5, which was published in full; this release brings the 
 
 - **Clients has a page of its own.** The Clients view - who uses the Chrome extension, Orknux for Windows and for Linux, and Orknux Shell - is no longer a report under Admin → Reports; it is its own Admin → Clients page, beside Reports, because it is who connects rather than what was used.
 
+
 ### 🐛 Fixed
 
 - **An empty memory catalog can be deleted.** Every memory catalog is granted to every agent by default, and a catalog an agent is granted was refused deletion as in use - so no catalog could be deleted, empty or not, without first taking it off each agent by hand. An empty catalog is now deleted and its grants go with it; one that still holds memories and is granted to an agent is refused as before, naming the agents.
@@ -642,6 +673,7 @@ The same product as 1.5.5, which was published in full; this release brings the 
 - **A pairing link signs Orknux Shell in.** A credential paired by the Shell now reaches what the Shell's chat needs - GraphQL, the chats, attachments, speech and transcription - as the person who paired it, and is listed and disconnected under Preferences › Connected clients like the others. Credentials paired by the Chrome extension, the desktop apps and Claude Code still open only their own doors.
 - **Chat answers survive a restart.** A chat or quick chat answer being written when the server restarts, is updated or crashes is answered again by the server that comes up next, instead of the chat ending on your question. A server that stops on purpose hands its answers over at once; after a crash they are picked up once they have been unheard from for a minute (`ORKNUX_TUNING_CHAT_RESUME_AFTER_SECONDS`), at most three times (`ORKNUX_TUNING_CHAT_RESUMES`). An agent picks up from its last round, so a tool call it was in the middle of may run again; files sent with the message are not sent to the model a second time. A quick chat question is asked again from the start.
 
+
 ### 🐛 Fixed
 
 - **Reloading a document, sheet, wireframe or diagram while its chat answers no longer loses the answer.** The question is kept on the server and answered whoever is waiting; the page opened again shows the question being answered and draws the answer when it comes, taking up whatever the model changed. A question cut off by a server restart says so instead of waiting for ever.
@@ -662,6 +694,7 @@ The same product as 1.5.5, which was published in full; this release brings the 
 - **Agents know about the desktop clients and about My Claude Code.** An agent without the desktop tools that is walked through a program on your computer by screenshots suggests Orknux for Windows or Linux once, and every agent, asked to hand work to your Claude Code, says it cannot and points you to My Claude Code. This adds up to two short paragraphs to every agent's briefing.
 - **Copying a workspace copies its credentials**, so the copy's models, connections and MCP servers work without typing any key again. One that reads a workspace secret reads the copy's secret of the same name. A Slack connection's app-level token is copied too: if the original and the copy are both left listening with the same Slack app, Slack hands each event to only one of them, so switch one off on its connection page.
 - **Copying, exporting and importing an agent keep its grants**: the connections it may use, the agents it may ask, its MCP servers, and every tool it must always carry, the `orknux_*` and MCP ones included.
+
 
 ### 🐛 Fixed
 
@@ -690,6 +723,7 @@ The same product as 1.5.5, which was published in full; this release brings the 
 
 - **Agents without the browser tools suggest the extension.** When somebody keeps sending an agent screenshots of a web page and asking what to do on it, the agent helps with the step and says once that the Orknux extension for Chrome would let it do such steps itself. This adds one short paragraph to every agent's briefing that does not hold the browser tools.
 
+
 ### 🐛 Fixed
 
 - **An agent's commands run on the computer you are writing on.** With Orknux Shell open on two computers under one account, the commands a chat's agent ran went to whichever Shell asked first, so they landed on both in turn. A Shell now says which it is, and a chat's commands go to the Shell it was last written in - or, if that Shell has gone, are refused in words rather than run on the other computer. A Windows and a Linux computer connected at once are two computers too, and the agent chooses between them: `desktop_windows` lists every connected computer's windows under its name ("Windows on DESKTOP-1", "Linux on studio") and system, every desktop tool takes `computer`, and a conversation keeps to the computer it used last until it names another. Shells older than this one, which do not say which they are, keep the chats they write in.
@@ -709,6 +743,7 @@ The same product as 1.5.5, which was published in full; this release brings the 
 
 - **The server's jar and both images are about 115 MB larger**, which is GraalPy, the Python runtime.
 - **On Temporal, a workflow step may run for 30 minutes rather than 5** (`ORKNUX_TEMPORAL_STEP_TIMEOUT_SECONDS`, now `1800`). An agent step is a whole turn and often runs past five; a worker that dies is still noticed within a minute by the step heartbeat. An installation that set the variable keeps its own number. It is also on Admin Settings now, as **Step timeout** under Workflow runs; it bounds a task's turns as well as a workflow's steps, and a change applies from the next step or turn without a restart.
+
 
 ### 🐛 Fixed
 
@@ -736,6 +771,7 @@ The same product as 1.5.5, which was published in full; this release brings the 
 - **The catalog pages are wider.** Variables, Memory, Skills and the Design and Explore catalog pages now end 40 px from the window's edge, as every other page does, instead of 100.
 - **The footer stays at the foot of the window on list pages** such as Agents, Tools and Sessions, instead of scrolling away with a long list.
 
+
 ### 🐛 Fixed
 
 - **A refused variable is said once, under its row,** and no longer again at the top of the page; a duplicate name reads "This catalog already holds…" rather than starting with the catalog's bare name.
@@ -748,6 +784,7 @@ The same product as 1.5.5, which was published in full; this release brings the 
 
 - **The desktop app is about 400 MB smaller to download, and the first start of each version takes a few seconds longer.** On that first start it unpacks the server's libraries into its data folder, then removes the previous version's copy. Later starts are as quick as before.
 
+
 ### 🐛 Fixed
 
 - **An installed desktop app is offered updates again.** Since 1.3.1 the full desktop app had grown too big for orknux.ai to accept, so no update after 1.3.0 reached Admin › Updates. Orknux Client was not affected.
@@ -757,6 +794,7 @@ The same product as 1.5.5, which was published in full; this release brings the 
 ### 🔧 Changed
 
 - **The diagram toolbar keeps half its quick shapes for windows wider than 1500 pixels.** Below that width those shapes are under More shapes. The toolbar used to wrap onto a second row at 1440 pixels as soon as somebody else opened the diagram, and the canvas jumped down.
+
 
 ### 🐛 Fixed
 
@@ -793,6 +831,7 @@ The same product as 1.5.5, which was published in full; this release brings the 
 - **The document chat says when an answer changed nothing.** A turn that could edit and wrote nothing is reminded once of what was asked; one that still writes nothing shows its answer with "Nothing in the document was changed" under it. A plain question costs one more model call.
 - **A task carries every setting of its agent**, its connections, MCP servers and limits included. Some were left behind, so a task could not use a connection its agent had.
 
+
 ### 🐛 Fixed
 
 - **PDFs draw Polish letters**, and every other one, in every style; they came out as `#`.
@@ -818,6 +857,7 @@ The same product as 1.5.5, which was published in full; this release brings the 
 
 - **The desktop app no longer replaces its server jar from Updates.** It updates as a whole package instead. In the app, Admin › Updates shows only the app's own package: no official jar list, no upload, no URL and no kept releases. A release chosen there before keeps nothing running: the app runs the jar it came with. The Windows app is to ship its server as a native image, which has no jar to swap.
 - **A workspace copy carries what its plugins were told.** Each plugin parameter comes with its value, a secret one too. One that read a workspace variable or named a connection now points at the copy's own. If that variable or connection was left out of the copy, the parameter is listed as needing to be set; it never points at the original's.
+
 
 ### 🐛 Fixed
 
@@ -845,6 +885,7 @@ The same product as 1.5.5, which was published in full; this release brings the 
 - **A model must decide whether to show each picture it draws**: `show` is now a required parameter of the drawing tools, so a draft it means to check and redraw can stay out of the chat. A call without it is not refused, and the picture is shown as before.
 - **The quick chat can be dragged bigger**, from its left edge, top edge or top-left corner, and remembers the size. A double-click puts it back.
 
+
 ### 🐛 Fixed
 
 - Leaving voice mode while the model was working left the chat on an empty answer until a reload, though the turn went on; the chat now picks the answer up.
@@ -867,6 +908,7 @@ The same product as 1.5.5, which was published in full; this release brings the 
 - The sign-in pages look like orknux.ai: its starry sky and blue wash, a lower-case wordmark, and plain field labels. The version is now shown once, in the footer.
 - The copy button on messages in the quick chat and the editors' chats (documents, wireframes, sheets, diagrams and functions) shows only while the pointer is on the message, and no longer leaves a blank row in the bubble.
 - Desktop app: with more than one pane or window open, Alt+Left and Alt+Right switch between them rather than going back and forward in the page. Choose other keys on Preferences to keep them.
+
 
 ### 🐛 Fixed
 
@@ -898,6 +940,7 @@ Never published: its build failed, so no image or jar came out. What it would ha
 - **The Design editors' toolbars wrap onto a second row on a narrow window** rather than running off the edge, where Export could not be reached.
 - **Existing images, wireframes and videos are filed in a General catalog on upgrade**, one of each kind per workspace; the pages look as they did, with one catalog in the new column. Nothing to do.
 
+
 ### 🐛 Fixed
 
 - **A code suggestion stops at code already below the caret**, and an indented line goes on a line of its own rather than into the comment before it.
@@ -914,6 +957,7 @@ Never published: its build failed, so no image or jar came out. What it would ha
 
 - **The desktop app opens about a second sooner.** It no longer starts a separate Java process to ask which release to run when there is nothing to choose, and it notices the server is ready sooner. Updates from Admin → Updates work as before: the release launcher is still asked after every restart, and while a downloaded release is the one running.
 
+
 ### 🐛 Fixed
 
 - **Saving a workflow's graph over MCP works from clients that send lists as text.** `orknux_save_workflow_graph` refused every graph with "Give the graph's nodes, as a list" when the client sent the nodes as JSON text, and dropped edges sent the same way.
@@ -927,6 +971,7 @@ Never published: its build failed, so no image or jar came out. What it would ha
 ### 🔧 Changed
 
 - **A run's summary is drawn in two columns** - who and what ran on the left, when and what it cost on the right - and goes back to one on a narrow window.
+
 
 ### 🐛 Fixed
 
@@ -959,6 +1004,7 @@ Never published: its build failed, so no image or jar came out. What it would ha
 - **One tool search loads 20 findable tools at once rather than 8** (`ORKNUX_TUNING_TOOLS_LOADED_AT_ONCE`). An installation that set its own number keeps it.
 - **An admin workspace's chosen workspaces are a list**: each with a remove button, and a select with Add for the rest; the card names the roles in the way as soon as Admin workspace is ticked, and shows a refusal in the card rather than at the foot of the page.
 - **Save as a template warns as soon as the name is taken**, in amber, and Replace template replaces it in one press.
+
 
 ### 🐛 Fixed
 
@@ -1011,6 +1057,7 @@ Never published: its build failed, so no image or jar came out. What it would ha
 - **A chat shows what each answer cost, for everybody**, unless they turn it off under Preferences → Answer Cost. It was off unless turned on; on upgrade every person is switched on, so somebody who wants it off again sets it there.
 - **A chat message's time carries its date, today's included**, where it showed only the clock for today's lines.
 
+
 ### 🐛 Fixed
 
 - **A voice turn left while the model thinks is finished and kept.** Switching chat or leaving the page in voice mode threw the answer away; it is now written as text and shown when the chat is opened again, live if it is still being written. The circle and talking over the model still stop it and keep nothing.
@@ -1035,6 +1082,7 @@ Never published: its build failed, so no image or jar came out. What it would ha
 
 ## 1.2.2
 
+
 ### 🐛 Fixed
 
 - **1.2.2 is the first published 1.2 release.** 1.2.1 was tagged but never published either: a test in its build failed on SQLite, so no image or jar was made. Upgrading from 1.1.9 to 1.2.2 brings everything listed under 1.2.1 and 1.2.0 below.
@@ -1042,6 +1090,7 @@ Never published: its build failed, so no image or jar came out. What it would ha
 - **A voice turn cut short by talking over it or leaving is no longer recorded as a failure**; the session said "could not answer: Nobody was left to read the answer". A typed turn stopped with Stop still says so.
 
 ## 1.2.1
+
 
 ### 🐛 Fixed
 
@@ -1189,6 +1238,7 @@ Never published: its build failed, so no image or jar came out. What it would ha
 - **Re-running a research's run carries the research with it.** Rerun, or Rerun from a step, on the Runs page - and `orknux_rerun_execution` - move the research onto the new run, so its page follows that run to the end instead of showing the old failure; the runs it was on before are kept on it.
 - **The web search key is a secret field like every other.** On both workspace settings pages it is masked once stored with a Show that reveals it (to whoever may read the workspace's secrets, and recorded in the audit log), can be read from a workspace secret instead of kept as its own copy - a secret the key reads cannot be deleted - and the engine, the key and the composed-answer switch are saved by the page's Save Changes and put back by Discard rather than each on its own; the engines are shown as Tavily and Brave.
 
+
 ### 🐛 Fixed
 
 - **`pdf_read`, the date tools and search take a number sent in quotes.** A model on llama.cpp sent `"from": "1"`, read as no range, so a 118-page PDF was read whole and refused as too long.
@@ -1254,6 +1304,7 @@ Never published: its build failed, so no image or jar came out. What it would ha
 - **Diagram decisions are ovals** in a colour of their own. They were written as hexagons, which drew no outline at all.
 - **Workflow on and off is a green switch** in the editor, like every other on-and-off.
 
+
 ### 🐛 Fixed
 
 - **A saved SVG file is shown as the picture it is** under the answer that links it, captioned with its file name, not as an unknown file.
@@ -1306,6 +1357,7 @@ Never published: its build failed, so no image or jar came out. What it would ha
 - **The import dialog opens wider and can be resized from any edge**, and remembers its size.
 - **The manual says what this release added**, and its search no longer freezes after typing stops.
 
+
 ### 🐛 Fixed
 
 - **A task that lacks something stops and asks again.** Since agents may ask for more tools by default, a task's agent asked a chat nobody was in and the task never stopped; a task now asks only through its own permission request.
@@ -1324,6 +1376,7 @@ Never published: its build failed, so no image or jar came out. What it would ha
 ### 🔧 Changed
 
 - **Progress messages None is held to by the server.** What an agent writes beside its tool calls is kept in the session's log and no longer shown in the chat or handed on to the next node, whatever the model does. Each level's instruction to the model now says plainly how many lines it may write and that each one is sent at once.
+
 
 ### 🐛 Fixed
 
@@ -1358,6 +1411,7 @@ Never published: its build failed, so no image or jar came out. What it would ha
 - **Publishing a template closes its dialog** rather than opening a message to close. A template's name opens it.
 - **Agent settings**: Tool Rounds and Tools carried at once are boxed numbers on one line; Add a model is a green plus beside the model's link.
 - **Session side panels explain themselves behind (?)**, and the Thinking filter is no longer red while off.
+
 
 ### 🐛 Fixed
 
@@ -1399,6 +1453,7 @@ Never published: its build failed, so no image or jar came out. What it would ha
 - **Node text fields are dragged taller** instead of opened in a larger box, and a run step's input and output are too. Lines a run travels in the workflow editor are animated; dependency lines stay still.
 - **The workflow list is ordered by a press of its column headings** - Workflow, Description, Last Run - and the sort selector is gone. Triggers can be ordered by Last fired, and a trigger's execution history is open by default and paged.
 - **A trigger's line in a run's log reads "<trigger> fired with: ..."**, the payload it started the run with, for every kind of trigger.
+
 
 ### 🐛 Fixed
 
@@ -1472,6 +1527,7 @@ Never published: its build failed, so no image or jar came out. What it would ha
 - **Voice mode is always on the chat bar.** Where the workspace has no speech or transcription model it is drawn off instead of hidden, and hovering it says which model is missing and links to where it is chosen. A workspace that wants it gone ticks **Hide the voice mode button** in its settings' Voice card.
 - **The release launcher skips a release built for a newer Java** than the runtime it has, and keeps running the one it has, rather than restarting into a release that cannot start.
 
+
 ### 🐛 Fixed
 
 - **Function pickers showed only the first hundred functions.** A workspace with more could not find or choose the rest, even by searching.
@@ -1508,6 +1564,7 @@ Never published: its build failed, so no image or jar came out. What it would ha
 - **Talking over the answer waits a second by default**, not half of one: half a second still let a word said to somebody else in the room stop the answer. A workspace that set its own value keeps it.
 - **A workspace's settings are its admins' to change.** Every setting on a workspace's settings page used to be changeable by anybody who could see the workspace; each now needs somebody who administers it - a role marked as administering in Admin, or a member made a workspace admin on the page itself. The Settings entry is offered in the menu only to them. On upgrade, somebody who changed a workspace's settings without administering it will find the page refused until an administrator makes them a workspace admin.
 
+
 ### 🐛 Fixed
 
 - **A list that refreshes itself no longer jumps.** The audit logs and the triggers list drew a spinner above the rows on every reload, so with auto-refresh on the table moved once a second.
@@ -1525,6 +1582,7 @@ Never published: its build failed, so no image or jar came out. What it would ha
 ### 🔧 Changed
 
 - **Access tokens are a table** - name, access, created, last used, and Revoke under Actions - and a new token's secret can be dismissed once it is copied.
+
 
 ### 🐛 Fixed
 
@@ -1551,6 +1609,7 @@ Never published: its build failed, so no image or jar came out. What it would ha
 - **A node parameter can reference a workspace variable.** The Reference picker has a Workspace variables group, read when the step runs. Secrets are not offered and never resolve there: a parameter is handed on as text, into a message or a prompt, and a secret referenced into one would be published.
 - **An agent can build a workflow** through the orknux tools, over MCP or granted in its settings: read one (`orknux_workflow`), list what its nodes can point at (`orknux_workflow_parts`), read what every field means (`orknux_workflow_reference`), create the workflow and the triggers, actions and conditions it needs, save its graph and publish it. Everything goes through the checks the editor uses and is audited under the agent's name. Saving over a draft somebody has not published is refused unless the agent says so.
 - The **workflow editor has a Refresh button**: it reads the graph and the lists its nodes pick from again, so something made in another tab appears, and asks first when there are unsaved changes.
+
 
 ### 🐛 Fixed
 
@@ -1583,6 +1642,7 @@ Never published: its build failed, so no image or jar came out. What it would ha
 
 - **Preferences has a Save button.** A change there is held until you press Save, and the page counts what is waiting; before, each one took effect the moment it was made. The email address no longer has a Save of its own.
 
+
 ### 🐛 Fixed
 
 - The **Integrations tables line up** again: an MCP server's name was centred and drawn in the wrong weight, and the Auth heading sat over the Status column, which had no heading. A connection's description now has a column of its own.
@@ -1592,6 +1652,7 @@ Never published: its build failed, so no image or jar came out. What it would ha
 ### ✨ Added
 
 - A **connection has a description** - what it is for, such as "production Jira, the support project". It shows under the name in the Connections list and in full on hover, the list's search finds it, and an agent is told it beside the connection's name and can search by it, so two connections to the same system are told apart. An inherited connection takes its admin default's.
+
 
 ### 🐛 Fixed
 
@@ -1604,6 +1665,7 @@ Never published: its build failed, so no image or jar came out. What it would ha
 - An answer **read aloud shows how much of it has been heard**, as a bar and a percentage beside the speaker and under voice mode's caption.
 - A plugin's **secret parameter can be shown** on the workspace's Plugins page once it is stored, with the eye beside it; the workspace's audit log records that it was read.
 - A **chat timer chimes** when it reaches nought in the open chat. A workspace setting, on by default; an agent can make one timer sound or stay silent when you tell it to.
+
 
 ### 🐛 Fixed
 
@@ -1623,6 +1685,7 @@ Never published: its build failed, so no image or jar came out. What it would ha
 ### 🔧 Changed
 
 - **An agent node hands on everything its agent wrote**, not only its last message: what it said beside its tool calls, round by round, then its answer, separated by a blank line - across every pass of a step that slept and was woken, and in what a watcher's follow-up hands on. Its thinking, tool calls and notes are still left out. A workflow that posts an agent's output to Slack will now post its progress remarks too; an agent that should send only its conclusion has to be told to write nothing beside its calls.
+
 
 ### 🐛 Fixed
 
@@ -1660,6 +1723,7 @@ Never published: its build failed, so no image or jar came out. What it would ha
 - A chat whose model gives no usable title is named from its first words, and says for a moment that the model could not name it.
 - "Reading the prompt…" shows only once a llama.cpp server has been reading for five seconds, so the short reads a warm prompt cache makes no longer flash a card; **Reading Progress Shown After** in Admin Settings changes it, and 0 shows every read as before.
 
+
 ### 🐛 Fixed
 
 - **Continue in chat** opened an empty chat when the session's newest line was longer than the memory allowance.
@@ -1672,6 +1736,7 @@ Never published: its build failed, so no image or jar came out. What it would ha
 
 - A **llama.cpp** provider type: spoken to as OpenAI is, and asked how far it has read a prompt - the chat and the session page say "Reading the prompt…" with how far it has got, and the tokens read and cached under it, while a long session is read, which was minutes of nothing on the screen. Move a llama.cpp server registered as OpenAI to the new type to see it.
 - A chat's running total says how much of its input the provider reused from its cache, where it reports it - every round sends the whole conversation, so a long chat on a local server read as millions of tokens it mostly never read again.
+
 
 ### 🐛 Fixed
 
@@ -1722,6 +1787,7 @@ Never published: its build failed, so no image or jar came out. What it would ha
 - A compacted turn's summary may run to 5,000 tokens by default rather than 500, so less of what the turn did is lost. An installation or workspace that saved its own number keeps it.
 - A model provider no longer gets the model's earlier thinking echoed back in later requests, for every existing provider too: a new **Send thinking back** switch on the provider's page, off by default, turns it back on; after upgrading, turn it on for any provider that relied on it, such as a reasoning model that loses its plan without it, or Azure's Responses API. The thinking is still captured and shown as before.
 
+
 ### 🐛 Fixed
 
 - On Postgres, every chat nothing had been said in sorted above the one being talked in, and reopening Chat opened one of those.
@@ -1771,6 +1837,7 @@ Never published: its build failed, so no image or jar came out. What it would ha
 - A fresh installation gives an agent 100 tool rounds rather than 8, and Tool Rounds - in Admin and on an agent - goes up to 10000 rather than 100. An installation that saved its own number in Admin keeps it; one relying on the default gets 100 unless `ORKNUX_CHAT_MAX_ROUNDS` says otherwise.
 - A watcher's description has a column of its own on the Watchers page.
 
+
 ### 🐛 Fixed
 
 - A watcher set by an agent in a workflow run wakes that run's agent and reaches the run's next node - the Slack thread - even after somebody opened the conversation with **Continue in chat**; the chat took those over, so the agent's news answered into it and the thread never heard. Only a chat with no run behind it is woken as a chat.
@@ -1793,6 +1860,7 @@ Never published: its build failed, so no image or jar came out. What it would ha
 
 - A watcher can carry a short description, at most 100 characters, which the Watchers page shows above its tool call so whoever is debugging can tell watchers apart.
 
+
 ### 🐛 Fixed
 
 - An agent woken by its watcher after a rate limit or an outage is now asked again under the retry policy of the workflow node that set the watcher, instead of the turn being dropped.
@@ -1805,6 +1873,7 @@ Never published: its build failed, so no image or jar came out. What it would ha
 - An agent now checks its skills before starting a piece of work: its briefing tells it to call skill_list once per conversation and load the ones that fit, where it used to say to look only when a request needed one - which agents almost never decided it did.
 
 ## 0.9.9.22
+
 
 ### 🐛 Fixed
 
@@ -1828,6 +1897,7 @@ Never published: its build failed, so no image or jar came out. What it would ha
 - An MCP server's prompts are skills: granting the server puts them in a `<server>_mcp` catalog, listed and loaded like any other skill, and `skill_load` passes the arguments a prompt takes.
 - The MCP endpoint offers the workspace's skills to outside clients, as prompts and as resources - so Claude Code and similar tools can use them as slash commands or attach them as documents.
 
+
 ### 🐛 Fixed
 
 - An MCP server whose tools have a parameter with no description no longer loses all of its tools: listing them failed outright.
@@ -1843,11 +1913,13 @@ What 0.9.9.18 was to be: that tag was never published, its build having stopped 
 - A plugin bigger than 1 MB of code gets an engine of its own for each call, thrown away after it, instead of the shared engine that keeps every script it parses: a 4 MB bundle held 340 MB that way from its first call. `ORKNUX_PLUGIN_SHARED_ENGINE_MAX_KB` sets the size.
 - The Temporal worker keeps 50 runs in memory between steps instead of Temporal's default of 600, and holds up to 100 workflow threads instead of 600. A cached run keeps its input, every step's output and a thread of its own, and one that parks stays cached for hours - so an idle server filled its heap. A run that is not cached replays from history at its next step, which costs a moment and nothing else. `ORKNUX_TEMPORAL_WORKFLOW_CACHE` and `ORKNUX_TEMPORAL_WORKFLOW_THREADS` set them.
 
+
 ### 🐛 Fixed
 
 - An agent's settings page could take most of a minute to open or save. An agent was read in one query that joined all ten of its lists, so one with a few names in each came back as every combination of them; "where is this used" read and parsed every workflow in the workspace; and a save rewrote every list it had not changed. Each list is now read on its own, the dependants come from three queries whatever the number of workflows, the history lists without its snapshots, and the agents and workspaces lists no longer ask once a row.
 
 ## 0.9.9.17
+
 
 ### 🐛 Fixed
 
@@ -1868,12 +1940,14 @@ What 0.9.9.18 was to be: that tag was never published, its build having stopped 
 - The bulkheads are on by default: four agent turns at once, a turn stopped above 85% of the heap after a collection, 48 MB of tool results per turn. Raise or switch them off in Admin → Settings → Bulkheads if a busy installation needs more.
 - The images exit when the JVM runs out of heap, so the container restarts instead of limping on half-broken. `ORKNUX_EXIT_ON_OOM=false` keeps the old behaviour, for taking a heap dump.
 
+
 ### 🐛 Fixed
 
 - Resolving an agent's skills - on every briefing and every `skill_load` - read every installed plugin whole, source and icons, to look at the skills they declare. An agent with several skills set to Always did that over and over in one turn. It reads only the declarations now, and only when a plugin has changed.
 - An agent's settings page could run the server out of memory on an installation with a large plugin - PlantUML's bundle is about 4 MB. Its tool, action and connection pickers read every plugin whole, source and icons, to look at what each declares; they read only the declarations now.
 
 ## 0.9.9.15
+
 
 ### 🐛 Fixed
 
@@ -1885,6 +1959,7 @@ What 0.9.9.18 was to be: that tag was never published, its build having stopped 
 ### 🔧 Changed
 
 - `agent_asks` counts an ask as still working only while its transcript has an open line. A finished ask no longer shows as working for a while after it answered.
+
 
 ### 🐛 Fixed
 
@@ -1920,6 +1995,7 @@ Tagged and never published: its build stopped on a test that expected a call the
 - A new token's secret is shown with a copy button instead of a Done link.
 - An agent's Tools count no longer counts `http_allowList` beside the HTTP tool that brought it.
 
+
 ### 🐛 Fixed
 
 - A chat page now draws an answer the server starts by itself - a watcher firing, an agent it asked answering, a reminder coming due - as it is written; it used to appear only after a reload. A chat left while the agent was thinking and opened again picks the answer up live too, and Stop still stops it.
@@ -1944,6 +2020,7 @@ Tagged and never published: its build stopped on a test that expected a call the
 - `find_connections` is offered to every agent that has not switched it off on its Tools list, whatever the number of connections it holds; it used to appear only past six. An agent holding none is told so, and where connections are granted, instead of not having the tool. Every existing agent now holds it as Always, except one under a tool ceiling in a workspace that allows demoting built-ins. The briefing still lists a short grant up front.
 - The bootstrap administrator from `ORKNUX_BOOTSTRAP_ADMIN_USERNAME` / `_PASSWORD` is created before the server opens its port, so a script that signs in the moment a new container answers is no longer refused for the first half second.
 
+
 ### 🐛 Fixed
 
 - An Azure rate limit that arrives inside a streaming answer ("200: Your requests to ... have exceeded token rate limit") failed the agent step on the spot. It is a rate limit: waited out - for the time the provider names, or a short doubling backoff when it names none - and the call is asked again.
@@ -1956,6 +2033,7 @@ Tagged and never published: its build stopped on a test that expected a call the
 ### 🔧 Changed
 
 - Admin -> Updates shows only the newest offered release's changes open; the others fold to their version line, and clicking a version opens or closes its changes.
+
 
 ### 🐛 Fixed
 
@@ -1978,6 +2056,7 @@ Tagged and never published: its build stopped on a test that expected a call the
 - A run's page stops refreshing once the run has ended, and no page refreshes on its timer while its tab is hidden; it catches up when shown again. Every open tab used to ask once a second for as long as it stayed open.
 - A stored release that stops starting ends on the image's own jar instead of in a crash loop, however it was chosen. The start loop now runs the launcher again when a stored release exits rather than leaving it to Docker or Kubernetes, and the release is marked failed, with the reason on Admin -> Updates, after the allowed boot attempts. A release that has run before counts only the starts that failed, so replicas restarting together never fail a healthy one.
 - The plugin catalog lists Marketplace first and opens on it; Local, for a file of your own, is the second shelf. Opening the Catalog tab now asks the marketplace straight away.
+
 
 ### 🐛 Fixed
 
@@ -2010,6 +2089,7 @@ Tagged and never published: its build stopped on a test that expected a call the
 - A node that is not a condition or a decision, drawn with lines to several nodes, now runs those paths at the same time rather than one after another. A failure on one path no longer stops the others: they finish, and the run ends FAILED. A node where paths meet still waits for all of them. A graph with no such fan-out runs exactly as before.
 - The `orknux/orknux-server` image now serves the interface itself, on its own port 8080, so it is the whole product and `orknux/orknux-ui` is no longer needed; `orknux-one` has no nginx either. An installation still running `orknux-ui` keeps working, since the server answers every path it forwarded, but to move off it point the browser, published port, reverse proxy or Ingress at `orknux-server` on 8080 and remove the `orknux-ui` container (and `ORKNUX_UI_TAG`) - `deploy/README.md` and `deploy/kubernetes/README.md` have the steps.
 
+
 ### 🐛 Fixed
 
 - A zoomed picture's close button sits just outside the picture's top right corner, not in the window's corner, which on a wide screen was far from it.
@@ -2020,6 +2100,7 @@ Tagged and never published: its build stopped on a test that expected a call the
 - A run started by a Slack mention, message or reply says so on the executions list and the run page ("Slack mention") instead of "Webhook", runs from before the upgrade included. The label comes from the trigger that started the run, so a run whose trigger has been removed still reads Webhook; what is stored is unchanged, so a rollback still reads every run.
 
 ## 0.9.9.7
+
 
 ### 🐛 Fixed
 
@@ -2042,6 +2123,7 @@ Tagged and never published: its build stopped on a test that expected a call the
 - Azure OpenAI providers send their chats through the Responses API, and every existing one is moved onto it on upgrade. A model with a reasoning effort shows its thinking there, from the summary the model writes. To go back, open the provider under Models and set API to Chat completions (legacy); nothing else needs changing.
 - A model page's optional choices - Tool Calls Per Reply and Reasoning effort - name their empty state the same way, Unset: nothing set, nothing sent.
 
+
 ### 🐛 Fixed
 
 - An Azure OpenAI model with a reasoning effort and tools failed on chat completions ("Function tools with reasoning_effort are not supported"); it is asked through the Responses API, and a tool loop carries the model's reasoning from one round to the next.
@@ -2063,6 +2145,7 @@ Tagged and never published: its build stopped on a test that expected a call the
 - `finish_answer` is marked Always on every agent while the workspace keeps its built-ins fixed, and stays so whatever a save sends; only the unsafe built-in switch lets an agent hold it at Offer. Existing agents are marked on upgrade. An agent under a tool limit held it at Offer, so the one tool that brings it back was not in front of it.
 
 - Where an agent node may wait, `finish_answer` requires `wake_after_ms`: `-1` finishes for good, a number waits. Left out, the model is asked to choose and its turn goes on; an agent had promised build checks every 10 minutes and ended with the wake-up simply left out.
+
 
 ### 🐛 Fixed
 
@@ -2102,6 +2185,7 @@ Tagged and never published: its build stopped on a test that expected a call the
 - 🔇 **Every voice skill can be switched off**: `!caveman=off`, and the same for
   Angryman, Niceman, Jokeman, Crazyman and Rimeman.
 
+
 ### 🐛 Fixed
 
 - A block of commands in a chat answer is highlighted: the command names and their flags are coloured, not only keywords and comments, and `shell`, `powershell` and `cmd` blocks are coloured too.
@@ -2135,6 +2219,7 @@ Tagged and never published: its build stopped on a test that expected a call the
   `ask_agent` no longer claims to answer with what the other agent said: it
   starts the agent, and the answer has to be waited for.
 
+
 ### 🐛 Fixed
 
 - 🗃️ **An upgrade to 0.9.9 no longer stops at V313** where the date plugin had
@@ -2144,6 +2229,7 @@ Tagged and never published: its build stopped on a test that expected a call the
   untouched. If you ran the manual fix, that is fine too.
 
 ## 0.9.9.1
+
 
 ### 🐛 Fixed
 
@@ -2354,6 +2440,7 @@ Tagged and never published: its build stopped on a test that expected a call the
 - 🗃️ **55 migrations run on first start** (V272–V327), none of them applied by
   hand.
 
+
 ### 🐛 Fixed
 
 - 🗜️ **`zip_files` takes the list of files however it is written.** A model
@@ -2413,6 +2500,7 @@ Tagged and never published: its build stopped on a test that expected a call the
 
 ## 0.9.8.3
 
+
 ### 🐛 Fixed
 
 - 🧠 **An agent that said it would remember something now does.** `memory_save`
@@ -2427,6 +2515,7 @@ Tagged and never published: its build stopped on a test that expected a call the
   for" finds the line that says.
 
 ## 0.9.8.2
+
 
 ### 🐛 Fixed
 
@@ -2583,6 +2672,7 @@ Tagged and never published: its build stopped on a test that expected a call the
   wide, which meant two teams could not both have a workflow called
   "Onboarding".
 
+
 ### 🐛 Fixed
 
 - 📡 **A provider that ignores `stream: true` is still read.** `stream: true` is
@@ -2678,6 +2768,7 @@ Tagged and never published: its build stopped on a test that expected a call the
   to be read as "nothing was sent" and dropped, so a secret could never be set
   back to empty. Null still means "leave the stored value alone", which is what
   a form that cannot show a secret sends.
+
 
 ### 🐛 Fixed
 
@@ -2978,6 +3069,7 @@ Tagged and never published: its build stopped on a test that expected a call the
   actually touched, which matters more than it sounds: saving everything on the
   page would have quietly put back whatever somebody else had changed elsewhere
   since it was opened.
+
 
 ### 🐛 Fixed
 
@@ -3348,6 +3440,7 @@ Tagged and never published: its build stopped on a test that expected a call the
   not only the scope granted — the manual and the Action picker now say which
   events and where.
 
+
 ### 🐛 Fixed
 
 - 📜 **A chat opens on its newest turn** rather than at the top of the thread.
@@ -3417,6 +3510,7 @@ Tagged and never published: its build stopped on a test that expected a call the
 - 🔗 **The node panel opens a definition by the same mark every other form
   uses**, rather than by the words "Open definition".
 
+
 ### 🐛 Fixed
 
 - 🔑 **A function reached through `imports` is handed its own workspace
@@ -3454,6 +3548,7 @@ Tagged and never published: its build stopped on a test that expected a call the
   both places a target is set, and still free text.
 - ⌨ **Publishing a workflow has a keystroke.** Ctrl+Enter, rebindable in
   Preferences, refusing exactly where the button refuses.
+
 
 ### 🐛 Fixed
 
@@ -3511,6 +3606,7 @@ Tagged and never published: its build stopped on a test that expected a call the
 - 🧰 **Removing an MCP server now takes the grant off the agents that held it.**
   It used to leave the name behind, so registering that name again handed every
   agent still holding the grant whatever now answered at the new address.
+
 
 ### 🐛 Fixed
 
@@ -3638,6 +3734,7 @@ Tagged and never published: its build stopped on a test that expected a call the
   eye, it toggles, and it says which state it is in.
 - 📖 **The readmes name the other three addresses** the site answers to.
 
+
 ### 🐛 Fixed
 
 - 🔍 **The magnifier above a conversation searches the conversation.** It searched
@@ -3745,6 +3842,7 @@ Tagged and never published: its build stopped on a test that expected a call the
 - 📊 **A Prometheus endpoint**, at `/actuator/prometheus`, carrying the JVM's own
   measures and three counters worth alerting on: runs started, finished, failed.
 
+
 ### 🐛 Fixed
 
 - 📐 **A page that is still reading says so.** Fifteen settings and editor screens
@@ -3841,6 +3939,7 @@ Tagged and never published: its build stopped on a test that expected a call the
 - 📖 **The Docker Hub description is published by CI**, from `DOCKERHUB.md`, and
   the build fails if the file passes the 25,000 bytes Docker Hub accepts.
 
+
 ### 🐛 Fixed
 
 - 🎙 **Voice mode releases the microphone on every way out.** It held one open
@@ -3900,6 +3999,7 @@ Tagged and never published: its build stopped on a test that expected a call the
   threw, so a client that treated the refusal as "ask an administrator" will see
   "not found" instead.
 
+
 ### 🐛 Fixed
 
 - 🔒 **The Entra ID token endpoint is checked before the client secret is posted
@@ -3943,6 +4043,7 @@ Tagged and never published: its build stopped on a test that expected a call the
   this installation in `aud`, or `ORKNUX_OIDC_AUDIENCES` must say what the tokens
   actually carry.
 
+
 ### 🐛 Fixed
 
 - 🔔 **Waiting for tracker news no longer costs a thread.** `orknux_news` sat on
@@ -3981,6 +4082,7 @@ Tagged and never published: its build stopped on a test that expected a call the
 - 📦 **A compose file that brings up a whole Orknux**, at `deploy/compose.yaml` -
   the published images, the database, a directory and Temporal on one published
   port.
+
 
 ### 🐛 Fixed
 
@@ -4027,6 +4129,7 @@ Tagged and never published: its build stopped on a test that expected a call the
   edited now.
 - 🔗 **A link into the interface no longer opens in a new tab**; a modified click
   still does, because these are real links now.
+
 
 ### 🐛 Fixed
 

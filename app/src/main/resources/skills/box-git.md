@@ -28,6 +28,15 @@ grant: box
 - **Never `git push --force`**, never rewrite history somebody else has, never
   delete a branch you did not create.
 - Never put a token or password in a URL, a file or a commit.
+- **Pushing with a connection.** An agent granted a GitHub connection
+  (`https://api.github.com`, bearer token) needs no credential in the box: its
+  session already has `https://github.com/` pushes sent through the server,
+  which adds the token. Just `git push -u origin <your-branch>` on an
+  `https://github.com/owner/repo` remote, then open the pull request with the
+  connection. The token is not in the box and cannot be found there. Through
+  that route `main`/`master` and deleting a ref are refused, and it works only
+  while the session is open and you still hold the connection. Cloning and
+  fetching go direct, as before.
 - If a push or a clone needs credentials you do not have, stop and say so. Do
   not hand the work to another agent or a cloud coding service to get around
   it.
