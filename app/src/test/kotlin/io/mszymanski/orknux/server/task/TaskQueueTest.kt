@@ -245,6 +245,11 @@ class TaskQueueTest(
 
     @Test
     fun `a queued task is picked up after a restart, in the order it queued in`() {
+        /*
+         * One place, so the order is something the queue decides: with places free both start at once on two
+         * threads, and which stamps startedAt first is chance - in the full suite the newer won by 130 ms.
+         */
+        settings.save(InstallationSetting(name = Tunable.TASKS_AT_ONCE.key, value = "1", lastModifiedBy = "alice"))
         val endpoint = serve { finishing("Done.") }
         val older = taskFor(endpoint)
         val newer = taskFor(endpoint)
