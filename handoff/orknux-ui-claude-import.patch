@@ -1,0 +1,403 @@
+From 3ff5b0c8c7f81e5de2373e0e0ccd2cb5025e64b0 Mon Sep 17 00:00:00 2001
+From: Orknux agent <agent@orknux.invalid>
+Date: Sun, 20 Dec 2026 18:19:19 +0000
+Subject: [PATCH] Import memories from Claude: preview dialog on the Memory
+ page
+
+---
+ src/api/claudeMemory.ts                       |  54 ++++
+ src/i18n/pl.ts                                |  10 +
+ .../workspace/ClaudeMemoryImportDialog.tsx    | 233 ++++++++++++++++++
+ src/pages/workspace/WorkspaceMemoryPage.tsx   |  34 ++-
+ 4 files changed, 330 insertions(+), 1 deletion(-)
+ create mode 100644 src/api/claudeMemory.ts
+ create mode 100644 src/pages/workspace/ClaudeMemoryImportDialog.tsx
+
+diff --git a/src/api/claudeMemory.ts b/src/api/claudeMemory.ts
+new file mode 100644
+index 00000000..c51a55bf
+--- /dev/null
++++ b/src/api/claudeMemory.ts
+@@ -0,0 +1,54 @@
++import { graphql } from './client';
++
++/** One file the person chose or pasted: its name where it has one, and its text. */
++export interface ClaudeMemoryFileInput {
++  name: string | null;
++  text: string;
++}
++
++/**
++ * One memory Claude's files hold, as the preview lists it.
++ *
++ * `sourceType` is what the file itself called it (`user`, `feedback`, `project`,
++ * `reference`, or the section it sat under); `kind` is the Orknux kind it is
++ * filed as - the one kind there is.
++ */
++export interface ClaudeMemoryEntry {
++  title: string;
++  content: string;
++  sourceType: string;
++  kind: string;
++  /** `CLAUDE_AI` or `CLAUDE_CODE`. */
++  shape: string;
++  /** The file it was read from, where it had one. */
++  file: string | null;
++}
++
++export interface ClaudeMemoryImportResult {
++  catalog: string;
++  imported: number;
++  skipped: number;
++}
++
++const ENTRY_FIELDS = 'title content sourceType kind shape file';
++
++/** Reads the files and says what they hold, writing nothing. */
++export async function previewClaudeMemories(workspaceId: string, files: ClaudeMemoryFileInput[]): Promise<ClaudeMemoryEntry[]> {
++  const data = await graphql<{ previewClaudeMemories: ClaudeMemoryEntry[] }>(
++    `query PreviewClaudeMemories($workspaceId: ID!, $files: [ClaudeMemoryFileInput!]!) { previewClaudeMemories(workspaceId: $workspaceId, files: $files) { ${ENTRY_FIELDS} } }`,
++    { workspaceId, files },
++  );
++  return data.previewClaudeMemories;
++}
++
++/** Writes the ticked memories into the catalog, skipping text it already holds. */
++export async function importClaudeMemories(catalogId: string, memories: ClaudeMemoryEntry[]): Promise<ClaudeMemoryImportResult> {
++  const data = await graphql<{ importClaudeMemories: ClaudeMemoryImportResult }>(
++    'mutation ImportClaudeMemories($catalogId: ID!, $memories: [ClaudeMemoryEntryInput!]!) { importClaudeMemories(catalogId: $catalogId, memories: $memories) { catalog imported skipped } }',
++    {
++      catalogId,
++      memories: memories.map(({ title, content, sourceType, kind, shape }) => ({ title, content, sourceType, kind, shape })),
++    },
++  );
++  return data.importClaudeMemories;
++}
+diff --git a/src/i18n/pl.ts b/src/i18n/pl.ts
+index af397a85..2e4ee85b 100644
+--- a/src/i18n/pl.ts
++++ b/src/i18n/pl.ts
+@@ -6001,4 +6001,14 @@ export const PL: Record<string, string> = {
+   "Hide its steps": "Ukryj jego kroki",
+   "No steps yet": "Jeszcze bez kroków",
+   "Could not read its steps.": "Nie udało się odczytać jego kroków.",
++  "Import from Claude": "Importuj z Claude",
++  "A claude.ai memory export (JSON or Markdown), or Claude Code's CLAUDE.md and MEMORY.md with the memory files beside them. Nothing is written until you import.": "Eksport pamięci z claude.ai (JSON lub Markdown) albo CLAUDE.md i MEMORY.md z Claude Code wraz z plikami pamięci obok. Nic nie zostaje zapisane, dopóki nie zaimportujesz.",
++  "Or paste its text": "Albo wklej jego tekst",
++  "Read the text": "Przeczytaj tekst",
++  "This is not a Claude memory export.": "To nie jest eksport pamięci Claude.",
++  "pasted text": "wklejony tekst",
++  "private": "prywatny",
++  "{type} from {file}": "{type} z {file}",
++  "Import {count}": "Importuj {count}",
++  "{imported} memories imported from Claude into catalog {catalog}; {skipped} duplicates skipped.": "Zaimportowano z Claude {imported} wspomnień do katalogu {catalog}; pominięto duplikaty: {skipped}.",
+ };
+diff --git a/src/pages/workspace/ClaudeMemoryImportDialog.tsx b/src/pages/workspace/ClaudeMemoryImportDialog.tsx
+new file mode 100644
+index 00000000..e5ae65c3
+--- /dev/null
++++ b/src/pages/workspace/ClaudeMemoryImportDialog.tsx
+@@ -0,0 +1,233 @@
++import { useEffect, useRef, useState } from 'react';
++import type { FormEvent } from 'react';
++
++import { importClaudeMemories, previewClaudeMemories } from '../../api/claudeMemory';
++import type { ClaudeMemoryEntry, ClaudeMemoryFileInput, ClaudeMemoryImportResult } from '../../api/claudeMemory';
++import { fetchMemoryCatalogs } from '../../api/memory';
++import type { MemoryCatalog } from '../../api/memory';
++import styles from '../../components/Dialog.module.css';
++import { Loader } from '../../components/Loader';
++import { t, tf } from '../../i18n';
++
++/** Reads a chosen file as text, keeping its name. */
++async function readFiles(list: FileList): Promise<ClaudeMemoryFileInput[]> {
++  return Promise.all(Array.from(list).map(async (file) => ({ name: file.name, text: await file.text() })));
++}
++
++/**
++ * Brings what Claude remembers into a memory catalog: a claude.ai export or a
++ * Claude Code memory directory. The person sees each memory before anything is
++ * written, ticks the ones to keep, picks the catalog, and imports.
++ *
++ * The text is data: it is shown and stored as written, never run.
++ */
++export function ClaudeMemoryImportDialog({
++  open,
++  workspaceId,
++  onClose,
++  onImported,
++}: {
++  open: boolean;
++  workspaceId: string;
++  onClose: () => void;
++  onImported: (result: ClaudeMemoryImportResult) => void;
++}) {
++  const dialogRef = useRef<HTMLDialogElement>(null);
++  const [pasted, setPasted] = useState('');
++  const [entries, setEntries] = useState<ClaudeMemoryEntry[] | null>(null);
++  const [ticked, setTicked] = useState<Set<number>>(new Set());
++  const [catalogs, setCatalogs] = useState<MemoryCatalog[]>([]);
++  const [catalogId, setCatalogId] = useState('');
++  const [busy, setBusy] = useState(false);
++  const [error, setError] = useState<string | null>(null);
++
++  useEffect(() => {
++    const dialog = dialogRef.current;
++    if (dialog === null) return;
++    if (open && !dialog.open) {
++      setPasted('');
++      setEntries(null);
++      setTicked(new Set());
++      setBusy(false);
++      setError(null);
++      dialog.showModal();
++      fetchMemoryCatalogs(workspaceId)
++        .then((found) => {
++          setCatalogs(found);
++          setCatalogId(found[0]?.id ?? '');
++        })
++        .catch(() => setCatalogs([]));
++    } else if (!open && dialog.open) {
++      dialog.close();
++    }
++  }, [open, workspaceId]);
++
++  async function preview(files: ClaudeMemoryFileInput[]) {
++    setBusy(true);
++    setError(null);
++    try {
++      const found = await previewClaudeMemories(workspaceId, files);
++      setEntries(found);
++      setTicked(new Set(found.map((_, index) => index)));
++    } catch (cause) {
++      setEntries(null);
++      setError(cause instanceof Error ? cause.message : t('This is not a Claude memory export.'));
++    } finally {
++      setBusy(false);
++    }
++  }
++
++  async function handleFiles(list: FileList | null) {
++    if (list === null || list.length === 0) return;
++    await preview(await readFiles(list));
++  }
++
++  async function handleSubmit(event: FormEvent<HTMLFormElement>) {
++    event.preventDefault();
++    if (entries === null || catalogId === '' || busy) return;
++    const chosen = entries.filter((_, index) => ticked.has(index));
++    if (chosen.length === 0) return;
++    setBusy(true);
++    setError(null);
++    try {
++      onImported(await importClaudeMemories(catalogId, chosen));
++    } catch (cause) {
++      setError(cause instanceof Error ? cause.message : t('The memories could not be imported.'));
++      setBusy(false);
++    }
++  }
++
++  function toggle(index: number) {
++    setTicked((current) => {
++      const next = new Set(current);
++      if (next.has(index)) next.delete(index);
++      else next.add(index);
++      return next;
++    });
++  }
++
++  const chosenCount = entries === null ? 0 : entries.filter((_, index) => ticked.has(index)).length;
++
++  return (
++    <dialog ref={dialogRef} className={styles.dialog} onCancel={onClose} onClose={onClose} data-claude-memory-import-dialog="">
++      <form className={styles.body} onSubmit={handleSubmit}>
++        <header className={styles.header}>
++          <h2 className={styles.title}>{t('Import from Claude')}</h2>
++        </header>
++
++        <p className={styles.dialogMessage}>
++          {t('A claude.ai memory export (JSON or Markdown), or Claude Code\'s CLAUDE.md and MEMORY.md with the memory files beside them. Nothing is written until you import.')}
++        </p>
++
++        <div className={styles.field}>
++          <label className={styles.label} htmlFor="claude-memory-files">
++            {t('File')}
++          </label>
++          <input
++            id="claude-memory-files"
++            className={styles.input}
++            type="file"
++            multiple
++            accept=".json,.md,.txt,application/json,text/markdown,text/plain"
++            disabled={busy}
++            onChange={(event) => void handleFiles(event.target.files)}
++            data-claude-memory-file=""
++          />
++        </div>
++
++        <div className={styles.field}>
++          <label className={styles.label} htmlFor="claude-memory-paste">
++            {t('Or paste its text')}
++          </label>
++          <textarea
++            id="claude-memory-paste"
++            className={styles.textarea}
++            value={pasted}
++            disabled={busy}
++            onChange={(event) => setPasted(event.target.value)}
++            data-claude-memory-paste=""
++          />
++          <button
++            type="button"
++            className={styles.ghost}
++            disabled={busy || pasted.trim() === ''}
++            onClick={() => void preview([{ name: null, text: pasted }])}
++            data-claude-memory-read=""
++          >
++            {t('Read the text')}
++          </button>
++        </div>
++
++        {busy && (
++          <div className={styles.dialogMessage} role="status" data-claude-memory-busy="">
++            <Loader delay={0} size={18} label={t('Reading…')} />
++          </div>
++        )}
++
++        {error !== null && (
++          <p className={styles.error} role="alert" data-claude-memory-error="">
++            {error}
++          </p>
++        )}
++
++        {entries !== null && (
++          <ul data-claude-memory-preview="">
++            {entries.map((entry, index) => (
++              <li key={index}>
++                <label className={styles.checkboxField}>
++                  <input
++                    type="checkbox"
++                    checked={ticked.has(index)}
++                    onChange={() => toggle(index)}
++                    data-claude-memory-tick=""
++                  />
++                  <strong>{entry.title}</strong>
++                  {' '}
++                  <span>{tf('{type} from {file}', { type: entry.sourceType, file: entry.file ?? t('pasted text') })}</span>
++                </label>
++                <p className={styles.dialogMessage}>{entry.content}</p>
++              </li>
++            ))}
++          </ul>
++        )}
++
++        {entries !== null && (
++          <div className={styles.field}>
++            <label className={styles.label} htmlFor="claude-memory-catalog">
++              {t('Catalog')}
++            </label>
++            <select
++              id="claude-memory-catalog"
++              className={styles.select}
++              value={catalogId}
++              onChange={(event) => setCatalogId(event.target.value)}
++              data-claude-memory-catalog=""
++            >
++              {catalogs.map((catalog) => (
++                <option key={catalog.id} value={catalog.id}>
++                  {catalog.personal ? `${catalog.name} (${t('private')})` : catalog.name}
++                </option>
++              ))}
++            </select>
++          </div>
++        )}
++
++        <div className={styles.actions}>
++          <button type="button" className={styles.ghost} onClick={onClose} disabled={busy}>
++            {t('Cancel')}
++          </button>
++          {entries !== null && (
++            <button
++              type="submit"
++              className={styles.filled}
++              disabled={busy || chosenCount === 0 || catalogId === ''}
++              data-claude-memory-submit=""
++            >
++              {tf('Import {count}', { count: chosenCount })}
++            </button>
++          )}
++        </div>
++      </form>
++    </dialog>
++  );
++}
+diff --git a/src/pages/workspace/WorkspaceMemoryPage.tsx b/src/pages/workspace/WorkspaceMemoryPage.tsx
+index 77eb3205..ab9da5e8 100644
+--- a/src/pages/workspace/WorkspaceMemoryPage.tsx
++++ b/src/pages/workspace/WorkspaceMemoryPage.tsx
+@@ -41,8 +41,9 @@ import { DuplicateButton } from '../../components/ComponentTransfer';
+ import { duplicateMemory } from '../../api/transfer';
+ import { MemoryExportMenu } from './MemoryExportMenu';
+ import { MemoryImportDialog } from './MemoryImportDialog';
++import { ClaudeMemoryImportDialog } from './ClaudeMemoryImportDialog';
+ import uploadIcon from '../../assets/upload.svg';
+-import { t } from '../../i18n';
++import { t, tf } from '../../i18n';
+ import { Select } from '../../components/Select';
+ 
+ export interface WorkspaceMemoryPageProps {
+@@ -148,6 +149,7 @@ export function WorkspaceMemoryPage({ session, onSignOut }: WorkspaceMemoryPageP
+   const [error, setError] = useState<string | null>(null);
+   /** The catalog the Import dialog writes into: '' for a new one, null while it is closed. */
+   const [importInto, setImportInto] = useState<string | null>(null);
++  const [claudeImportOpen, setClaudeImportOpen] = useState(false);
+   /** What the last import did, said until the next change. */
+   const [imported, setImported] = useState<string | null>(null);
+ 
+@@ -427,6 +429,20 @@ export function WorkspaceMemoryPage({ session, onSignOut }: WorkspaceMemoryPageP
+             >
+               <img src={plusIcon} alt="" width={10} height={10} />
+             </button>
++            {/* What Claude remembers about the person: a claude.ai export or Claude Code's memory files. */}
++            <button
++              type="button"
++              className={styles.newCatalog}
++              onClick={() => {
++                setImported(null);
++                setClaudeImportOpen(true);
++              }}
++              aria-label={t('Import from Claude')}
++              title={t('Import from Claude')}
++              data-claude-memory-import-button=""
++            >
++              <img src={uploadIcon} alt="" width={12} height={12} />
++            </button>
+             {/* A .zip or .csv into a new catalog, or one of the same name. */}
+             <button
+               type="button"
+@@ -769,6 +785,22 @@ export function WorkspaceMemoryPage({ session, onSignOut }: WorkspaceMemoryPageP
+         </section>
+       </div>
+ 
++      <ClaudeMemoryImportDialog
++        open={claudeImportOpen}
++        workspaceId={workspaceId}
++        onClose={() => setClaudeImportOpen(false)}
++        onImported={(done) => {
++          setClaudeImportOpen(false);
++          setImported(
++            tf('{imported} memories imported from Claude into catalog {catalog}; {skipped} duplicates skipped.', { imported: done.imported, catalog: done.catalog, skipped: done.skipped }),
++          );
++          void (async () => {
++            const found = await fetchMemoryCatalogs(workspaceId);
++            await loadCatalogs(found.find((catalog) => catalog.name === done.catalog)?.id);
++            await reloadMemories();
++          })();
++        }}
++      />
+       <MemoryImportDialog
+         open={importInto !== null}
+         workspaceId={workspaceId}
+-- 
+2.43.0
+
