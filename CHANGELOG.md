@@ -17,6 +17,10 @@ have failed.
 
 ## Unreleased
 
+### ✨ Added
+
+- **An issue lists its tasks with what each is doing now:** the issue's side panel has a Tasks section with every task the issue started, newest first. Each shows its agent, its state as a badge (Queued, Working, Needs you, Done, Failed, Stopped), its turns and time, and for a working one the line it is on now - the tool it is calling or what it last said - kept live while it runs. A task waiting on somebody says what it is waiting on and links to its request. Rows link to their task; the newest is open and the rest are one line. `issueTasks` gives each task a `lastActivity` (`at`, `kind`, `actor`, `text`), additive, null while the task has written nothing.
+
 ### 🐛 Fixed
 
 - **OpenAI providers can use the Responses API:** an OpenAI provider now chooses its chat API, Responses or Chat completions, as an Azure one does - on the provider's page, in `createModelProvider`/`updateModelProvider` and in `modelProvider`. Left unset, a request that carries tools and asks for reasoning goes over Responses on OpenAI's own host, where the newest models refuse that pairing over chat completions (`Function tools with reasoning_effort are not supported ... use /v1/responses`); every other request stays on chat completions. Anywhere else, a 400 with that wording is asked again once over Responses and the model is remembered until the server restarts. Nothing changes for an installation that does not use a reasoning effort with tools, and an agent set to `none` as a stopgap can have its effort back.
