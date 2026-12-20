@@ -2,6 +2,7 @@ package io.mszymanski.orknux.connector.model
 
 import com.openai.core.JsonValue
 import com.openai.core.jsonMapper
+import com.openai.errors.OpenAIServiceException
 import com.openai.models.chat.completions.ChatCompletion
 import com.openai.models.FunctionDefinition
 import com.openai.models.FunctionParameters
@@ -39,8 +40,11 @@ import java.util.concurrent.ExecutionException
  *
  * **Two APIs behind one door.** An Azure OpenAI provider is asked through the
  * Responses API unless it has been set back to chat completions, because chat
- * completions refuse a reasoning model its tools; [OpenAiResponses] carries
- * that shape and [OpenAiResponses.speaks] says which road a provider takes.
+ * completions refuse a reasoning model its tools; an OpenAI provider goes the
+ * way it says, or - left to choose - over Responses for a request carrying
+ * tools beside reasoning, and is moved there for good by a 400 saying so.
+ * [OpenAiResponses] carries that shape and [OpenAiResponses.speaks] says which
+ * road a request takes.
  * Both hand back the same [Outcome], so nothing above knows which was spoken.
  *
  * What this returns is the application's own [Outcome] rather than the SDK's
@@ -74,12 +78,29 @@ class OpenAiChat(
         hangup: Hangup? = null,
     ): Outcome {
         if (hangup?.hungUp == true) return Outcome.Failed(HUNG_UP)
+        val overResponses = speaksResponses(provider, model, tools, turns)
+        return try {
+            completeOver(provider, model, turns, tools, hangup, overResponses)
+        } catch (refused: OpenAIServiceException) {
+            if (overResponses || !refusesChatCompletions(provider, model, tools, turns, refused)) throw refused
+            learn(provider, model)
+            completeOver(provider, model, turns, tools, hangup, true)
+        }
+    }
 
-        val client = when (val ready = ready(provider)) {
+    private fun completeOver(
+        provider: ModelProvider,
+        model: LlmModel,
+        turns: List<ChatTurn>,
+        tools: List<ToolSpec>,
+        hangup: Hangup?,
+        overResponses: Boolean,
+    ): Outcome {
+        val client = when (val ready = ready(provider, overResponses)) {
             is Ready.No -> return Outcome.Failed(ready.reason)
             is Ready.Yes -> clients.forModel(ready.client, model)
         }
-        if (OpenAiResponses.speaks(provider)) return responses.complete(client, provider, model, turns, tools, hangup)
+        if (overResponses) return responses.complete(client, provider, model, turns, tools, hangup)
 
         val params = params(provider, model, turns, tools).build()
         // Hung up on: the wait was cancelled and the request with it. Not an
@@ -158,12 +179,35 @@ class OpenAiChat(
         // this after the reader has already gone, and asking the provider for an
         // answer nobody will read is the whole of what is being avoided.
         if (hangup?.hungUp == true) return Outcome.Failed(HUNG_UP)
+        val overResponses = speaksResponses(provider, model, tools, turns)
+        return try {
+            streamOver(provider, model, turns, tools, onThinking, hangup, onCalling, onReading, onChunk, overResponses)
+        } catch (refused: OpenAIServiceException) {
+            // A refusal comes back as the request is made, before a word of the answer: nothing
+            // has been handed to onChunk or onThinking, so asking again over the other road writes nothing twice.
+            if (overResponses || !refusesChatCompletions(provider, model, tools, turns, refused)) throw refused
+            learn(provider, model)
+            streamOver(provider, model, turns, tools, onThinking, hangup, onCalling, onReading, onChunk, true)
+        }
+    }
 
-        val client = when (val ready = ready(provider)) {
+    private fun streamOver(
+        provider: ModelProvider,
+        model: LlmModel,
+        turns: List<ChatTurn>,
+        tools: List<ToolSpec>,
+        onThinking: (String) -> Unit,
+        hangup: Hangup?,
+        onCalling: (tool: String, chars: Int) -> Unit,
+        onReading: (PromptProgress) -> Unit,
+        onChunk: (String) -> Unit,
+        overResponses: Boolean,
+    ): Outcome {
+        val client = when (val ready = ready(provider, overResponses)) {
             is Ready.No -> return Outcome.Failed(ready.reason)
             is Ready.Yes -> clients.forModel(ready.client, model)
         }
-        if (OpenAiResponses.speaks(provider)) {
+        if (overResponses) {
             return responses.stream(client, provider, model, turns, tools, onThinking, hangup, onCalling, onChunk)
         }
 
@@ -425,11 +469,59 @@ class OpenAiChat(
     /** The Responses path, for the providers set to it; see [OpenAiResponses.speaks]. */
     private val responses = OpenAiResponses(clients)
 
-    private fun ready(provider: ModelProvider): Ready =
+    /**
+     * The OpenAI models that were found to refuse tools beside reasoning over
+     * chat completions, by provider and model, so the next request goes
+     * straight to Responses instead of being refused first. Kept in memory:
+     * a restart asks (and is refused) once more, which costs one request.
+     */
+    private val learnt: MutableSet<String> = java.util.concurrent.ConcurrentHashMap.newKeySet()
+
+    private fun learntKey(provider: ModelProvider, model: LlmModel) = "${provider.id ?: provider.endpoint}|${model.modelId}"
+
+    private fun learn(provider: ModelProvider, model: LlmModel) {
+        if (learnt.add(learntKey(provider, model))) {
+            log.info("{} refused tools beside reasoning over chat completions for {}; using the Responses API for it", provider.name, model.modelId)
+        }
+    }
+
+    /** Which road this request takes: the provider's choice, or what was learnt about this model. */
+    private fun speaksResponses(provider: ModelProvider, model: LlmModel, tools: List<ToolSpec>, turns: List<ChatTurn>): Boolean =
+        OpenAiResponses.speaks(provider, model, tools, turns) ||
+            (provider.type == ProviderType.OPENAI && provider.chatApi == null &&
+                OpenAiResponses.toolsWithReasoning(provider, model, tools) &&
+                !OpenAiResponses.carriesMedia(turns) &&
+                learntKey(provider, model) in learnt)
+
+    /**
+     * Whether chat completions refused this request for the reason Responses
+     * answers: `Function tools with reasoning_effort are not supported for
+     * <model> in /v1/chat/completions. To use function tools, use
+     * /v1/responses or set reasoning_effort to 'none'.`
+     *
+     * Only an OpenAI provider that was left to choose, only a request that
+     * carries both, and only that wording of a 400: any other refusal is about
+     * something else and asking over Responses would not mend it.
+     */
+    private fun refusesChatCompletions(
+        provider: ModelProvider,
+        model: LlmModel,
+        tools: List<ToolSpec>,
+        turns: List<ChatTurn>,
+        refused: OpenAIServiceException,
+    ): Boolean {
+        if (provider.type != ProviderType.OPENAI || provider.chatApi != null) return false
+        if (refused.statusCode() != HTTP_BAD_REQUEST) return false
+        if (!OpenAiResponses.toolsWithReasoning(provider, model, tools) || OpenAiResponses.carriesMedia(turns)) return false
+        val said = (refused.message.orEmpty() + " " + runCatching { refused.body().toString() }.getOrDefault("")).lowercase()
+        return "function tools with reasoning_effort" in said || "use /v1/responses" in said
+    }
+
+    private fun ready(provider: ModelProvider, overResponses: Boolean): Ready =
         when (val credential = probe.sdkCredential(provider)) {
             is ModelProviderProbe.SdkCredential.Failed -> Ready.No(credential.reason)
             is ModelProviderProbe.SdkCredential.Ready -> Ready.Yes(
-                if (OpenAiResponses.speaks(provider)) {
+                if (overResponses) {
                     clients.responsesClientFor(provider, credential.credential)
                 } else {
                     clients.clientFor(provider, credential.credential)
@@ -711,6 +803,10 @@ class OpenAiChat(
          * a provider that fell over.
          */
         const val HUNG_UP = "Nobody was left to read the answer"
+
+        private const val HTTP_BAD_REQUEST = 400
+
+        private val log = org.slf4j.LoggerFactory.getLogger(OpenAiChat::class.java)
     }
 }
 

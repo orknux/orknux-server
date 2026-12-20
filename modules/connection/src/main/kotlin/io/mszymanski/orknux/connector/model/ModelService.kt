@@ -225,6 +225,7 @@ class ModelService(
 
         provider.name = name
         provider.endpoint = endpoint
+        val was = provider.type
         input.type?.let { provider.type = it }
         input.authMethod?.let { provider.authMethod = it }
         when {
@@ -261,7 +262,9 @@ class ModelService(
         input.joinLoadedTools?.let { provider.joinLoadedTools = it }
         provider.editMask = input.editMask
         provider.maxTools = toolCapOf(input.maxTools)
-        provider.chatApi = chatApiFor(provider.type, input.chatApi, provider.chatApi)
+        // A choice belongs to the type it was made on: Azure's Responses is its default, and would
+        // otherwise become an OpenAI provider's explicit pick the day the type is changed.
+        provider.chatApi = chatApiFor(provider.type, input.chatApi, provider.chatApi.takeIf { provider.type == was })
         recognised(provider)
 
         provider.forgetCheck()
@@ -271,8 +274,9 @@ class ModelService(
 
     /**
      * The chat API a provider of [type] holds, given what was asked and what it
-     * held. Only Azure OpenAI chooses: it keeps what it held where nothing was
-     * asked, and starts on Responses. Any other type holds none, and asking one
+     * held. Azure OpenAI and OpenAI choose: each keeps what it held where nothing
+     * was asked, Azure starting on Responses and OpenAI on none, which is
+     * "whichever the request needs". Any other type holds none, and asking one
      * for a choice it does not have is refused rather than stored unread.
      */
     /**
@@ -284,7 +288,11 @@ class ModelService(
      */
     private fun recognised(provider: ModelProvider) {
         if (provider.type != ProviderType.OPENAI) return
-        if (imageServers.servesStableDiffusionCpp(provider)) provider.type = ProviderType.STABLE_DIFFUSION_CPP
+        if (imageServers.servesStableDiffusionCpp(provider)) {
+            provider.type = ProviderType.STABLE_DIFFUSION_CPP
+            // It does not chat, so it holds no chat API either.
+            provider.chatApi = null
+        }
     }
 
     /** A cap as given, or refused outside the range; null is the type's own. */
@@ -296,10 +304,11 @@ class ModelService(
     }
 
     private fun chatApiFor(type: ProviderType, asked: ChatApi?, held: ChatApi?): ChatApi? {
-        if (type != ProviderType.AZURE_OPENAI) {
+        if (type != ProviderType.AZURE_OPENAI && type != ProviderType.OPENAI) {
             if (asked != null) throw ProviderChatApiNotTakenException(type)
             return null
         }
+        if (type == ProviderType.OPENAI) return asked ?: held
         return asked ?: held ?: ChatApi.RESPONSES
     }
 
@@ -884,7 +893,7 @@ data class CreateProviderInput(
     val throttleRequestsPerSecond: Double? = null,
     /** Null is on, which is the column's own default. */
     val acceptRetryAfter: Boolean? = null,
-    /** Azure OpenAI only; null is Responses. Refused on any other type. */
+    /** Azure OpenAI and OpenAI only; null is Responses on Azure and automatic on OpenAI. Refused on any other type. */
     val chatApi: ChatApi? = null,
     /** Whether the model's earlier thinking is sent back; null is off. See [ModelProvider.sendsReasoning]. */
     val sendsReasoning: Boolean? = null,
@@ -930,7 +939,7 @@ data class UpdateProviderInput(
     val throttleRequestsPerSecond: Double? = null,
     /** Null leaves it as it is, like [checkEnabled]. Issue #426. */
     val acceptRetryAfter: Boolean? = null,
-    /** Azure OpenAI only; null leaves it as it is. Refused on any other type. */
+    /** Azure OpenAI and OpenAI only; null leaves it as it is. Refused on any other type. */
     val chatApi: ChatApi? = null,
     /** Whether the model's earlier thinking is sent back; null leaves it as it is. */
     val sendsReasoning: Boolean? = null,
@@ -1078,7 +1087,7 @@ data class ModelProviderView(
     val throttleRequestsPerSecond: Double?,
     /** Whether a 429's Retry-After is obeyed by default. Issue #426. */
     val acceptRetryAfter: Boolean,
-    /** Which API an Azure OpenAI provider's chats go through; null on every other type. */
+    /** Which API an Azure OpenAI or OpenAI provider's chats go through; null on OpenAI is automatic, and on every other type there is no choice. */
     val chatApi: ChatApi?,
     /** Whether the model's earlier thinking is sent back to this provider. */
     val sendsReasoning: Boolean,
@@ -1137,7 +1146,12 @@ data class ModelProviderView(
         throttleTokensPerSecond = provider.throttleTokensPerSecond,
         throttleRequestsPerSecond = provider.throttleRequestsPerSecond,
         acceptRetryAfter = provider.acceptRetryAfter,
-        chatApi = if (provider.type == ProviderType.AZURE_OPENAI) provider.chatApi ?: ChatApi.RESPONSES else null,
+        chatApi = when (provider.type) {
+            ProviderType.AZURE_OPENAI -> provider.chatApi ?: ChatApi.RESPONSES
+            // Null is "whichever the request needs"; the page says so.
+            ProviderType.OPENAI -> provider.chatApi
+            else -> null
+        },
         sendsReasoning = provider.sendsReasoning,
         editMask = provider.editMask,
         offerAllTools = provider.offerAllTools,

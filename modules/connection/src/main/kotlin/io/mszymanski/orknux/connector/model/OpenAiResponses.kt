@@ -29,13 +29,16 @@ import com.openai.models.responses.ResponseReasoningItem
  * dropping the reason the model was chosen, so the request goes where the
  * vendor says it will be taken.
  *
- * **When it is used** is the provider's choice, not the model's: an
- * [ProviderType.AZURE_OPENAI] provider holds a [ChatApi], Responses by default,
- * and every chat through it is asked the way it says - see [speaks]. Chat
- * completions stays on the list so an installation can go back to the old road
- * the day the new one misbehaves, without waiting for a release. Every other
- * provider type keeps chat completions, which is what the servers imitating
- * the OpenAI shape actually serve.
+ * **When it is used** is the provider's choice first: an
+ * [ProviderType.AZURE_OPENAI] or [ProviderType.OPENAI] provider holds a
+ * [ChatApi] and every chat through it is asked the way it says - see [speaks].
+ * Azure's is Responses by default; an OpenAI provider's, where nothing is
+ * chosen, is whichever the request needs: Responses for tools beside reasoning,
+ * chat completions for the rest. Chat completions stays on the list so an
+ * installation can go back to the old road the day the new one misbehaves,
+ * without waiting for a release. Every other provider type keeps chat
+ * completions, which is what the servers imitating the OpenAI shape actually
+ * serve.
  *
  * **Stateless.** Nothing is stored at the provider (`store: false`) and no
  * earlier response is referred to by id: the whole conversation goes out on
@@ -397,13 +400,41 @@ internal class OpenAiResponses(private val clients: ModelClients) {
 
     companion object {
         /**
-         * Whether a chat through this provider is asked through the Responses
-         * API: an Azure OpenAI provider not set back to chat completions. Null
-         * on an Azure provider is the default, which is Responses; every other
-         * type holds none and speaks chat completions.
+         * Whether this request is asked through the Responses API.
+         *
+         * - **Azure OpenAI**: unless the provider is set back to chat
+         *   completions. Null is the default, which is Responses.
+         * - **OpenAI**: as the provider says. Where it says nothing, a request
+         *   that carries tools *and* asks for reasoning goes over Responses on
+         *   OpenAI's own host, because chat completions refuse that pairing on
+         *   the newest models; every other request stays on chat completions,
+         *   which the servers imitating the OpenAI shape actually serve. A
+         *   server elsewhere that does refuse it is learned from its 400 - see
+         *   [OpenAiChat].
+         * - Every other type holds none and speaks chat completions.
+         *
+         * A turn carrying a sound or a video keeps an unchosen provider on chat
+         * completions: Responses has no part for either, so the turn would go
+         * without the very thing it was sent for.
          */
-        fun speaks(provider: ModelProvider): Boolean =
-            provider.type == ProviderType.AZURE_OPENAI && provider.chatApi != ChatApi.CHAT_COMPLETIONS
+        fun speaks(provider: ModelProvider, model: LlmModel, tools: List<ToolSpec>, turns: List<ChatTurn>): Boolean =
+            when (provider.type) {
+                ProviderType.AZURE_OPENAI -> provider.chatApi != ChatApi.CHAT_COMPLETIONS
+                ProviderType.OPENAI -> when (provider.chatApi) {
+                    ChatApi.RESPONSES -> true
+                    ChatApi.CHAT_COMPLETIONS -> false
+                    null -> ChatParameters.isOpenAiItself(provider) && toolsWithReasoning(provider, model, tools) && !carriesMedia(turns)
+                }
+                else -> false
+            }
+
+        /** Whether the request has tools and asks for reasoning: the pairing chat completions refuse on new models. */
+        fun toolsWithReasoning(provider: ModelProvider, model: LlmModel, tools: List<ToolSpec>): Boolean =
+            tools.isNotEmpty() &&
+                model.reasoningEffort?.let { it != "none" } == true &&
+                ChatParameters.takes(provider, ChatParameters.REASONING_EFFORT)
+
+        fun carriesMedia(turns: List<ChatTurn>): Boolean = turns.any { it.audios.isNotEmpty() || it.videos.isNotEmpty() }
 
         /**
          * The error codes that pass: the provider fell over or was busy, and the

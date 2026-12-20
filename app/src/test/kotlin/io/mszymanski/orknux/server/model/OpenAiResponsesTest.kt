@@ -12,6 +12,7 @@ import io.mszymanski.orknux.connector.model.ModelKind
 import io.mszymanski.orknux.connector.model.ModelProvider
 import io.mszymanski.orknux.connector.model.ModelProviderProbe
 import io.mszymanski.orknux.connector.model.OpenAiChat
+import io.mszymanski.orknux.connector.model.ChatParameters
 import io.mszymanski.orknux.connector.model.ProviderType
 import io.mszymanski.orknux.connector.model.ToolCall
 import io.mszymanski.orknux.connector.model.ToolParameterSpec
@@ -51,6 +52,9 @@ class OpenAiResponsesTest {
     private var answer: String = words("Hello.")
     private var streamed: List<String>? = null
 
+    /** What the stub's chat completions answer with, as a 400, where a test wants them to refuse. */
+    private var refusesChat: String? = null
+
     private val mapper = ObjectMapper()
 
     @BeforeEach
@@ -60,7 +64,14 @@ class OpenAiResponsesTest {
             paths += exchange.requestURI.path
             bodies += exchange.requestBody.reader(StandardCharsets.UTF_8).use { it.readText() }
             val frames = streamed
-            if (frames == null) reply(exchange, "application/json", answer) else send(exchange, frames)
+            val refusal = refusesChat
+            if (refusal != null && exchange.requestURI.path.endsWith("/chat/completions")) {
+                refuse(exchange, refusal)
+            } else if (frames == null) {
+                reply(exchange, "application/json", answer)
+            } else {
+                send(exchange, frames)
+            }
         }
         server.start()
     }
@@ -76,7 +87,173 @@ class OpenAiResponsesTest {
         chat().complete(openAi(), model(), listOf(ChatTurn("user", "Hi")), emptyList())
 
         // Azure's v1 surface, which is where its Responses are served.
-        assertThat(paths).containsExactly("/openai/v1/responses", "/chat/completions", "/chat/completions")
+        assertThat(paths).containsExactly("/openai/v1/responses", "/chat/completions", "/v1/chat/completions")
+    }
+
+
+    @Test
+    fun `an OpenAI provider set to Responses sends tools and reasoning to v1 responses, and a call round-trips`() {
+        answer = """
+            {"id":"r","object":"response","created_at":1,"model":"m","status":"completed","output":[
+              {"type":"reasoning","id":"rs_1","summary":[{"type":"summary_text","text":"Look it up."}],"encrypted_content":"sealed"},
+              {"type":"function_call","id":"fc_1","call_id":"call_1","name":"weather",
+               "arguments":"{\"city\":\"Warsaw\"}","status":"completed"}],
+             "usage":{"input_tokens":9,"input_tokens_details":{"cached_tokens":4},"output_tokens":2,"total_tokens":11}}
+        """.trimIndent()
+        val provider = openAi(ChatApi.RESPONSES)
+        val weather = listOf(ToolSpec("weather", "Look it up", listOf(ToolParameterSpec("city", "Which city", true))))
+        val chat = chat()
+
+        val first = chat.complete(provider, model("high"), listOf(ChatTurn("user", "Weather?")), weather) as OpenAiChat.Outcome.Answered
+
+        assertThat(paths).containsExactly("/v1/responses")
+        assertThat(first.calls).containsExactly(ToolCall("call_1", "weather", """{"city":"Warsaw"}"""))
+        assertThat(first.thought).isEqualTo("Look it up.")
+        assertThat(first.cachedInputTokens).isEqualTo(4)
+        assertThat(sent(0).path("reasoning").path("effort").asString()).isEqualTo("high")
+        assertThat(sent(0).path("tools").single().path("name").asString()).isEqualTo("weather")
+
+        // The call goes back with its answer, and the reasoning that led to it, and the model answers.
+        answer = words("Raining.")
+        val turns = listOf(
+            ChatTurn("user", "Weather?"),
+            ChatTurn("assistant", "", asked = first.calls, reasoningItems = first.reasoningItems),
+            ChatTurn("tool", "Raining.", respondingTo = "call_1"),
+        )
+        val second = chat.complete(provider, model("high"), turns, weather) as OpenAiChat.Outcome.Answered
+
+        assertThat(second.said).isEqualTo("Raining.")
+        assertThat(paths).containsExactly("/v1/responses", "/v1/responses")
+        val input = sent(1).path("input").toList()
+        assertThat(input.map { it.path("type").asString("message") })
+            .containsExactly("message", "reasoning", "function_call", "function_call_output")
+        assertThat(input[3].path("call_id").asString()).isEqualTo("call_1")
+    }
+
+    @Test
+    fun `an OpenAI provider set to Responses streams, with thinking, calls and counts`() {
+        streamed = listOf(
+            event("""{"type":"response.reasoning_summary_text.delta","sequence_number":1,"item_id":"rs_1","output_index":0,"summary_index":0,"delta":"Hmm."}"""),
+            event("""{"type":"response.output_item.added","sequence_number":2,"output_index":1,"item":{"type":"function_call","id":"fc_1","call_id":"call_1","name":"weather","arguments":"","status":"in_progress"}}"""),
+            event("""{"type":"response.function_call_arguments.delta","sequence_number":3,"item_id":"fc_1","output_index":1,"delta":"{\"city\":\"Warsaw\"}"}"""),
+            event("""{"type":"response.completed","sequence_number":4,"response":{"id":"r","object":"response","created_at":1,"model":"m","status":"completed","output":[],"usage":{"input_tokens":7,"input_tokens_details":{"cached_tokens":3},"output_tokens":2,"total_tokens":9}}}"""),
+        )
+        val thought = mutableListOf<String>()
+        val weather = listOf(ToolSpec("weather", "Look it up", listOf(ToolParameterSpec("city", "Which city", true))))
+
+        val answered = chat().stream(openAi(ChatApi.RESPONSES), model("medium"), listOf(ChatTurn("user", "Weather?")), weather, { thought += it }) {}
+            as OpenAiChat.Outcome.Answered
+
+        assertThat(paths).containsExactly("/v1/responses")
+        assertThat(thought).containsExactly("Hmm.")
+        assertThat(answered.calls).containsExactly(ToolCall("call_1", "weather", """{"city":"Warsaw"}"""))
+        assertThat(answered.inputTokens).isEqualTo(7)
+        assertThat(answered.cachedInputTokens).isEqualTo(3)
+    }
+
+    @Test
+    fun `an OpenAI provider set to Responses sends a picture as an input image`() {
+        chat().complete(openAi(ChatApi.RESPONSES), model(), listOf(ChatTurn("user", "What is this?", images = listOf("data:image/png;base64,AAAA"))), emptyList())
+
+        val content = sent(0).path("input").single().path("content").toList()
+        assertThat(content.map { it.path("type").asString() }).containsExactly("input_text", "input_image")
+    }
+
+    @Test
+    fun `an OpenAI provider set to chat completions stays there, tools and reasoning or not`() {
+        answer = chatWords("Hello.")
+        val weather = listOf(ToolSpec("weather", "Look it up", listOf(ToolParameterSpec("city", "Which city", true))))
+
+        chat().complete(openAi(ChatApi.CHAT_COMPLETIONS), model("high"), listOf(ChatTurn("user", "Hi")), weather)
+
+        assertThat(paths).containsExactly("/v1/chat/completions")
+    }
+
+    @Test
+    fun `an OpenAI provider left to choose keeps chat completions where there are no tools or no reasoning`() {
+        answer = chatWords("Hello.")
+        val weather = listOf(ToolSpec("weather", "Look it up", listOf(ToolParameterSpec("city", "Which city", true))))
+        val chat = chat()
+
+        chat.complete(openAi(), model("high"), listOf(ChatTurn("user", "Hi")), emptyList())
+        chat.complete(openAi(), model(null), listOf(ChatTurn("user", "Hi")), weather)
+        chat.complete(openAi(), model("none"), listOf(ChatTurn("user", "Hi")), weather)
+
+        assertThat(paths).containsExactly("/v1/chat/completions", "/v1/chat/completions", "/v1/chat/completions")
+    }
+
+    /** OpenAI's own host is the one place the answer is known without asking: no request is made. */
+    @Test
+    fun `tools beside reasoning go over Responses on OpenAI's own host, when the provider says nothing`() {
+        fun on(endpoint: String, chatApi: ChatApi? = null) =
+            ModelProvider(workspaceId = 1, name = "O", type = ProviderType.OPENAI, endpoint = endpoint, chatApi = chatApi)
+        val weather = listOf(ToolSpec("weather", "Look it up", emptyList()))
+        val hi = listOf(ChatTurn("user", "Hi"))
+        val sound = listOf(ChatTurn("user", "Hi", audios = listOf(io.mszymanski.orknux.connector.model.AudioClip("AAAA", "wav"))))
+
+        assertThat(ChatParameters.speaksResponses(on("https://api.openai.com/v1"), model("high"), weather, hi)).isTrue()
+        assertThat(ChatParameters.speaksResponses(on("https://api.openai.com/v1"), model("high"), emptyList(), hi)).isFalse()
+        assertThat(ChatParameters.speaksResponses(on("https://api.openai.com/v1"), model(null), weather, hi)).isFalse()
+        assertThat(ChatParameters.speaksResponses(on("https://api.openai.com/v1"), model("none"), weather, hi)).isFalse()
+        // Responses has no sound part, so a turn with one keeps the road that carries it.
+        assertThat(ChatParameters.speaksResponses(on("https://api.openai.com/v1"), model("high"), weather, sound)).isFalse()
+        // A server imitating the shape is not assumed to serve Responses.
+        assertThat(ChatParameters.speaksResponses(on("http://llama.local:8080/v1"), model("high"), weather, hi)).isFalse()
+        // And the provider's own word beats all of it.
+        assertThat(ChatParameters.speaksResponses(on("https://api.openai.com/v1", ChatApi.CHAT_COMPLETIONS), model("high"), weather, hi)).isFalse()
+        assertThat(ChatParameters.speaksResponses(on("http://llama.local:8080/v1", ChatApi.RESPONSES), model(null), emptyList(), hi)).isTrue()
+    }
+
+    @Test
+    fun `a 400 refusing tools beside reasoning is asked again over Responses, and the model is remembered`() {
+        refusesChat = "Function tools with reasoning_effort are not supported for gpt-6-sol in /v1/chat/completions. " +
+            "To use function tools, use /v1/responses or set reasoning_effort to 'none'."
+        answer = words("Hello.")
+        val weather = listOf(ToolSpec("weather", "Look it up", listOf(ToolParameterSpec("city", "Which city", true))))
+        val chat = chat()
+
+        val first = chat.complete(openAi(), model("high"), listOf(ChatTurn("user", "Hi")), weather)
+        val second = chat.complete(openAi(), model("high"), listOf(ChatTurn("user", "Hi")), weather)
+
+        assertThat((first as OpenAiChat.Outcome.Answered).said).isEqualTo("Hello.")
+        assertThat((second as OpenAiChat.Outcome.Answered).said).isEqualTo("Hello.")
+        // Refused once, asked again over Responses; and the second time it goes straight there.
+        assertThat(paths).containsExactly("/v1/chat/completions", "/v1/responses", "/v1/responses")
+    }
+
+    @Test
+    fun `a streamed chat refused the same way is asked again over Responses before a word is heard`() {
+        refusesChat = "Function tools with reasoning_effort are not supported for gpt-6-sol in /v1/chat/completions. " +
+            "To use function tools, use /v1/responses or set reasoning_effort to 'none'."
+        streamed = listOf(
+            event("""{"type":"response.output_text.delta","sequence_number":1,"item_id":"m1","output_index":0,"content_index":0,"delta":"Hi.","logprobs":[]}"""),
+            event("""{"type":"response.completed","sequence_number":2,"response":{"id":"r","object":"response","created_at":1,"model":"m","status":"completed","output":[],"usage":{"input_tokens":4,"output_tokens":2,"total_tokens":6}}}"""),
+        )
+        val said = mutableListOf<String>()
+        val weather = listOf(ToolSpec("weather", "Look it up", emptyList()))
+
+        val outcome = chat().stream(openAi(), model("high"), listOf(ChatTurn("user", "Hi")), weather, {}) { said += it }
+
+        assertThat((outcome as OpenAiChat.Outcome.Answered).said).isEqualTo("Hi.")
+        assertThat(said).containsExactly("Hi.")
+        assertThat(paths).containsExactly("/v1/chat/completions", "/v1/responses")
+    }
+
+    @Test
+    fun `any other 400, or the same wording on a provider that chose, is not asked again`() {
+        val weather = listOf(ToolSpec("weather", "Look it up", emptyList()))
+
+        refusesChat = "That prompt was refused."
+        org.junit.jupiter.api.assertThrows<com.openai.errors.OpenAIServiceException> {
+            chat().complete(openAi(), model("high"), listOf(ChatTurn("user", "Hi")), weather)
+        }
+
+        refusesChat = "Function tools with reasoning_effort are not supported for gpt-6-sol in /v1/chat/completions."
+        org.junit.jupiter.api.assertThrows<com.openai.errors.OpenAIServiceException> {
+            chat().complete(openAi(ChatApi.CHAT_COMPLETIONS), model("high"), listOf(ChatTurn("user", "Hi")), weather)
+        }
+
+        assertThat(paths).containsExactly("/v1/chat/completions", "/v1/chat/completions")
     }
 
     @Test
@@ -365,12 +542,14 @@ class OpenAiResponsesTest {
         chatApi = api,
     )
 
-    private fun openAi() = ModelProvider(
+    /** An OpenAI provider whose address ends in `/v1`, as OpenAI's own does, so its paths are the real ones. */
+    private fun openAi(api: ChatApi? = null) = ModelProvider(
         workspaceId = 1,
         name = "OpenAI",
         type = ProviderType.OPENAI,
-        endpoint = "http://${server.address.hostString}:${server.address.port}",
+        endpoint = "http://${server.address.hostString}:${server.address.port}/v1",
         secret = "sk-test",
+        chatApi = api,
     )
 
     private fun model(effort: String? = null) =
@@ -396,6 +575,14 @@ class OpenAiResponsesTest {
         val bytes = body.toByteArray(StandardCharsets.UTF_8)
         exchange.responseHeaders.add("Content-Type", type)
         exchange.sendResponseHeaders(200, bytes.size.toLong())
+        exchange.responseBody.use { it.write(bytes) }
+        exchange.close()
+    }
+
+    private fun refuse(exchange: HttpExchange, message: String) {
+        val bytes = """{"error":{"message":"$message","type":"invalid_request_error","param":null,"code":null}}""".toByteArray(StandardCharsets.UTF_8)
+        exchange.responseHeaders.add("Content-Type", "application/json")
+        exchange.sendResponseHeaders(400, bytes.size.toLong())
         exchange.responseBody.use { it.write(bytes) }
         exchange.close()
     }
