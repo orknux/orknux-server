@@ -258,6 +258,15 @@ class TaskLoop(
          */
         val watching = io.mszymanski.orknux.server.llm.SessionThinking(session, agent.name, sessions)
 
+        /*
+         * A turn is in progress from here, and says so on the row: nought
+         * rounds until the first is asked, then the count at each. What a list
+         * reads instead of a turn count that has not moved for an hour. Cleared
+         * where the turn is counted, in [record]. Issue #42.
+         */
+        val counting = TurnRounds(task, tasks, watching)
+        counting.round(0)
+
         val begun = System.nanoTime()
         val answer = try {
             // Booked to whoever started the task; one an agent made is nobody's.
@@ -268,7 +277,7 @@ class TaskLoop(
                     turns,
                     session,
                     shed,
-                    watching,
+                    counting,
                     interjections = { pickUp(taskId, session) },
                 )
             }
@@ -546,6 +555,8 @@ class TaskLoop(
 
     private fun record(task: Task, took: Duration) {
         task.turnsSpent += 1
+        // The turn is over, however it ended: no round is in progress. #42.
+        task.turnRounds = null
         task.workedSeconds += took.toSeconds()
         tasks.save(task)
     }
@@ -608,5 +619,29 @@ class TaskLoop(
         const val CLOSE_POLLS = 10L
 
         val log = LoggerFactory.getLogger(TaskLoop::class.java)
+    }
+}
+
+/**
+ * Counts the rounds of a task's turn onto its row, and is otherwise the watcher
+ * it wraps. Issue #42.
+ *
+ * The count goes on the copy of the row the turn holds as well as into the
+ * table: the loop saves that copy during a turn - a retry count put back to
+ * nought, a message picked up - and a save that still said nought rounds would
+ * take the count back with it.
+ */
+internal class TurnRounds(
+    private val task: Task,
+    private val tasks: TaskRepository,
+    private val inner: io.mszymanski.orknux.server.chat.RoundWatch,
+) : io.mszymanski.orknux.server.chat.RoundWatch by inner {
+
+    /** [number] is nought where the turn has started and asked nothing yet, which only the loop says. */
+    override fun round(number: Int) {
+        task.turnRounds = number
+        // Its own failure, never the turn's: a count that could not be written is a stale number on a list.
+        runCatching { tasks.reachedRound(requireNotNull(task.id), number) }
+        if (number > 0) inner.round(number)
     }
 }

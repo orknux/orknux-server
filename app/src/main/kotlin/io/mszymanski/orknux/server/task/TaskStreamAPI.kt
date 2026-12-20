@@ -245,6 +245,8 @@ class TaskStreamAPI(
         var unread = unreadOf(opening)
         // What it has spent moves at every model call, and the header says it.
         var spent = opening.spent
+        // The round the turn has reached moves when a round is asked, before anything is spent on it. #42.
+        var rounds = opening.roundsThisTurn
         var lastWord = System.currentTimeMillis()
 
         while (System.currentTimeMillis() < until) {
@@ -268,12 +270,15 @@ class TaskStreamAPI(
                 sse.send("end", mapOf("reason" to "gone"))
                 return
             }
-            if (state.status != shown || openRequestOf(state) != waiting || unreadOf(state) != unread || state.spent != spent) {
+            if (state.status != shown || openRequestOf(state) != waiting || unreadOf(state) != unread || state.spent != spent ||
+                state.roundsThisTurn != rounds
+            ) {
                 sse.send("state", state)
                 shown = state.status
                 waiting = openRequestOf(state)
                 unread = unreadOf(state)
                 spent = state.spent
+                rounds = state.roundsThisTurn
                 lastWord = System.currentTimeMillis()
             }
 

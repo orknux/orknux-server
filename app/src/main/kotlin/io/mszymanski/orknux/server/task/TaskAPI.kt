@@ -355,6 +355,15 @@ class TaskViews(
             finishedAt = task.finishedAt?.format(DateTimeFormatter.ISO_OFFSET_DATE_TIME),
             turnsSpent = task.turnsSpent,
             turnsAllowed = task.turnsAllowed,
+            /*
+             * What it is doing now, which the two numbers above do not say: the
+             * rounds of a turn that has not ended, and when its log was last
+             * written to. The second is the session's own fact and costs
+             * nothing here - the session is already in hand for the spend.
+             * Issue #42.
+             */
+            roundsThisTurn = task.turnRounds,
+            lastStepAt = session?.lastEventAt?.format(DateTimeFormatter.ISO_OFFSET_DATE_TIME),
             workedSeconds = task.workedSeconds.toInt(),
             secondsAllowed = task.secondsAllowed.toInt(),
             waitingUntil = task.waitingUntil?.format(DateTimeFormatter.ISO_OFFSET_DATE_TIME),
@@ -453,6 +462,17 @@ data class TaskView(
      * field, so the live stream's frames carry it as the query does.
      */
     val spent: SessionSpendView? = null,
+    /**
+     * Rounds begun in the turn in progress, and null when no turn is: the turn
+     * being worked on is `turnsSpent + 1`, and this is how far into it the task
+     * is. Issue #42.
+     */
+    val roundsThisTurn: Int? = null,
+    /**
+     * When the newest line of its log was written - the last thing it did, not
+     * when it or its turn started. Null before its session has a line. #42.
+     */
+    val lastStepAt: String? = null,
 )
 
 data class TaskMessageView(

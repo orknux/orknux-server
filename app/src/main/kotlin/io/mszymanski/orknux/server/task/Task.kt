@@ -12,6 +12,7 @@ import jakarta.persistence.Table
 import org.springframework.data.domain.Page
 import org.springframework.data.domain.Pageable
 import org.springframework.data.jpa.repository.JpaRepository
+import org.springframework.data.jpa.repository.Modifying
 import org.springframework.data.repository.query.Param
 import org.springframework.data.jpa.repository.Query
 import java.time.OffsetDateTime
@@ -208,6 +209,21 @@ class Task(
      */
     @Column(name = "model_retries", nullable = false)
     var modelRetries: Int = 0,
+
+    /**
+     * Rounds begun in the turn in progress, and null when no turn is. Issue #42.
+     *
+     * [turnsSpent] counts turns that have ended, and a task's first turn can run
+     * for an hour of model rounds and tool calls - so a list saying 0 of 5000
+     * said the same of a task hard at work and of one that was stuck. Nought
+     * from the moment a turn starts, written at every round it asks, and null
+     * again when the turn is counted. On the row rather than in memory, so it
+     * is the same answer on whichever node is asked, and so a turn a restart
+     * cut off still reads the round it had reached - beside a last step that
+     * is no longer recent, which is how the two are told apart.
+     */
+    @Column(name = "turn_rounds")
+    var turnRounds: Int? = null,
 
     /**
      * Seconds actually worked, and not wall clock.
@@ -465,6 +481,19 @@ interface TaskRepository : JpaRepository<Task, Long> {
 
     /** Everything this issue started, for the link back the tracker draws. */
     fun findByIssueIdOrderByCreatedAtDescIdDesc(issueId: Long): List<Task>
+
+    /**
+     * The round the turn in progress has reached. Issue #42.
+     *
+     * One column in one statement, because it is written from inside a turn
+     * while the turn's own copy of the row is held elsewhere and other doors -
+     * a message, a stop - save theirs: a whole-row save here would put back
+     * whatever this copy last read of everything else.
+     */
+    @org.springframework.transaction.annotation.Transactional
+    @Modifying
+    @Query("update Task t set t.turnRounds = :rounds where t.id = :id")
+    fun reachedRound(@Param("id") id: Long, @Param("rounds") rounds: Int): Int
 
     /**
      * What was going when the process stopped, for the revival on the way back up.

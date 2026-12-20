@@ -4578,6 +4578,21 @@ type Task {
     turnsSpent: Int!
     turnsAllowed: Int!
     """
+    Rounds begun in the turn in progress - how many times the model has been
+    asked in it so far - and null when no turn is in progress.
+
+    `turnsSpent` counts turns that have ended, and one turn can be an hour of
+    rounds and tool calls, so a task hard at work on its first turn reads 0
+    there. The turn being worked on is `turnsSpent + 1`.
+    """
+    roundsThisTurn: Int
+    """
+    When the newest line of its log was written, as an ISO-8601 offset
+    date-time: the last thing it did, rather than when it or its turn started.
+    Null before its session has a line.
+    """
+    lastStepAt: String
+    """
     Seconds actually worked, and what it may work for.
 
     Not wall clock: a task parked for two days waiting to be approved has spent
