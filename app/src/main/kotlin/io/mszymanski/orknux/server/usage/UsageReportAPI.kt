@@ -162,7 +162,7 @@ class UsageReportAPI(
         val rows = totals.map { one ->
             val model = heldModels[one.modelRowId]
             val provider = model?.let { heldProviders[it.providerId] }
-            one.named(model?.name, model?.modelId, provider?.name, provider?.type?.name, places[one.workspaceId])
+            one.named(model?.name, model?.modelId, provider?.id, provider?.name, provider?.type?.name, places[one.workspaceId])
         }
         val arranged = arrangedModels(rows, order, ascending)
         val (at, take) = paging(page, size, DEFAULT_PEOPLE)
@@ -181,6 +181,7 @@ class UsageReportAPI(
                     id = one.modelRowId,
                     name = one.name,
                     modelId = one.modelId,
+                    providerId = one.providerId,
                     providerName = one.providerName,
                     providerType = one.providerType,
                     workspaceId = one.workspaceId,
@@ -241,12 +242,13 @@ class UsageReportAPI(
         val lastAt: OffsetDateTime,
         val name: String? = null,
         val modelId: String? = null,
+        val providerId: Long? = null,
         val providerName: String? = null,
         val providerType: String? = null,
         val workspaceName: String? = null,
     ) {
-        fun named(name: String?, modelId: String?, providerName: String?, providerType: String?, workspaceName: String?) =
-            copy(name = name, modelId = modelId, providerName = providerName, providerType = providerType, workspaceName = workspaceName)
+        fun named(name: String?, modelId: String?, providerId: Long?, providerName: String?, providerType: String?, workspaceName: String?) =
+            copy(name = name, modelId = modelId, providerId = providerId, providerName = providerName, providerType = providerType, workspaceName = workspaceName)
     }
 
     @QueryMapping
@@ -726,6 +728,7 @@ data class ModelUsageRowView(
     val id: Long,
     val name: String?,
     val modelId: String?,
+    val providerId: Long?,
     val providerName: String?,
     val providerType: String?,
     val workspaceId: Long,
