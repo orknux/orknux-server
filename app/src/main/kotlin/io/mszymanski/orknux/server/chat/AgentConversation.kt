@@ -56,6 +56,17 @@ import org.springframework.stereotype.Service
  */
 interface RoundWatch {
 
+    /**
+     * A round is about to be asked of the model: the [number]th of this answer,
+     * from 1. Issue #42.
+     *
+     * Told before the request goes, so somebody counting says "37 rounds" while
+     * the thirty-seventh is being thought rather than once it has answered. It
+     * is the loop's own count - the one the ceiling on tool rounds is held
+     * against - so a round put back to the model and asked again is a round.
+     */
+    fun round(number: Int) = Unit
+
     /** What the model thought before it did anything. Empty is never sent. */
     fun thinking(text: String) = Unit
 
@@ -936,6 +947,7 @@ class AgentConversation(
             if (arrived.isNotEmpty() && asked.lastOrNull()?.role == "user") asked.addAll(asked.lastIndex, arrived) else asked += arrived
             val told = asked + listOfNotNull(sinceTurn)
             kept?.sent(told)
+            watch?.round(1)
             val once = if (watch == null) {
                 models.complete(modelId, told, hangup = hangup, reasoningEffort = reasoningEffort).also { told(watch, it) }
             } else {
@@ -1213,6 +1225,7 @@ class AgentConversation(
             }
             // Kept as it goes: this request is the next turn's prefix.
             kept?.sent(conversation)
+            watch?.round(it + 1)
             // The hangup reaches the blocking call as well as the stream: a
             // workflow's agent node is stopped this way, and most of them keep
             // no session and so nobody watching. Issue #440.

@@ -86,6 +86,7 @@ class TaskLoopTest(
     @Autowired val settings: InstallationSettings,
     @Autowired val issueRows: IssueRepository,
     @Autowired val shutdown: TaskShutdown,
+    @Autowired val views: TaskViews,
 ) {
 
     private var workspaceId: Long = 0
@@ -1032,6 +1033,63 @@ class TaskLoopTest(
     }
 
     /** A finished task is not started again by a second delivery of the same turn. */
+    /**
+     * A turn in progress says how far into it the task is. Issue #42.
+     *
+     * The turn count moves when a turn ends, and a turn can be an hour of
+     * rounds, so fourteen tasks hard at work read "0/5000" - the reading a
+     * stuck one has. What is read here is the task as the API describes it,
+     * from inside each model call: the round being asked, a count of finished
+     * turns that has not moved, and a last step that is the newest line of the
+     * log rather than when the task started. Two turns, so the count is seen
+     * to start again, and to be gone between them and at the end.
+     */
+    @Test
+    fun `a turn in progress says the round it has reached and when its last step was, and nothing once it is over`() {
+        val running = AtomicLong()
+        val seen = CopyOnWriteArrayList<TaskView>()
+        val taskId = taskFor(
+            serve { _ ->
+                seen += views.of(requireNotNull(tasks.findByIdOrNull(running.get())))
+                when (seen.size) {
+                    1 -> calling("current_time", "{}")
+                    // Text and no task_done: the first turn ends, and the task carries on.
+                    2 -> saying("Halfway.")
+                    else -> finishing("Done.")
+                }
+            },
+        )
+        running.set(taskId)
+        // Whole milliseconds, which is the least either database keeps of an instant.
+        val begun = java.time.OffsetDateTime.now().truncatedTo(java.time.temporal.ChronoUnit.MILLIS)
+
+        assertThat(loop.advance(taskId)).isEqualTo(TaskTurn.Working)
+        val between = views.of(requireNotNull(tasks.findByIdOrNull(taskId)))
+        assertThat(between.roundsThisTurn)
+            .describedAs("no turn is in progress between two turns")
+            .isNull()
+        assertThat(loop.advance(taskId)).isEqualTo(TaskTurn.Over)
+
+        assertThat(seen.map { it.roundsThisTurn })
+            .describedAs("the round being asked, in each call, starting again with the second turn")
+            .containsExactly(1, 2, 1)
+        assertThat(seen.map { it.turnsSpent })
+            .describedAs("beside a count of finished turns that does not move inside a turn")
+            .containsExactly(0, 0, 1)
+        assertThat(java.time.OffsetDateTime.parse(seen[1].lastStepAt).toInstant())
+            .describedAs("the last step is what the round before wrote - its tool call - not the task's start")
+            .isAfterOrEqualTo(begun.toInstant())
+            .isAfter(java.time.OffsetDateTime.parse(seen[0].lastStepAt).toInstant())
+
+        val task = requireNotNull(tasks.findByIdOrNull(taskId))
+        assertThat(task.status).isEqualTo(TaskStatus.DONE)
+        assertThat(task.turnRounds).describedAs("and a finished task is in no turn").isNull()
+        val newest = events.findAll().filter { it.sessionId == task.sessionId }.maxBy { requireNotNull(it.id) }
+        assertThat(java.time.OffsetDateTime.parse(views.of(task).lastStepAt).toInstant())
+            .describedAs("its last step is the newest line of its log")
+            .isEqualTo(newest.at.toInstant())
+    }
+
     @Test
     fun `advancing a task that is over does nothing`() {
         val taskId = taskFor(serve { finishing("Done.") })

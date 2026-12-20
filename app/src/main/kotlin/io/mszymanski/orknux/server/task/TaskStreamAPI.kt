@@ -251,6 +251,8 @@ class TaskStreamAPI(
         // Its agent switched off or on: nothing on the task's row moves, and the page has to hear it. #40.
         var paused = opening.paused
         var progress = listOf(opening.progressPercent, opening.progressNote, opening.progressAt, opening.expectedFinishAt)
+        // The round the turn has reached moves when a round is asked, before anything is spent on it. #42.
+        var rounds = opening.roundsThisTurn
         var lastWord = System.currentTimeMillis()
 
         while (System.currentTimeMillis() < until) {
@@ -275,7 +277,7 @@ class TaskStreamAPI(
                 return
             }
             val currentProgress = listOf(state.progressPercent, state.progressNote, state.progressAt, state.expectedFinishAt)
-            if (state.status != shown || state.queuedBecause != queuedWhy || state.queuePosition != queuedAt || openRequestOf(state) != waiting || unreadOf(state) != unread || state.spent != spent || currentProgress != progress || state.paused != paused) {
+            if (state.status != shown || state.queuedBecause != queuedWhy || state.queuePosition != queuedAt || openRequestOf(state) != waiting || unreadOf(state) != unread || state.spent != spent || currentProgress != progress || state.paused != paused || state.roundsThisTurn != rounds) {
                 sse.send("state", state)
                 shown = state.status
                 queuedWhy = state.queuedBecause
@@ -285,6 +287,7 @@ class TaskStreamAPI(
                 spent = state.spent
                 paused = state.paused
                 progress = currentProgress
+                rounds = state.roundsThisTurn
                 lastWord = System.currentTimeMillis()
             }
 
