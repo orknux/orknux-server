@@ -68,6 +68,10 @@ have failed.
 - **A task's log said a person's answer was something the task asked:** the line an answer to a task's question left in "What it is doing" read as `ASKED · task` - the word describing the agent's act rather than the person's, and the machinery's name where theirs belongs. An answer, a Say something message and the prompt are now drawn as what a person said, labelled Answered, Said and Prompt, and the server records an answer and an approval under the name of whoever gave it rather than under `task`, as a message sent unasked for already was.
 - **`orknux_create_agent` and `orknux_update_agent` take a list of connections, MCP servers, agents to ask and tools as a JSON array, as text or as one value.** A JSON array sent as text was read as one name, so `connections: ["Orknux GitHub (plugin)"]` was refused as "There is no connection called [...] here", which pointed at the wrong name rather than the wrong shape. An unknown entry is now named on its own.
 
+### ✨ Added
+
+- **Right-click a card on a board to move it:** right-clicking a card (or pressing the context-menu key on it, or long-pressing it on a touch screen) opens a menu at the pointer with **Move to** and each other column of the board in board order, with its colour dot; the card's own column is left out. Choosing one moves the issue exactly as dropping it there does, and the card moves at once. **Open** in the same menu goes to the issue's page. Escape or a click elsewhere closes it, arrow keys move through it, and it stays on screen at the edges. The browser's own context menu is not shown over a card.
+
 ## 1.7.0
 
 ### ✨ Added
