@@ -17,6 +17,10 @@ have failed.
 
 ## Unreleased
 
+### ✨ Added
+
+- **Admin → Reports → Models links each model, its provider and its workspace to its page.** The model's name opens it in its workspace, the provider's name opens the provider, the workspace's name opens the workspace - all in the same tab. A model or provider that was removed stays plain text marked "(deleted)". The report's rows carry the provider's id and workspace id for this (new `providerId` and `providerWorkspaceId` fields on `modelUsageReport`, additive).
+
 ### 🐛 Fixed
 
 - **A provider with no credits left is no longer treated as a rate limit.** OpenAI's 429 `insufficient_quota` ("You have no credits remaining"), Anthropic's "credit balance is too low" and Gemini's `RESOURCE_EXHAUSTED` with billing wording were waited out and asked again - five times, two minutes apart on a task - for something that cannot succeed until a person adds money. The call is now made once and fails for good, saying so ("OpenAI has no credits left for this key - add credits, then ask again.") with the provider's billing link where it gave one; a task stops waiting on it and a chat turn ends with it. A real rate limit - a 429 without that wording, or with a Retry-After - still waits and retries as before.
