@@ -225,6 +225,10 @@ class OrknuxTools(
     private val variables: WorkspaceVariableRepository,
     private val revisions: ComponentRevisionRecorder,
     private val issueTools: IssueTools,
+    /** A person's chats, through the chat page's own services. */
+    @param:Lazy private val chatMcpTools: ChatMcpTools,
+    /** A person's channels - group chats - through the Chat page's own services; see [ChannelMcpTools]. */
+    @param:Lazy private val channelMcpTools: ChannelMcpTools,
     /** Reading, building and publishing workflows; see [WorkflowBuildTools]. */
     private val buildTools: WorkflowBuildTools,
     /** The manual, read-only and the same for every workspace; see [ManualTools]. */
@@ -349,7 +353,7 @@ class OrknuxTools(
             .groupBy({ it.first }, { it.second })
 
     private fun everySpec(scope: OrknuxScope): List<ToolSpec> =
-        (ownSpecs(scope) + buildTools.specs(scope) + wireframeTools.specs(scope) + diagramTools.specs(scope) + skillTools.specs(scope) + documentTools.specs(scope) + sheetTools.specs(scope) + fileTools.specs(scope) + manualTools.specs() + feedTools.specs())
+        (ownSpecs(scope) + buildTools.specs(scope) + wireframeTools.specs(scope) + diagramTools.specs(scope) + skillTools.specs(scope) + documentTools.specs(scope) + sheetTools.specs(scope) + fileTools.specs(scope) + manualTools.specs() + feedTools.specs() + chatMcpTools.specs(scope) + channelMcpTools.specs(scope))
 
     /**
      * The module a tool serves, where that module is switched off in Admin ->
@@ -371,6 +375,7 @@ class OrknuxTools(
             sheetTools.handles(name) -> io.mszymanski.orknux.server.modules.OrknuxModule.SHEETS
             diagramTools.handles(name) -> io.mszymanski.orknux.server.modules.OrknuxModule.DIAGRAMS
             feedTools.handles(name) -> io.mszymanski.orknux.server.modules.OrknuxModule.FEEDS
+            channelMcpTools.handles(name) -> io.mszymanski.orknux.server.modules.OrknuxModule.GROUP_CHATS
             else -> null
         }
 
@@ -1185,6 +1190,14 @@ class OrknuxTools(
              */
             else -> if (manualTools.handles(name)) {
                 manualTools.run(name, arguments)
+            } else if (chatMcpTools.handles(name)) {
+                // No ActingIn: a chat is a signed-in person's own, never an
+                // unattended agent's synthetic workspace or actor.
+                chatMcpTools.run(scope, name, arguments)
+            } else if (channelMcpTools.handles(name)) {
+                // The same for a channel: it is a list of people, and the
+                // caller acts as the person its token belongs to.
+                channelMcpTools.run(scope, name, arguments)
             } else if (buildTools.handles(name)) {
                 access.actingIn(scope.workspaceId, scope.actor) { buildTools.run(scope, name, arguments) }
             } else if (wireframeTools.handles(name)) {
