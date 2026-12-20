@@ -875,6 +875,78 @@ class ChatService(
     }
 
     /**
+     * Imports one or more parsed Claude conversations as new chats owned by
+     * [userId]. Thinking blocks are saved in `chat_message_thinking` rather
+     * than in Spring AI's thread, and `readAnswers` is initialized to the
+     * imported assistant count so newly imported history never shows as unread.
+     */
+    @Transactional
+    fun importClaudeChats(
+        workspaceId: Long,
+        userId: String,
+        imported: List<ParsedClaudeChat>,
+        agentId: Long? = null,
+        modelId: Long? = null,
+        useClaudeCode: Boolean = false,
+    ): List<ChatSession> {
+        if (imported.isEmpty()) throw ChatImportEmptyException()
+        val claude = when {
+            useClaudeCode -> {
+                if (!claudeCode.getObject().availability().available) {
+                    throw io.mszymanski.orknux.server.claude.ClaudeCodeUnavailableException()
+                }
+                true
+            }
+            agentId != null || modelId != null -> false
+            else -> claudeCodeNext(workspaceId, userId)
+        }
+        val answering = if (claude) null else when {
+            agentId != null -> answering(workspaceId, agentId)
+            modelId != null -> Answering(requireNotNull(modelChats.usable(workspaceId, modelId).id), null)
+            else -> lastUsed(workspaceId, userId)
+        }
+        val now = OffsetDateTime.now()
+        return imported.map { conv ->
+            val assistantCount = conv.messages.count { it.role == "assistant" }
+            val created = sessions.save(
+                ChatSession(
+                    workspaceId = workspaceId,
+                    conversationId = UUID.randomUUID().toString(),
+                    title = conv.title.trim().ifEmpty { "Imported Claude chat" }.take(TITLE_LENGTH),
+                    userId = userId,
+                    modelId = answering?.modelId,
+                    agentId = answering?.agentId,
+                    answeredBy = if (claude) ANSWERED_BY_CLAUDE_CODE else null,
+                    createdAt = conv.createdAt ?: now,
+                    lastMessageAt = conv.updatedAt ?: conv.createdAt ?: now,
+                    readAnswers = assistantCount,
+                    mode = ChatMode.AUTO,
+                ),
+            )
+            history.saveAll(
+                created.conversationId,
+                conv.messages.map {
+                    if (it.role == "user") UserMessage(it.content) else AssistantMessage(it.content)
+                },
+            )
+            val sessionId = requireNotNull(created.id)
+            conv.messages.forEachIndexed { index, msg ->
+                val thought = msg.thinking?.takeIf { msg.role == "assistant" && it.isNotBlank() } ?: return@forEachIndexed
+                thoughts.save(
+                    ChatMessageThinking(
+                        chatSessionId = sessionId,
+                        messageIndex = index,
+                        content = thought,
+                        millis = 0,
+                        thoughtAt = msg.at ?: created.createdAt,
+                    ),
+                )
+            }
+            created
+        }
+    }
+
+    /**
      * What a chat answers with: an agent and the model that agent thinks with,
      * or a model alone with no agent - a chat on the model; see [ModelChats].
      */

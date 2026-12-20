@@ -38,6 +38,9 @@ class ChatExceptionResolver : DataFetcherExceptionResolverAdapter() {
             is ChatAudioFormatNotTakenException,
             is ChatAudioTooLargeException,
             is ChatModelNotChatException,
+            is ChatImportUnreadableException,
+            is ChatImportEmptyException,
+            is ChatImportTooLargeException,
             -> ErrorType.BAD_REQUEST
 
             is ChatSessionNotFoundException,
