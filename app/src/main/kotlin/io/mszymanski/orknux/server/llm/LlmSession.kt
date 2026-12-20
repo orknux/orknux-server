@@ -709,6 +709,9 @@ interface LlmSessionEventRepository : JpaRepository<LlmSessionEvent, Long> {
     /** The newest line of one kind in a session - its last answer, for a goal's reviewer. */
     fun findFirstBySessionIdAndKindOrderByIdDesc(sessionId: Long, kind: LlmSessionEventKind): LlmSessionEvent?
 
+    /** The newest line of any kind in a session - what it is doing now, for an issue's task list. */
+    fun findFirstBySessionIdOrderByIdDesc(sessionId: Long): LlmSessionEvent?
+
     /** One session's calls to these tools: what [io.mszymanski.orknux.server.flag.ConcealedTools.hiddenRows] reads. */
     fun findBySessionIdAndKindAndActorIn(sessionId: Long, kind: LlmSessionEventKind, actors: Collection<String>): List<LlmSessionEvent>
 

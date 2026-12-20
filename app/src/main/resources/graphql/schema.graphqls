@@ -4612,6 +4612,25 @@ type Task {
     task has a session.
     """
     spent: SessionSpend
+    """
+    The newest line of its session: what it said last, or the tool it is calling
+    and what came back. Null while it has written nothing. What an issue's task
+    list shows as what a working task is doing now.
+    """
+    lastActivity: TaskActivity
+}
+
+"""
+One line of a task's session, as a list shows what the task is doing now.
+"""
+type TaskActivity {
+    "ISO-8601 offset date-time."
+    at: String!
+    kind: LlmSessionEventKind!
+    "Who wrote it: the agent that spoke, or the tool it called."
+    actor: String!
+    "What it said, or the call it made and what came back. Null when there is nothing to show."
+    text: String
 }
 
 """

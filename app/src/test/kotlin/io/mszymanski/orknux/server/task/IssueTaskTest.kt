@@ -200,6 +200,33 @@ class IssueTaskTest(
     }
 
     /**
+     * A task says what it is doing now, from the newest line of its session.
+     *
+     * The issue's task list draws one line per working task; the line is the
+     * session's last one, whatever kind it is. A task with nothing written yet
+     * has no activity, and says so with null rather than an empty line.
+     */
+    @Test
+    fun `a task on an issue says what it is doing now from its newest line`() {
+        val issue = filed(assignee = Assignee(AssigneeKind.AGENT, agentId.toString()))
+        val taskId = live(requireNotNull(issue.id))
+        val task = tasks.findById(taskId).orElseThrow()
+        val session = requireNotNull(task.sessionId)
+
+        graphQlTester.document("""query { issueTasks(issueId: ${issue.id}) { id lastActivity { kind text } } }""")
+            .execute()
+            .path("issueTasks[0].lastActivity").valueIsNull()
+
+        recorder.agentSaid(session, "Responder", "Reading the logs now.")
+        recorder.toolCalled(session, "read_file", "{\"path\":\"a.txt\"}")
+
+        graphQlTester.document("""query { issueTasks(issueId: ${issue.id}) { id lastActivity { at kind actor text } } }""")
+            .execute()
+            .path("issueTasks[0].lastActivity.kind").entity(String::class.java).isEqualTo("TOOL")
+            .path("issueTasks[0].lastActivity.actor").entity(String::class.java).isEqualTo("read_file")
+    }
+
+    /**
      * A person, a model and nobody are all refused.
      *
      * The button is not drawn for any of the three, so every one of these is a
