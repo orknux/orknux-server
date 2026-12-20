@@ -26,6 +26,8 @@ type IssueBoard {
     name: String!
     "The JQL-style query; blank is every issue of the board's project. The project is implied, never typed."
     query: String!
+    "The id of the project it lives in."
+    projectId: ID
     "The project it lives in: it shows that project's issues."
     project: IssueProjectRef
     createdBy: String!

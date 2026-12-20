@@ -222,8 +222,10 @@ class IssueProjectTest(
         // Made with no project, it goes in the default one; the list can be narrowed to a project's boards.
         graphQlTester.document("""mutation { createIssueBoard(workspaceId: $workspaceId, name: "Plain", query: "") { project { key } } }""")
             .execute().errors().verify().path("createIssueBoard.project.key").entity(String::class.java).isEqualTo("ORK")
-        graphQlTester.document("""{ issueBoards(workspaceId: $workspaceId, projectId: $web) { name } }""").execute().errors().verify()
+        graphQlTester.document("""{ issueBoards(workspaceId: $workspaceId, projectId: $web) { name projectId project { key } } }""").execute().errors().verify()
             .path("issueBoards[*].name").entityList(String::class.java).containsExactly("Web board")
+        graphQlTester.document("""{ issueBoards(workspaceId: $workspaceId, projectId: $web) { projectId } }""").execute().errors().verify()
+            .path("issueBoards[0].projectId").entity(String::class.java).isEqualTo(web.toString())
 
         // A project holding a board is not deleted either.
         graphQlTester.document("""mutation { deleteIssueProject(id: $web) }""")
