@@ -75,8 +75,7 @@ class ChatInSessionTest(
     private var server: HttpServer? = null
     private val received = CopyOnWriteArrayList<String>()
 
-    @BeforeEach
-    fun reset() {
+    private fun clear() {
         chats.findAll().forEach { history.deleteByConversationId(it.conversationId) }
         chats.deleteAll()
         events.deleteAll()
@@ -88,6 +87,25 @@ class ChatInSessionTest(
         providers.deleteAll()
         audit.deleteAll()
         workspaces.deleteAll()
+    }
+
+    @BeforeEach
+    fun reset() {
+        /*
+         * Tried again when it collides with the last test's tail: a chat's title is
+         * asked for in the background, and its session events can still be being
+         * written while these rows go - a deadlock on Postgres, a missing parent on
+         * SQLite. A moment later there is nothing left running.
+         */
+        for (attempt in 1..5) {
+            try {
+                clear()
+                break
+            } catch (collided: org.springframework.dao.DataAccessException) {
+                if (attempt == 5) throw collided
+                Thread.sleep(200L * attempt)
+            }
+        }
         received.clear()
         workspaceId = requireNotNull(workspaces.save(Workspace(name = "backend")).id)
         // A chat is opened on an agent now, and a workspace with none to hand

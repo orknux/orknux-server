@@ -137,7 +137,10 @@ class ChatAudioTest(
         assertThat(history.findByConversationId(conversation).map { it.text.orEmpty() }).noneMatch { it.contains(data) }
         val before = sent.size
         stream(chatId, "And the key?")
-        assertThat(sent.drop(before)).isNotEmpty().allSatisfy { body -> assertThat(body).doesNotContain("input_audio") }
+        // This turn's requests only: the chat's title is asked for from its first message,
+        // audio and all, and that request can land after the next turn has begun.
+        assertThat(sent.drop(before).filter { it.contains("And the key?") })
+            .isNotEmpty().allSatisfy { body -> assertThat(body).doesNotContain("input_audio") }
     }
 
     @Test

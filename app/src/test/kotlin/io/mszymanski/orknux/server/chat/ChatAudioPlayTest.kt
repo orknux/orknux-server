@@ -141,11 +141,15 @@ class ChatAudioPlayTest(
     fun `audio_play is lent to a voice turn and not to a typed one`() {
         val chatId = chatWithAgent(serve { saying("Hello.") })
 
+        // The turn's own request, found by its tools: a chat's first message also
+        // sets off a request for its title, which can land after the next turn's.
+        fun turn() = offered.last { it.contains(ChatFileTools.ATTACH) }
+
         stream(chatId, "typed", voice = false)
-        assertThat(offered.last()).contains(ChatFileTools.ATTACH).doesNotContain(ChatFileTools.PLAY)
+        assertThat(turn()).doesNotContain(ChatFileTools.PLAY)
 
         stream(chatId, "spoken", voice = true)
-        assertThat(offered.last()).contains(ChatFileTools.ATTACH).contains(ChatFileTools.PLAY)
+        assertThat(turn()).contains("spoken").contains(ChatFileTools.PLAY)
     }
 
     @Test
