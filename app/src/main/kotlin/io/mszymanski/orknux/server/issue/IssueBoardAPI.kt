@@ -36,6 +36,8 @@ class IssueBoardAPI(
     private val installation: InstallationSettings,
     private val access: WorkspaceAccess,
     private val audit: WorkspaceAuditRecorder,
+    private val ranks: IssueBoardRankRepository,
+    private val issueAPI: IssueAPI,
     /** For building a query's filter once without running it, so a word that names nothing is refused before anything is read. */
     private val entities: jakarta.persistence.EntityManager,
 ) {
@@ -51,7 +53,75 @@ class IssueBoardAPI(
     @Transactional(readOnly = true)
     fun issueBoard(@Argument id: Long): IssueBoardDrawn {
         val board = boards.findByIdOrNull(id)?.takeIf { access.canSee(it.workspaceId) } ?: throw IssueBoardNotFoundException(id)
-        return drawn(board.workspaceId, board.query, IssueBoardView(board))
+        return drawn(board)
+    }
+
+    /**
+     * A card put at a place on a board: before or after another card of the
+     * column it is going to, or at that column's end when neither is named. In
+     * another column than its own it changes the issue's status as well - the
+     * way `updateIssue` does, history and news included - so one drop is one
+     * call and cannot half happen. Answers with the board as it is drawn now.
+     */
+    @MutationMapping
+    @Transactional
+    fun moveIssueOnBoard(
+        @Argument boardId: Long,
+        @Argument issueId: Long,
+        @Argument status: String?,
+        @Argument beforeIssueId: Long?,
+        @Argument afterIssueId: Long?,
+    ): IssueBoardDrawn {
+        val board = boards.findByIdOrNull(boardId)?.takeIf { access.canSee(it.workspaceId) } ?: throw IssueBoardNotFoundException(boardId)
+        val issue = issues.findByIdOrNull(issueId)?.takeIf { it.workspaceId == board.workspaceId } ?: throw IssueNotFoundException(issueId)
+        if (beforeIssueId != null && afterIssueId != null) throw IssueBoardPositionInvalidException("Give the card to go before or the card to go after, not both")
+        val anchor = beforeIssueId ?: afterIssueId
+        if (anchor == issueId) throw IssueBoardPositionInvalidException("A card cannot be put next to itself")
+        val wanted = status?.let { statuses.resolve(board.workspaceId, it).key } ?: issue.status
+
+        val held = ranks.findByBoardId(requireNotNull(board.id))
+        val byIssue = held.associateBy { it.issueId }
+        val (spec, sort) = compiled(board.workspaceId, board.query)
+        val found = issues.findAll(spec, PageRequest.of(0, MOST_CARDS, sort)).content
+        val column = IssueRanks.inBoardOrder(found.filter { it.status == wanted && it.id != issueId }, { requireNotNull(it.id) }, held.associate { it.issueId to it.rankKey })
+            .map { requireNotNull(it.id) }
+        if (anchor != null && anchor !in column) throw IssueBoardCardNotHereException(anchor, wanted)
+        val at = when {
+            beforeIssueId != null -> column.indexOf(beforeIssueId)
+            afterIssueId != null -> column.indexOf(afterIssueId) + 1
+            else -> column.size
+        }
+
+        // Every card of the column has a rank before one is put between two of them: a column nobody has reordered holds none, and the first move writes them, in the order drawn, so nothing else shifts.
+        val current = column.map { byIssue[it]?.rankKey }.toMutableList()
+        if (current.any { it == null }) {
+            var last: String? = null
+            for (i in current.indices) {
+                val had = current[i]
+                val kept = had != null && (last == null || had > last)
+                val rank = if (kept) had!! else IssueRanks.between(last, null).also { save(board, column[i], byIssue, it) }
+                current[i] = rank
+                last = rank
+            }
+        }
+        val before = current.getOrNull(at - 1)
+        val after = current.getOrNull(at)
+        val placed = if (before != null && after != null && before >= after) {
+            // Two cards sharing a rank, or out of order: the column is dealt out afresh, the card in its place.
+            val order = column.toMutableList().also { it.add(at, issueId) }
+            IssueRanks.spread(order.size).forEachIndexed { i, rank -> save(board, order[i], byIssue, rank) }
+            null
+        } else IssueRanks.between(before, after)
+        if (placed != null) save(board, issueId, byIssue, placed)
+
+        if (wanted != issue.status) issueAPI.updateIssue(issueId, IssueInput(null, null, null, wanted, null, null, null, null))
+        audit.record(board.workspaceId, WorkspaceAuditCategory.WORKSPACE, "Issue #${issue.number} moved on board ${board.name}")
+        return drawn(board)
+    }
+
+    private fun save(board: IssueBoard, issueId: Long, byIssue: Map<Long, IssueBoardRank>, rank: String) {
+        val row = byIssue[issueId]
+        if (row != null) { row.rankKey = rank; ranks.save(row) } else ranks.save(IssueBoardRank(boardId = requireNotNull(board.id), issueId = issueId, rankKey = rank))
     }
 
     /** A query as typed: whether it reads, and how many issues it finds - for the editor, before anything is saved. */
@@ -100,13 +170,16 @@ class IssueBoardAPI(
         return true
     }
 
-    private fun drawn(workspaceId: Long, query: String, board: IssueBoardView): IssueBoardDrawn {
-        val (spec, sort) = compiled(workspaceId, query)
+    private fun drawn(saved: IssueBoard): IssueBoardDrawn {
+        val workspaceId = saved.workspaceId
+        val board = IssueBoardView(saved)
+        val (spec, sort) = compiled(workspaceId, saved.query)
         val found = issues.findAll(spec, PageRequest.of(0, MOST_CARDS, sort))
+        val rankOf = ranks.findByBoardId(requireNotNull(saved.id)).associate { it.issueId to it.rankKey }
         val names = assigneeNames(workspaceId, found.content.mapNotNull { it.assignee })
         val byStatus = found.content.groupBy { it.status }
         val columns = statuses.ensure(workspaceId).sortedBy { it.position }.map { status ->
-            val held = byStatus[status.key].orEmpty()
+            val held = IssueRanks.inBoardOrder(byStatus[status.key].orEmpty(), { requireNotNull(it.id) }, rankOf)
             IssueBoardColumn(status.key, status.label, status.color, status.closed, held.size, held.map { card(it, names) })
         }
         return IssueBoardDrawn(board, columns, found.totalElements.toInt(), found.totalElements > MOST_CARDS)
@@ -223,6 +296,13 @@ class IssueBoardNotFoundException(val id: Long) : RuntimeException("No board wit
 }
 
 class IssueBoardNameInvalidException : RuntimeException("A board needs a name")
+
+class IssueBoardPositionInvalidException(said: String) : RuntimeException(said)
+
+class IssueBoardCardNotHereException(val issueId: Long, val status: String) :
+    RuntimeException("Issue $issueId is not a card in the $status column of this board"), Refusal {
+    override val arguments get() = mapOf("id" to issueId, "status" to status)
+}
 
 class IssueBoardNameTakenException(val name: String) : RuntimeException("There is already a board called $name"), Refusal {
     override val arguments get() = mapOf("name" to name)

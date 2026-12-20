@@ -67,6 +67,8 @@ class IssueExceptionResolver : DataFetcherExceptionResolverAdapter() {
              */
             is IssueQueryInvalidException,
             is IssueBoardNameInvalidException,
+            is IssueBoardPositionInvalidException,
+            is IssueBoardCardNotHereException,
             is IssueBoardNameTakenException,
             is IssueStatusUnknownException,
             is IssueStatusKeyInvalidException,
