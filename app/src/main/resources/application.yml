@@ -1208,6 +1208,8 @@ orknux:
     plugin.upload.mb: ${ORKNUX_TUNING_PLUGIN_UPLOAD_MB:10}
     # Waited out by the tool runner, outside the sandbox and its wall clock.
     task.progress.step: ${ORKNUX_TUNING_TASK_PROGRESS_STEP:25}
+    # A turn that threw unexpectedly is tried again after this pause, not at once (#58).
+    task.failure.retry.seconds: ${ORKNUX_TUNING_TASK_FAILURE_RETRY_SECONDS:30}
     task.model.retries: ${ORKNUX_TUNING_TASK_MODEL_RETRIES:6}
     task.model.retry.longest.seconds: ${ORKNUX_TUNING_TASK_MODEL_RETRY_LONGEST_SECONDS:300}
     # Tasks past this wait as Queued for a place; 0 is no limit of their own. Issue #41.

@@ -95,7 +95,9 @@ class ProviderToolCeilingTest(
 
     @Test
     fun `a provider set to offer every tool carries them all from the first request, past the agent's ceiling`() {
-        val chat = chatWith(provider(offerAllTools = "true"), agentCeiling = 5)
+        // A cap well above every tool there is: the case is "all of them, up front", and the built-ins
+        // alone have outgrown the OpenAI type's default (channels, memory import, task progress - 1.7.1).
+        val chat = chatWith(provider(offerAllTools = "true", maxTools = 500), agentCeiling = 5)
         script += answered("Hello.")
 
         send(chat, "What can you do?")

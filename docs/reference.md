@@ -589,6 +589,7 @@ allows, the variable is ignored and the default applies.
 | `ORKNUX_TUNING_PLUGIN_UPLOAD_MB` | The largest file a plugin may upload, in MB. | `10` |
 | `ORKNUX_TUNING_KAFKA_TIMEOUT_SECONDS` | How long a Kafka metadata read waits for the cluster, per step, in seconds. | `15` |
 | `ORKNUX_TUNING_TASK_PROGRESS_STEP` | Percentage points of progress between a task's updates after its first estimate. | `25` |
+| `ORKNUX_TUNING_TASK_FAILURE_RETRY_SECONDS` | How long a task whose turn failed unexpectedly waits before it is tried again, in seconds. | `30` |
 | `ORKNUX_TUNING_TASK_MODEL_RETRIES` | How many times a task tries its model again after it could not be reached, in times; 0 ends the task at the first. | `6` |
 | `ORKNUX_TUNING_TASK_MODEL_RETRY_LONGEST_SECONDS` | The longest a task waits before trying its model again, in seconds. | `300` |
 | `ORKNUX_TUNING_TASKS_AT_ONCE` | How many tasks may be taking a turn at once, in items; 0 is no limit beyond Agent turns at once. A task past it waits as Queued. | `0` |

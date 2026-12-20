@@ -185,7 +185,8 @@ class StablePromptOnLoadTest(
 
     @Test
     fun `under the provider's cap nothing is marked to load and tool_load is not mentioned`() {
-        val chat = chatWith(cap = null)
+        // Under the cap means a cap above every tool there is; the type's default no longer is (1.7.1).
+        val chat = chatWith(cap = 500)
         script += { _ -> answered("Hello.") }
 
         send(chat, "Hi")

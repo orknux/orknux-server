@@ -56,6 +56,7 @@ have failed.
 
 ### 🐛 Fixed
 
+- **A task whose turn keeps failing no longer spins.** It is tried again after a pause instead of at once. The pause is `ORKNUX_TUNING_TASK_FAILURE_RETRY_SECONDS`, 30 seconds by default.
 - **Imported Claude chats keep their message times.** Every imported message used to show the moment of the import.
 - **Stopping a task stops it.** A stopped task used to finish the turn it was taking, which can run for an hour of model calls. When that turn ended it was marked running again and carried on.
 - **The reaction button on somebody else's channel message sits beside it.** It used to sit at the far edge of the channel.

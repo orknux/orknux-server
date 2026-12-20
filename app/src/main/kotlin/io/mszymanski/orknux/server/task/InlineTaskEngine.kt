@@ -54,6 +54,8 @@ class InlineTaskEngine(
      * Null in a test that builds the engine over a stand-in loop. Issue #41.
      */
     private val bulkheads: io.mszymanski.orknux.server.agent.Bulkheads? = null,
+    /** How long a turn that threw waits before it is tried again; null in a test, which waits the default. */
+    private val tuning: io.mszymanski.orknux.server.tuning.Tuning? = null,
 ) : TaskEngine, SmartLifecycle {
 
     /**
@@ -259,6 +261,7 @@ class InlineTaskEngine(
      * can reach across processes to wake it.
      */
     private fun work(taskId: Long, pool: ScheduledThreadPoolExecutor) {
+        var threw = false
         try {
             // Only while this pool is the current one: a turn that outlives a stop and start in place
             // belongs to the process before, and the start has already handed the task to the new pool.
@@ -292,6 +295,7 @@ class InlineTaskEngine(
             // Nothing above this catches, so a turn that threw something the
             // loop did not expect would otherwise disappear into an executor.
             log.error("Task {} stopped on an unexpected failure", taskId, failure)
+            threw = true
         } finally {
             if (pool === workers) inHand.remove(taskId)
             /*
@@ -300,7 +304,17 @@ class InlineTaskEngine(
              * it a moment later. Looking once more after letting go is what
              * closes that window, and it costs one query per task that stops.
              */
-            if (running && pool === workers && tasks.findByIdOrNull(taskId)?.status == TaskStatus.RUNNING) submit(taskId)
+            if (running && pool === workers && tasks.findByIdOrNull(taskId)?.status == TaskStatus.RUNNING) {
+                if (threw) {
+                    // A turn that threw is tried again after a pause, not at once: a turn that throws every
+                    // time would otherwise be resubmitted in a tight loop, a thread spinning for good.
+                    val after = tuning?.get(io.mszymanski.orknux.server.tuning.Tunable.TASK_FAILURE_RETRY_SECONDS)?.toLong() ?: AFTER_FAILURE_SECONDS
+                    val again = pool.schedule({ submit(taskId) }, after, TimeUnit.SECONDS)
+                    wakes.put(taskId, again)?.cancel(false)
+                } else {
+                    submit(taskId)
+                }
+            }
         }
     }
 
@@ -312,6 +326,9 @@ class InlineTaskEngine(
 
     private companion object {
         const val THREADS = 4
+
+        /** How long a turn that threw waits when no [io.mszymanski.orknux.server.tuning.Tuning] is given: the Tunable's default. */
+        const val AFTER_FAILURE_SECONDS = 30L
 
         val log = LoggerFactory.getLogger(InlineTaskEngine::class.java)
     }
