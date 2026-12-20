@@ -590,6 +590,9 @@ allows, the variable is ignored and the default applies.
 | `ORKNUX_TUNING_KAFKA_TIMEOUT_SECONDS` | How long a Kafka metadata read waits for the cluster, per step, in seconds. | `15` |
 | `ORKNUX_TUNING_TASK_MODEL_RETRIES` | How many times a task tries its model again after it could not be reached, in times; 0 ends the task at the first. | `6` |
 | `ORKNUX_TUNING_TASK_MODEL_RETRY_LONGEST_SECONDS` | The longest a task waits before trying its model again, in seconds. | `300` |
+| `ORKNUX_TUNING_BOX_OPEN_WAIT_SECONDS` | How long opening a box session waits in line for a full box before the agent is told to try later, in seconds; 0 never waits. Keep it under `ORKNUX_TEMPORAL_STEP_TIMEOUT_SECONDS`. | `1200` |
+| `ORKNUX_TUNING_BOX_OPEN_RETRY_SECONDS` | How often a full box is asked again for a session by whoever is first in line, in seconds. | `5` |
+| `ORKNUX_TUNING_BOX_UNPUSHED_KEPT_SECONDS` | How long a box session holding unpushed work outlives the task that opened it, in seconds; 0 closes it with the task. | `3600` |
 | `ORKNUX_TUNING_MODEL_RATE_LIMIT_RETRIES` | How many times an agent's turn waits out a rate limit, in times. | `5` |
 | `ORKNUX_TUNING_MODEL_RATE_LIMIT_LONGEST_SECONDS` | The longest an agent waits out a rate limit before asking again, in seconds. | `120` |
 | `ORKNUX_TUNING_ASK_MODEL_RETRIES` | How many times an asked agent is tried again after its model could not be reached, in times. | `4` |

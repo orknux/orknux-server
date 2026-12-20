@@ -17,6 +17,9 @@ class StubOrkbox(private val token: String = "change-me") : AutoCloseable {
 
     var ready = true
 
+    /** What `POST /v1/sessions` answers: a box from before idle sessions stopped counting, holding as many as it takes. */
+    var full = false
+
     private val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0).apply {
         createContext("/") { exchange -> handle(exchange) }
         start()
@@ -40,7 +43,19 @@ class StubOrkbox(private val token: String = "change-me") : AutoCloseable {
                 "application/problem+json",
             )
 
-            exchange.requestURI.path == "/v1/info" -> reply(exchange, 200, INFO, "application/json")
+            exchange.requestURI.path == "/v1/info" ->
+                reply(exchange, 200, if (full) INFO.replace("\"maxSessions\":50", "\"maxSessions\":2") else INFO, "application/json")
+
+            exchange.requestURI.path == "/v1/sessions" && exchange.requestMethod == "POST" && full -> reply(
+                exchange,
+                429,
+                """{"type":"about:blank","title":"Too many sessions","status":429,"code":"too_many_sessions","detail":"At most 2 sessions may be active"}""",
+                "application/problem+json",
+            )
+
+            exchange.requestURI.path == "/v1/sessions" && exchange.requestMethod == "GET" && full ->
+                // One working and one idle: room, counted the newer way, and none the way this box counts.
+                reply(exchange, 200, """{"items":[$SESSION,${SESSION.replace("ses_1", "ses_2").replace("\"running\":1", "\"running\":0")}]}""", "application/json")
 
             exchange.requestURI.path == "/v1/sessions" && exchange.requestMethod == "GET" ->
                 reply(exchange, 200, """{"items":[$SESSION,$SESSION]}""", "application/json")

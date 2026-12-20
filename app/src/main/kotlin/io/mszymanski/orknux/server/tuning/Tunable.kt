@@ -1210,6 +1210,21 @@ enum class Tunable(
         "The longest a task waits before trying its model again",
         "The wait starts at half a minute and doubles each time, up to this.",
     ),
+    BOX_OPEN_WAIT_SECONDS(
+        "box.open.wait.seconds", 1200, 0, null, TuningSection.AGENTS, TuningUnit.SECONDS,
+        "How long opening a box session waits for a full box",
+        "A box holding as many sessions as it takes makes the agent that asks for another wait in line, in order, and says so in the conversation's log; past this the agent is told to carry on and try later, not to ask a person. 0 never waits. Keep it under the workflow step timeout, which a task's turn on Temporal is held to.",
+    ),
+    BOX_OPEN_RETRY_SECONDS(
+        "box.open.retry.seconds", 5, 1, null, TuningSection.AGENTS, TuningUnit.SECONDS,
+        "How often a full box is asked again for a session",
+        "Whoever is first in line for a full box asks it again this often, and at once when the caller in front of it leaves.",
+    ),
+    BOX_UNPUSHED_KEPT_SECONDS(
+        "box.unpushed.kept.seconds", 3600, 0, null, TuningSection.AGENTS, TuningUnit.SECONDS,
+        "How long a box session holding unpushed work outlives its task",
+        "A task that ends closes its box sessions. One whose clone holds commits no remote has, or changes not committed - or that could not be looked at - is left open this much longer, so the work can still be fetched, and then stops by itself; a session that already ends sooner is left alone. 0 closes it with the task, and the work with it.",
+    ),
     CHAT_RESUME_AFTER_SECONDS(
         "chat.resume.after.seconds", 60, 20, null, TuningSection.AGENTS, TuningUnit.SECONDS,
         "How long a chat answer may go unheard from before it is answered again",

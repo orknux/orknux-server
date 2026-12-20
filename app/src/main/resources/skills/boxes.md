@@ -79,6 +79,12 @@ This matters most in Slack, where they cannot see your tool calls.
   `orkbox_extend` gives it longer. Waiting for the person counts as idle - before
   you hand over for something that may take a while, such as trying a port you
   exposed, raise `idle_timeout_seconds` so the session is still there after.
+- A box that is full makes `orkbox_open` wait in line for a session. If it gives
+  up, carry on with what needs no box and call it again later; do not ask a
+  person to free a session or raise the limit - nobody can. A session the box no
+  longer has (the box restarted) is said to be gone: open a new one.
+- When a task ends, its sessions are closed with it. Push what should outlive
+  the task: work left unpushed in a session is kept only for a while after.
 
 ## Load the skill for the work
 

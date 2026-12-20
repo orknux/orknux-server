@@ -305,6 +305,20 @@ type BoxRemoteSession {
     agentName: String
     "Whether it still has a sandbox: creating or ready."
     active: Boolean!
+    """
+    The task it works for - who holds it, with agentName, branch and
+    lastActivityAt: the task whose agent, or an agent that one asked, opened
+    it. Null for a session a chat or a workflow step opened, one nobody here
+    opened, and one that is no longer active.
+    """
+    taskId: ID
+    taskTitle: String
+    "QUEUED, RUNNING, WAITING, DONE, FAILED or STOPPED; null where taskId is."
+    taskStatus: String
+    "That task's page, relative; null where taskId is."
+    taskUrl: String
+    "The branch its clone is on, as last seen after a git command; null where it has no clone or was not looked at."
+    branch: String
 }
 
 type BoxConnectionTest {
