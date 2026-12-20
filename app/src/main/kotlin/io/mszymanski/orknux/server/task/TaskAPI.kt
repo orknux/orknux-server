@@ -4,6 +4,7 @@ import io.mszymanski.orknux.server.agent.AgentRepository
 import io.mszymanski.orknux.server.issue.IssueNotFoundException
 import io.mszymanski.orknux.server.issue.IssueRepository
 import io.mszymanski.orknux.server.llm.LlmSession
+import io.mszymanski.orknux.server.llm.LlmSessionEventKind
 import io.mszymanski.orknux.server.llm.LlmSessionEventRepository
 import io.mszymanski.orknux.server.llm.LlmSessionRepository
 import io.mszymanski.orknux.server.llm.SessionSpendView
@@ -344,6 +345,7 @@ class TaskAPI(
  */
 @Component
 class TaskViews(
+    private val events: LlmSessionEventRepository,
     private val requests: TaskRequestRepository,
     private val grants: TaskGrantRepository,
     private val messages: TaskMessageRepository,
@@ -412,6 +414,22 @@ class TaskViews(
             grants = grants.findByTaskIdOrderByGrantedAtAscIdAsc(id).map(::of),
             messages = messages.findByTaskIdOrderBySentAtAscIdAsc(id).map(::of),
             spent = session?.let(SessionSpendView::of),
+            lastActivity = session?.let { activityOf(requireNotNull(it.id)) },
+        )
+    }
+
+    /**
+     * The newest line of the task's session: what it said last, or the tool it
+     * is running. Null while it has written nothing. The one fact an issue's task
+     * list needs to say what a working task is doing now, without opening it.
+     */
+    private fun activityOf(sessionId: Long): TaskActivityView? {
+        val line = events.findFirstBySessionIdOrderByIdDesc(sessionId) ?: return null
+        return TaskActivityView(
+            at = line.at.format(DateTimeFormatter.ISO_OFFSET_DATE_TIME),
+            kind = line.kind,
+            actor = line.actor,
+            text = line.content ?: line.result,
         )
     }
 
@@ -511,6 +529,18 @@ data class TaskView(
      * field, so the live stream's frames carry it as the query does.
      */
     val spent: SessionSpendView? = null,
+    /** The newest line of its session, or null while it has written none. */
+    val lastActivity: TaskActivityView? = null,
+)
+
+/** One line of a task's session, as the task list shows what it is doing now. */
+data class TaskActivityView(
+    val at: String,
+    val kind: LlmSessionEventKind,
+    /** Who wrote the line: the agent that spoke, or the tool it called. */
+    val actor: String,
+    /** What it said, or the call it made and what came back; null when there is nothing to show. */
+    val text: String?,
 )
 
 data class TaskMessageView(
