@@ -15,6 +15,12 @@ released together, under one version, and a reader who has to hold two
 changelogs side by side to work out what a release contains is a reader we
 have failed.
 
+## Unreleased
+
+### ✨ Added
+
+- **Import memories from Claude:** preview Claude exports and Claude Code memory files, choose a workspace or private catalog and import selected memories; identical text is skipped and the import is audited.
+
 ## 1.7.0
 
 ### ✨ Added

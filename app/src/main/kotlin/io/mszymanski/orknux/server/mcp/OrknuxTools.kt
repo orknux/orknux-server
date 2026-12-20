@@ -239,6 +239,7 @@ class OrknuxTools(
     private val diagramTools: DiagramTools,
     /** Listing, reading, writing and changing the workspace's skills; see [SkillTools]. */
     private val skillTools: SkillTools,
+    private val claudeMemoryTools: ClaudeMemoryTools,
     /** Reading and filling in sheets; see [SheetTools]. */
     private val sheetTools: SheetTools,
     private val access: io.mszymanski.orknux.server.security.WorkspaceAccess,
@@ -349,7 +350,7 @@ class OrknuxTools(
             .groupBy({ it.first }, { it.second })
 
     private fun everySpec(scope: OrknuxScope): List<ToolSpec> =
-        (ownSpecs(scope) + buildTools.specs(scope) + wireframeTools.specs(scope) + diagramTools.specs(scope) + skillTools.specs(scope) + documentTools.specs(scope) + sheetTools.specs(scope) + fileTools.specs(scope) + manualTools.specs() + feedTools.specs())
+        (ownSpecs(scope) + buildTools.specs(scope) + wireframeTools.specs(scope) + diagramTools.specs(scope) + skillTools.specs(scope) + claudeMemoryTools.specs(scope) + documentTools.specs(scope) + sheetTools.specs(scope) + fileTools.specs(scope) + manualTools.specs() + feedTools.specs())
 
     /**
      * The module a tool serves, where that module is switched off in Admin ->
@@ -1193,6 +1194,8 @@ class OrknuxTools(
                 access.actingIn(scope.workspaceId, scope.actor) { documentTools.run(scope, name, arguments) }
             } else if (skillTools.handles(name)) {
                 access.actingIn(scope.workspaceId, scope.actor) { skillTools.run(scope, name, arguments) }
+            } else if (claudeMemoryTools.handles(name)) {
+                access.actingIn(scope.workspaceId, scope.actor) { claudeMemoryTools.run(scope, arguments) }
             } else if (diagramTools.handles(name)) {
                 access.actingIn(scope.workspaceId, scope.actor) { diagramTools.run(scope, name, arguments) }
             } else if (fileTools.handles(name)) {
