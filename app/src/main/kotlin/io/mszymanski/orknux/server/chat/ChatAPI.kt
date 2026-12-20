@@ -95,6 +95,27 @@ class ChatAPI(
     }
 
     /**
+     * Which of the caller's chats in [workspaceId] have a turn being answered
+     * right now - a model or an agent writing, My Claude Code being waited on,
+     * a turn the server woke by itself - for the chat list to show them working.
+     *
+     * A query of its own rather than a field on [ChatSessionView], because it
+     * is asked every few seconds and the list is not: the list counts every
+     * chat's unread answers out of their threads, and this reads only what this
+     * server holds in memory ([ChatGenerations]), so it costs a lookup per chat
+     * that is answering and nothing per chat that is not. It is this server's
+     * answer: a turn another replica is writing is not in it.
+     */
+    @QueryMapping
+    fun chatsAnswering(@Argument workspaceId: Long): List<Long> {
+        requireWorkspaceAccess(workspaceId)
+        val user = currentUser()
+        return generations.answeringChats()
+            .mapNotNull { id -> chats.session(id)?.takeIf { it.workspaceId == workspaceId && it.userId == user }?.id }
+            .sorted()
+    }
+
+    /**
      * Which of the caller's chats said this, for the search that looks inside
      * them. Off by default on the screen: most searches are for a chat by name,
      * and looking through everything ever said is a different question.

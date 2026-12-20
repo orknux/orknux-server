@@ -362,6 +362,23 @@ class OrknuxAgentToolsTest(
         assertThat(now.modelId).isEqualTo("gpt-luna")
         assertThat(audit.findAll().map { it.message }).contains("Model GPT Luna updated")
 
+        // The rest of the model's page: sampling, reasoning, tools in parallel, and each kept unless named.
+        val tuned = call(
+            writing(),
+            "orknux_update_model",
+            mapOf("model" to id, "temperature" to 0.3, "topP" to "0.9", "reasoningEffort" to "low", "parallelToolCalls" to false, "imageCostPerImage" to 0.04),
+        )
+        assertThat(tuned.path("error").isMissingNode).describedAs(tuned.toString()).isTrue()
+        val after = requireNotNull(models.findById(id).orElse(null))
+        assertThat(after.temperature).isEqualTo(0.3)
+        assertThat(after.topP).isEqualTo(0.9)
+        assertThat(after.reasoningEffort).isEqualTo("low")
+        assertThat(after.parallelToolCalls).isFalse()
+        assertThat(after.imageCostPerImage?.toDouble()).isEqualTo(0.04)
+        assertThat(after.outputCostPerMillion?.toDouble()).describedAs("a price not named is kept").isEqualTo(10.0)
+        assertThat(call(writing(), "orknux_update_model", mapOf("model" to id, "kind" to "teleport")).path("error").asString())
+            .contains("kind is one of")
+
         assertThat(call(writing(), "orknux_update_model", mapOf("model" to id, "outputCostPerMillion" to -1)).path("error").asString())
             .contains("0 or more")
         assertThat(call(writing(), "orknux_update_model", mapOf("model" to "nothing")).path("error").asString())

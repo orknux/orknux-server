@@ -6,6 +6,10 @@ import io.mszymanski.orknux.server.issue.Assignee
 import io.mszymanski.orknux.server.issue.AssigneeKind
 import io.mszymanski.orknux.server.issue.Issue
 import io.mszymanski.orknux.server.issue.IssueComment
+import io.mszymanski.orknux.server.issue.GitHubAddress
+import io.mszymanski.orknux.server.issue.IssueLink
+import io.mszymanski.orknux.server.issue.IssueLinkInvalidException
+import io.mszymanski.orknux.server.issue.IssueLinks
 import io.mszymanski.orknux.server.issue.IssueHistoryRecorder
 import io.mszymanski.orknux.server.issue.IssueNewsDesk
 import io.mszymanski.orknux.server.issue.IssueObserver
@@ -87,6 +91,8 @@ class IssueTools(
     private val store: io.mszymanski.orknux.server.attachment.AttachmentStore,
     /** The same bin the browser's delete fills: an agent's delete is not a way round it. */
     private val issueBin: io.mszymanski.orknux.server.issue.IssueBin? = null,
+    /** The issue's Links - the pull request, the dashboard - which `add_links` adds to as the page's "Add a link" does. */
+    private val addresses: io.mszymanski.orknux.server.issue.IssueLinkRepository? = null,
 ) {
 
     /**
@@ -365,6 +371,10 @@ class IssueTools(
                 // assistant reading a title and a description alone has no way
                 // to find that out.
                 "links" to linksOn(held),
+                // The page's Links section: the addresses hung on it, the pull
+                // request first among them. A separate key from `links`, which
+                // was there first and means other issues.
+                "web_links" to addressesOn(held),
                 "comments" to held.comments.map {
                     mapOf("author" to it.author, "said" to it.content, "at" to it.createdAt.toString())
                 },
@@ -708,6 +718,16 @@ class IssueTools(
                     ?.let { return refuse(it) }
             }
         }
+        /*
+         * The links, cleaned by the same rule the page's "Add a link" uses and
+         * before anything is written: an ftp:// address refused halfway through
+         * would leave the issue with the links before it and not the ones after.
+         */
+        val linking = try {
+            linksAsked(arguments).map { (url, title) -> IssueLinks.clean(url) to title }
+        } catch (refused: IssueLinkInvalidException) {
+            return refuse("${refused.why}. Nothing was changed.")
+        }
 
         /*
          * Who it is being handed to, worked out before anything is written.
@@ -774,6 +794,7 @@ class IssueTools(
         held.lastModifiedAt = OffsetDateTime.now()
         held.lastModifiedBy = currentUser(scope)
         issues.save(held)
+        val linked = addLinks(scope, held, linking)
         history.labelsChanged(held, labelsWere, held.labels.toSet(), currentUser(scope))
         // The other door writes the same line, for the reason the status does:
         // a history whose gaps line up with the work nobody watched is worse
@@ -808,8 +829,71 @@ class IssueTools(
                 "labels" to held.labels.sorted(),
                 "assignee" to nameOf(held),
                 "url" to issueLink(scope.workspaceId, held.number),
-            ),
+            ) + (if (linking.isEmpty()) emptyMap() else mapOf("links_added" to linked)),
         )
+    }
+
+    /**
+     * What `add_links` asked for, as address and title pairs.
+     *
+     * Declared as an array of `{url, title}`, and read leniently past that,
+     * because a model sends what it sends: a bare address in place of an
+     * object, the array as the text of one, or one address on its own. Whatever
+     * the shape, every address still goes through [IssueLinks.clean].
+     */
+    private fun linksAsked(arguments: String): List<Pair<String, String?>> {
+        var node = runCatching { mapper.readTree(arguments).path("add_links") }.getOrNull() ?: return emptyList()
+        if (node.isString) {
+            val given = node.stringValue().trim()
+            if (given.isEmpty()) return emptyList()
+            node = runCatching { mapper.readTree(given) }.getOrNull()?.takeIf { it.isArray || it.isObject }
+                ?: return given.split(',', '\n').map { it.trim() }.filter { it.isNotEmpty() }.map { it to null }
+        }
+        val entries = if (node.isArray) node.toList() else if (node.isObject) listOf(node) else return emptyList()
+        return entries.mapNotNull { entry ->
+            when {
+                entry.isString -> entry.stringValue().trim().takeIf { it.isNotEmpty() }?.let { it to null }
+                entry.isObject -> entry.path("url").takeIf { it.isString }?.stringValue()?.let { url ->
+                    url to entry.path("title").takeIf { it.isString }?.stringValue()
+                        ?.trim()?.take(IssueLinks.MAX_TITLE)?.takeIf { it.isNotEmpty() }
+                }
+                else -> null
+            }
+        }
+    }
+
+    /**
+     * Hangs the cleaned addresses on the issue, as `IssueAPI.addIssueLink` does,
+     * and says which went on.
+     *
+     * An address already on the issue, exactly as written, is passed over rather
+     * than added twice: an agent that repeats itself - and one that finishes a
+     * task twice will - should not leave the same pull request listed twice. The
+     * audit line is the page's to the letter, so the log reads as one list.
+     */
+    private fun addLinks(scope: OrknuxScope, held: Issue, wanted: List<Pair<String, String?>>): List<String> {
+        if (wanted.isEmpty()) return emptyList()
+        val kept = requireNotNull(addresses) { "Links are not kept here" }
+        val issueId = requireNotNull(held.id)
+        val there = kept.findByIssueIdOrderByAddedAtAscIdAsc(issueId).map { it.url }.toMutableSet()
+        return wanted.mapNotNull { (url, title) ->
+            if (!there.add(url)) return@mapNotNull null
+            val added = kept.save(IssueLink(issueId = issueId, url = url, title = title, addedBy = currentUser(scope)))
+            audited(
+                scope,
+                held.workspaceId,
+                "Issue #${held.number}: linked ${added.title ?: GitHubAddress.shortNameOf(added.url) ?: added.url}",
+            )
+            url
+        }
+    }
+
+    /** The addresses on an issue, oldest first, as the page lists them. */
+    private fun addressesOn(issue: Issue): List<Map<String, Any?>> {
+        val id = issue.id ?: return emptyList()
+        return addresses?.findByIssueIdOrderByAddedAtAscIdAsc(id).orEmpty().map {
+            mapOf("url" to it.url, "title" to it.title, "added_by" to it.addedBy)
+        }
     }
 
     /** By its number, which is what people say, and only in this workspace. */

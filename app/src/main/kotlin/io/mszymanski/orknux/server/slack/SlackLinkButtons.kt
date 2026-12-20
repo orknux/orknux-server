@@ -58,7 +58,7 @@ class SlackLinkButtons(
         event.context["user"]?.let { links.userFor(event.context["slackWorkspaceId"], it) == null } ?: false
 
     /**
-     * Offers the button unasked, once per Slack user and bot, to somebody who
+     * Offers the button unasked, once per Slack user, to somebody who
      * writes to the bot directly and is linked to nobody here. Not again after
      * that: anybody who wants it then says `link`, and the agent is told so.
      */
@@ -66,8 +66,9 @@ class SlackLinkButtons(
         val slackUser = event.context["user"] ?: return
         val team = event.context["slackWorkspaceId"].orEmpty()
         if (links.userFor(team, slackUser) != null) return
-        val key = SlackLinkGreeting.Key(team, slackUser, event.connectionId)
-        if (greetings.existsById(key)) return
+        // Once per person, not per connection: a Slack app's events are shared out between every
+        // connection holding its token, so keyed by connection the greeting came again on each one.
+        if (greetings.existsBySlackTeamIdAndSlackUserId(team, slackUser)) return
         offerTo(event, GREETING)
     }
 
@@ -99,6 +100,28 @@ class SlackLinkButtons(
             links.withdraw(token)
         }
         return sent is Delivery.Sent
+    }
+
+    /**
+     * Pair pressed on the Home tab: the pairing buttons for that client, made now for
+     * whoever the Slack account is linked to, posted into their direct message with
+     * the bot - a user id as the channel is that conversation. Linked to nobody, the
+     * Link button goes there instead; the Home tab shows only linked people Pair.
+     */
+    @org.springframework.context.event.EventListener
+    fun homePair(choice: io.mszymanski.orknux.connector.connection.SlackChoice) {
+        val kind = when (choice.actionId) {
+            SlackHome.PAIR_CHROME -> io.mszymanski.orknux.server.device.DeviceKind.BROWSER
+            SlackHome.PAIR_DESKTOP -> io.mszymanski.orknux.server.device.DeviceKind.DESKTOP
+            else -> return
+        }
+        val slackUser = choice.userId ?: return
+        val userId = links.userFor(null, slackUser)
+        if (userId == null) {
+            post(choice.connectionId, choice.workspaceId, slackUser, null, slackUser, NEEDED)
+            return
+        }
+        postPairing(choice.connectionId, choice.workspaceId, slackUser, slackUser, userId, kind = kind)
     }
 
     /**

@@ -398,7 +398,7 @@ class TaskMessage(
     val read: Boolean get() = deliveredAt != null
 }
 
-interface TaskRepository : JpaRepository<Task, Long> {
+interface TaskRepository : JpaRepository<Task, Long>, org.springframework.data.jpa.repository.JpaSpecificationExecutor<Task> {
 
     /** The task whose conversation this is, for something arriving at it; see [TaskService.wake]. */
     fun findFirstBySessionId(sessionId: Long): Task?

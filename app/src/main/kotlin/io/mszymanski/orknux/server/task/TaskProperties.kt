@@ -30,12 +30,13 @@ data class TaskProperties(
      * How many times the model may be asked before the task is stopped.
      *
      * One turn is one round of the agent's ordinary tool loop, which is itself
-     * bounded - so this is the outer of two counts and not the only one. Forty
-     * is a long piece of work and about an hour of model calls; it is high
-     * enough that hitting it means the agent is going round in circles, which
-     * is exactly when somebody should be told rather than billed.
+     * bounded - so this is the outer of two counts and not the only one. It was
+     * forty, which real work kept running out of - a task that has to ask for a
+     * box, wait for it and then build spends turns on each - so it is high enough
+     * now never to be what stops honest work; the working time beside it is
+     * what bounds a task going round in circles.
      */
-    val maxTurns: Int = 40,
+    val maxTurns: Int = 5000,
 
     /**
      * The longest a task may be *working*.

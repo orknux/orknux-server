@@ -57,6 +57,13 @@ class GroupChatPriorityTest(
     /** What the stub model was asked, in order. */
     private val asked = CopyOnWriteArrayList<String>()
 
+    /**
+     * What the stub model has answered, in order - the request bodies it sent a reply to. "Still held" is
+     * asserted on this rather than on what the page would show at one instant: a call the client gives up on
+     * and asks again is still unanswered, while the lane's state moves under it.
+     */
+    private val answered = CopyOnWriteArrayList<String>()
+
     /** A request whose body contains the key waits here until the test counts it down. */
     private val holds = ConcurrentHashMap<String, CountDownLatch>()
 
@@ -96,12 +103,12 @@ class GroupChatPriorityTest(
 
         say(id, "morning all")
         awaitAsked("Should Reader reply")
-        assertThat(answering.reading(id)?.name).isEqualTo("Reader")
+        await().atMost(Duration.ofSeconds(10)).untilAsserted { assertThat(answering.reading(id)?.name).isEqualTo("Reader") }
 
         say(id, "@Named any news for today?")
-        // Reader is still deciding about the first message, and Named does not wait for it.
+        // Named answered while Reader's question about the first message was still unanswered: it did not wait.
         awaitAgentLines(id, "News: none today.")
-        assertThat(answering.reading(id)?.name).isEqualTo("Reader")
+        assertThat(answered.none { it.contains("Should Reader reply") }).isTrue()
         release("Should Reader reply")
     }
 
@@ -125,7 +132,8 @@ class GroupChatPriorityTest(
         awaitAsked("You are Open,")
         say(id, "@Named are you there?")
         awaitAgentLines(id, "Named answers.")
-        assertThat(answering.working(id).map { it.name }).containsExactly("Open")
+        // Named's line landed while Open's turn was still unanswered.
+        assertThat(answered.none { it.contains("You are Open,") }).isTrue()
 
         release("You are Open,")
         // The open lane finished after the named one: its answer lands when it is done.
@@ -250,7 +258,7 @@ class GroupChatPriorityTest(
         awaitAsked("You are Open,")
         say(id, "@Caller get Open on it")
         awaitAgentLines(id, "@Open please check the logs.")
-        assertThat(answering.queued(id).map { it["name"] }).containsExactly("Open")
+        await().atMost(Duration.ofSeconds(10)).untilAsserted { assertThat(answering.queued(id).map { it["name"] }).containsExactly("Open") }
 
         release("You are Open,")
         awaitAgentLines(id, "@Open please check the logs.", "Open: first thoughts.", "Open: logs are clean.")
@@ -281,7 +289,8 @@ class GroupChatPriorityTest(
         val before = target.order
         target.order = java.util.Random(seed)
         try {
-            fun judgedOrder(from: Int) = asked.drop(from).mapNotNull { body -> judges.firstOrNull { body.contains("Should $it reply") } }
+            // Distinct: a judging call asked again after a dropped connection is still one agent judging.
+            fun judgedOrder(from: Int) = asked.drop(from).mapNotNull { body -> judges.firstOrNull { body.contains("Should $it reply") } }.distinct()
 
             say(id, "morning all")
             await().atMost(Duration.ofSeconds(15)).until { judgedOrder(0).size == 3 }
@@ -355,6 +364,11 @@ class GroupChatPriorityTest(
                 asked += body
                 // Headers first, as a provider that has started answering does: what a Stop tears down is the body.
                 exchange.responseHeaders.add("Content-Type", "application/json")
+                /*
+                 * A connection per call: a kept-alive one the server has since closed is what the client
+                 * picks up next under load, and that call fails and is asked again.
+                 */
+                exchange.responseHeaders.add("Connection", "close")
                 exchange.sendResponseHeaders(200, 0)
                 /*
                  * And a blank line every so often while held, as a provider streaming its thinking sends
@@ -371,6 +385,7 @@ class GroupChatPriorityTest(
                 val bytes = """{"choices":[{"message":{"role":"assistant","content":"$answer"}}],"usage":{"prompt_tokens":9,"completion_tokens":4}}"""
                     .toByteArray(StandardCharsets.UTF_8)
                 exchange.responseBody.use { it.write(bytes) }
+                answered += body
             } catch (_: java.io.IOException) {
                 // The caller hung up - a Stop - while it was held.
             } finally {

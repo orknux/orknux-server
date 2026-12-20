@@ -29,7 +29,10 @@ RUN npm run build
 # ---------------------------------------------------------------------------
 # The server jar, carrying the bundle.
 # ---------------------------------------------------------------------------
-FROM eclipse-temurin:25-jdk AS build
+# Maven itself comes with the image, not from the wrapper: the wrapper downloaded it
+# from Maven Central on every build, and a 429 there failed image builds before a
+# line compiled (four times on 2026-12-20). The JDK is the same Temurin 25.
+FROM maven:3.9-eclipse-temurin-25 AS build
 
 WORKDIR /build
 
@@ -47,9 +50,9 @@ COPY modules/execution/pom.xml modules/execution/
 # stage's repository before anything resolves against it. Its own tests are
 # orkbox's to run.
 COPY orkbox/ orkbox/
-RUN chmod +x mvnw && ./mvnw -B -ntp -f orkbox/pom.xml -pl orkbox-core -am install -DskipTests
+RUN mvn -B -ntp -f orkbox/pom.xml -pl orkbox-core -am install -DskipTests
 
-RUN chmod +x mvnw && ./mvnw -B -ntp dependency:go-offline
+RUN mvn -B -ntp dependency:go-offline
 
 COPY app/src app/src
 COPY modules/connection/src modules/connection/src
@@ -63,9 +66,17 @@ COPY orknux-ui/src/docs orknux-ui/src/docs
 # which needs a Docker daemon this build does not have — and a container build
 # is the wrong place to find out a test fails. CI runs them as their own job,
 # and this image is only built once they pass.
-RUN ./mvnw -B -ntp package -DskipTests -Pwith-ui
+RUN mvn -B -ntp package -DskipTests -Pwith-ui
 
 FROM eclipse-temurin:25-jre AS runtime
+
+# git and curl for the local box, which runs an agent's commands in this
+# container: without git an agent asked to deliver a change read a repository
+# one API call per file - tokens spent downloading what one clone fetches - and
+# could not commit. Nothing else: a box that builds is a box of its own.
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends git curl \
+    && rm -rf /var/lib/apt/lists/*
 
 # Not root. Nothing here needs to write outside its own working directory, and a
 # container that cannot install anything is one less thing an exploit can use.

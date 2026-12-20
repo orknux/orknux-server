@@ -110,6 +110,8 @@ class GrantRequestTools(
     /** The workspace's administrators' bells, which a request for one rings. */
     private val desk: ObjectProvider<io.mszymanski.orknux.server.issue.IssueNewsDesk>,
     private val users: io.mszymanski.orknux.server.user.AppUserRepository,
+    /** How often, and how long, an agent that asked for a grant is told to watch for it. */
+    private val tuning: io.mszymanski.orknux.server.tuning.Tuning,
     private val slackLinks: io.mszymanski.orknux.server.slack.SlackLinkRepository,
     /** The workspace's skill catalogs and their pages, which an agent may ask to be given a catalog of. */
     private val skillCatalogs: io.mszymanski.orknux.server.agent.SkillCatalogRepository,
@@ -453,8 +455,8 @@ class GrantRequestTools(
                     AwaitingPerson.STATUS to AwaitingPerson.PENDING,
                     "note" to "The request is posted in this Slack direct message with Accept and Refuse buttons, for the " +
                         "person - who administers this workspace - to press. You will be told the answer; until then you " +
-                        "do not hold these tools. End your turn now without writing anything: what you write would be " +
-                        "posted under the request.",
+                        "do not hold these tools. " + watchFor(wanted) + " Then end your turn without writing anything: " +
+                        "what you write would be posted under the request.",
                 ),
             )
         }
@@ -465,7 +467,7 @@ class GrantRequestTools(
                 "note" to "The person has been asked in the conversation to accept or refuse. You will be told " +
                     "the answer; until then you do not hold these tools" +
                     (if (load) ", and once accepted they are loaded for you" else "") + ". Tell the person what you " +
-                    "asked for and why, then carry on without them or end your turn.",
+                    "asked for and why. " + watchFor(wanted) + " Then carry on without them or end your turn.",
             ),
         )
     }
@@ -539,8 +541,9 @@ class GrantRequestTools(
                     } else {
                         "The person is asked in the conversation whether to ask an administrator. "
                     }
-                    ) + "On yes the workspace's administrators are asked; you will be told what they decide. End your " +
-                    "turn now without writing anything - what you write would be posted under the question.",
+                    ) + "On yes the workspace's administrators are asked; you will be told what they decide. " +
+                    watchFor(wanted) + " Then end your turn without writing anything - what you write would be posted " +
+                    "under the question.",
             ),
         )
     }
@@ -985,6 +988,22 @@ class GrantRequestTools(
     private fun mayChange(agent: Agent): Boolean {
         val person = org.springframework.security.core.context.SecurityContextHolder.getContext().authentication?.name
         return access.canSee(agent.workspaceId) || (person != null && personalAccess.administers(person, agent.workspaceId))
+    }
+
+    /**
+     * The watch an agent is told to keep after asking: a watcher on [LIST], so the
+     * work goes on as soon as somebody grants what it asked for, rather than only
+     * if the answer finds its way back to a conversation that has gone quiet.
+     */
+    private fun watchFor(wanted: List<String>): String {
+        val every = tuning[io.mszymanski.orknux.server.tuning.Tunable.GRANT_WATCH_EVERY_MINUTES]
+        val hours = tuning[io.mszymanski.orknux.server.tuning.Tunable.GRANT_WATCH_HOURS]
+        return "Before you end your turn, set a watcher with ${io.mszymanski.orknux.server.watcher.WatcherTools.SET} (load the " +
+            "Watchers skill first) that calls $LIST every $every minutes, for up to $hours hours, and matches once " +
+            "${wanted.joinToString(", ")} ${if (wanted.size == 1) "is" else "are"} no longer listed there - granted. When it " +
+            "matches, carry on with what was asked and say so in this conversation; if it gives up, say there that nobody " +
+            "granted it and who can. Where you have no ${io.mszymanski.orknux.server.watcher.WatcherTools.SET}, say that you " +
+            "will need to be asked again once it is granted."
     }
 
     private fun refuse(message: String): String = mapper.writeValueAsString(mapOf("error" to message))

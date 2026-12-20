@@ -86,6 +86,16 @@ jobs:
           java-version: '25'
           cache: maven
 
+      # The wrapper downloads Maven itself on every run, and Maven Central has
+      # refused that download often enough to fail a leg before it compiled a
+      # line (three times on 2026-12-20). `cache: maven` above keeps only the
+      # repository, so the wrapper's own distribution is cached here.
+      - name: Cache the Maven wrapper
+        uses: actions/cache@v4
+        with:
+          path: ~/.m2/wrapper
+          key: maven-wrapper-${{ hashFiles('.mvn/wrapper/maven-wrapper.properties') }}
+
       # Postgres arrives through Testcontainers, which the runner's Docker
       # daemon provides; SQLite is a file under app/target and needs no daemon
       # at all. `TestDatabase` picks between them before any Spring context
@@ -535,6 +545,16 @@ jobs:
           distribution: temurin
           java-version: '25'
           cache: maven
+
+      # The wrapper downloads Maven itself on every run, and Maven Central has
+      # refused that download often enough to fail a leg before it compiled a
+      # line (three times on 2026-12-20). `cache: maven` above keeps only the
+      # repository, so the wrapper's own distribution is cached here.
+      - name: Cache the Maven wrapper
+        uses: actions/cache@v4
+        with:
+          path: ~/.m2/wrapper
+          key: maven-wrapper-${{ hashFiles('.mvn/wrapper/maven-wrapper.properties') }}
 
       - uses: actions/setup-node@v4
         with:

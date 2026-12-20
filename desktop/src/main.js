@@ -45,6 +45,8 @@ const smoke = process.env.ORKNUX_DESKTOP_SMOKE || null;
  * and no jar, so there is nothing a setting could switch it to.
  */
 const isClient = manifest.orknux?.client === true;
+/** What every window and dialog is called: the client is its own app, and says so. */
+const APP_NAME = isClient ? 'Orknux Client' : 'Orknux';
 
 /*
  * Whether a newer package of this app may be downloaded and installed from the
@@ -70,7 +72,7 @@ const imageJar = path.join(resources, 'server', 'app.jar');
  */
 const windows = new Map();
 /** The windows' title, which every window shows: see server.onNetwork. */
-let title = 'Orknux';
+let title = APP_NAME;
 /** The next and previous tab and window keys, as the interface last said them; links.js has the defaults. */
 let tabKeysChosen = { ...DEFAULT_TAB_KEYS, ...DEFAULT_WINDOW_KEYS };
 /** The interface's address once the server answers: what a new tab opens. */
@@ -195,7 +197,7 @@ async function start() {
   if (isClient) {
     remote = await connection(settings);
     home = remote;
-    title = `Orknux — ${new URL(remote).host}`;
+    title = `${APP_NAME} — ${new URL(remote).host}`;
     createWindow(chatsWaiting.length > 0 ? chatAddress(remote, chatsWaiting.shift()) : remote);
     chatsWaiting.splice(0).forEach((id) => open(windows.get(first()), chatAddress(remote, id)));
     registerOpenWith({ client: true, log, packaged: app.isPackaged });
@@ -214,7 +216,7 @@ async function start() {
   createTray();
 
   if (prepared.loud.length > 0) {
-    await dialog.showMessageBox(current(), { type: 'warning', title: 'Orknux', message: 'Read this before going on', detail: prepared.loud.join('\n\n') });
+    await dialog.showMessageBox(current(), { type: 'warning', title: APP_NAME, message: 'Read this before going on', detail: prepared.loud.join('\n\n') });
   }
   if (!fs.existsSync(java) || !fs.existsSync(imageJar)) {
     fatal('Orknux is incomplete', `The bundled runtime or server is missing:\n${java}\n${imageJar}`);
@@ -249,7 +251,7 @@ async function start() {
   if (prepared.admin?.first) {
     dialog.showMessageBox(current(), {
       type: 'info',
-      title: 'Orknux',
+      title: APP_NAME,
       message: 'Orknux is open to the network, and everybody signs in',
       detail:
         `Sign in with\n\n    username   ${prepared.admin.username}\n    password   ${prepared.admin.password}\n\n` +
@@ -343,7 +345,7 @@ function askWhere(server, said) {
       width: 520,
       height: 480,
       resizable: false,
-      title: 'Orknux Client',
+      title: APP_NAME,
       backgroundColor: '#09090b',
       icon: trayImage(),
       webPreferences: { contextIsolation: true, nodeIntegration: false, sandbox: true, preload: path.join(__dirname, 'connect-preload.js') },
@@ -375,7 +377,7 @@ function askWhere(server, said) {
 async function disconnect() {
   const { response } = await dialog.showMessageBox(current() ?? undefined, {
     type: 'question',
-    title: 'Orknux',
+    title: APP_NAME,
     message: `Disconnect from ${new URL(remote).host}?`,
     detail: 'Orknux starts again and asks which server to connect to. Anything not saved in an open tab is lost.',
     buttons: ['Disconnect', 'Cancel'],
@@ -483,7 +485,7 @@ function wire(tab, tabs) {
     const parent = host()?.win ?? tabs.win;
     const choice = dialog.showMessageBoxSync(parent, {
       type: 'question',
-      title: 'Orknux',
+      title: APP_NAME,
       message: 'Leave this page?',
       detail: 'Changes you made may not be saved.',
       buttons: ['Leave', 'Stay'],
@@ -626,7 +628,7 @@ function follow(link) {
 /** Says a link was not opened, with the link to copy: somebody may still want it elsewhere. */
 function tell(message, url, why) {
   dialog.showMessageBox(current(), {
-    type: 'warning', title: 'Orknux', message, detail: `${url}\n\n${why}`, buttons: ['Copy link', 'Close'], defaultId: 1, cancelId: 1,
+    type: 'warning', title: APP_NAME, message, detail: `${url}\n\n${why}`, buttons: ['Copy link', 'Close'], defaultId: 1, cancelId: 1,
   }).then(({ response }) => {
     if (response === 0) clipboard.writeText(url);
   });
@@ -1024,7 +1026,7 @@ function unexpected(why) {
   const tail = log?.last(25) ?? '';
   dialog.showMessageBox(current() ?? undefined, {
     type: 'error',
-    title: 'Orknux',
+    title: APP_NAME,
     message: 'The Orknux server stopped',
     detail: `${why}\n\nThe last lines it wrote:\n\n${tail}\n\nThe whole log is in ${path.join(data, 'logs')}.`,
     buttons: ['Start again', 'Open log folder', 'Quit'],

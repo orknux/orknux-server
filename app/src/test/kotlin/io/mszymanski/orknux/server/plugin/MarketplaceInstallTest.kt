@@ -46,6 +46,10 @@ class MarketplaceInstallTest(
     /** For pointing this installation's marketplace through a proxy; see the test at the end. */
     @Autowired val proxyRules: io.mszymanski.orknux.connector.proxy.ProxyRuleRepository,
     @Autowired val proxies: io.mszymanski.orknux.connector.proxy.ProxyRouter,
+    /** The `orknux_*` tools, whose install goes through [catalog]. */
+    @Autowired val orknux: io.mszymanski.orknux.server.mcp.OrknuxTools,
+    @Autowired val workspaces: io.mszymanski.orknux.server.workspace.WorkspaceRepository,
+    @Autowired val mapper: tools.jackson.databind.ObjectMapper,
 ) {
 
     @BeforeEach
@@ -440,6 +444,39 @@ class MarketplaceInstallTest(
         val listing = catalog.marketplacePlugins().single()
 
         assertThat(listing.icon).isEqualTo("https://elsewhere.invalid/icon.svg")
+    }
+
+    /**
+     * The same install through `orknux_install_plugin`, as a workspace is copied
+     * to another server over MCP: refused until the agreement is named, the
+     * first answer saying exactly what to name, and audited as the page is.
+     */
+    @Test
+    fun `orknux_install_plugin asks for the agreement first, installs with it, and the plugin is read back by its key`() {
+        val workspaceId = requireNotNull(workspaces.save(io.mszymanski.orknux.server.workspace.Workspace(name = "installs-${System.nanoTime()}")).id)
+        try {
+            val scope = io.mszymanski.orknux.server.mcp.OrknuxScope(workspaceId = workspaceId, mayWrite = true)
+            fun call(name: String, arguments: Map<String, Any?>) = mapper.readTree(orknux.run(scope, name, mapper.writeValueAsString(arguments)))
+
+            val asked = call(io.mszymanski.orknux.server.mcp.InstallationSetupTools.INSTALL_PLUGIN, mapOf("plugin" to "greeter"))
+            assertThat(asked.path("installed").asBoolean(true)).describedAs(asked.toString()).isFalse()
+            assertThat(asked.path("accept").asString()).isEqualTo("lib/words.js")
+            assertThat(plugins.findAll()).isEmpty()
+
+            assertThat(call(io.mszymanski.orknux.server.mcp.InstallationSetupTools.INSTALL_PLUGIN, mapOf("plugin" to "greeter", "version" to "0.9.0")).path("error").asString())
+                .contains("current release of greeter is 1.0.0")
+
+            val installed = call(io.mszymanski.orknux.server.mcp.InstallationSetupTools.INSTALL_PLUGIN, mapOf("plugin" to "greeter", "version" to "1.0.0", "accept" to asked.path("accept").asString()))
+            assertThat(installed.path("installed").asString()).describedAs(installed.toString()).isEqualTo("greeter")
+            assertThat(audit.findAll().map { it.message }).contains("Plugin greeter installed from the marketplace at 1.0.0")
+
+            val read = call(io.mszymanski.orknux.server.mcp.InstallationSetupTools.PLUGINS, emptyMap()).path("plugins").single()
+            assertThat(read.path("key").asString()).isEqualTo("greeter")
+            assertThat(read.path("version").asString()).isEqualTo("1.0.0")
+            assertThat(read.path("fromMarketplace").asBoolean()).isTrue()
+        } finally {
+            workspaces.deleteById(workspaceId)
+        }
     }
 
     @Test

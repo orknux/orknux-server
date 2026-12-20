@@ -447,13 +447,14 @@ class InstallationSettings(
      * Whether every model call is written down against the person who prompted
      * it, for Admin > Reports.
      *
-     * Off unless an administrator turns it on, and off means nothing at all is
-     * recorded - not recorded and hidden. What was recorded while it was on
-     * stays, and stays readable, because a report of last month is not undone
-     * by stopping this month.
+     * On unless an administrator turns it off - it was off, and Reports opened
+     * on an empty page saying so, which is a report nobody gets until they go
+     * looking for why. Off means nothing at all is recorded - not recorded and
+     * hidden. What was recorded while it was on stays, and stays readable,
+     * because a report of last month is not undone by stopping this month.
      */
     fun usageTracking(): Boolean =
-        settings.findByIdOrNull(SettingNames.USAGE_TRACKING)?.value?.toBooleanStrictOrNull() ?: false
+        settings.findByIdOrNull(SettingNames.USAGE_TRACKING)?.value?.toBooleanStrictOrNull() ?: true
 
     /** When the switch was last pressed and by whom, or null for one never pressed. */
     fun usageTrackingChanged(): InstallationSetting? = settings.findByIdOrNull(SettingNames.USAGE_TRACKING)

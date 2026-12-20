@@ -40,6 +40,10 @@ class LibraryInstallTest(
     @Autowired val graphQlTester: ExecutionGraphQlServiceTester,
     @Autowired val libraries: ScriptLibraryRepository,
     @Autowired val upload: ScriptLibraryUploadAPI,
+    @Autowired val orknux: io.mszymanski.orknux.server.mcp.OrknuxTools,
+    @Autowired val workspaces: io.mszymanski.orknux.server.workspace.WorkspaceRepository,
+    @Autowired val audit: io.mszymanski.orknux.server.workspace.WorkspaceAuditRepository,
+    @Autowired val mapper: tools.jackson.databind.ObjectMapper,
 ) {
 
     @BeforeEach
@@ -174,6 +178,33 @@ class LibraryInstallTest(
         graphQlTester.document("""query { libraryRegistry { configured url } }""").execute()
             .path("libraryRegistry.configured").entity(Boolean::class.java).isEqualTo(true)
             .path("libraryRegistry.url").entity(String::class.java).isEqualTo(registryUrl())
+    }
+
+    /**
+     * The same install through `orknux_install_library`, as a workspace is
+     * copied to another server over MCP: by the spec `orknux_libraries` reads,
+     * and written in the installation's audit log - which the page's install
+     * now is too.
+     */
+    @Test
+    fun `orknux_install_library installs by package and version, is audited, and is read back by the same spec`() {
+        val workspaceId = requireNotNull(workspaces.save(io.mszymanski.orknux.server.workspace.Workspace(name = "libraries-${System.nanoTime()}")).id)
+        try {
+            val scope = io.mszymanski.orknux.server.mcp.OrknuxScope(workspaceId = workspaceId, mayWrite = true)
+            fun call(name: String, arguments: Map<String, Any?>) = mapper.readTree(orknux.run(scope, name, mapper.writeValueAsString(arguments)))
+
+            val installed = call(io.mszymanski.orknux.server.mcp.InstallationSetupTools.INSTALL_LIBRARY, mapOf("spec" to "slugs@1.2.3"))
+            assertThat(installed.path("installed").asString()).describedAs(installed.toString()).isEqualTo("slugs")
+            assertThat(installed.path("spec").asString()).isEqualTo("slugs@1.2.3")
+            assertThat(audit.findAll().map { it.message }).contains("Library slugs installed from the registry as slugs@1.2.3")
+
+            val read = call(io.mszymanski.orknux.server.mcp.InstallationSetupTools.LIBRARIES, emptyMap()).path("libraries").single()
+            assertThat(read.path("spec").asString()).isEqualTo("slugs@1.2.3")
+            assertThat(read.path("bundled").asBoolean()).isFalse()
+        } finally {
+            audit.deleteAll(audit.findAll().filter { it.message.startsWith("Library slugs") })
+            workspaces.deleteById(workspaceId)
+        }
     }
 
     /** Null provenance, spelled once, so the assertions above read as English. */

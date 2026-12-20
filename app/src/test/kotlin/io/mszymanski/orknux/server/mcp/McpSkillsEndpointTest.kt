@@ -126,6 +126,33 @@ class McpSkillsEndpointTest(
         assertThat(missing.path("error").path("code").asInt()).isEqualTo(-32002)
     }
 
+    @Test
+    fun `Claude Code is offered a guide to connecting Orknux back to it, as a resource and a prompt`() {
+        assertThat(rpc("initialize", "{}").path("result").path("instructions").stringValue())
+            .contains("orknux://guides/my-claude-code")
+
+        val listed = rpc("resources/list", "{}").path("result").path("resources").toList()
+            .single { it.path("uri").stringValue() == "orknux://guides/my-claude-code" }
+        assertThat(listed.path("title").stringValue()).isEqualTo("Connect Orknux to this Claude Code (My Claude Code)")
+
+        val page = rpc("resources/read", """{"uri":"orknux://guides/my-claude-code"}""")
+            .path("result").path("contents").toList().single().path("text").stringValue()
+        assertThat(page)
+            .contains("/plugin marketplace add orknux/orknux-claude")
+            .contains("/plugin install orknux@orknux")
+            .contains("claude --dangerously-load-development-channels plugin:orknux@orknux")
+            .contains("Preferences › Connected clients")
+            .contains("never sees, stores or uses a Claude credential")
+        // An absolute link to where the pairing code is made, on this installation's address.
+        assertThat(page).containsPattern("https?://[^\\s)]+/preferences#clients")
+        assertThat(page).containsPattern("https?://[^\\s)]+/pair/<code>")
+
+        assertThat(rpc("prompts/list", "{}").path("result").path("prompts").toList().map { it.path("name").stringValue() })
+            .contains("my-claude-code")
+        val prompt = rpc("prompts/get", """{"name":"my-claude-code"}""").path("result").path("messages").toList().single()
+        assertThat(prompt.path("content").path("text").stringValue()).isEqualTo(page)
+    }
+
     private fun rpc(method: String, params: String): JsonNode {
         val body = client.post().uri("/mcp/$workspaceId")
             .contentType(MediaType.APPLICATION_JSON)

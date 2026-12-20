@@ -229,8 +229,12 @@ class OrknuxTools(
     private val buildTools: WorkflowBuildTools,
     /** The manual, read-only and the same for every workspace; see [ManualTools]. */
     private val manualTools: ManualTools,
-    /** The feeds page's sources and latest items, read-only. */
+    /** The feeds page's sources and latest items, and adding a source. */
     private val feedTools: FeedTools,
+    /** Model providers, models, connections and functions, read and made; see [WorkspaceSetupTools]. */
+    private val setupTools: WorkspaceSetupTools,
+    /** Plugins and libraries, read and installed, and a plugin's parameters here; see [InstallationSetupTools]. */
+    private val installationTools: InstallationSetupTools,
     /** Reading and drawing wireframes; see [WireframeTools]. Issue #655. */
     private val wireframeTools: WireframeTools,
     /** Reading, writing, searching and exporting documents; see [DocumentTools]. */
@@ -349,7 +353,7 @@ class OrknuxTools(
             .groupBy({ it.first }, { it.second })
 
     private fun everySpec(scope: OrknuxScope): List<ToolSpec> =
-        (ownSpecs(scope) + buildTools.specs(scope) + wireframeTools.specs(scope) + diagramTools.specs(scope) + skillTools.specs(scope) + documentTools.specs(scope) + sheetTools.specs(scope) + fileTools.specs(scope) + manualTools.specs() + feedTools.specs())
+        (ownSpecs(scope) + buildTools.specs(scope) + wireframeTools.specs(scope) + diagramTools.specs(scope) + skillTools.specs(scope) + documentTools.specs(scope) + sheetTools.specs(scope) + fileTools.specs(scope) + manualTools.specs() + feedTools.specs(scope) + setupTools.specs(scope) + installationTools.specs(scope))
 
     /**
      * The module a tool serves, where that module is switched off in Admin ->
@@ -460,7 +464,7 @@ class OrknuxTools(
                 ToolSpec(
                     name = UPDATE_MODEL,
                     description =
-                        "Changes a model's settings - its prices, its limits, its name, the name its provider " +
+                        "Changes a model's settings - its prices, its limits, its kind, its sampling and reasoning, its name, the name its provider " +
                             "knows it by. Give only what changes; everything else is kept. Prices are in dollars " +
                             "per million tokens, as $MODELS shows them; null clears one.",
                     parameters = listOf(
@@ -483,6 +487,19 @@ class OrknuxTools(
                             schema = NULLABLE_NUMBER,
                         ),
                         ToolParameterSpec("outputCostPerMillion", "Output price, dollars per million tokens.", required = false, schema = NULLABLE_NUMBER),
+                        ToolParameterSpec("kind", "What it is for: chat, embedding, completion, transcription, speech, image and the like - as orknux_models lists it.", required = false),
+                        ToolParameterSpec("parallelToolCalls", "Whether it may call several tools in one answer; null is the provider's default.", required = false, schema = NULLABLE_BOOLEAN),
+                        ToolParameterSpec("reasoningEffort", "How hard it thinks, in the provider's words (none, low, medium, high...); null is the provider's default.", required = false, schema = NULLABLE_STRING),
+                        ToolParameterSpec("temperature", "Sampling temperature; null is the provider's default.", required = false, schema = NULLABLE_NUMBER),
+                        ToolParameterSpec("topP", "Nucleus sampling; null is the provider's default.", required = false, schema = NULLABLE_NUMBER),
+                        ToolParameterSpec("topK", "Top-k sampling, where the provider takes it; null is its default.", required = false, schema = NULLABLE_INTEGER),
+                        ToolParameterSpec("minP", "Min-p sampling, where the provider takes it; null is its default.", required = false, schema = NULLABLE_NUMBER),
+                        ToolParameterSpec("repeatPenalty", "Repeat penalty, where the provider takes it; null is its default.", required = false, schema = NULLABLE_NUMBER),
+                        ToolParameterSpec("voice", "The voice a speech model speaks in.", required = false, schema = NULLABLE_STRING),
+                        ToolParameterSpec("skipEmptyLines", "For a speech model: whether empty lines are skipped.", required = false, schema = NULLABLE_BOOLEAN),
+                        ToolParameterSpec("takesVideo", "Whether it is sent video; left out, as it is.", required = false, schema = NULLABLE_BOOLEAN),
+                        ToolParameterSpec("takesAudio", "Whether it is sent audio; left out, as it is.", required = false, schema = NULLABLE_BOOLEAN),
+                        ToolParameterSpec("negativePrompt", "For a picture model: what to keep out of the picture.", required = false, schema = NULLABLE_STRING),
                         ToolParameterSpec("imageCostPerImage", "What one picture costs, for an IMAGE model, in dollars.", required = false, schema = NULLABLE_NUMBER),
                     ),
                 ),
@@ -694,9 +711,10 @@ class OrknuxTools(
             )
             add(
                 ToolSpec(
-                    name = "orknux_update_issue",
+                    name = UPDATE_ISSUE,
                     description =
-                        "Changes an issue's title, description, type, labels or who is on it. " +
+                        "Changes an issue's title, description, type, labels or who is on it, and adds " +
+                            "links to its Links - the pull request that fixes it, a dashboard, a page. " +
                             "What is left out is left alone.",
                     parameters = listOf(
                         ToolParameterSpec("issue", "Its number in this workspace.", required = true),
@@ -724,6 +742,23 @@ class OrknuxTools(
                             "Who is on it, by name - a person, an agent or a model, matched the way the " +
                                 "assignee box matches. \"nobody\" hands it back to no one.",
                             required = false,
+                        ),
+                        ToolParameterSpec(
+                            "add_links",
+                            "Links to add to the issue's Links, each {\"url\": ..., \"title\": ...}; the title " +
+                                "may be left out. http or https only. An address already on the issue is not added again.",
+                            required = false,
+                            schema = mapOf(
+                                "type" to "array",
+                                "items" to mapOf(
+                                    "type" to "object",
+                                    "properties" to mapOf(
+                                        "url" to mapOf("type" to "string"),
+                                        "title" to mapOf("type" to "string"),
+                                    ),
+                                    "required" to listOf("url"),
+                                ),
+                            ),
                         ),
                     ),
                 ),
@@ -1026,9 +1061,9 @@ class OrknuxTools(
                     name = CREATE_CONNECTION,
                     description =
                         "Adds a connection to this workspace, as the Integrations page's Add does - a Slack bot, a " +
-                            "mail account, an HTTP API, SMPP and the rest - with its credential, which is stored " +
-                            "encrypted. Nothing is tested by adding it; the page's Test does that. Answers its id and " +
-                            "the page to open it on, where everything else about it is set.",
+                            "mail account, an HTTP API, SMPP and the rest - with its credentials, which are stored " +
+                            "encrypted and never answered back. Nothing is tested by adding it; the page's Test does " +
+                            "that. ${WorkspaceSetupTools.CONNECTIONS} answers a connection under the names this takes.",
                     parameters = listOf(
                         ToolParameterSpec("name", "What it is called in the workspace.", required = true),
                         ToolParameterSpec(
@@ -1054,7 +1089,7 @@ class OrknuxTools(
                             required = false,
                         ),
                         ToolParameterSpec("pluginType", "For type PLUGIN: which plugin's kind of connection.", required = false),
-                    ),
+                    ) + setupTools.connectionParameters(),
                 ),
             )
             add(
@@ -1166,7 +1201,7 @@ class OrknuxTools(
             "orknux_open_issue" -> issueTools.open(scope, arguments)
             "orknux_comment_on_issue" -> issueTools.comment(scope, arguments)
             "orknux_set_issue_status" -> issueTools.setStatus(scope, arguments)
-            "orknux_update_issue" -> issueTools.update(scope, arguments)
+            UPDATE_ISSUE -> issueTools.update(scope, arguments)
             "orknux_delete_issue" -> issueTools.delete(scope, arguments)
             "orknux_suggest_function_code" -> if (scope.watched) suggest(scope, arguments) else refuse("There is no tool called $name")
             "orknux_run_workflow" -> runWorkflow(scope, arguments)
@@ -1199,6 +1234,10 @@ class OrknuxTools(
                 fileTools.run(scope, name, arguments)
             } else if (feedTools.handles(name)) {
                 feedTools.run(scope, name, arguments)
+            } else if (setupTools.handles(name)) {
+                access.actingIn(scope.workspaceId, scope.actor) { setupTools.run(scope, name, arguments) }
+            } else if (installationTools.handles(name)) {
+                access.actingIn(scope.workspaceId, scope.actor) { installationTools.run(scope, name, arguments) }
             } else if (sheetTools.handles(name)) {
                 access.actingIn(scope.workspaceId, scope.actor) { sheetTools.run(scope, name, arguments) }
             } else {
@@ -1534,8 +1573,10 @@ class OrknuxTools(
     private fun modelList(scope: OrknuxScope): String = mapper.writeValueAsString(
         mapOf(
             "models" to models.models(scope.workspaceId).map {
-                mapOf(
+                // Everything orknux_create_model takes besides, under its names, so a model listed here can be made again.
+                setupTools.modelSettings(it) + mapOf(
                     "id" to it.id,
+                    "providerId" to it.providerId,
                     "name" to it.name,
                     "kind" to it.kind,
                     "provider" to it.providerName,
@@ -1575,24 +1616,32 @@ class OrknuxTools(
             io.mszymanski.orknux.connector.model.UpdateModelInput(
                 name = text(arguments, "name") ?: held.name,
                 modelId = text(arguments, "providerModel") ?: held.modelId,
-                kind = held.kind,
+                kind = text(arguments, "kind")?.trim()?.let { asked ->
+                    io.mszymanski.orknux.connector.model.ModelKind.entries.firstOrNull { it.name.equals(asked, ignoreCase = true) }
+                        ?: throw IllegalArgumentException(
+                            "kind is one of ${io.mszymanski.orknux.connector.model.ModelKind.entries.joinToString { it.name.lowercase() }}",
+                        )
+                } ?: held.kind,
                 contextWindow = whole(node, "contextWindow", held.contextWindow),
                 maxOutput = whole(node, "maxOutput", held.maxOutput),
-                parallelToolCalls = held.parallelToolCalls,
-                reasoningEffort = held.reasoningEffort,
-                temperature = held.temperature,
-                topP = held.topP,
-                topK = held.topK,
-                minP = held.minP,
-                repeatPenalty = held.repeatPenalty,
+                parallelToolCalls = yesNo(node, "parallelToolCalls", held.parallelToolCalls),
+                reasoningEffort = words(node, "reasoningEffort", held.reasoningEffort),
+                temperature = decimal(node, "temperature", held.temperature),
+                topP = decimal(node, "topP", held.topP),
+                topK = whole(node, "topK", held.topK),
+                minP = decimal(node, "minP", held.minP),
+                repeatPenalty = decimal(node, "repeatPenalty", held.repeatPenalty),
                 inputCostPerMillion = dollars(node, "inputCostPerMillion", held.inputCostPerMillion),
                 outputCostPerMillion = dollars(node, "outputCostPerMillion", held.outputCostPerMillion),
                 cachedInputCostPerMillion = dollars(node, "cachedInputCostPerMillion", held.cachedInputCostPerMillion),
                 cacheWriteCostPerMillion = dollars(node, "cacheWriteCostPerMillion", held.cacheWriteCostPerMillion),
-                voice = held.voice,
-                skipEmptyLines = held.skipEmptyLines,
+                voice = words(node, "voice", held.voice),
+                skipEmptyLines = yesNo(node, "skipEmptyLines", held.skipEmptyLines),
                 imageCostPerImage = dollars(node, "imageCostPerImage", held.imageCostPerImage),
-                negativePrompt = held.negativePrompt,
+                // Null leaves these as they are: the page's own save reads them that way.
+                takesVideo = yesNo(node, "takesVideo", null),
+                takesAudio = yesNo(node, "takesAudio", null),
+                negativePrompt = words(node, "negativePrompt", held.negativePrompt),
             )
         }.getOrElse { return refuse(it.message ?: "Those settings could not be read") }
 
@@ -1608,6 +1657,12 @@ class OrknuxTools(
                 "cachedInputCostPerMillion" to saved?.cachedInputCostPerMillion,
                 "cacheWriteCostPerMillion" to saved?.cacheWriteCostPerMillion,
                 "outputCostPerMillion" to saved?.outputCostPerMillion,
+                "imageCostPerImage" to saved?.imageCostPerImage,
+                "kind" to saved?.kind,
+                "contextWindow" to saved?.contextWindow,
+                "maxOutput" to saved?.maxOutput,
+                "reasoningEffort" to saved?.reasoningEffort,
+                "temperature" to saved?.temperature,
                 "url" to "/workspace/${scope.workspaceId}/models/${saved?.id}",
             ),
         )
@@ -1624,6 +1679,36 @@ class OrknuxTools(
     }
 
     /** A token count as given, [now] where it was not, null where it was cleared. */
+    /** A number as given, [now] where it was not, null where it was cleared. */
+    private fun decimal(node: tools.jackson.databind.JsonNode, name: String, now: Double?): Double? {
+        if (!node.has(name)) return now
+        val value = node.path(name)
+        if (value.isNull) return null
+        val read = if (value.isNumber) value.asDouble() else value.stringValue()?.trim()?.toDoubleOrNull()
+        require(read != null) { "$name has to be a number" }
+        return read
+    }
+
+    /** A yes or no as given, [now] where it was not, null where it was cleared. */
+    private fun yesNo(node: tools.jackson.databind.JsonNode, name: String, now: Boolean?): Boolean? {
+        if (!node.has(name)) return now
+        val value = node.path(name)
+        if (value.isNull) return null
+        if (value.isBoolean) return value.asBoolean()
+        return when (value.stringValue()?.trim()?.lowercase()) {
+            "true", "yes" -> true
+            "false", "no" -> false
+            else -> throw IllegalArgumentException("$name has to be true or false")
+        }
+    }
+
+    /** Text as given, [now] where it was not, null where it was cleared or left empty. */
+    private fun words(node: tools.jackson.databind.JsonNode, name: String, now: String?): String? {
+        if (!node.has(name)) return now
+        val value = node.path(name)
+        return if (value.isNull) null else value.asString("").trim().ifEmpty { null }
+    }
+
     private fun whole(node: tools.jackson.databind.JsonNode, name: String, now: Int?): Int? {
         if (!node.has(name)) return now
         val value = node.path(name)
@@ -1776,22 +1861,25 @@ class OrknuxTools(
                 ?: return refuse("There is no security called $wanted; it is one of " + io.mszymanski.orknux.connector.connection.MailSecurity.entries.joinToString(", ") { it.name })
         }
         val made = access.actingIn(scope.workspaceId, scope.actor) {
+            // The settings the schema names and this does not spell by hand - headers, secret references, a Teams
+            // bot's ids and the rest - laid beside the ones it does, and bound as the mutation binds them.
+            val raw = setupTools.connectionRaw(scope, arguments) + mapOf(
+                "workspaceId" to scope.workspaceId,
+                "name" to name,
+                "type" to type.name,
+                "pluginType" to text(arguments, "pluginType"),
+                "url" to text(arguments, "url"),
+                "description" to text(arguments, "description"),
+                "authType" to auth?.name,
+                "secret" to text(arguments, "secret"),
+                "appToken" to text(arguments, "appToken"),
+                "smtpUsername" to text(arguments, "username"),
+                "smtpFrom" to text(arguments, "from"),
+                "smtpPort" to number(arguments, "port")?.toInt(),
+                "smtpSecurity" to security?.name,
+            )
             connectionApi.createWorkspaceConnection(
-                io.mszymanski.orknux.connector.connection.CreateWorkspaceConnectionInput(
-                    workspaceId = scope.workspaceId,
-                    name = name,
-                    type = type,
-                    pluginType = text(arguments, "pluginType"),
-                    url = text(arguments, "url"),
-                    description = text(arguments, "description"),
-                    authType = auth,
-                    secret = text(arguments, "secret"),
-                    appToken = text(arguments, "appToken"),
-                    smtpUsername = text(arguments, "username"),
-                    smtpFrom = text(arguments, "from"),
-                    smtpPort = number(arguments, "port")?.toInt(),
-                    smtpSecurity = security,
-                ),
+                setupTools.bind(io.mszymanski.orknux.connector.connection.CreateWorkspaceConnectionInput::class.java, raw.filterValues { it != null }),
             )
         }
         return mapper.writeValueAsString(
@@ -1799,7 +1887,10 @@ class OrknuxTools(
                 "created" to made?.name,
                 "id" to made?.id,
                 "type" to made?.type,
+                // Whether a credential is kept, and never the credential: it was written, and is not read back.
+                "secretSet" to made?.secretSet,
                 "url" to link("/workspace/${scope.workspaceId}/integrations"),
+                "page" to link("/workspace/${scope.workspaceId}/integrations/connections/${made?.id}"),
                 "note" to "Added, not tested: open it on the Integrations page to test it and to set what else it needs.",
             ),
         )
@@ -2068,7 +2159,8 @@ class OrknuxTools(
                  */
                 "externals" to externalsOf(chosen),
                 "url" to functionLink(scope.workspaceId, chosen.id),
-            ),
+                // What orknux_create_function takes besides: the JavaScript it runs as, its imports, and its externals named as secrets.
+            ) + setupTools.functionSettings(chosen),
         )
     }
 
@@ -2766,6 +2858,9 @@ class OrknuxTools(
 
         const val PREFIX = "orknux_"
 
+        /** Changing an issue, its Links included - named by a task on an issue told to link its pull request. */
+        const val UPDATE_ISSUE = "orknux_update_issue"
+
         const val AGENTS = "orknux_agents"
         const val AGENT = "orknux_agent"
         const val MODELS = "orknux_models"
@@ -2776,12 +2871,15 @@ class OrknuxTools(
 
         /**
          * The orknux_* tools a new agent starts with hidden: the one that takes
-         * away what people drew, and the one that adds a connection - a
-         * credential, and somewhere every agent here could reach out to. Each
-         * is turned on one agent at a time; V451 and V731 hid them on the
-         * agents already there.
+         * away what people drew, and the ones that add a connection, a model
+         * provider or an MCP server - a credential, and somewhere every agent
+         * here could reach out to, or send its conversations - and the two that
+         * install code for the whole server, a plugin or a library. Each is
+         * turned on one agent at a time; V451, V731, V766 and V767 hid them on
+         * the agents already there.
          */
-        val STARTS_HIDDEN: Set<String> = DiagramTools.STARTS_HIDDEN + CREATE_CONNECTION
+        val STARTS_HIDDEN: Set<String> = DiagramTools.STARTS_HIDDEN + CREATE_CONNECTION + WorkspaceSetupTools.CREATE_MODEL_PROVIDER +
+            WorkspaceSetupTools.CREATE_MCP_SERVER + InstallationSetupTools.INSTALL_PLUGIN + InstallationSetupTools.INSTALL_LIBRARY
         const val UPDATE_AGENT = "orknux_update_agent"
 
         /** Everything that will happen later in the workspace; `/schedules` in a chat. */
@@ -2800,6 +2898,8 @@ class OrknuxTools(
         val LIST = mapOf("type" to "array", "items" to mapOf("type" to "string"))
         val NULLABLE_INTEGER = mapOf("type" to listOf("integer", "null"))
         val NULLABLE_NUMBER = mapOf("type" to listOf("number", "null"))
+        val NULLABLE_STRING = mapOf("type" to listOf("string", "null"))
+        val NULLABLE_BOOLEAN = mapOf("type" to listOf("boolean", "null"))
         const val TOOLS = "orknux_tools"
 
         /** One page, big enough that a workspace's whole catalogue fits in it. */

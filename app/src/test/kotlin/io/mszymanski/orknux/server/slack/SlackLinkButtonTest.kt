@@ -55,6 +55,7 @@ class SlackLinkButtonTest(
     @Autowired val mapper: ObjectMapper,
     @Autowired val pairings: io.mszymanski.orknux.server.client.ClientPairings,
     @Autowired val users: io.mszymanski.orknux.server.user.AppUserRepository,
+    @Autowired val buttons: SlackLinkButtons,
 ) {
     private lateinit var api: HttpServer
     private lateinit var realEndpoint: String
@@ -194,6 +195,19 @@ class SlackLinkButtonTest(
     }
 
     @Test
+    fun `the unasked offer comes once per person, not once per connection to the same Slack app`() {
+        // A second connection holding the same app's token: Slack shares the events out between them.
+        val other = graphQlTester.document(
+            """mutation { createWorkspaceConnection(input: { workspaceId: $workspaceId, name: "Bot again", type: SLACK, secret: "xoxb-not-a-real-token" }) { id } }""",
+        ).execute().path("createWorkspaceConnection.id").entity(Long::class.java).get()
+
+        listener.onIncomingEvent(said("hi"))
+        assertThat(posted).hasSize(1)
+        listener.onIncomingEvent(said("yo").copy(connectionId = other))
+        assertThat(posted).describedAs("offered again through the other connection").hasSize(1)
+    }
+
+    @Test
     fun `opened and confirmed, it links that Slack account to whoever is signed in, once, and says so in the direct message`() {
         listener.onIncomingEvent(said("link"))
         val token = tokenIn(posted.single())
@@ -276,6 +290,27 @@ class SlackLinkButtonTest(
         val code = Regex("/pair/([A-Z0-9-]+)$").find(pairing)?.groupValues?.get(1)
         assertThat(code).describedAs(pairing).isNotNull()
         assertThat(pairings.pair(requireNotNull(code), "Chrome", "Chrome on test").user).isEqualTo("ada-$workspaceId")
+    }
+
+    @Test
+    fun `Pair on the Home tab posts the pairing buttons into the person's direct message, for that client`() {
+        users.save(io.mszymanski.orknux.server.user.AppUser(username = "ada-" + workspaceId, displayName = "Ada", type = io.mszymanski.orknux.server.user.UserType.INTERNAL))
+        links.save(SlackLink(userId = "ada-$workspaceId", slackTeamId = "T0TEAM001", slackUserId = "U0ADA0001"))
+        // From the Home tab: no channel, no message - only who pressed what.
+        buttons.homePair(io.mszymanski.orknux.connector.connection.SlackChoice(connectionId, workspaceId, SlackHome.PAIR_DESKTOP, listOf("pair"), "U0ADA0001", "ada", null, null))
+
+        val message = posted.single()
+        assertThat(message["channel"]).describedAs("their direct message with the bot").isEqualTo("U0ADA0001")
+        val pairing = buttonIn(message, SlackLinkButtons.PAIR_ACTION)
+        val code = Regex("/pair/([A-Z0-9-]+)$").find(pairing)?.groupValues?.get(1)
+        assertThat(code).describedAs(pairing).isNotNull()
+        assertThat(pairings.pair(requireNotNull(code), "Windows", "Orknux for Windows on test").user).isEqualTo("ada-$workspaceId")
+    }
+
+    @Test
+    fun `the Home tab offers Pair beside Install for a client that is not connected`() {
+        val view = SlackHome.linkedView("ada", "http://orknux.test", "today", SlackHome.Clients(false, "http://install/chrome", null, "http://install/desktop", false))
+        assertThat(view).contains(SlackHome.PAIR_CHROME, SlackHome.PAIR_DESKTOP)
     }
 
     @Test

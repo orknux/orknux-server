@@ -81,6 +81,8 @@ class TaskLoop(
     private val prompt: io.mszymanski.orknux.server.llm.SessionPrompt,
     /** How many times, and how long, a task waits for a model it could not reach. */
     private val tuning: io.mszymanski.orknux.server.tuning.Tuning,
+    /** The issue a task was started from, so its pull request can be hung on it by number. */
+    private val issues: io.mszymanski.orknux.server.issue.IssueRepository,
 ) {
 
     /**
@@ -196,7 +198,7 @@ class TaskLoop(
          * a task agent whose instructions are its grants briefing and the task
          * rules read as having no system prompt at all.
          */
-        val instructions = instructions(briefings.of(agent, session = session))
+        val instructions = instructions(briefings.of(agent, session = session), agent, task)
 
         // The agent's setup, written into the log where this turn starts if it
         // differs from the last one logged - so the first turn opens the log
@@ -444,7 +446,7 @@ class TaskLoop(
         "You have taken ${task.turnsSpent} of ${task.turnsAllowed} turns."
 
     /** The standing half of the briefing: everything that is the same on every turn. */
-    private fun instructions(agentBriefing: String?): String = buildString {
+    private fun instructions(agentBriefing: String?, agent: io.mszymanski.orknux.server.agent.Agent, task: Task): String = buildString {
         agentBriefing?.let { appendLine(it).appendLine() }
         appendLine(
             "You are working on a task on your own. Nobody is answering between your turns, so do the work " +
@@ -465,10 +467,41 @@ class TaskLoop(
                 "answers in your task_done summary. A file left only in this session is one nobody can open.",
         )
         appendLine(
+            "Work that changes code in a repository is delivered as a pull request: push a branch and open one - " +
+                "with the git host's tool if you have one, or its command line (gh pr create, az repos pr create, " +
+                "glab mr create) in your box - and put its link in your task_done summary. Where no pull request " +
+                "can be opened, push the branch and put the diff (git diff against the branch you started from) in " +
+                "the summary or a saved artifact. Commits left only on a machine are not delivered. Do otherwise " +
+                "only where the task or the person says how they want it.",
+        )
+        pullRequestOnIssue(agent, task)?.let { appendLine(it) }
+        appendLine(
             "If you need something you have not been given, call task_request_permission. If you cannot sensibly " +
                 "go on without knowing something - most often how what you are producing should be delivered - " +
                 "call task_ask. Both stop the task until a person answers, so use them when you mean them.",
         )
+    }
+
+    /**
+     * Where the pull request of a task on an issue goes besides the summary: onto
+     * the issue's Links, so whoever opens the issue finds the change without
+     * reading the task.
+     *
+     * Only the tool the agent really holds is named - the orknux grant, read off
+     * the working agent so a grant given during the task counts, and the tool
+     * not switched off. Without it the link goes in the summary and a person adds
+     * it, which is said rather than left to the agent to guess at.
+     */
+    private fun pullRequestOnIssue(agent: io.mszymanski.orknux.server.agent.Agent, task: Task): String? {
+        val issue = task.issueId?.let { issues.findByIdOrNull(it) } ?: return null
+        val update = io.mszymanski.orknux.server.mcp.OrknuxTools.UPDATE_ISSUE
+        return if (agent.orknuxAccess && update !in agent.hiddenTools) {
+            "This task works on issue #${issue.number}: once the pull request is open, add its link to the issue " +
+                "with $update (issue ${issue.number}, add_links) and name it in your task_done summary too."
+        } else {
+            "This task works on issue #${issue.number}: put the pull request's link in your task_done summary, so " +
+                "the person can add it to the issue's Links."
+        }
     }
 
     /** What a task that is standing still should do next. */

@@ -56,6 +56,7 @@ class GrantRequestToolsTest(
     @Autowired val boxTools: io.mszymanski.orknux.server.box.BoxTools,
     @Autowired val builtIns: BuiltInTools,
     @Autowired val frames: io.mszymanski.orknux.server.llm.SessionFrames,
+    @Autowired val tunables: io.mszymanski.orknux.server.tuning.Tunables,
 ) {
 
     private var workspaceId = 0L
@@ -140,6 +141,23 @@ class GrantRequestToolsTest(
         assertThat(call(GrantRequestTools.LIST).path("tools").values().map { it.path("name").stringValue() }).contains("lookupOrder")
         graphQlTester.document("mutation { updateAgent(id: ${agent.id}, input: { name: \"Helper\", tools: [\"lookupOrder\"] }) { id } }").execute()
         assertThat(tools.offeringFor(agents.findByIdOrNull(agent.id!!)!!).let { it.core + it.searchable }.map { it.name }).contains("lookupOrder")
+    }
+
+    @Test
+    fun `asking tells the agent to watch for the grant, as often and as long as the settings say`() {
+        val asked = call(GrantRequestTools.ASK, mapOf("tools" to listOf("lookupOrder"), "why" to "to look up an order"))
+        assertThat(asked.path("note").asString())
+            .contains(io.mszymanski.orknux.server.watcher.WatcherTools.SET, GrantRequestTools.LIST, "every 5 minutes", "up to 4 hours", "lookupOrder")
+
+        tunables.set(io.mszymanski.orknux.server.tuning.Tunable.GRANT_WATCH_EVERY_MINUTES, 10, "test")
+        tunables.set(io.mszymanski.orknux.server.tuning.Tunable.GRANT_WATCH_HOURS, 2, "test")
+        try {
+            val again = call(GrantRequestTools.ASK, mapOf("tools" to listOf(DateTools.NOW), "why" to "the time"))
+            assertThat(again.path("note").asString()).contains("every 10 minutes", "up to 2 hours")
+        } finally {
+            tunables.set(io.mszymanski.orknux.server.tuning.Tunable.GRANT_WATCH_EVERY_MINUTES, null, "test")
+            tunables.set(io.mszymanski.orknux.server.tuning.Tunable.GRANT_WATCH_HOURS, null, "test")
+        }
     }
 
     @Test

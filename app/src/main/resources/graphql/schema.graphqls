@@ -633,6 +633,11 @@ type Query {
     the find box - since a Slack message cannot ask for either.
     """
     chatCommands(workspaceId: ID!): [ChatCommand!]!
+    """
+    Which of the caller's chats in this workspace have a turn being answered now, on this server: for the chat list
+    to show them working. Asked every few seconds, so it reads memory rather than every chat's thread.
+    """
+    chatsAnswering(workspaceId: ID!): [ID!]!
     "Which of the caller's chats said this; for searching inside them rather than by name."
     chatsMentioning(workspaceId: ID!, text: String!): [ID!]!
     chatSession(id: ID!): ChatSession
@@ -990,7 +995,9 @@ type Query {
         "Only tasks whose title holds this. Absent is every title."
         search: String,
         order: String,
-        ascending: Boolean
+        ascending: Boolean,
+        "Only tasks this agent is doing. Absent is every agent's."
+        agentId: ID
     ): TaskPage!
     "One task, by its id. Null when it is not one you can see."
     task(id: ID!): Task

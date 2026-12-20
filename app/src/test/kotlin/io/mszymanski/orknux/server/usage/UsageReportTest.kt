@@ -29,6 +29,7 @@ import java.math.BigDecimal
 @AutoConfigureGraphQlTester
 @WithMockUser(username = "alice", roles = ["ADMINS"])
 class UsageReportTest(
+    @Autowired val installationSettings: io.mszymanski.orknux.server.attachment.InstallationSettingRepository,
     @Autowired val graphQlTester: ExecutionGraphQlServiceTester,
     @Autowired val spend: SessionSpend,
     @Autowired val recorder: LlmSessionRecorder,
@@ -72,10 +73,13 @@ class UsageReportTest(
     ).execute()
 
     @Test
-    fun `tracking is off until an administrator turns it on, and off records nothing`() {
+    fun `tracking is on until an administrator turns it off, and off records nothing`() {
+        // Nobody has chosen: on.
+        installationSettings.deleteById(io.mszymanski.orknux.server.attachment.SettingNames.USAGE_TRACKING)
         graphQlTester.document("query { usageTracking { enabled } }").execute()
-            .path("usageTracking.enabled").entity(Boolean::class.java).isEqualTo(false)
+            .path("usageTracking.enabled").entity(Boolean::class.java).isEqualTo(true)
 
+        track(false)
         call(Prompter(PromptSource.ORKNUX, "alice"), 1_000, 100)
 
         report().path("usageReport.total").entity(Int::class.java).isEqualTo(0)

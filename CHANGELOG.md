@@ -15,6 +15,49 @@ released together, under one version, and a reader who has to hold two
 changelogs side by side to work out what a release contains is a reader we
 have failed.
 
+## Unreleased
+
+### ✨ Added
+
+- **Search on a board**: narrows the cards by title, number, label, type or assignee. Each column reads how many match out of how many it holds, and Escape clears it.
+- **Auto scroll on a task's log**, its own button beside the order arrow: each new entry is scrolled into view as it arrives. It is remembered per browser.
+- **The Tasks list filters by who is doing it**, beside State. Both filters stay in the address, so going into a task and back keeps them.
+- **A board refreshes itself every 5 seconds, and has a Refresh button,** so issues moved by agents or other people show up while it is open; it does not refresh under a card being dragged.
+- **`orknux_update_model` changes every setting the model's page does:** kind, sampling (temperature, top-p, top-k, min-p, repeat penalty), reasoning effort, tools in parallel, voice, video and audio, negative prompt and the per-picture price, beside the token prices it already took. A setting not named is kept.
+- **Refresh on the Tasks list**, beside Auto, as the Sessions and Runs lists have.
+- **Pair from the Slack Home tab:** beside Install, the Chrome extension and Orknux for Windows / Linux each have a Pair button that opens Orknux's Connected clients, where Connect a client makes the code. Sending `pair` to the bot still posts the pairing link in the direct message.
+- **A chat being answered shows it in the list:** its face in the chat list wears a moving ring while an agent or model is answering, even from another tab, and a row says its state when hovered.
+- **Claude Code connected to the MCP endpoint is told how to connect back:** the endpoint offers a resource, `orknux://guides/my-claude-code` (and the prompt `my-claude-code`), with the plugin's install, start and pairing steps and an absolute link to Preferences › Connected clients, so an Orknux chat can be answered by that Claude Code (My Claude Code).
+- **Agents link their pull requests to the issue:** `orknux_update_issue` takes `add_links`, which adds links to an issue's Links as the page's Add a link does (http or https only, an address already there is not added twice, audited the same way), and reading an issue lists them as `web_links`. A task started from an issue is told to add its pull request there, or, without the Orknux tools, to put the link in its summary for a person to add.
+- **A workspace's set-up can be copied to another server over MCP:** new `orknux_*` tools make what only the pages could - `orknux_create_model_provider` (its key given in the call, stored encrypted, never answered back; or a workspace secret named as Catalog/Name), `orknux_create_model`, `orknux_create_function` and `orknux_create_feed_source` - and `orknux_create_connection` now takes every setting the Integrations page does (headers, secret references, Slack's user token, client certificates, a Teams bot's ids). The reads answer under the names the creates take: `orknux_model_providers` and `orknux_connections` are new, and `orknux_models`, `orknux_function` and `orknux_feeds` say everything needed to make each again. No read returns a credential - only whether one is kept, or which workspace secret it reads. Each goes through its page's own save and audit entry, and only where the conversation may write; adding a model provider starts hidden on every agent, as adding a connection does.
+- **The rest of a workspace's set-up moves over MCP too:** variables and their catalogs (`orknux_variables`, `orknux_create_variable`, `orknux_create_variable_catalog` - a VALUE's value is read, a SECRET's is written and never answered back), objects (`orknux_objects`, listed so each comes after what it points at, and `orknux_create_object`), MCP servers (`orknux_mcp_servers`, `orknux_create_mcp_server`, credential write-only), a model's quotas, throttle and answer time limit (`orknux_set_model_limits`, and taken by `orknux_create_model`, which also takes `enabled`; `orknux_models` answers them), feed lists (`orknux_feed_lists`, `orknux_share_feed_list`), and what a workspace stands on: `orknux_plugins` and `orknux_libraries` read what is installed and what each plugin was told here, `orknux_set_plugin_parameter` tells it again (a connection by name, a secret never answered), and `orknux_install_plugin` (from the marketplace, by key, only once the person has agreed to what it asks) and `orknux_install_library` (from the registry, as package@version) install for the whole server - an administrator's, as on the admin pages. Adding an MCP server and installing a plugin or a library start hidden on every agent. Chat history already travels in a workspace export when Chat history is ticked.
+- **Boards in quick actions, and who a card is assigned to:** Ctrl+Q finds an issue board by name, and a board's card shows its assignee clearly, also after it moves to another column.
+
+### 🔧 Changed
+
+- **The Issues menu's first item reads "All issues"**, with a line between it and the boards.
+- **Usage tracking is on by default**, so Admin > Reports has something to show. An installation where an administrator switched it off stays off; one where nobody chose starts recording who prompted each model call from this release. Switch it off in Admin > Settings > Reports.
+- **A task may take 5000 turns by default** (was 40), so honest long work is not stopped by the count; its working time still bounds it. A workspace's own limit, and `ORKNUX_TASK_MAX_TURNS`, still win.
+- **The Tasks list refreshes itself every 5 seconds** unless you chose otherwise.
+- **An agent that asks for a grant now watches for it:** after asking for a tool, a connection or a box, it is told to set a watcher on what it still lacks - every 5 minutes, for up to 4 hours - and to carry on as soon as it is granted, or say nobody granted it. Both numbers are settings (`ORKNUX_TUNING_GRANT_WATCH_EVERY_MINUTES`, `ORKNUX_TUNING_GRANT_WATCH_HOURS`).
+
+### 🐛 Fixed
+
+- **The reaction button on somebody else's channel message sits beside it.** It used to sit at the far edge of the channel.
+- **Assignees on board cards look like who they are**: an agent shows its own face, and a person shows their initials on their own colour. Every card used to show the same grey initials.
+- **An approved request came back on a task's page for a moment:** a refresh read before the click drew the old card over the answer; a refresh that predates a decision made on the page is now dropped.
+- **Start by AI left the thread stale:** the agent's "Started by AI" comment appeared only after a reload; the issue is read again after the press.
+- **The Slack bot kept offering "Link my account"** to somebody not linked yet, when a workspace has several connections holding the same Slack app's token: the unasked offer was remembered per connection, and Slack shares a person's messages out between them. It now comes once per person.
+- **The token counter under a chat could stay empty** after a turn that ended any way but the ordinary one - a stream cut short, a stopped turn - most often seen in the desktop app after switching a chat off My Claude Code. It is read again however a turn ends.
+- **My Claude Code ended long work with "still working":** a turn waited five minutes in all, so work that kept going stopped being drawn. The limit (`ORKNUX_TUNING_CLAUDE_CODE_TURN_SECONDS`) now counts silence - every tool Claude Code reports starts it again.
+- **A channel opened with nothing focused:** the cursor goes to its message box, as a chat's does.
+- **The Preferences page drew its title as a third column** on a wide window; it is above the menu again.
+- **A session's Export dialog could lose its scratchpads**, and what was ticked, when a background refresh of the list failed.
+- **"Waiting for …" in a chat now moves**, so a wait reads as something happening.
+- **A board's sideways scrollbar sat under its tallest column:** the row of columns fills the board's panel, so the scrollbar is at the panel's bottom.
+- **Installing a library from the registry left no audit entry:** Admin -> Libraries' install now writes one ("Library slugs installed from the registry as slugs@1.2.3").
+- **A task's Say something box took one line:** Shift+Enter sent the message. It now starts a new line, as in a chat, and the box grows with what is written; Enter still sends.
+
 ## 1.7.0
 
 ### ✨ Added

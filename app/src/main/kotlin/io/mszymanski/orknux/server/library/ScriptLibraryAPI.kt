@@ -370,6 +370,8 @@ class ScriptLibraryAPI(
     private val registry: NpmRegistry,
     private val store: LibraryStore,
     private val modules: EsModules,
+    /** The installation's audit log, which an install from the registry writes to, from the page and from `orknux_install_library` alike. */
+    private val auditRecorder: io.mszymanski.orknux.server.workspace.WorkspaceAuditRecorder,
 ) {
     /**
      * One ES module as CommonJS, or null where the compiler could not read it.
@@ -385,6 +387,17 @@ class ScriptLibraryAPI(
             is Rewritten.Done -> held.source
             is Rewritten.Refused -> null
         }
+
+    /** An install, said in the installation's audit log as the page would word it. */
+    private fun recordInstall(stored: ScriptLibrary, replaced: Boolean, bundled: Boolean) {
+        val what = listOfNotNull(stored.originPackage, stored.originVersion).joinToString("@").ifEmpty { stored.key }
+        auditRecorder.record(
+            null,
+            io.mszymanski.orknux.server.workspace.WorkspaceAuditCategory.WORKSPACE,
+            "Library ${stored.key} " + (if (replaced) "replaced" else "installed") + " from the registry as $what" +
+                if (bundled) ", bundled" else "",
+        )
+    }
 
 
     /**
@@ -434,6 +447,7 @@ class ScriptLibraryAPI(
             return bundled(spec, bundle == true, needsMore)
         }
 
+        val replaced = libraries.findByKey(keyOf(fetched.packageName)) != null
         val stored = store.store(
             // The key and the size are the store's rules, not this one's: a
             // library is a library however it arrived here.
@@ -443,6 +457,7 @@ class ScriptLibraryAPI(
             sizeBytes = fetched.source.toByteArray(StandardCharsets.UTF_8).size.toLong(),
             fetched = fetched,
         )
+        recordInstall(stored, replaced, bundled = false)
         return ScriptLibraryInstall(installed = describe(stored, usersOf(requireNotNull(stored.id))))
     }
 
@@ -483,6 +498,7 @@ class ScriptLibraryAPI(
         }
 
         val root = gathered.root
+        val replaced = libraries.findByKey(keyOf(root.packageName)) != null
         val stored = store.store(
             key = keyOf(root.packageName),
             filename = "${root.packageName}@${root.version}/${root.entry}",
@@ -496,6 +512,7 @@ class ScriptLibraryAPI(
             fetched = Fetched(root.packageName, root.version, root.url, root.integrity, root.entry, made.source),
             parts = parts,
         )
+        recordInstall(stored, replaced, bundled = true)
         return ScriptLibraryInstall(installed = describe(stored, usersOf(requireNotNull(stored.id))))
     }
 

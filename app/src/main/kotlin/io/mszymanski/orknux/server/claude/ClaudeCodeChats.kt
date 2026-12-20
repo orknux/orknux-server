@@ -113,6 +113,12 @@ class ClaudeCodeChats(
         val calls = AtomicInteger()
         val started = ConcurrentHashMap<String, Int>()
 
+        /** When Claude Code was last heard from on this turn - its message taken, a tool begun or ended: the wait runs from here. */
+        val heard = java.util.concurrent.atomic.AtomicLong(begun)
+
+        /** Whether the plugin has taken the message yet, so its taking counts as being heard from once. */
+        var taken = false
+
         /** Messages written into the turn, with their words, until the plugin takes each: then the page is told it was. */
         val relayed = CopyOnWriteArrayList<Pair<DeviceCommand, String>>()
 
@@ -285,13 +291,19 @@ class ClaudeCodeChats(
         // Whether it ever reached Claude Code decides what the end of the wait says: "still working" over a
         // message nobody took was a promise of an answer that could never come, and the chat kept it for ever.
         fun neverTaken() = links.withdraw(user, DeviceKind.CLAUDE, sent)
-        val until = System.currentTimeMillis() + tuning[Tunable.CLAUDE_CODE_TURN_SECONDS] * 1000L
+        /*
+         * The wait is for silence, not for the whole turn: every tool Claude Code
+         * reports starting or ending moves it on. A fixed deadline ended long work
+         * that was plainly going - tools still arriving - with "still working",
+         * and nothing it did after that was drawn in the turn.
+         */
+        val patience = tuning[Tunable.CLAUDE_CODE_TURN_SECONDS] * 1000L
         val watch = Watched(user, sent, System.currentTimeMillis())
         watched[place] = watch
         try {
             while (true) {
                 if (hangup.hungUp) return if (neverTaken()) "$stopped $NOT_TAKEN_STOPPED" else stopped
-                val left = until - System.currentTimeMillis()
+                val left = watch.heard.get() + patience - System.currentTimeMillis()
                 if (left <= 0) return if (neverTaken()) NOT_TAKEN else late
                 try {
                     return turn.get(minOf(left, POLL_MILLIS), TimeUnit.MILLISECONDS)
@@ -316,6 +328,10 @@ class ClaudeCodeChats(
     private fun look(place: String, watch: Watched) {
         val generation = place.toLongOrNull()?.let { generations.current(it) } ?: return
         val untaken = links.pending(watch.user, DeviceKind.CLAUDE, watch.sent)
+        if (!untaken && !watch.taken) {
+            watch.taken = true
+            watch.heard.set(System.currentTimeMillis())
+        }
         if (!watch.saidUnread && untaken && System.currentTimeMillis() - watch.begun >= tuning[Tunable.CLAUDE_CODE_UNREAD_SECONDS] * 1000L) {
             watch.saidUnread = true
             generation.post(UNREAD_EVENT, mapOf("unread" to true))
@@ -398,6 +414,7 @@ class ClaudeCodeChats(
             if (links.pending(user, DeviceKind.CLAUDE, watch.sent)) return false
             return waiter.second.complete(FINISHED_WITHOUT_REPLY)
         }
+        watch.heard.set(System.currentTimeMillis())
         val generation = place.toLongOrNull()?.let { generations.current(it) } ?: return false
         if (phase == PHASE_START) {
             val at = watch.calls.getAndIncrement()

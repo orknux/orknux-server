@@ -77,6 +77,8 @@ class TaskAPI(
         @Argument search: String?,
         @Argument order: String?,
         @Argument ascending: Boolean?,
+        /** Only tasks this agent is doing, or null for every agent's. */
+        @Argument agentId: Long? = null,
     ): TaskPageView {
         access.requireVisible(workspaceId)
         val asked = PageRequest.of(
@@ -87,6 +89,22 @@ class TaskAPI(
         // Two calls rather than a nullable status in one query, the way the
         // tracker's filter is: "no filter" is a decision here and not a value.
         val looking = search?.trim().orEmpty()
+        // Who is doing it: an optional filter, so a Specification, as AGENTS.md has optional filters.
+        if (agentId != null) {
+            val found = tasks.findAll(
+                org.springframework.data.jpa.domain.Specification<Task> { root, _, cb ->
+                    val parts = mutableListOf(
+                        cb.equal(root.get<Long>("workspaceId"), workspaceId),
+                        cb.equal(root.get<Long>("agentId"), agentId),
+                    )
+                    status?.let { parts += cb.equal(root.get<TaskStatus>("status"), it) }
+                    if (looking.isNotEmpty()) parts += cb.like(cb.lower(root.get("title")), "%" + looking.lowercase() + "%")
+                    cb.and(*parts.toTypedArray())
+                },
+                asked,
+            )
+            return TaskPageView(found.totalElements.toInt(), views.all(found.content))
+        }
         val found = when {
             looking.isEmpty() && status == null ->
                 tasks.findByWorkspaceId(workspaceId, asked)

@@ -97,9 +97,15 @@ class BuiltInGrantsMigrationTest {
                 DriverManager.getConnection(postgres.jdbcUrl, postgres.username, postgres.password).use { db ->
                     // V309: every built-in is offered, whatever V303 kept hidden - less
                     // orknux_delete_diagram and orknux_create_connection, which later
-                    // migrations (V451, V731) hide on every agent.
-                    assertThat(hidden(db, 900)).containsExactlyInAnyOrder("orknux_delete_diagram", "orknux_create_connection")
-                    assertThat(hidden(db, 901)).containsExactlyInAnyOrder("orknux_delete_diagram", "orknux_create_connection")
+                    // migrations (V451, V731, V768, V769) hide on every agent.
+                    assertThat(hidden(db, 900)).containsExactlyInAnyOrder(
+                        "orknux_delete_diagram", "orknux_create_connection", "orknux_create_model_provider",
+                        "orknux_create_mcp_server", "orknux_install_plugin", "orknux_install_library",
+                    )
+                    assertThat(hidden(db, 901)).containsExactlyInAnyOrder(
+                        "orknux_delete_diagram", "orknux_create_connection", "orknux_create_model_provider",
+                        "orknux_create_mcp_server", "orknux_install_plugin", "orknux_install_library",
+                    )
                     assertThat(granted(db, 901)).containsExactly("jira_search")
                     /*
                      * find_connections, which is offered to every agent now

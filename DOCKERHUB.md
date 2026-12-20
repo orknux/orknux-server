@@ -207,7 +207,7 @@ the step runs. The reference's **Publishing** has the rest.
 | `ORKNUX_TEMPORAL_UI_URL` | Temporal's own web interface, linked out to from a run. Empty offers no links. | `http://localhost:8233` | No |
 | `ORKNUX_INLINE_RESTART_ATTEMPTS` | Inline only: goes an agent step cut short by restarts gets; Admin Settings overrides. | `3` | No |
 | `ORKNUX_INLINE_MAX_WAIT` | Inline engine only: how long a run may stay parked before the step fails. | `5m` | No |
-| `ORKNUX_TASK_MAX_TURNS` | How often a task's agent may be asked before stopping, unless the workspace sets its own. | `40` | No |
+| `ORKNUX_TASK_MAX_TURNS` | How often a task's agent may be asked before stopping, unless the workspace sets its own. | `5000` | No |
 | `ORKNUX_TASK_WORKING_TIME` | The longest a task may be *working*. Time parked awaiting approval does not count. | `2h` | No |
 | `ORKNUX_TASK_PATIENCE` | How long a parked task waits for a person. | `7d` | No |
 | `ORKNUX_TASK_SWEEP_MINUTES` | How long a task may sit at Queued before being handed over again; Admin -> Settings overrides it. | `5` | No |

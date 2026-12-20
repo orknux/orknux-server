@@ -164,7 +164,10 @@ class SlackLinkGreeting(
     data class Key(val slackTeamId: String = "", val slackUserId: String = "", val connectionId: Long = 0) : java.io.Serializable
 }
 
-interface SlackLinkGreetingRepository : JpaRepository<SlackLinkGreeting, SlackLinkGreeting.Key>
+interface SlackLinkGreetingRepository : JpaRepository<SlackLinkGreeting, SlackLinkGreeting.Key> {
+    /** Whether [slackUserId] of [slackTeamId] was greeted on any connection: several can share one Slack app. */
+    fun existsBySlackTeamIdAndSlackUserId(slackTeamId: String, slackUserId: String): Boolean
+}
 
 /**
  * The message that links: `link K7QM4XPA`, with or without `!` or `/` in

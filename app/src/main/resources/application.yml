@@ -916,7 +916,7 @@ orknux:
     #
     # Both are copied onto a task when it is created, so raising these does not
     # extend a task already running and lowering them does not kill one.
-    max-turns: ${ORKNUX_TASK_MAX_TURNS:40}
+    max-turns: ${ORKNUX_TASK_MAX_TURNS:5000}
     # Working time, and not wall clock: a task parked for two days waiting to be
     # approved has spent none of it.
     working-time: ${ORKNUX_TASK_WORKING_TIME:2h}
@@ -1247,6 +1247,9 @@ orknux:
     device.connected.seconds: ${ORKNUX_TUNING_DEVICE_CONNECTED_SECONDS:45}
     # A command an agent runs on the person's computer through Orknux Shell, the approval it may wait for included.
     shell.command.seconds: ${ORKNUX_TUNING_SHELL_COMMAND_SECONDS:900}
+    # An agent that asked for a grant is told to watch for it this often, and for this long.
+    grant.watch.every.minutes: ${ORKNUX_TUNING_GRANT_WATCH_EVERY_MINUTES:5}
+    grant.watch.hours: ${ORKNUX_TUNING_GRANT_WATCH_HOURS:4}
     # A chat answered by the person's own Claude Code, through the Orknux channel plugin.
     claude.code.turn.seconds: ${ORKNUX_TUNING_CLAUDE_CODE_TURN_SECONDS:300}
     # A message the plugin has not taken after this long: the chat says it is waiting for Claude Code.

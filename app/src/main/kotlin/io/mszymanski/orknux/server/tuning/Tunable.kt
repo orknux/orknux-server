@@ -1247,8 +1247,18 @@ enum class Tunable(
     ),
     CLAUDE_CODE_TURN_SECONDS(
         "claude.code.turn.seconds", 300, 10, null, TuningSection.AGENTS, TuningUnit.SECONDS,
-        "How long a chat with My Claude Code waits for its reply",
-        "Claude Code may work for longer; then the turn ends saying so, and the reply arrives in the chat as a message of its own when it comes.",
+        "How long a chat with My Claude Code waits for its reply with nothing heard",
+        "Counted from the last thing Claude Code reported - its message taken, a tool begun or ended - so long work that keeps reporting is waited for. Silent for longer, the turn ends saying so, and the reply arrives in the chat as a message of its own when it comes.",
+    ),
+    GRANT_WATCH_EVERY_MINUTES(
+        "grant.watch.every.minutes", 5, 1, null, TuningSection.AGENTS, TuningUnit.MINUTES,
+        "How often an agent that asked for a grant is told to look whether it was given",
+        "An agent that asks for a tool, a connection or a box is told to set a watcher on what it still lacks, looking this often, so the work goes on as soon as somebody grants it - and not only if the answer reaches it.",
+    ),
+    GRANT_WATCH_HOURS(
+        "grant.watch.hours", 4, 1, null, TuningSection.AGENTS, TuningUnit.HOURS,
+        "How long an agent that asked for a grant keeps looking whether it was given",
+        "Past this the watcher gives up, and the agent is told to say in the conversation that nobody granted it and who can.",
     ),
     CLAUDE_CODE_UNREAD_SECONDS(
         "claude.code.unread.seconds", 4, 1, null, TuningSection.AGENTS, TuningUnit.SECONDS,

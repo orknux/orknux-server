@@ -81,6 +81,8 @@ class McpAPI(
     private val web: io.mszymanski.orknux.server.security.WebProperties,
     /** Who connects, from where, and what they call - what Admin -> MCP and a workspace's MCP page show. */
     private val sessions: McpSessions,
+    /** How to connect Orknux the other way round, to the Claude Code reading this: offered as a resource and a prompt. */
+    private val claudeCode: ClaudeCodeGuide,
 ) {
 
     /**
@@ -183,9 +185,9 @@ class McpAPI(
                 ok(id, answered)
             }
             "ping" -> done(ok(id, emptyMap<String, Any>()))
-            "prompts/list" -> done(ok(id, mapOf("prompts" to offered(workspaceId).map { (name, skill) -> prompt(name, skill) })))
+            "prompts/list" -> done(ok(id, mapOf("prompts" to offered(workspaceId).map { (name, skill) -> prompt(name, skill) } + guidePrompt(workspaceId))))
             "prompts/get" -> done(read(body.path("params").path("name").stringValue(null), promptGot(id, workspaceId, body.path("params"))))
-            "resources/list" -> done(ok(id, mapOf("resources" to offered(workspaceId).map { (_, skill) -> resource(skill) })))
+            "resources/list" -> done(ok(id, mapOf("resources" to offered(workspaceId).map { (_, skill) -> resource(skill) } + guideResource())))
             // No templates: every skill is listed by its own address.
             "resources/templates/list" -> done(ok(id, mapOf("resourceTemplates" to emptyList<Any>())))
             "resources/read" -> done(read(body.path("params").path("uri").stringValue(null), resourceRead(id, workspaceId, body.path("params"))))
@@ -238,8 +240,46 @@ class McpAPI(
         put("mimeType", MARKDOWN)
     }
 
+    /**
+     * The My Claude Code guide as a prompt, a slash command in Claude Code -
+     * unless a skill of the workspace already took its name, which keeps it.
+     */
+    private fun guidePrompt(workspaceId: Long): List<Map<String, Any>> =
+        if (guideNamedBySkill(workspaceId)) {
+            emptyList()
+        } else {
+            listOf(
+                mapOf(
+                    "name" to ClaudeCodeGuide.NAME,
+                    "title" to ClaudeCodeGuide.TITLE,
+                    "description" to ClaudeCodeGuide.DESCRIPTION,
+                    "arguments" to emptyList<Any>(),
+                ),
+            )
+        }
+
+    private fun guideNamedBySkill(workspaceId: Long): Boolean =
+        offered(workspaceId).any { it.first.equals(ClaudeCodeGuide.NAME, ignoreCase = true) }
+
+    private fun guideResource(): Map<String, Any> = mapOf(
+        "uri" to ClaudeCodeGuide.URI,
+        "name" to ClaudeCodeGuide.NAME,
+        "title" to ClaudeCodeGuide.TITLE,
+        "description" to ClaudeCodeGuide.DESCRIPTION,
+        "mimeType" to MARKDOWN,
+    )
+
     private fun promptGot(id: JsonNode, workspaceId: Long, params: JsonNode): ResponseEntity<Any> {
         val asked = params.path("name").stringValue(null).orEmpty()
+        if (asked.equals(ClaudeCodeGuide.NAME, ignoreCase = true) && !guideNamedBySkill(workspaceId)) {
+            return ok(
+                id,
+                mapOf(
+                    "description" to ClaudeCodeGuide.DESCRIPTION,
+                    "messages" to listOf(mapOf("role" to "user", "content" to mapOf("type" to "text", "text" to claudeCode.page()))),
+                ),
+            )
+        }
         val skill = offered(workspaceId).firstOrNull { it.first.equals(asked, ignoreCase = true) }?.second
             ?: return ResponseEntity.ok(error(id, INVALID_PARAMS, "There is no prompt called $asked"))
         return ok(
@@ -256,6 +296,9 @@ class McpAPI(
 
     private fun resourceRead(id: JsonNode, workspaceId: Long, params: JsonNode): ResponseEntity<Any> {
         val asked = params.path("uri").stringValue(null).orEmpty()
+        if (asked == ClaudeCodeGuide.URI) {
+            return ok(id, mapOf("contents" to listOf(mapOf("uri" to asked, "mimeType" to MARKDOWN, "text" to claudeCode.page()))))
+        }
         val skill = offered(workspaceId).firstOrNull { uriOf(it.second) == asked }?.second
             ?: return ResponseEntity.ok(error(id, RESOURCE_NOT_FOUND, "There is no resource at $asked"))
         return ok(id, mapOf("contents" to listOf(mapOf("uri" to asked, "mimeType" to MARKDOWN, "text" to skill.content))))
@@ -290,6 +333,9 @@ class McpAPI(
             "workflows, its runs and its agents. Everything that has a page comes back with a `url`; " +
             "use it when you refer to something, and never invent one. The workspace's skills - how it " +
             "goes about things - are offered as prompts and as resources. " +
+            // The other direction, for the client this most often is.
+            "If you are Claude Code, the resource ${ClaudeCodeGuide.URI} (also the prompt ${ClaudeCodeGuide.NAME}) " +
+            "says how to connect Orknux back to this session, so an Orknux chat is answered by you (My Claude Code). " +
             // How a file reaches a tool that sends one: by key, the bytes uploaded rather than typed.
             "A tool that sends a file takes a contentKey, never the file's content: upload the file's " +
             "bytes as they are - curl --data-binary @report.pdf -H \"Authorization: Bearer <your token>\" " +

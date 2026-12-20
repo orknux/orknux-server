@@ -263,8 +263,10 @@ class SubagentGrantRequestTest(
         ).execute().errors().verify()
         send(chatId, "you can use haiku now")
 
-        assertThat(received).hasSize(2)
-        val (first, second) = received.map { mapper.readTree(it).path("messages").values().toList() }
+        // The turns' own requests, which carry the tools: the chat's title is asked for beside the first.
+        val turns = received.filter { mapper.readTree(it).has("tools") }
+        assertThat(turns).hasSize(2)
+        val (first, second) = turns.map { mapper.readTree(it).path("messages").values().toList() }
         // The frame kept: the system turn goes out as it did.
         assertThat(second.first().path("content").asString()).isEqualTo(first.first().path("content").asString())
         val said = second.map { it.path("content").asString() }.filter { it.contains("Your permissions changed") }

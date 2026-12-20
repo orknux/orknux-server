@@ -173,6 +173,30 @@ class TaskAPITest(
         ).execute().path("workspaceTasks.totalElements").entity(Int::class.java).isEqualTo(0)
     }
 
+    /** Who is doing it: the list narrowed to one agent's tasks, alone and with the state filter. */
+    @Test
+    fun `tasks can be narrowed to the agent doing them`() {
+        val mine = parked("Mine")
+        tasks.save(requireNotNull(tasks.findById(mine).orElse(null)).also { it.agentId = agentId })
+        val other = requireNotNull(
+            agents.save(Agent(workspaceId = workspaceId, name = "Other worker", type = AgentType.LLM, modelId = modelId)).id,
+        )
+        val theirs = parked("Theirs")
+        tasks.save(requireNotNull(tasks.findById(theirs).orElse(null)).also { it.agentId = other })
+
+        graphQlTester.document(
+            """query { workspaceTasks(workspaceId: $workspaceId, agentId: $agentId) { totalElements content { id } } }""",
+        ).execute()
+            .path("workspaceTasks.totalElements").entity(Int::class.java).isEqualTo(1)
+            .path("workspaceTasks.content[*].id").entityList(Long::class.java).containsExactly(mine)
+        graphQlTester.document(
+            """query { workspaceTasks(workspaceId: $workspaceId, agentId: $other, status: WAITING, search: "the") { totalElements } }""",
+        ).execute().path("workspaceTasks.totalElements").entity(Int::class.java).isEqualTo(1)
+        graphQlTester.document(
+            """query { workspaceTasks(workspaceId: $workspaceId, agentId: $other, status: DONE) { totalElements } }""",
+        ).execute().path("workspaceTasks.totalElements").entity(Int::class.java).isEqualTo(0)
+    }
+
     /**
      * What a task has spent, for its page's header: its session's tokens, the
      * cached share and the price - one task and a list of them alike, the list

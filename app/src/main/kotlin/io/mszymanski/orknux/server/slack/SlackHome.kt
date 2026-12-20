@@ -159,6 +159,9 @@ class SlackHome(
 
     companion object {
         const val HOME = "home"
+        /** Pair on the Home tab: the Chrome extension's, and the desktop app's. */
+        const val PAIR_CHROME = io.mszymanski.orknux.connector.connection.SlackListener.CHOICE_PREFIX + "home-pair-chrome"
+        const val PAIR_DESKTOP = io.mszymanski.orknux.connector.connection.SlackListener.CHOICE_PREFIX + "home-pair-desktop"
 
         private fun view(fill: (ArrayNode) -> Unit): String {
             val factory = JsonNodeFactory.instance
@@ -181,6 +184,22 @@ class SlackHome(
             val button = addObject().put("type", "actions").putArray("elements").addObject()
                 .put("type", "button").put("action_id", actionId).put("url", url)
             button.putObject("text").put("type", "plain_text").put("text", label)
+        }
+
+        /**
+         * A line, and under it Install and Pair - both links. Pair opens Orknux's own
+         * Connected clients page, where the person, signed in, makes the pairing code:
+         * pressed on this tab, an action that posted the code into the direct message
+         * left them looking at a Home tab where nothing seemed to happen. No pairing
+         * link is put in this view, which stays up for as long as Slack keeps it.
+         */
+        private fun ArrayNode.sectionThenInstallAndPair(markdown: String, installUrl: String, installAction: String, pairAction: String, pairUrl: String) {
+            section(markdown)
+            val elements = addObject().put("type", "actions").putArray("elements")
+            elements.addObject().put("type", "button").put("action_id", installAction).put("url", installUrl)
+                .putObject("text").put("type", "plain_text").put("text", "Install")
+            elements.addObject().put("type", "button").put("action_id", pairAction).put("url", pairUrl).put("style", "primary")
+                .putObject("text").put("type", "plain_text").put("text", "Pair")
         }
 
         /** A line with a button at its end - a link drawn as Slack draws a button, never an action Orknux answers. */
@@ -211,18 +230,18 @@ class SlackHome(
                 "In a direct message with me, I can use your own Chrome and your computer for you, and keep what you " +
                     "ask me to remember in your private memories - nobody else sees them.",
             )
-            // What each of the person's clients is doing now. No pairing link here: that stays in the DM's buttons.
+            // What each of the person's clients is doing now. No pairing link here: Pair opens Orknux, which makes one.
             blocks.addObject().put("type", "divider")
             blocks.section("*Your clients*")
             if (clients.browser) blocks.section(":white_check_mark: *Chrome extension* - connected")
-            else blocks.sectionThenButton(
-                ":white_circle: *Chrome extension* - not connected. Install it, then connect it from its side panel.",
-                "Install", clients.browserInstall, io.mszymanski.orknux.connector.connection.SlackListener.CHOICE_PREFIX + "home-install-chrome",
+            else blocks.sectionThenInstallAndPair(
+                ":white_circle: *Chrome extension* - not connected. Install it, then press Pair: Orknux opens, Connect a client makes the code, and the extension's side panel takes it.",
+                clients.browserInstall, io.mszymanski.orknux.connector.connection.SlackListener.CHOICE_PREFIX + "home-install-chrome", PAIR_CHROME, "$server/preferences#clients",
             )
             if (clients.desktop != null) blocks.section(":white_check_mark: *Orknux for Windows / Linux* - connected (${clients.desktop})")
-            else blocks.sectionThenButton(
-                ":white_circle: *Orknux for Windows / Linux* - not connected. Install it, then pair it.",
-                "Install", clients.desktopInstall, io.mszymanski.orknux.connector.connection.SlackListener.CHOICE_PREFIX + "home-install-desktop",
+            else blocks.sectionThenInstallAndPair(
+                ":white_circle: *Orknux for Windows / Linux* - not connected. Install it, then press Pair: Orknux opens, Connect a client makes the code, and the app takes it.",
+                clients.desktopInstall, io.mszymanski.orknux.connector.connection.SlackListener.CHOICE_PREFIX + "home-install-desktop", PAIR_DESKTOP, "$server/preferences#clients",
             )
             blocks.section(
                 if (clients.claudeCode) ":white_check_mark: *My Claude Code* - connected"

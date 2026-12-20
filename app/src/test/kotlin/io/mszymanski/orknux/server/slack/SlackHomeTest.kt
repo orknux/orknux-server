@@ -131,8 +131,13 @@ class SlackHomeTest(
 
         val view = mapper.readTree(requireNotNull(published.single()["view"]))
         assertThat(view.toString()).contains("Linked to Orknux", "*alice*", "/preferences#slack")
-        // No Link my account for somebody linked; the buttons left are installs and adding a server, each a plain link.
+        // No Link my account for somebody linked. Every button is a plain link: installs, adding a server, and
+        // Pair for each client not connected - which opens Orknux's Connected clients, and carries no pairing code.
         assertThat(buttons(view).map { it.path("action_id").asString("") }).doesNotContain(SlackLinkButtons.ACTION)
+        val pairs = listOf(SlackHome.PAIR_CHROME, SlackHome.PAIR_DESKTOP)
+        assertThat(buttons(view).map { it.path("action_id").asString("") }).containsAll(pairs)
+        assertThat(buttons(view).filter { it.path("action_id").asString("") in pairs })
+            .allMatch { it.path("url").asString("").endsWith("/preferences#clients") }
         assertThat(buttons(view)).allMatch { it.path("url").asString("").startsWith("http") }
         assertThat(offers.findAll()).describedAs("no link made for somebody already linked").isEmpty()
     }

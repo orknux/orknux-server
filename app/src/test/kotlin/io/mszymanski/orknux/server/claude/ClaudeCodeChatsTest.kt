@@ -88,6 +88,7 @@ class ClaudeCodeChatsTest(
         running.set(false)
         plugin?.join(10_000)
         tunables.set(Tunable.CLAUDE_CODE_UNREAD_SECONDS, null, "test")
+        tunables.set(Tunable.CLAUDE_CODE_TURN_SECONDS, null, "test")
     }
 
     /** Waits until [condition] holds, rather than guessing how long it takes; fails saying [what] never happened. */
@@ -458,6 +459,33 @@ class ClaudeCodeChatsTest(
         } finally {
             generations.release(chatId, generation)
         }
+    }
+
+    @Test
+    fun `a turn is waited for as long as Claude Code keeps reporting tools, not ended by the clock`() {
+        // The shortest wait there is, and work that goes on past it while it keeps reporting.
+        tunables.set(Tunable.CLAUDE_CODE_TURN_SECONDS, 10, "test")
+        val chat = chat()
+        val chatId = requireNotNull(chat.id).toString()
+        connect()
+        val waiting = CompletableFuture.supplyAsync { bridge.ask(chat, "a long job", Hangup()) }
+        awaitTurn(chat)
+        eventually("Claude Code taking the message") { messagesReceived().isNotEmpty() }
+
+        val began = System.currentTimeMillis()
+        var call = 0
+        while (System.currentTimeMillis() - began < 14_000) {
+            call += 1
+            val id = "toolu_long_$call"
+            post("/api/claude/activity", mapOf("phase" to "start", "id" to id, "tool" to "Bash", "summary" to "step $call", "chat_id" to chatId))
+            Thread.sleep(3_000)
+            post("/api/claude/activity", mapOf("phase" to "end", "id" to id, "tool" to "Bash", "summary" to "", "chat_id" to chatId))
+        }
+        // Past the ten seconds from the start, and still waiting: it was heard from all along.
+        assertThat(waiting.isDone).describedAs("the turn is still waiting").isFalse()
+
+        post("/api/claude/replies", mapOf("chat_id" to chatId, "text" to "Done at last."))
+        assertThat(waiting.get(5, TimeUnit.SECONDS)).isEqualTo("Done at last.")
     }
 
     @Test

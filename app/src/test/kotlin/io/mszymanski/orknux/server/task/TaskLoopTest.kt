@@ -5,7 +5,9 @@ import io.mszymanski.orknux.connector.model.LlmModelRepository
 import io.mszymanski.orknux.connector.model.ModelProviderRepository
 import io.mszymanski.orknux.server.agent.AgentRepository
 import io.mszymanski.orknux.server.attachment.InstallationSettings
+import io.mszymanski.orknux.server.issue.Issue
 import io.mszymanski.orknux.server.issue.IssueNewsKind
+import io.mszymanski.orknux.server.issue.IssueRepository
 import io.mszymanski.orknux.server.issue.IssueNewsRepository
 import io.mszymanski.orknux.server.llm.LlmSessionEvent
 import io.mszymanski.orknux.server.llm.LlmSessionEventKind
@@ -67,6 +69,7 @@ class TaskLoopTest(
     @Autowired val workspaces: WorkspaceRepository,
     @Autowired val audit: WorkspaceAuditRepository,
     @Autowired val settings: InstallationSettings,
+    @Autowired val issueRows: IssueRepository,
 ) {
 
     private var workspaceId: Long = 0
@@ -82,6 +85,7 @@ class TaskLoopTest(
         requests.deleteAll()
         tasks.deleteAll()
         news.deleteAll()
+        issueRows.deleteAll()
         events.deleteAll()
         sessions.deleteAll()
         agents.deleteAll()
@@ -122,6 +126,56 @@ class TaskLoopTest(
         assertThat(log.first { it.kind == LlmSessionEventKind.USER }.content).isEqualTo(PROMPT)
         assertThat(log.map { it.content.orEmpty() + it.result.orEmpty() })
             .anyMatch { it.contains("The report is in /tmp/report.md") }
+    }
+
+    /**
+     * Code is delivered where somebody can look at it: a task's standing instructions say to open a pull
+     * request, or push a branch and give the diff, unless the task says otherwise - an agent once left its
+     * work as commits on a box that was then cleaned away.
+     */
+    @Test
+    fun `a task is told to deliver code as a pull request or a diff`() {
+        val taskId = taskFor(serve { finishing("Done.") })
+
+        loop.advance(taskId)
+
+        val sent = received.first()
+        assertThat(sent).contains("delivered as a pull request").contains("gh pr create").contains("git diff")
+            .contains("Commits left only on a machine are not delivered")
+    }
+
+    /**
+     * A task started from an issue hangs its pull request on that issue - with the tool, where the agent
+     * holds it, and otherwise by saying it in the summary so a person can. Only a tool it holds is named.
+     */
+    @Test
+    fun `a task on an issue is told to link its pull request to the issue`() {
+        val issueId = requireNotNull(
+            issueRows.save(Issue(workspaceId = workspaceId, number = 42, title = "Fix the webhook", reporter = "alice")).id,
+        )
+        val taskId = taskFor(serve { finishing("Done.") }, issueId = issueId)
+        val agent = agents.findAll().single()
+        agent.orknuxAccess = true
+        agents.save(agent)
+
+        loop.advance(taskId)
+
+        assertThat(received).anyMatch {
+            it.contains("This task works on issue #42") && it.contains("orknux_update_issue (issue 42, add_links)")
+        }
+    }
+
+    @Test
+    fun `a task on an issue without the orknux tools is told to put the link in its summary`() {
+        val issueId = requireNotNull(
+            issueRows.save(Issue(workspaceId = workspaceId, number = 43, title = "Fix the cron", reporter = "alice")).id,
+        )
+        val taskId = taskFor(serve { finishing("Done.") }, issueId = issueId)
+
+        loop.advance(taskId)
+
+        val sent = received.filter { it.contains("This task works on issue #43") }
+        assertThat(sent).isNotEmpty().allMatch { it.contains("add it to the issue's Links") && !it.contains("add_links") }
     }
 
     /**
@@ -260,7 +314,9 @@ class TaskLoopTest(
         received.clear()
         loop.advance(taskId)
         assertThat(received).isNotEmpty()
-        assertThat(received.last()).contains("orknux_workflows")
+        // A request of that turn offers it - not "the last request seen", which on a slower engine can be
+        // another test's task still finishing its own turn in the background.
+        assertThat(received).anyMatch { it.contains("orknux_workflows") }
     }
 
     /**
@@ -809,7 +865,7 @@ class TaskLoopTest(
         messages.save(TaskMessage(taskId = taskId, saidBy = by, body = body))
     }
 
-    private fun taskFor(endpoint: String, turns: Int = 10): Long {
+    private fun taskFor(endpoint: String, turns: Int = 10, issueId: Long? = null): Long {
         val modelId = model(endpoint)
         val agentId = agent("Worker", modelId)
         val task = tasks.save(
@@ -822,6 +878,7 @@ class TaskLoopTest(
                 createdBy = "alice",
                 turnsAllowed = turns,
                 secondsAllowed = 600,
+                issueId = issueId,
             ),
         )
         val id = requireNotNull(task.id)
