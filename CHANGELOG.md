@@ -64,6 +64,11 @@ have failed.
 
 ### 🐛 Fixed
 
+- An issue lists the tasks it started on its own page whether or not an agent still holds it; it used to show them only once the issue was closed or handed to a person.
+- The task list's columns line up on every row; a row that could be deleted pushed its columns out of line with the header.
+- Beside an open issue the board keeps its title and its surface reaches the bottom of its tallest column.
+- In a channel, reactions and replies sit under a message's highlight rather than on it, never beside a message of your own, and a picture sent alone draws no empty bubble.
+- Issue type badges are snug around their word and no longer stretch under the type picker.
 - Stop in a channel holds: an agent you stop answers nothing more there until somebody names it. It used to be woken again by the very next post - often a reply to the Stop - and was working seconds later.
 - **A task whose turn keeps failing no longer spins.** It is tried again after a pause instead of at once. The pause is `ORKNUX_TUNING_TASK_FAILURE_RETRY_SECONDS`, 30 seconds by default.
 - **Imported Claude chats keep their message times.** Every imported message used to show the moment of the import.
