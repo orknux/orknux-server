@@ -5,6 +5,7 @@ import com.fasterxml.jackson.annotation.JsonProperty
 import io.temporal.activity.ActivityInterface
 import io.temporal.activity.ActivityMethod
 import io.temporal.activity.ActivityOptions
+import io.temporal.failure.ActivityFailure
 import io.temporal.common.RetryOptions
 import io.temporal.workflow.Workflow
 import io.temporal.workflow.WorkflowInterface
@@ -49,6 +50,12 @@ data class TaskPlan @JsonCreator constructor(
      * started. Null - a task started before this - keeps the worker's timeout.
      */
     @JsonProperty("turnTimeoutSeconds") val turnTimeoutSeconds: Long? = null,
+    /**
+     * How long a turn may go without its worker saying it is alive, from Admin
+     * Settings' step heartbeat as the task started. Null or zero is none, as
+     * for a task started before this. Issue #28.
+     */
+    @JsonProperty("heartbeatSeconds") val heartbeatSeconds: Long? = null,
 )
 
 /** What one turn did, as the workflow needs to know it. */
@@ -59,6 +66,8 @@ data class TaskTurnReport @JsonCreator constructor(
     @JsonProperty("askAgainAfterSeconds") val askAgainAfterSeconds: Long? = null,
     /** The Step timeout as the installation has it now, for the next turn; history, so a replay reads it back. */
     @JsonProperty("turnTimeoutSeconds") val turnTimeoutSeconds: Long? = null,
+    /** The heartbeat as the installation has it now, for the next turn; history, so a replay reads it back. */
+    @JsonProperty("heartbeatSeconds") val heartbeatSeconds: Long? = null,
 )
 
 @ActivityInterface
@@ -83,13 +92,61 @@ class TaskActivitiesImpl(
     private val recovery: io.mszymanski.orknux.workflow.execution.StepRecovery,
 ) : TaskActivities {
 
+    /**
+     * Says the turn is still being worked on, while it is. Issue #28.
+     *
+     * A server killed in the middle of a turn cannot say it died, so without
+     * this the only thing that noticed was the turn's whole timeout - half an
+     * hour of a task reading Working with nothing running it. With a heartbeat
+     * Temporal notices within the timeout of it, and the workflow takes the
+     * turn again. Off the activity's thread, which is inside a model call that
+     * may not come back for minutes.
+     */
+    private val heart = java.util.concurrent.Executors.newSingleThreadScheduledExecutor { runnable ->
+        Thread(runnable, "orknux-task-heartbeat").apply { isDaemon = true }
+    }
+
+    @jakarta.annotation.PreDestroy
+    fun shutdown() {
+        heart.shutdownNow()
+    }
+
     override fun advanceTask(plan: TaskPlan): TaskTurnReport {
+        val beating = heartbeat()
+        try {
+            return turn(plan)
+        } finally {
+            beating?.cancel(false)
+        }
+    }
+
+    private fun heartbeat(): java.util.concurrent.ScheduledFuture<*>? {
+        val context = runCatching { io.temporal.activity.Activity.getExecutionContext() }.getOrNull() ?: return null
+        val timeout = context.info.heartbeatTimeout
+        if (timeout == null || timeout.isZero || timeout.isNegative) return null
+        // A third of the timeout apart, so two can be lost before Temporal counts the worker dead.
+        val every = (timeout.toMillis() / 3).coerceAtLeast(MIN_BEAT_MILLIS)
+        return heart.scheduleAtFixedRate({ context.heartbeat(null) }, 0, every, java.util.concurrent.TimeUnit.MILLISECONDS)
+    }
+
+    private fun turn(plan: TaskPlan): TaskTurnReport {
         val timeout = recovery.stepTimeoutSeconds()
+        val beat = recovery.stepHeartbeatSeconds()
         return when (val turn = loop.advance(plan.taskId)) {
-            is TaskTurn.Working -> TaskTurnReport(going = true, turnTimeoutSeconds = timeout)
-            is TaskTurn.Parked -> TaskTurnReport(going = true, askAgainAfterSeconds = turn.after.toSeconds(), turnTimeoutSeconds = timeout)
+            is TaskTurn.Working -> TaskTurnReport(going = true, turnTimeoutSeconds = timeout, heartbeatSeconds = beat)
+            is TaskTurn.Parked -> TaskTurnReport(
+                going = true,
+                askAgainAfterSeconds = turn.after.toSeconds(),
+                turnTimeoutSeconds = timeout,
+                heartbeatSeconds = beat,
+            )
             is TaskTurn.Over -> TaskTurnReport(going = false)
         }
+    }
+
+    private companion object {
+        /** However short the timeout, not a heartbeat call in a tight loop. */
+        const val MIN_BEAT_MILLIS = 200L
     }
 }
 
@@ -111,38 +168,67 @@ class TaskWorkflowImpl : TaskWorkflow {
 
     private val activities = Workflow.newActivityStub(TaskActivities::class.java)
 
-    /** One stub per turn timeout the task has used, since a stub's options are fixed when it is made. */
-    private val timed = mutableMapOf<Long, TaskActivities>()
+    /** One stub per turn timeout and heartbeat the task has used, since a stub's options are fixed when it is made. */
+    private val timed = mutableMapOf<Pair<Long?, Long?>, TaskActivities>()
 
     /**
-     * A turn held to Admin Settings' Step timeout, or the worker's own where no
-     * number came with the plan. Built whole rather than over the worker's
-     * defaults, which a stub's options are not merged with - so the one attempt
-     * the registration gives a turn is said again here.
+     * A turn held to Admin Settings' Step timeout and heartbeat, or the worker's
+     * own where no number came with the plan. Built whole rather than over the
+     * worker's defaults, which a stub's options are not merged with - so the one
+     * attempt the registration gives a turn is said again here.
      */
-    private fun turnActivities(seconds: Long?): TaskActivities {
-        val limit = seconds?.takeIf { it > 0 } ?: return activities
-        return timed.getOrPut(limit) {
-            Workflow.newActivityStub(
-                TaskActivities::class.java,
-                ActivityOptions.newBuilder()
-                    .setStartToCloseTimeout(Duration.ofSeconds(limit))
-                    .setRetryOptions(RetryOptions.newBuilder().setMaximumAttempts(1).build())
-                    .build(),
-            )
+    private fun turnActivities(seconds: Long?, heartbeat: Long?): TaskActivities {
+        val limit = seconds?.takeIf { it > 0 }
+        val beat = heartbeat?.takeIf { it > 0 }
+        if (limit == null && beat == null) return activities
+        return timed.getOrPut(limit to beat) {
+            val options = ActivityOptions.newBuilder()
+                .setStartToCloseTimeout(Duration.ofSeconds(limit ?: DEFAULT_TURN_SECONDS))
+                .setRetryOptions(RetryOptions.newBuilder().setMaximumAttempts(1).build())
+            beat?.let { options.setHeartbeatTimeout(Duration.ofSeconds(it)) }
+            Workflow.newActivityStub(TaskActivities::class.java, options.build())
         }
     }
 
     override fun run(plan: TaskPlan) {
         var timeout = plan.turnTimeoutSeconds
+        var heartbeat = plan.heartbeatSeconds
+        var lost = 0
         while (true) {
-            val turn = turnActivities(timeout).advanceTask(plan)
+            val turn = try {
+                turnActivities(timeout, heartbeat).advanceTask(plan)
+            } catch (failure: ActivityFailure) {
+                /*
+                 * The worker taking the turn died or went quiet - a restart is
+                 * the ordinary cause - and the activity was written off. The turn
+                 * is not on the row and the loop is written to be entered again,
+                 * so the next one starts from what the log says, and the task
+                 * goes on rather than ending the workflow with its row saying
+                 * RUNNING for ever. A turn that keeps failing is not a restart,
+                 * so a few in a row end it. Issue #28.
+                 */
+                if (++lost > MAX_LOST_TURNS) throw failure
+                Workflow.sleep(Duration.ofSeconds(LOST_TURN_PAUSE_SECONDS))
+                continue
+            }
+            lost = 0
             turn.turnTimeoutSeconds?.let { timeout = it }
+            turn.heartbeatSeconds?.let { heartbeat = it }
             // Nothing is returned. Which of the four endings it reached is on
             // the task's own row, and a second answer here could only ever be
             // the same fact written twice.
             if (!turn.going) return
             turn.askAgainAfterSeconds?.let { Workflow.sleep(Duration.ofSeconds(it)) }
         }
+    }
+
+    private companion object {
+        /** A turn's timeout where only a heartbeat was given; the installation's own default. */
+        const val DEFAULT_TURN_SECONDS = 1800L
+
+        /** Turns in a row that may be lost before the workflow gives up. */
+        const val MAX_LOST_TURNS = 3
+
+        const val LOST_TURN_PAUSE_SECONDS = 5L
     }
 }

@@ -67,6 +67,7 @@ class TaskLoopTest(
     @Autowired val workspaces: WorkspaceRepository,
     @Autowired val audit: WorkspaceAuditRepository,
     @Autowired val settings: InstallationSettings,
+    @Autowired val shutdown: TaskShutdown,
 ) {
 
     private var workspaceId: Long = 0
@@ -769,6 +770,66 @@ class TaskLoopTest(
             release.countDown()
             turn.join(HELD_SECONDS * 1_000)
         }
+    }
+
+    /**
+     * A task a restart cut off is told so, once. Issue #28.
+     *
+     * Its log was last written by a process that is gone, so what the model
+     * reads next says the server restarted and its box sessions may be gone.
+     */
+    @Test
+    fun `a task whose log was last written before this process started is told the server restarted`() {
+        val taskId = taskFor(serve { finishing("Carried on.") })
+        // Mid-turn when the last process stopped: RUNNING, which is what a restart leaves.
+        tasks.findByIdOrNull(taskId)!!.let {
+            it.status = TaskStatus.RUNNING
+            tasks.save(it)
+        }
+        // The process that wrote the log is the one before.
+        Thread.sleep(20)
+        shutdown.cameUp()
+
+        assertThat(loop.advance(taskId)).isEqualTo(TaskTurn.Over)
+
+        assertThat(received.last()).contains("The server was restarted while you were working")
+        assertThat(received.last()).contains("Box sessions you opened may be gone")
+        val said = events.findAll().filter { it.sessionId == tasks.findByIdOrNull(taskId)?.sessionId }
+        assertThat(said.filter { it.kind == LlmSessionEventKind.USER && it.content?.contains("server was restarted") == true })
+            .describedAs("said once").hasSize(1)
+    }
+
+    /** And one that has been writing since this process started is not. */
+    @Test
+    fun `a task working in this process is not told anything about a restart`() {
+        val taskId = taskFor(serve { saying("Still going.") })
+
+        assertThat(loop.advance(taskId)).isEqualTo(TaskTurn.Working)
+        assertThat(loop.advance(taskId)).isEqualTo(TaskTurn.Working)
+
+        assertThat(received).noneMatch { it.contains("server was restarted") }
+    }
+
+    /**
+     * A turn cut short because the process is stopping is not the model failing.
+     *
+     * Stopping interrupts the call in flight, which reads as a model that could
+     * not answer - and a task that was mid-turn during an upgrade was written
+     * FAILED. It is left RUNNING, and the turn it was on is not counted.
+     */
+    @Test
+    fun `a turn the server stopped is neither a failure nor a turn used`() {
+        val taskId = taskFor(serveStatus { 400 to """{"error":{"message":"closing"}}""" })
+        shutdown.down()
+        try {
+            assertThat(loop.advance(taskId)).isEqualTo(TaskTurn.Working)
+        } finally {
+            shutdown.cameUp()
+        }
+
+        val task = requireNotNull(tasks.findByIdOrNull(taskId))
+        assertThat(task.status).isEqualTo(TaskStatus.RUNNING)
+        assertThat(task.turnsSpent).isZero()
     }
 
     /** A finished task is not started again by a second delivery of the same turn. */

@@ -88,6 +88,41 @@ class TemporalTaskRecoveryTest {
     }
 
     /**
+     * A turn lost with its worker does not end the task. Issue #28.
+     *
+     * What a restart does to a turn on Temporal: the activity attempt is written
+     * off - by its heartbeat, or its timeout - and the workflow is told. It used
+     * to end there with the row saying RUNNING, which the list draws as Working
+     * for ever. The loop is written to be entered again, so the workflow asks
+     * again, and the task goes on to its end.
+     */
+    @Test
+    fun `a turn lost with its worker is taken again and the task goes on`() {
+        val worker = environment.newWorker(QUEUE)
+        val turns = LosesFirstTurn()
+        val engine = engine(turns)
+        engine.register(worker)
+        environment.start()
+
+        engine.begin(TASK)
+        environment.workflowClient
+            .newUntypedWorkflowStub(TemporalTaskEngine.temporalWorkflowId(TASK))
+            .getResult(Void::class.java)
+
+        assertThat(turns.taken).describedAs("the lost turn and the one after it").isEqualTo(2)
+    }
+
+    /** Fails the first turn the way a worker that died does, and ends on the second. */
+    private class LosesFirstTurn : TaskActivities {
+        var taken = 0
+        override fun advanceTask(plan: TaskPlan): TaskTurnReport {
+            taken += 1
+            if (taken == 1) throw IllegalStateException("the worker went away")
+            return TaskTurnReport(going = false)
+        }
+    }
+
+    /**
      * Ends the loop after one turn; the point is that it is reached at all.
      *
      * One per test rather than shared, so a count read in one is a count that

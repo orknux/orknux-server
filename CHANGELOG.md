@@ -15,6 +15,12 @@ released together, under one version, and a reader who has to hold two
 changelogs side by side to work out what a release contains is a reader we
 have failed.
 
+## Unreleased
+
+### 🐛 Fixed
+
+- **A task mid-turn when the server restarted read Working for ever:** it kept the status RUNNING and nothing took another turn - on 2026-12-20 an upgrade left three tasks like that for an hour. A task a restart cuts off now carries on from its log: a turn the stop interrupted is no longer written down as the model failing, and is not counted against its turns; the engine takes the task up when it starts again, also when the application context is only stopped and started in place; and on Temporal a turn lost with its worker is noticed by a heartbeat (the step heartbeat setting, 30 s) and asked again instead of ending the workflow. The sweep that handed over tasks left QUEUED now also hands over tasks left RUNNING with nothing carrying them, so the list does not show Working for a task nothing is running. The agent is told in its next turn that the server restarted and that its box sessions may be gone. Nothing to do.
+
 ## 1.7.0
 
 ### ✨ Added

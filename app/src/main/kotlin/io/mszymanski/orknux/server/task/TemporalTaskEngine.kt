@@ -102,7 +102,7 @@ class TemporalTaskEngine(
                 .setWorkflowExecutionTimeout(properties.workingTime.plus(properties.patience).plusHours(1))
                 .build(),
         )
-        WorkflowClient.start(workflow::run, TaskPlan(taskId, recovery?.stepTimeoutSeconds()))
+        WorkflowClient.start(workflow::run, TaskPlan(taskId, recovery?.stepTimeoutSeconds(), recovery?.stepHeartbeatSeconds()))
         log.debug("Task {} handed to Temporal", taskId)
     }
 

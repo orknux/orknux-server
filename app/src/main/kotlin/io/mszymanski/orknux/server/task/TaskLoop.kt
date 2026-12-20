@@ -81,6 +81,10 @@ class TaskLoop(
     private val prompt: io.mszymanski.orknux.server.llm.SessionPrompt,
     /** How many times, and how long, a task waits for a model it could not reach. */
     private val tuning: io.mszymanski.orknux.server.tuning.Tuning,
+    /** Whether this process is stopping, and when it last came up; see [TaskShutdown]. */
+    private val shutdown: TaskShutdown,
+    /** Where a task's last word was written, to tell a task a restart left behind. */
+    private val sessionRows: io.mszymanski.orknux.server.llm.LlmSessionRepository,
 ) {
 
     /**
@@ -104,7 +108,7 @@ class TaskLoop(
                 tasks.save(task)
             }
 
-            TaskStatus.RUNNING -> Unit
+            TaskStatus.RUNNING -> restarted(task)
         }
 
         spent(task)?.let { return end(task, TaskStatus.FAILED, it, said = null) }
@@ -141,6 +145,26 @@ class TaskLoop(
             // something another turn will fix, and not a failure of the model.
             end(task, TaskStatus.FAILED, unrunnable.message ?: "it could not be run", said = null)
         }
+    }
+
+    /**
+     * Tells the agent, once, that the server restarted since it last spoke.
+     *
+     * A task that is RUNNING and whose log has not been written to since this
+     * process came up is one a restart cut off: the turn it was on is lost, and
+     * so may be every box session it opened - a box lives in the process or the
+     * container the server held, and `session not found` is what it will meet.
+     * Said in the log as a turn from the machinery, so it is the newest thing the
+     * model reads. Writing it moves the log's last line past the start, which is
+     * what makes it once. Issue #28.
+     */
+    private fun restarted(task: Task) {
+        val up = shutdown.startedAt
+        val session = task.sessionId ?: return
+        val last = sessionRows.findByIdOrNull(session)?.lastEventAt ?: return
+        if (!last.isBefore(up)) return
+        sessions.userSaid(session, TASK, RESTARTED)
+        log.info("Task {} was cut off by a restart and carries on", task.id)
     }
 
     /**
@@ -281,6 +305,19 @@ class TaskLoop(
         }
 
         return when (answer) {
+            /*
+             * The turn was cut short because this process is stopping, which a
+             * model that could not be reached looks exactly like. Not the
+             * task's failure and not a turn it used: it is left RUNNING and the
+             * process that comes up takes it from what the log says. Issue #28.
+             */
+            is ChatCompletion.Failed if shutdown.stopping -> {
+                task.turnsSpent = (task.turnsSpent - 1).coerceAtLeast(0)
+                tasks.save(task)
+                log.info("Task {} was interrupted by the server stopping: {}", taskId, answer.reason)
+                TaskTurn.Working
+            }
+
             /*
              * Text and no `task_done`, which is the agent reporting progress.
              * AgentConversation has already written what it said into the
@@ -603,6 +640,12 @@ class TaskLoop(
         const val RECONSIDER = "You called task_done, but the message above arrived while you were working " +
             "and is the newest word on what is wanted. Take it into account, say what you are doing " +
             "differently, and call task_done again when that is finished."
+
+        /** Said to an agent whose task a restart interrupted; see [restarted]. */
+        const val RESTARTED = "The server was restarted while you were working, so the turn you were on was lost " +
+            "and anything it had not written down with it. Box sessions you opened may be gone as well: " +
+            "if a box tool answers that a session does not exist, open a new one and redo what it held. " +
+            "What is in the log above is what was done. Carry on with the task, and call task_done when it is finished."
 
         /** How many close polls a freshly parked task gets before they lengthen. */
         const val CLOSE_POLLS = 10L

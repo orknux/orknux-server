@@ -153,6 +153,68 @@ class TaskSweepTest(
     }
 
     /**
+     * A task the status says is running and nothing is carrying. Issue #28.
+     *
+     * What a restart leaves on Temporal, where the turn was an activity on a
+     * worker that is gone: the row says RUNNING, so the list says Working, and
+     * the net used to look only at QUEUED. Written into the table, since a
+     * process killed mid-turn leaves exactly this.
+     */
+    @Test
+    fun `a task left running for longer than the interval with nothing carrying it is handed over`() {
+        val id = running(startedAgo = 30)
+
+        assertThat(sweeper.sweep()).isEqualTo(1)
+
+        assertThat(read.await(HANDED_OVER, TimeUnit.SECONDS)).isTrue()
+        assertThat(worked).containsExactly(id)
+    }
+
+    /** And one that has only just started is not a stranded one. */
+    @Test
+    fun `a task that started running a moment ago is left alone`() {
+        running(startedAgo = 0)
+
+        assertThat(sweeper.sweep()).isEqualTo(0)
+        assertThat(worked).isEmpty()
+    }
+
+    /**
+     * And one a worker is in the middle of, however old, is not taken a second time.
+     * The engine's own record is what says so, as for a queued one.
+     */
+    @Test
+    fun `a running task already in hand is not handed over twice`() {
+        val id = running(startedAgo = 30)
+        val held = CountDownLatch(1)
+        val stillGoing = CountDownLatch(1)
+        doAnswer(
+            Answer<TaskTurn> { call ->
+                worked += call.getArgument<Long>(0)
+                held.countDown()
+                stillGoing.await(HELD, TimeUnit.SECONDS)
+                tasks.findByIdOrNull(id)?.let {
+                    it.status = TaskStatus.DONE
+                    tasks.save(it)
+                }
+                TaskTurn.Over
+            },
+        ).`when`(loop).advance(anyLong())
+
+        assertThat(engine.recover(id)).isTrue()
+        assertThat(held.await(HANDED_OVER, TimeUnit.SECONDS)).isTrue()
+        assertThat(sweeper.sweep()).isEqualTo(0)
+        assertThat(worked).containsExactly(id)
+
+        stillGoing.countDown()
+        val finished = Instant.now().plusSeconds(HANDED_OVER)
+        while (tasks.findByIdOrNull(id)?.status != TaskStatus.DONE && Instant.now() < finished) {
+            Thread.sleep(FINISHING)
+        }
+        assertThat(tasks.findByIdOrNull(id)?.status).isEqualTo(TaskStatus.DONE)
+    }
+
+    /**
      * And a task that is merely starting is left alone.
      *
      * Not because picking it up would be unsafe - the engine would refuse it -
@@ -336,6 +398,24 @@ class TaskSweepTest(
                 modelId = modelId,
                 createdBy = "alice",
                 createdAt = since,
+                turnsAllowed = 10,
+                secondsAllowed = 600,
+            ),
+        ).id,
+    )
+
+    /** A task written straight into the table as RUNNING, as a turn cut off by a restart leaves it. */
+    private fun running(startedAgo: Long): Long = requireNotNull(
+        tasks.save(
+            Task(
+                workspaceId = workspaceId,
+                title = "Nothing is running this",
+                prompt = "Carry on",
+                modelId = modelId,
+                status = TaskStatus.RUNNING,
+                createdBy = "alice",
+                createdAt = OffsetDateTime.now().minusMinutes(startedAgo + 1),
+                startedAt = OffsetDateTime.now().minusMinutes(startedAgo),
                 turnsAllowed = 10,
                 secondsAllowed = 600,
             ),

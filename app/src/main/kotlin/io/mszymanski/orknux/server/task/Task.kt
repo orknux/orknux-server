@@ -492,6 +492,17 @@ interface TaskRepository : JpaRepository<Task, Long> {
     fun idsInStateSince(status: TaskStatus, before: OffsetDateTime): List<Long>
 
     /**
+     * Tasks in [status] that started before [before], ids only. #28.
+     *
+     * What [TaskSweeper] reads for RUNNING: a task that has been going for a few
+     * minutes is the one a restart can have left with nothing carrying it, and
+     * [TaskEngine.recover] says whether anything is. A task with no start time
+     * is counted, which is a row nothing has ever worked on.
+     */
+    @Query("select t.id from Task t where t.status = :status and (t.startedAt is null or t.startedAt < :before)")
+    fun idsStartedBefore(status: TaskStatus, before: OffsetDateTime): List<Long>
+
+    /**
      * Which of these sessions a task in [status] is writing into. Issue #448.
      *
      * The tasks' half of the sessions list's status dot, beside the runs' half

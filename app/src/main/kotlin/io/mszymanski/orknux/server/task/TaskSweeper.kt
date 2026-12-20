@@ -156,7 +156,15 @@ class TaskSweeper(
      */
     fun sweep(): Int {
         val cutoff = OffsetDateTime.now().minusMinutes(minutes().toLong())
-        val stranded = tasks.idsInStateSince(TaskStatus.QUEUED, cutoff)
+        /*
+         * Queued too long, and running with nothing carrying it. The second is
+         * what a restart leaves on Temporal, where a task's turn was an activity
+         * on a worker that is gone: the row says RUNNING, so the list says
+         * Working, and nothing looks at it. Issue #28. The engine is what says
+         * whether anything holds it, as for the first.
+         */
+        val stranded = tasks.idsInStateSince(TaskStatus.QUEUED, cutoff) +
+            tasks.idsStartedBefore(TaskStatus.RUNNING, cutoff)
         if (stranded.isEmpty()) return 0
 
         /*
@@ -171,7 +179,7 @@ class TaskSweeper(
                 .onFailure { log.warn("Task {} was left queued and could not be handed over", taskId, it) }
                 .getOrDefault(false)
         }
-        if (taken > 0) log.warn("Handed over {} task(s) left queued since before {}", taken, cutoff)
+        if (taken > 0) log.warn("Handed over {} task(s) left queued or running with nothing carrying them since before {}", taken, cutoff)
         return taken
     }
 
