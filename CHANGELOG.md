@@ -57,6 +57,7 @@ have failed.
 - **A board's sideways scrollbar sat under its tallest column:** the row of columns fills the board's panel, so the scrollbar is at the panel's bottom.
 - **Installing a library from the registry left no audit entry:** Admin -> Libraries' install now writes one ("Library slugs installed from the registry as slugs@1.2.3").
 - **A task's Say something box took one line:** Shift+Enter sent the message. It now starts a new line, as in a chat, and the box grows with what is written; Enter still sends.
+- **A provider with no credits left is no longer treated as a rate limit.** OpenAI's 429 `insufficient_quota` ("You have no credits remaining"), Anthropic's "credit balance is too low" and Gemini's `RESOURCE_EXHAUSTED` with billing wording were waited out and asked again - five times, two minutes apart on a task - for something that cannot succeed until a person adds money. The call is now made once and fails for good, saying so ("OpenAI has no credits left for this key - add credits, then ask again.") with the provider's billing link where it gave one; a task stops waiting on it and a chat turn ends with it. A real rate limit - a 429 without that wording, or with a Retry-After - still waits and retries as before.
 
 ## 1.7.0
 
