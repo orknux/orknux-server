@@ -15,6 +15,12 @@ released together, under one version, and a reader who has to hold two
 changelogs side by side to work out what a release contains is a reader we
 have failed.
 
+## Unreleased
+
+### ✨ Added
+
+- **An issue's tasks at a glance:** the issue's side panel lists every task, its agent, state, turns and working time; live activity and requests link straight to the task.
+
 ## 1.7.0
 
 ### ✨ Added
