@@ -9,7 +9,7 @@ import java.sql.DriverManager
 
 /**
  * The migration that gives every existing workspace a skill catalog of its own
- * (Postgres V766, SQLite V445): a workspace with none gets "Workspace skills",
+ * (Postgres V768, SQLite V447): a workspace with none gets "Workspace skills",
  * made by the system and said so in its audit; one that already has catalogs
  * keeps them and gets nothing more.
  *
@@ -98,7 +98,7 @@ class WorkspaceSkillCatalogMigrationTest {
 
     private companion object {
         const val SCHEMA = "skill_catalog_migration"
-        const val POSTGRES_BEFORE = "765"
-        const val SQLITE_BEFORE = "444"
+        const val POSTGRES_BEFORE = "767"
+        const val SQLITE_BEFORE = "446"
     }
 }

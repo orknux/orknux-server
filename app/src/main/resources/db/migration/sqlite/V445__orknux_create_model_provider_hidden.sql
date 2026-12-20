@@ -1,4 +1,4 @@
--- See the Postgres V768: orknux_create_model_provider hidden on every agent.
+-- See the Postgres V766: orknux_create_model_provider hidden on every agent.
 INSERT INTO agent_hidden_tool (agent_id, position, name)
 SELECT a.id,
        coalesce((SELECT max(h.position) FROM agent_hidden_tool h WHERE h.agent_id = a.id), -1) + 1,

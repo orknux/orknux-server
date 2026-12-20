@@ -1,4 +1,4 @@
--- A board's own order of its cards; see the Postgres V767.
+-- A board's own order of its cards; see the Postgres V769.
 CREATE TABLE issue_board_rank (
     id        INTEGER PRIMARY KEY AUTOINCREMENT,
     board_id  INTEGER      NOT NULL REFERENCES issue_board (id) ON DELETE CASCADE,

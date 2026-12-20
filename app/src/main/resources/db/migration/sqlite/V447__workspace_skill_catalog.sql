@@ -1,4 +1,4 @@
--- Postgres V766. Every workspace starts with a skill catalog of its own,
+-- Postgres V768. Every workspace starts with a skill catalog of its own,
 -- "Workspace skills", flagged rather than known by its name so a rename does not
 -- lose it. Additive: a column with a default, and rows only for a workspace that
 -- has no skill catalog at all; one that has catalogs keeps them as they are.
