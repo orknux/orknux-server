@@ -15,6 +15,12 @@ released together, under one version, and a reader who has to hold two
 changelogs side by side to work out what a release contains is a reader we
 have failed.
 
+## Unreleased
+
+### ✨ Added
+
+- **Start by AI, answering a task and stopping it over MCP:** `orknux_start_issue_task` is the issue page's button - the assigned agent set to work on the issue, announced on it and linked back - `orknux_task` reads a task's status, outcome and what it is waiting on, `orknux_answer_task_request` approves or refuses a permission (a box, a tool) or answers a question it parked on, `orknux_say_to_task` is the task page's Say something box, and `orknux_stop_task` stops it. They go through the Tasks page's own mutations, so access, audit entries and grants are the same; reading is offered to every token and the four that change a task only to one that may write.
+
 ## 1.7.0
 
 ### ✨ Added

@@ -245,6 +245,8 @@ class OrknuxTools(
     private val newsTools: NewsTools,
     /** Keeping a file for a few minutes under a key; see [FileTools]. */
     private val fileTools: FileTools,
+    /** Reading a task and the loop from an issue to a stopped one; see [TaskMcpTools]. Issue #16. */
+    private val taskTools: TaskMcpTools,
     private val web: WebProperties,
     private val address: io.mszymanski.orknux.server.security.InstallationAddress,
     private val mapper: ObjectMapper,
@@ -349,7 +351,7 @@ class OrknuxTools(
             .groupBy({ it.first }, { it.second })
 
     private fun everySpec(scope: OrknuxScope): List<ToolSpec> =
-        (ownSpecs(scope) + buildTools.specs(scope) + wireframeTools.specs(scope) + diagramTools.specs(scope) + skillTools.specs(scope) + documentTools.specs(scope) + sheetTools.specs(scope) + fileTools.specs(scope) + manualTools.specs() + feedTools.specs())
+        (ownSpecs(scope) + buildTools.specs(scope) + wireframeTools.specs(scope) + diagramTools.specs(scope) + skillTools.specs(scope) + documentTools.specs(scope) + sheetTools.specs(scope) + fileTools.specs(scope) + taskTools.specs(scope) + manualTools.specs() + feedTools.specs())
 
     /**
      * The module a tool serves, where that module is switched off in Admin ->
@@ -1197,6 +1199,9 @@ class OrknuxTools(
                 access.actingIn(scope.workspaceId, scope.actor) { diagramTools.run(scope, name, arguments) }
             } else if (fileTools.handles(name)) {
                 fileTools.run(scope, name, arguments)
+            } else if (taskTools.handles(name)) {
+                // Through the Tasks page's own mutations, which check access again; see ActingIn.
+                access.actingIn(scope.workspaceId, scope.actor) { taskTools.run(scope, name, arguments) }
             } else if (feedTools.handles(name)) {
                 feedTools.run(scope, name, arguments)
             } else if (sheetTools.handles(name)) {
