@@ -507,11 +507,12 @@ class ModelChatClient(
             if (response.statusCode() !in 200..299) {
                 val body = response.body().reader().use { it.readText() }
                 refused(ready.request, response.statusCode())
+                val spent = outOfCredit(body, response.headers().firstValue("retry-after").isPresent)
                 return ChatCompletion.Failed(
-                    reason(response.statusCode(), body),
-                    permanent = settled(response.statusCode()),
+                    if (spent) outOfCreditSaid(if (ready.anthropic) "Anthropic" else "The provider", body) else reason(response.statusCode(), body),
+                    permanent = spent || settled(response.statusCode()),
                     replyFault = aboutTheCall(body),
-                    rateLimited = response.statusCode() == HTTP_TOO_MANY_REQUESTS,
+                    rateLimited = response.statusCode() == HTTP_TOO_MANY_REQUESTS && !spent,
                 )
             }
 
@@ -1004,7 +1005,10 @@ class ModelChatClient(
             }
             val millis = (System.nanoTime() - started) / 1_000_000
 
-            if (response.statusCode() == HTTP_TOO_MANY_REQUESTS &&
+            // A 429 that says the credit is spent is not a rate limit: no wait helps (#22).
+            val spent = response.statusCode() !in 200..299 &&
+                outOfCredit(response.body(), retryAfterOf(response) != null)
+            if (response.statusCode() == HTTP_TOO_MANY_REQUESTS && !spent &&
                 waitedForRetryAfter(modelId, limits, retryAfterOf(response), attempt)
             ) {
                 attempt++
@@ -1013,10 +1017,14 @@ class ModelChatClient(
             if (response.statusCode() !in 200..299) {
                 refused(ready.request, response.statusCode())
                 return ChatCompletion.Failed(
-                    reason(response.statusCode(), response.body()),
-                    permanent = settled(response.statusCode()),
+                    if (spent) {
+                        outOfCreditSaid(if (ready.anthropic) "Anthropic" else "The provider", response.body())
+                    } else {
+                        reason(response.statusCode(), response.body())
+                    },
+                    permanent = spent || settled(response.statusCode()),
                     replyFault = aboutTheCall(response.body()),
-                    rateLimited = response.statusCode() == HTTP_TOO_MANY_REQUESTS,
+                    rateLimited = response.statusCode() == HTTP_TOO_MANY_REQUESTS && !spent,
                 )
             }
             return wholeAnswer(modelId, ready, response.body(), millis)
@@ -1184,6 +1192,18 @@ class ModelChatClient(
                 call()
             } catch (refused: OpenAIServiceException) {
                 val status = statusOf(refused)
+                // Out of credit is a 429 nobody can wait out (#22).
+                val said = refused.message.orEmpty() + " " + runCatching { refused.body().toString() }.getOrDefault("")
+                val spent = status == HTTP_TOO_MANY_REQUESTS && outOfCredit(said, retryAfterOf(refused) != null)
+                if (spent) {
+                    log.warn("{} answered {}: out of credit", endpoint, status)
+                    return ChatCompletion.Failed(
+                        outOfCreditSaid(shape.provider.name, said),
+                        permanent = true,
+                        replyFault = false,
+                        rateLimited = false,
+                    )
+                }
                 if (status == HTTP_TOO_MANY_REQUESTS &&
                     waitedForRetryAfter(modelId, limits, waitOf(refused, attempt), attempt)
                 ) {
@@ -1218,7 +1238,8 @@ class ModelChatClient(
                 is OpenAiChat.Outcome.Failed -> ChatCompletion.Failed(
                     outcome.reason,
                     outcome.permanent,
-                    rateLimited = !outcome.permanent && RATE_LIMITED.any { it in outcome.reason.lowercase() },
+                    rateLimited = !outcome.permanent && !outOfCredit(outcome.reason, false) &&
+                        RATE_LIMITED.any { it in outcome.reason.lowercase() },
                 )
                 is OpenAiChat.Outcome.Answered -> answered(modelId, outcome, millis)
             }
@@ -2006,6 +2027,36 @@ class ModelChatClient(
         return said.contains("tool call") && (said.contains("parse") || said.contains("json"))
     }
 
+    /**
+     * Whether a refusal says the account has no credit left - a 429 (OpenAI's
+     * `insufficient_quota`, "You have no credits remaining"), a 400 (Anthropic's
+     * "credit balance is too low") or Gemini's `RESOURCE_EXHAUSTED` with billing
+     * wording. Nothing a wait can fix: it holds until a person adds money, so it
+     * is a permanent failure and never a rate limit. Issue #22.
+     *
+     * A refusal that names a Retry-After is the provider asking to be tried
+     * again, whatever else it says, and stays a rate limit. Gemini's
+     * `RESOURCE_EXHAUSTED` alone is also a plain rate limit, so it counts only
+     * beside billing or quota wording.
+     */
+    private fun outOfCredit(said: String, hasRetryAfter: Boolean): Boolean {
+        if (hasRetryAfter) return false
+        val text = said.lowercase()
+        if (OUT_OF_CREDIT.any { it in text }) return true
+        return "resource_exhausted" in text && BILLING.any { it in text }
+    }
+
+    /**
+     * What a person is told when the credit is spent: who, what to do, and the
+     * provider's own billing link where its message carried one.
+     */
+    private fun outOfCreditSaid(provider: String, said: String): String {
+        val link = BILLING_LINK.find(said)?.value?.trimEnd('.', ',', ';', ')', '"', '\\')
+        val who = provider.trim().ifEmpty { "The provider" }
+        return "$who has no credits left for this key - add credits, then ask again." +
+            (link?.let { " Billing: $it" } ?: "")
+    }
+
     private fun settled(status: Int): Boolean = when (status) {
         HTTP_TIMEOUT, HTTP_TOO_MANY_REQUESTS -> false
         else -> status < SERVER_ERROR
@@ -2159,6 +2210,20 @@ class ModelChatClient(
 
         /** How a provider says "rate limit" in an error that came inside a 2xx stream. */
         val RATE_LIMITED = listOf("rate limit", "rate_limit", "ratelimit", "\"code\":\"429\"", "too many requests")
+
+        /** How a provider says the account has no credit, whatever the status it says it with. */
+        val OUT_OF_CREDIT = listOf(
+            "insufficient_quota",
+            "no credits remaining",
+            "credit balance is too low",
+            "out of credits",
+        )
+
+        /** What turns Gemini's RESOURCE_EXHAUSTED from a rate limit into a billing problem. */
+        val BILLING = listOf("billing", "credit")
+
+        /** The provider's billing page, where its message names one. */
+        val BILLING_LINK = Regex("""https?://[^\s"'<>]+""")
 
         /** "Please retry after 6 seconds", as Azure words it. */
         val RETRY_AFTER_SAID = Regex("""retry after (\d+) second""", RegexOption.IGNORE_CASE)
