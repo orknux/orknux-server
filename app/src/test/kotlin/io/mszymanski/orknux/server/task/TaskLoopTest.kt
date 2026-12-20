@@ -25,6 +25,9 @@ import org.junit.jupiter.api.Test
 import org.springframework.beans.factory.annotation.Autowired
 import org.springframework.boot.graphql.test.autoconfigure.tester.AutoConfigureGraphQlTester
 import org.springframework.boot.test.context.SpringBootTest
+import org.springframework.boot.test.context.TestConfiguration
+import org.springframework.context.annotation.Bean
+import org.springframework.context.annotation.Primary
 import org.springframework.data.repository.findByIdOrNull
 import org.springframework.graphql.test.tester.ExecutionGraphQlServiceTester
 import org.springframework.security.test.context.support.WithMockUser
@@ -43,6 +46,13 @@ import java.util.concurrent.TimeUnit
  * these deterministic: an engine runs a task on a thread of its own, and a test
  * that waits for one is a test that is either slow or flaky. What an engine adds
  * is when the next turn happens, and that is not what is worth pinning here.
+ *
+ * And the engine is told nothing, which is the other half of that. Approving a
+ * request, answering a question and saying something to a task all end by
+ * nudging the engine, and the engine takes a nudge as it should: it runs the
+ * task's next turn on a worker of its own. Here that was a second turn beside
+ * the one the test was about to take by hand - see [ByHand], which is what
+ * these run on instead.
  *
  * The model is a stub that answers the way a real one would - a tool call, then
  * whatever the tool's result leads to - because everything interesting about a
@@ -339,13 +349,16 @@ class TaskLoopTest(
 
         assertThat(requireNotNull(tasks.findByIdOrNull(taskId)).status).isEqualTo(TaskStatus.RUNNING)
 
-        // And the next turn is actually offered the thing that was granted.
+        // And the next turn is actually offered the thing that was granted:
+        // the turn's own request, found by the words it was resumed with
+        // rather than by being the last one the stub was sent.
         received.clear()
         loop.advance(taskId)
-        assertThat(received).isNotEmpty()
-        // A request of that turn offers it - not "the last request seen", which on a slower engine can be
-        // another test's task still finishing its own turn in the background.
-        assertThat(received).anyMatch { it.contains("orknux_workflows") }
+        val resumed = received.filter { it.contains("has given you orknux") }
+        assertThat(resumed)
+            .describedAs("the turn after the approval asked the model once, with the approval in front of it")
+            .hasSize(1)
+        assertThat(resumed.single()).contains("orknux_workflows")
     }
 
     /**
@@ -952,6 +965,48 @@ class TaskLoopTest(
      */
     private fun said(taskId: Long, body: String = MESSAGE, by: String = "alice") {
         messages.save(TaskMessage(taskId = taskId, saidBy = by, body = body))
+    }
+
+    /**
+     * An engine that hears a nudge and does nothing about it.
+     *
+     * [TaskService.approve], `answer` and `say` each end by nudging the engine,
+     * and the real one - [InlineTaskEngine], which is what the suite runs on -
+     * picks the task up on a worker thread as soon as the decision is
+     * committed. These tests then take the same turn by hand, so the task had
+     * two turns running against one row and one session.
+     *
+     * That is what failed the permission test when this class ran alone on
+     * SQLite. A grant is said to the agent once: the first turn after it is
+     * told what it holds now, and the session's frame records that it was
+     * told. The engine's turn got there first and took the telling, so the
+     * request the test went on to read - its own turn's - carried the approval
+     * and no `orknux_workflows`. Not the engine misbehaving: in production a
+     * task is in the engine's hands for its whole life and nothing else turns
+     * it.
+     *
+     * In the full suite it passed, and by luck. The context it shared with
+     * other classes had been paused and restarted by Spring's context cache by
+     * the time this class ran, and an [InlineTaskEngine] that has been stopped
+     * has shut its workers down and refuses every nudge after. Alone, the
+     * engine was alive.
+     *
+     * Primary rather than the only one, so the real engine is still built by
+     * the context it stands in for. It costs this class a context of its own,
+     * which is the point: nothing here depends on what ran before it.
+     */
+    @TestConfiguration
+    class ByHand {
+
+        @Bean
+        @Primary
+        fun taskEngineThatLeavesTheTurnsToTheTest(): TaskEngine = object : TaskEngine {
+            override fun begin(taskId: Long) = Unit
+
+            override fun nudge(taskId: Long) = Unit
+
+            override fun recover(taskId: Long): Boolean = false
+        }
     }
 
     private fun taskFor(endpoint: String, turns: Int = 10, issueId: Long? = null): Long {
