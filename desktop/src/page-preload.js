@@ -14,6 +14,8 @@ contextBridge.exposeInMainWorld('orknuxDesktop', {
   windowShortcuts: (next, previous) => ipcRenderer.send('desktop:window-shortcuts', String(next), String(previous)),
   // The server this app is connected to, or null where it runs its own; it is what shows Disconnect.
   connectedServer: () => ipcRenderer.sendSync('desktop:connected-server'),
+  // The app's own version, for the footer to show beside the interface's: they are released together but installed apart.
+  appVersion: () => ipcRenderer.sendSync('desktop:app-version'),
   // Asks the person first, in a dialog of the app's: a page cannot do this behind anybody's back.
   disconnect: () => ipcRenderer.send('desktop:disconnect'),
   recordingKeys: (on) => ipcRenderer.send('desktop:recording-keys', on === true),

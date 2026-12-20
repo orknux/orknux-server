@@ -517,6 +517,9 @@ function wire(tab, tabs) {
   contents.ipc.on('desktop:window-shortcuts', (_event, next, previous) => {
     if (fromUs()) tabKeysChosen = { ...tabKeysChosen, ...windowKeys(next, previous) };
   });
+  contents.ipc.on('desktop:app-version', (event) => {
+    event.returnValue = app.getVersion();
+  });
   contents.ipc.on('desktop:connected-server', (event) => {
     event.returnValue = remote !== null && fromUs() ? remote : null;
   });
