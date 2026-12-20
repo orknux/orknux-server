@@ -229,6 +229,14 @@ object ChatParameters {
     fun takesAudio(provider: ModelProvider, model: LlmModel): Boolean =
         model.takesAudio && model.kind == ModelKind.CHAT && takes(provider, TAKES_AUDIO)
 
+    /**
+     * Whether a chat request is asked through the Responses API rather than chat
+     * completions: the provider's own choice, or - where an OpenAI provider
+     * made none - what the request needs. See [OpenAiResponses.speaks].
+     */
+    fun speaksResponses(provider: ModelProvider, model: LlmModel, tools: List<ToolSpec>, turns: List<ChatTurn>): Boolean =
+        OpenAiResponses.speaks(provider, model, tools, turns)
+
     /** Whether [provider] is OpenAI's own API rather than a server imitating its shape. */
     fun isOpenAiItself(provider: ModelProvider): Boolean =
         provider.type == ProviderType.OPENAI && hostedByOpenAi(provider.endpoint)
