@@ -17,6 +17,14 @@ have failed.
 
 ## Unreleased
 
+### ✨ Added
+
+- **A task says when its agent is switched off:** its page header, the Tasks list's state column and the issue's task row read "Paused - gpt-x is switched off" instead of Working, with a link to the agent's settings and a Switch it on button on the task page. The same for a model that is switched off, and for a model that could not be reached and is being tried again. For a script: `paused { kind reason agentId agentName modelId modelName }` on `Task` - the status itself does not change, a paused task is still `RUNNING` - and `agentTasksInFlight(agentId)`.
+
+### 🔧 Changed
+
+- **Switching an agent or a model off pauses its tasks instead of failing them.** A task whose agent was switched off used to end Failed ("… is switched off") at its next turn. It now stands where it is, spends no turns, and carries on by itself when the agent is switched on again - so an agent switched off to stop the work for good needs its tasks stopped as well. Switching an agent off from the Agents list asks first when it has tasks in flight, naming them; `orknux_set_agent_enabled` answers which tasks it paused or resumed; each is a line in the task's log and in the audit.
+
 ### 🐛 Fixed
 
 - **A provider with no credits left is no longer treated as a rate limit.** OpenAI's 429 `insufficient_quota` ("You have no credits remaining"), Anthropic's "credit balance is too low" and Gemini's `RESOURCE_EXHAUSTED` with billing wording were waited out and asked again - five times, two minutes apart on a task - for something that cannot succeed until a person adds money. The call is now made once and fails for good, saying so ("OpenAI has no credits left for this key - add credits, then ask again.") with the provider's billing link where it gave one; a task stops waiting on it and a chat turn ends with it. A real rate limit - a 429 without that wording, or with a Retry-After - still waits and retries as before.
