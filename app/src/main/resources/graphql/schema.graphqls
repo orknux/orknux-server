@@ -694,6 +694,8 @@ type Query {
     skill(id: ID!): Skill
     "The workspace's memory catalogs, by name, each with what it holds."
     memoryCatalogs(workspaceId: ID!): [MemoryCatalog!]!
+    "Reads Claude's own files as memories without writing anything: what the preview shows before the person ticks."
+    previewClaudeMemories(workspaceId: ID!, files: [ClaudeMemoryFileInput!]!): [ClaudeMemoryEntry!]!
     memoryCatalog(id: ID!): MemoryCatalog
     "One memory, by id: what the editor opens, whichever page of its catalog it is on."
     memory(id: ID!): Memory
@@ -2285,6 +2287,8 @@ type Mutation {
     "Deletes the catalog and the memories in it."
     deleteMemoryCatalog(id: ID!): Boolean!
     createMemory(input: CreateMemoryInput!): Memory!
+    "Writes the memories the person ticked, skipping the text the catalog already holds."
+    importClaudeMemories(catalogId: ID!, memories: [ClaudeMemoryEntryInput!]!): ClaudeMemoryImportResult!
     "A copy of a memory in the same catalog, under \"(copy)\"."
     duplicateMemory(id: ID!): Memory!
     updateMemory(id: ID!, input: UpdateMemoryInput!): Memory!
@@ -5278,6 +5282,38 @@ enum MemorySort {
     LAST_MODIFIED
     CREATED
     TITLE
+}
+
+input ClaudeMemoryFileInput {
+    name: String
+    text: String!
+}
+
+type ClaudeMemoryEntry {
+    title: String!
+    content: String!
+    "What the Claude file called it: `user`, `feedback`, `project`, `reference`, `instructions`."
+    sourceType: String!
+    "The Orknux kind it will be filed as - the one kind there is."
+    kind: String!
+    "Which Claude wrote it: `CLAUDE_AI` or `CLAUDE_CODE`."
+    shape: String!
+    "The file it was read from, where it had one."
+    file: String
+}
+
+input ClaudeMemoryEntryInput {
+    title: String!
+    content: String!
+    sourceType: String!
+    kind: String!
+    shape: String!
+}
+
+type ClaudeMemoryImportResult {
+    catalog: String!
+    imported: Int!
+    skipped: Int!
 }
 
 input CreateMemoryInput {

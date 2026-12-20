@@ -19,6 +19,7 @@ class MemoryExceptionResolver : DataFetcherExceptionResolverAdapter() {
             is MemoryCatalogNotRemovableException,
             is MemoryTitleInvalidException,
             is MemoryContentInvalidException,
+            is ClaudeMemoryRefusedException,
             -> ErrorType.BAD_REQUEST
 
             is MemoryCatalogNotFoundException,
