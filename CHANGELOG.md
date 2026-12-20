@@ -17,6 +17,10 @@ have failed.
 
 ## Unreleased
 
+### ✨ Added
+
+- **Wireframes remember your view:** each wireframe opens at the zoom and position you last used in this browser, including after a reload or in another tab. A new wireframe still opens fitted, and Fit is remembered too; the view is yours, not part of the shared drawing.
+
 ### 🐛 Fixed
 
 - **A provider with no credits left is no longer treated as a rate limit.** OpenAI's 429 `insufficient_quota` ("You have no credits remaining"), Anthropic's "credit balance is too low" and Gemini's `RESOURCE_EXHAUSTED` with billing wording were waited out and asked again - five times, two minutes apart on a task - for something that cannot succeed until a person adds money. The call is now made once and fails for good, saying so ("OpenAI has no credits left for this key - add credits, then ask again.") with the provider's billing link where it gave one; a task stops waiting on it and a chat turn ends with it. A real rate limit - a 429 without that wording, or with a Retry-After - still waits and retries as before.
