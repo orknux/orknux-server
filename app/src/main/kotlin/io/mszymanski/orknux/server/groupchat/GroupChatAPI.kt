@@ -1,6 +1,7 @@
 package io.mszymanski.orknux.server.groupchat
 
 import io.mszymanski.orknux.server.agent.AgentRepository
+import io.mszymanski.orknux.server.attachment.view
 import io.mszymanski.orknux.server.security.WorkspaceAccess
 import io.mszymanski.orknux.server.workspace.WorkspaceAuditCategory
 import io.mszymanski.orknux.server.workspace.WorkspaceAuditRecorder
@@ -314,10 +315,16 @@ class GroupChatAPI(
      * are in, and everybody following hears them at once.
      */
     @MutationMapping
-    fun sendGroupChatMessage(@Argument id: Long, @Argument text: String, @Argument replyTo: Int?): GroupChatMessageView {
+    fun sendGroupChatMessage(
+        @Argument id: Long,
+        @Argument text: String,
+        @Argument replyTo: Int?,
+        /** Files uploaded to this channel with `POST /api/group-chats/{id}/attachments`; they go with the message. */
+        @Argument attachmentIds: List<Long>?,
+    ): GroupChatMessageView {
         pages.require(io.mszymanski.orknux.server.modules.OrknuxModule.GROUP_CHATS)
         val group = chats.requireMember(id)
-        val said = chats.sayAsPerson(id, chats.currentUser(), text, replyTo = replyTo)
+        val said = chats.sayAsPerson(id, chats.currentUser(), text, replyTo = replyTo, attachmentIds = attachmentIds.orEmpty())
         val view = GroupChatMessageView.of(said)
         hub.post(id, "message", view)
         // The author of what was quoted is told as a mention tells; an agent among them is woken by heard().
@@ -442,6 +449,8 @@ data class GroupChatMessageView(
     val reactions: List<GroupChatReactionView> = emptyList(),
     /** The message it answers, where it quotes one: a card drawn above its words. */
     val quote: GroupChatQuoteView? = null,
+    /** The pictures and files it came with, as a chat's message shows them. */
+    val attachments: List<io.mszymanski.orknux.server.attachment.ChatAttachmentView> = emptyList(),
 ) {
     companion object {
         fun of(said: GroupSaid, reactions: List<GroupChatReactionView> = emptyList()) = GroupChatMessageView(
@@ -453,6 +462,7 @@ data class GroupChatMessageView(
             at = said.at?.format(DateTimeFormatter.ISO_OFFSET_DATE_TIME),
             reactions = reactions,
             quote = said.quote?.let(GroupChatQuoteView::of),
+            attachments = said.attachments.map { it.view() },
         )
     }
 }

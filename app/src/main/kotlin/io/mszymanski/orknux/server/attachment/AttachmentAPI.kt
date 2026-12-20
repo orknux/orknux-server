@@ -42,6 +42,8 @@ class AttachmentAPI(
     private val downloads: AttachmentDownloads,
     /** A MIDI file rendered as sound, for Play. */
     private val audio: AttachmentAudio,
+    /** Who is in a channel, which is what decides who may have a file sent to it. */
+    private val channels: io.mszymanski.orknux.server.groupchat.GroupChats,
 ) {
 
     /** Several at once, because a file picker hands over several at once. */
@@ -146,6 +148,17 @@ class AttachmentAPI(
     /** The attachment, where this caller may have it; missing otherwise, never forbidden - see [download]. */
     private fun readable(id: Long): ChatAttachment {
         val attachment = attachments.findByIdOrNull(id) ?: throw AttachmentNotFoundException(id)
+        /*
+         * A file sent to a channel is the channel's: its members may have it - whoever uploaded it, and
+         * everybody else in the channel - and nobody outside is told it exists. Asked of the channel and
+         * not of the workspace, for the reason a chat's file is asked of its chat.
+         */
+        attachment.groupChatId?.let { groupId ->
+            channels.group(groupId)?.takeIf { channels.isMember(it) } ?: throw AttachmentNotFoundException(id)
+            // Not yet sent with a message it is still in its uploader's composer, and theirs alone.
+            if (attachment.messageIndex == null && attachment.uploadedBy != currentUser()) throw AttachmentNotFoundException(id)
+            return attachment
+        }
         val chatId = attachment.chatSessionId
         if (chatId == null) {
             if (attachment.uploadedBy != currentUser()) throw AttachmentNotFoundException(id)
@@ -229,7 +242,7 @@ class ChatAttachmentAPI(
             // and nothing has claimed it yet. Without the first of those, an id
             // guessed from somebody else's composer could be pulled into a chat
             // of one's own and read there.
-            .filter { it.workspaceId == chat.workspaceId && it.chatSessionId == null }
+            .filter { it.workspaceId == chat.workspaceId && it.chatSessionId == null && it.groupChatId == null }
             .filter { it.uploadedBy == chat.userId }
             .onEach { it.chatSessionId = chatId }
         return kept.map(::describeView)

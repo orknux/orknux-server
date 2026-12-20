@@ -47,7 +47,8 @@ class ChatAttachments(
         if (ids.isEmpty()) return emptyList()
 
         return ids.mapNotNull { attachments.findByIdOrNull(it) }
-            .filter { it.workspaceId == session.workspaceId && it.uploadedBy == session.userId }
+            // Not a file already sent to a channel: that one is the channel's, and a chat of its uploader's is no way to it.
+            .filter { it.workspaceId == session.workspaceId && it.uploadedBy == session.userId && it.groupChatId == null }
     }
 
     /**

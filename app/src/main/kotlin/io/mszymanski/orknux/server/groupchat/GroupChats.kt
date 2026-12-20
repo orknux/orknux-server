@@ -2,6 +2,9 @@ package io.mszymanski.orknux.server.groupchat
 
 import io.mszymanski.orknux.server.agent.Agent
 import io.mszymanski.orknux.server.agent.AgentRepository
+import io.mszymanski.orknux.server.attachment.AttachmentStore
+import io.mszymanski.orknux.server.attachment.ChatAttachment
+import io.mszymanski.orknux.server.attachment.ChatAttachmentRepository
 import io.mszymanski.orknux.server.security.RoleRepository
 import io.mszymanski.orknux.server.security.WorkspaceAccess
 import io.mszymanski.orknux.server.user.AppUser
@@ -32,6 +35,8 @@ data class GroupSaid(
     val at: OffsetDateTime?,
     /** The message this one answers, where it quotes one. */
     val quote: GroupQuote? = null,
+    /** The pictures and files it came with, oldest first; empty for a message of words alone. */
+    val attachments: List<ChatAttachment> = emptyList(),
 )
 
 /**
@@ -90,6 +95,9 @@ class GroupChats(
     private val hub: GroupChatHub,
     /** The bell, for the author of a message somebody quoted; see [notifyQuoted]. */
     private val desk: io.mszymanski.orknux.server.issue.IssueNewsDesk,
+    /** The rows of what was attached to a message; the bytes are [store]'s, as a chat's are. */
+    private val attached: ChatAttachmentRepository,
+    private val store: AttachmentStore,
 ) {
 
     private val writing = TransactionTemplate(transactions)
@@ -276,6 +284,15 @@ class GroupChats(
 
     /** The group chat and everything said in it; the members and the lines go with it by the foreign keys. */
     fun delete(group: GroupChat) {
+        /*
+         * What was attached goes with it: the rows by the foreign key, but the bytes only by being asked, since
+         * the store is the one thing that knows where they are. Files never sent - still in somebody's
+         * composer - are the channel's too, and go.
+         */
+        attached.findByGroupChatIdOrderByUploadedAtAsc(requireNotNull(group.id)).also { gone ->
+            gone.forEach { store.remove(it.location) }
+            attached.deleteAll(gone)
+        }
         history.deleteByConversationId(group.conversationId)
         groups.delete(group)
         // A lock per group chat ever written in would otherwise outlive every one of them.
@@ -301,6 +318,7 @@ class GroupChats(
     fun thread(group: GroupChat): List<GroupSaid> {
         val said = history.findByConversationId(group.conversationId)
         val who = lines.findByGroupChatIdOrderByMessageIndexAsc(requireNotNull(group.id)).associateBy { it.messageIndex }
+        val files = attached.findByGroupChatIdOrderByUploadedAtAsc(requireNotNull(group.id)).filter { it.messageIndex != null }.groupBy { it.messageIndex }
         return said.mapIndexed { at, message ->
             val line = who[at]
             GroupSaid(
@@ -311,9 +329,14 @@ class GroupChats(
                 authorName = line?.authorName ?: if (message.messageType == MessageType.USER) "somebody" else "an agent",
                 at = line?.saidAt,
                 quote = line?.let { quoteOf(it, said.size, who) },
+                attachments = files[at].orEmpty(),
             )
         }
     }
+
+    /** Everything attached to messages of [group], oldest first: what an agent's turn reads its pictures from. */
+    fun attachmentsOf(group: GroupChat): List<ChatAttachment> =
+        attached.findByGroupChatIdOrderByUploadedAtAsc(requireNotNull(group.id)).filter { it.messageIndex != null }
 
     /** What happened in [group], in the order it happened, each placed by the thread's length at the time. */
     fun notices(group: GroupChat): List<GroupChatNotice> = notices.findByGroupChatIdOrderByMessageIndexAscIdAsc(requireNotNull(group.id))
@@ -382,6 +405,11 @@ class GroupChats(
                 lines.findByGroupChatIdAndMessageIndex(groupId, index)?.let {
                     it.deletedAt = OffsetDateTime.now()
                     lines.save(it)
+                    // A deleted message keeps no picture of its own: the bytes and the rows go with it.
+                    attached.findByGroupChatIdOrderByUploadedAtAsc(groupId).filter { file -> file.messageIndex == index }.also { gone ->
+                        gone.forEach { file -> store.remove(file.location) }
+                        attached.deleteAll(gone)
+                    }
                 }
             }
         }
@@ -410,10 +438,11 @@ class GroupChats(
     }
 
     /** What [username] says, put on the end of the thread. */
-    fun sayAsPerson(groupId: Long, username: String, text: String, replyTo: Int? = null): GroupSaid {
+    fun sayAsPerson(groupId: Long, username: String, text: String, replyTo: Int? = null, attachmentIds: List<Long> = emptyList()): GroupSaid {
         val message = text.trim()
-        if (message.isEmpty()) throw GroupChatMessageEmptyException()
-        return append(groupId, message, userId = username, agentId = null, name = nameOf(username), replyTo = replyTo)
+        // A picture or a file is something said: only a message with nothing at all in it is refused.
+        if (message.isEmpty() && attachmentIds.isEmpty()) throw GroupChatMessageEmptyException()
+        return append(groupId, message, userId = username, agentId = null, name = nameOf(username), replyTo = replyTo, attachmentIds = attachmentIds)
     }
 
     /** What an agent answered, put on the end of the thread. */
@@ -421,7 +450,15 @@ class GroupChats(
         append(groupId, text.trim(), userId = null, agentId = agent.id, name = agent.name)
 
 
-    private fun append(groupId: Long, text: String, userId: String?, agentId: Long?, name: String, replyTo: Int? = null): GroupSaid =
+    private fun append(
+        groupId: Long,
+        text: String,
+        userId: String?,
+        agentId: Long?,
+        name: String,
+        replyTo: Int? = null,
+        attachmentIds: List<Long> = emptyList(),
+    ): GroupSaid =
         synchronized(locks.computeIfAbsent(groupId) { Any() }) {
             requireNotNull(
                 writing.execute {
@@ -447,6 +484,23 @@ class GroupChats(
                             quoteAt = original?.saidAt,
                         )
                     }
+                    /*
+                     * The files it came with are the channel's from here: only ones sent to this channel, by
+                     * the one saying it, and not yet put under a message - an id from anywhere else is dropped
+                     * rather than argued with, as a chat's is. Placed under the message by its place.
+                     */
+                    val claimed = if (attachmentIds.isEmpty() || userId == null) {
+                        emptyList()
+                    } else {
+                        attached.findAllById(attachmentIds.distinct())
+                            .filter { it.groupChatId == groupId && it.messageIndex == null && it.uploadedBy == userId && it.workspaceId == group.workspaceId }
+                            .sortedBy { attachmentIds.indexOf(it.id) }
+                            .onEach {
+                                it.messageIndex = thread.size
+                                attached.save(it)
+                            }
+                    }
+                    if (text.isEmpty() && claimed.isEmpty()) throw GroupChatMessageEmptyException()
                     val message = if (userId != null) UserMessage(text) else AssistantMessage(text)
                     history.saveAll(group.conversationId, thread + message)
                     val now = OffsetDateTime.now()
@@ -470,7 +524,7 @@ class GroupChats(
                         if (userId != null) it.seen = thread.size + 1
                         read(it, thread.size)
                     }
-                    GroupSaid(thread.size, text, userId, agentId, name, now, quote = replyTo?.let { at -> quoteOf(line, thread.size + 1, listOfNotNull(lines.findByGroupChatIdAndMessageIndex(groupId, at)).associateBy { it.messageIndex }) })
+                    GroupSaid(thread.size, text, userId, agentId, name, now, quote = replyTo?.let { at -> quoteOf(line, thread.size + 1, listOfNotNull(lines.findByGroupChatIdAndMessageIndex(groupId, at)).associateBy { it.messageIndex }) }, attachments = claimed)
                 },
             )
         }
