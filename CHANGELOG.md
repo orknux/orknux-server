@@ -17,6 +17,10 @@ have failed.
 
 ## Unreleased
 
+### ✨ Added
+
+- **A finished task can be deleted:** Delete on a task's page and on its row in the Tasks list, asking first. Offered only once the task has ended - a task still working or waiting is stopped first, and the server refuses it in words if asked anyway. What goes: the task, its requests, grants, messages and pictures, and its transcript (the session it ran in). The issue it came from keeps its comments; the link to the task in its thread then reads as removed, not as an error. Audited as "Task #N deleted". For an agent: `orknux_delete_task`, writing scope only.
+
 ### 🐛 Fixed
 
 - **A provider with no credits left is no longer treated as a rate limit.** OpenAI's 429 `insufficient_quota` ("You have no credits remaining"), Anthropic's "credit balance is too low" and Gemini's `RESOURCE_EXHAUSTED` with billing wording were waited out and asked again - five times, two minutes apart on a task - for something that cannot succeed until a person adds money. The call is now made once and fails for good, saying so ("OpenAI has no credits left for this key - add credits, then ask again.") with the provider's billing link where it gave one; a task stops waiting on it and a chat turn ends with it. A real rate limit - a 429 without that wording, or with a Retry-After - still waits and retries as before.
