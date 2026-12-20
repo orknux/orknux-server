@@ -1,0 +1,65 @@
+package io.mszymanski.orknux.server.task
+
+import io.mszymanski.orknux.server.tuning.Tunable
+import io.mszymanski.orknux.server.tuning.Tuning
+import org.assertj.core.api.Assertions.assertThat
+import org.junit.jupiter.api.Test
+import org.mockito.ArgumentMatchers.anyList
+import org.mockito.Mockito.mock
+import org.mockito.Mockito.`when`
+import java.time.Duration
+import java.util.Optional
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit.SECONDS
+import java.util.concurrent.atomic.AtomicInteger
+
+class InlineTaskEngineRetryRaceTest {
+    @Test
+    fun `a failed worker cannot replace the next turns park with a shorter retry`() {
+        val loop = mock(TaskLoop::class.java)
+        val tasks = mock(TaskRepository::class.java)
+        val tuning = mock(Tuning::class.java)
+        `when`(tuning[Tunable.TASK_FAILURE_RETRY_SECONDS]).thenReturn(1)
+        `when`(tasks.inState(anyList())).thenReturn(emptyList())
+        val engine = InlineTaskEngine(loop, tasks, TaskProperties(), TaskShutdown(), tuning = tuning)
+        val firstRead = CountDownLatch(1)
+        val release = CountDownLatch(1)
+        val parked = CountDownLatch(1)
+        val early = CountDownLatch(1)
+        val reads = AtomicInteger()
+        val turns = AtomicInteger()
+        fun snapshot(status: TaskStatus) = Task(workspaceId = 1, title = "test", prompt = "test", createdBy = "alice",
+            turnsAllowed = 10, secondsAllowed = 600, status = status)
+        `when`(tasks.findById(7L)).thenAnswer {
+            if (reads.incrementAndGet() == 1) {
+                firstRead.countDown()
+                check(release.await(10, SECONDS))
+                Optional.of(snapshot(TaskStatus.RUNNING))
+            } else {
+                parked.countDown()
+                Optional.of(snapshot(TaskStatus.WAITING))
+            }
+        }
+        `when`(loop.advance(7L)).thenAnswer {
+            when (turns.incrementAndGet()) {
+                1 -> error("first turn failed")
+                2 -> TaskTurn.Parked(Duration.ofDays(1))
+                else -> { early.countDown(); TaskTurn.Over }
+            }
+        }
+        engine.start()
+        try {
+            engine.begin(7L)
+            assertThat(firstRead.await(5, SECONDS)).isTrue()
+            engine.nudge(7L)
+            parked.await(1, SECONDS)
+            release.countDown()
+            assertThat(parked.await(5, SECONDS)).isTrue()
+            assertThat(early.await(3, SECONDS)).isFalse()
+            assertThat(turns.get()).isEqualTo(2)
+        } finally {
+            release.countDown()
+            engine.stop()
+        }
+    }
+}
