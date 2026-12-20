@@ -1,6 +1,11 @@
 package io.mszymanski.orknux.server.mcp
 
 import io.mszymanski.orknux.connector.model.LlmModelRepository
+import io.mszymanski.orknux.connector.connection.ConnectionType
+import io.mszymanski.orknux.connector.connection.McpServer
+import io.mszymanski.orknux.connector.connection.McpServerRepository
+import io.mszymanski.orknux.connector.connection.WorkspaceConnection
+import io.mszymanski.orknux.connector.connection.WorkspaceConnectionRepository
 import io.mszymanski.orknux.connector.model.ModelProviderRepository
 import io.mszymanski.orknux.server.agent.AgentRepository
 import io.mszymanski.orknux.server.agent.AgentTool
@@ -46,6 +51,8 @@ class OrknuxAgentToolsTest(
     @Autowired val revisions: ComponentRevisionRepository,
     @Autowired val mapper: ObjectMapper,
     @Autowired val graphQl: org.springframework.graphql.execution.GraphQlSource,
+    @Autowired val connections: WorkspaceConnectionRepository,
+    @Autowired val mcpServers: McpServerRepository,
 ) {
 
     private var workspaceId: Long = 0
@@ -55,6 +62,8 @@ class OrknuxAgentToolsTest(
     fun reset() {
         agents.deleteAll()
         agentTools.deleteAll()
+        connections.deleteAll()
+        mcpServers.deleteAll()
         models.deleteAll()
         providers.deleteAll()
         revisions.deleteAll()
@@ -366,5 +375,84 @@ class OrknuxAgentToolsTest(
             .contains("0 or more")
         assertThat(call(writing(), "orknux_update_model", mapOf("model" to "nothing")).path("error").asString())
             .contains("orknux_models")
+    }
+
+    /*
+     * Asked from a chat: `connections` sent as the JSON list the schema names
+     * was read as one name - "There is no connection called [...]" - so the
+     * model was told the connection did not exist. Every list parameter takes
+     * a JSON array, the same array sent as text, comma-separated text or one
+     * value, and an unknown entry is named on its own.
+     */
+    @Test
+    fun `every list parameter takes a JSON array, text or one value, and names an unknown entry alone`() {
+        tool("searchPullRequests")
+        tool("searchIssues")
+        val github = requireNotNull(
+            connections.save(WorkspaceConnection(workspaceId = workspaceId, name = "Orknux GitHub (plugin)", type = ConnectionType.HTTP, url = "https://api.github.com")).id,
+        )
+        val slack = requireNotNull(
+            connections.save(WorkspaceConnection(workspaceId = workspaceId, name = "Slack outbound", type = ConnectionType.HTTP, url = "https://slack.invalid")).id,
+        )
+        mcpServers.save(McpServer(workspaceId = workspaceId, name = "Jira MCP", address = "https://jira.invalid/mcp"))
+        mcpServers.save(McpServer(workspaceId = workspaceId, name = "Sentry MCP", address = "https://sentry.invalid/mcp"))
+        for (name in listOf("Triage", "Helper", "Reviewer")) call(writing(), "orknux_create_agent", mapOf("name" to name))
+        val helper = requireNotNull(agents.findByWorkspaceIdAndName(workspaceId, "Helper")?.id)
+        val reviewer = requireNotNull(agents.findByWorkspaceIdAndName(workspaceId, "Reviewer")?.id)
+        val triage = { requireNotNull(agents.findByWorkspaceIdAndName(workspaceId, "Triage")) }
+        val connectionIds = mapOf("Orknux GitHub (plugin)" to github, "Slack outbound" to slack)
+        val agentIds = mapOf("Helper" to helper, "Reviewer" to reviewer)
+
+        assertListShapes("connections", "Orknux GitHub (plugin)", "Slack outbound", { triage().connections }) { connectionIds.getValue(it) }
+        assertListShapes("mcpServers", "Jira MCP", "Sentry MCP", { triage().mcpServers }) { it }
+        assertListShapes("mayAsk", "Helper", "Reviewer", { triage().agents }) { agentIds.getValue(it) }
+        assertListShapes("tools", "searchPullRequests", "searchIssues", { triage().tools }) { it }
+
+        // A list made with the agent is read the same way.
+        call(
+            writing(), "orknux_create_agent",
+            mapOf("name" to "Made", "connections" to "[\"Slack outbound\"]", "mcpServers" to "Jira MCP"),
+        )
+        val made = requireNotNull(agents.findByWorkspaceIdAndName(workspaceId, "Made"))
+        assertThat(made.connections).containsExactly(slack)
+        assertThat(made.mcpServers).containsExactly("Jira MCP")
+
+        // An unknown entry is named alone, and nothing is written.
+        val unknown = listOf(
+            listOf("Slack outbound", "Nope") to "There is no connection called Nope here",
+            "[\"Slack outbound\", \"Nope\"]" to "There is no connection called Nope here",
+            "Slack outbound, Nope" to "There is no connection called Nope here",
+        )
+        for ((given, message) in unknown) {
+            assertThat(call(writing(), "orknux_update_agent", mapOf("agent" to "Triage", "connections" to given)).path("error").asString())
+                .describedAs("given $given").isEqualTo(message)
+        }
+        assertThat(call(writing(), "orknux_update_agent", mapOf("agent" to "Triage", "mcpServers" to listOf("Jira MCP", "Gone"))).path("error").asString())
+            .isEqualTo("There is no MCP server called Gone here")
+        assertThat(call(writing(), "orknux_update_agent", mapOf("agent" to "Triage", "mayAsk" to "Helper, Gone")).path("error").asString())
+            .isEqualTo("There is no agent called Gone here")
+        assertThat(call(writing(), "orknux_update_agent", mapOf("agent" to "Triage", "tools" to "[\"searchIssues\", \"gone\"]")).path("error").asString())
+            .startsWith("There is no tool called gone in this workspace")
+        assertThat(triage().connections).containsExactly(github)
+        assertThat(triage().tools).containsExactly("searchPullRequests")
+    }
+
+    /**
+     * A list parameter given the four ways a model sends one - a JSON array, the
+     * same array as text, comma-separated text, one value - and read back as the
+     * names it stands for.
+     */
+    private fun <T> assertListShapes(param: String, first: String, second: String, read: () -> List<T>, asStored: (String) -> T) {
+        val shapes = listOf(
+            listOf(first, second) to listOf(first, second),
+            "[\"$first\", \"$second\"]" to listOf(first, second),
+            "$first, $second" to listOf(first, second),
+            first to listOf(first),
+        )
+        for ((given, names) in shapes) {
+            val answer = call(writing(), "orknux_update_agent", mapOf("agent" to "Triage", param to given))
+            assertThat(answer.path("error").isMissingNode).describedAs("$param given $given: $answer").isTrue()
+            assertThat(read()).describedAs("$param given $given").containsExactlyElementsOf(names.map(asStored))
+        }
     }
 }

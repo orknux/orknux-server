@@ -1943,11 +1943,20 @@ class OrknuxTools(
     private fun agentAsked(arguments: String): AgentAsked? {
         val node = runCatching { mapper.readTree(arguments) }.getOrNull()?.takeIf { it.isObject } ?: return null
         fun said(field: String) = node.get(field)?.takeIf { it.isString }?.stringValue()?.trim()
+        /** A list sent as text: a JSON array written out as a string, or names separated by commas. */
+        fun textList(text: String): List<String> {
+            val trimmed = text.trim()
+            if (trimmed.startsWith("[")) {
+                val read = runCatching { mapper.readTree(trimmed) }.getOrNull()
+                if (read != null && read.isArray) return read.values().map { it.asString() }
+            }
+            return trimmed.split(',')
+        }
         fun listed(field: String): List<String>? {
             val value = node.get(field)?.takeIf { !it.isNull } ?: return null
             return when {
                 value.isArray -> value.values().map { it.asString() }
-                value.isString -> value.stringValue().split(',')
+                value.isString -> textList(value.stringValue())
                 else -> listOf(value.asString())
             }.map { it.trim() }.filter { it.isNotEmpty() }.distinct()
         }
