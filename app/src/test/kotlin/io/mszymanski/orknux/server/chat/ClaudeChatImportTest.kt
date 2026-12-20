@@ -301,6 +301,39 @@ class ClaudeChatImportAPITest(
             .path("chatMessages[1].thinking").entity(String::class.java).isEqualTo("Greet warmly.")
     }
 
+    /**
+     * Each imported message keeps the time it was said. Spring AI's saveAll stamped
+     * every message with the moment of the import, so two messages a minute apart
+     * read as said together, at import time (#57).
+     */
+    @Test
+    fun `imported messages keep the times they were said`() {
+        val export = """
+            [{"uuid":"t1","name":"Timed","created_at":"2026-12-18T17:02:00Z","updated_at":"2026-12-18T17:03:00Z",
+              "chat_messages":[
+                {"sender":"human","text":"First","created_at":"2026-12-18T17:02:00Z"},
+                {"sender":"assistant","text":"Second","created_at":"2026-12-18T17:03:00Z"}
+              ]}]
+        """.trimIndent()
+        val id = graphQlTester.document(
+            """
+            mutation Import(${'$'}input: ImportClaudeChatInput!) { importClaudeChats(input: ${'$'}input) { id } }
+            """.trimIndent(),
+        )
+            .variable("input", mapOf("workspaceId" to workspaceId, "content" to export, "filename" to "conversations.json"))
+            .execute()
+            .path("importClaudeChats[0].id").entity(String::class.java).get()
+
+        val at = graphQlTester.document("""{ chatMessages(id: $id) { content at } }""")
+            .execute()
+            .path("chatMessages[*].at").entityList(String::class.java).get()
+            .map { java.time.OffsetDateTime.parse(it).toInstant() }
+        assertThat(at).containsExactly(
+            java.time.Instant.parse("2026-12-18T17:02:00Z"),
+            java.time.Instant.parse("2026-12-18T17:03:00Z"),
+        )
+    }
+
     @Test
     fun `imports claude chat directly onto a model`() {
         val jsonl = listOf(

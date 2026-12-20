@@ -923,12 +923,26 @@ class ChatService(
                     mode = ChatMode.AUTO,
                 ),
             )
-            history.saveAll(
-                created.conversationId,
-                conv.messages.map {
-                    if (it.role == "user") UserMessage(it.content) else AssistantMessage(it.content)
-                },
-            )
+            /*
+             * Written with each message's own time, not through [history]: Spring AI's
+             * saveAll stamps every message with now, so an imported conversation read
+             * as if all of it had been said at the moment of the import (#57). The same
+             * insert ChatHistoryTransfer makes for a workspace copy; a message the
+             * export gave no time keeps the conversation's.
+             */
+            conv.messages.forEachIndexed { index, msg ->
+                val at = msg.at ?: created.createdAt
+                entityManager
+                    .createNativeQuery(
+                        """insert into SPRING_AI_CHAT_MEMORY (conversation_id, content, type, "timestamp", sequence_id) values (?1, ?2, ?3, ?4, ?5)""",
+                    )
+                    .setParameter(1, created.conversationId)
+                    .setParameter(2, msg.content)
+                    .setParameter(3, if (msg.role == "user") "USER" else "ASSISTANT")
+                    .setParameter(4, java.sql.Timestamp.valueOf(at.atZoneSameInstant(java.time.ZoneId.systemDefault()).toLocalDateTime()))
+                    .setParameter(5, index.toLong())
+                    .executeUpdate()
+            }
             val sessionId = requireNotNull(created.id)
             conv.messages.forEachIndexed { index, msg ->
                 val thought = msg.thinking?.takeIf { msg.role == "assistant" && it.isNotBlank() } ?: return@forEachIndexed
