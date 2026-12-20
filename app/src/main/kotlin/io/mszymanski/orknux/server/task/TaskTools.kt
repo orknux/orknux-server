@@ -387,8 +387,11 @@ class TaskTools(
                 ?: return refuse("Pass percent as a whole number from 0 to 100.")
             if (percent !in 0..100) return refuse("Percent must be between 0 and 100.")
             val previous = task.progressPercent
-            if (previous != null && percent < previous - 5) {
-                return refuse("Progress cannot go backwards by more than 5 percentage points (it was $previous%).")
+            if (previous != null && percent < previous - BACKWARDS_SLACK) {
+                return refuse(
+                    "Progress cannot go backwards by more than $BACKWARDS_SLACK percentage points " +
+                        "(it was $previous%).",
+                )
             }
             val minutes = integer("remaining")
                 ?: return refuse("Pass remaining as a non-negative whole number of minutes.")
@@ -427,6 +430,17 @@ class TaskTools(
     }
 
     companion object {
+        private companion object {
+            /**
+             * How far a publish may drop below the last one before it is refused.
+             *
+             * A little slack, because an agent that finds more work than it thought
+             * has to be able to say so; past it, a list whose bars go backwards is
+             * worse than one that never moves.
+             */
+            const val BACKWARDS_SLACK = 5
+        }
+
         /** How a box is written where it is listed beside tools; see GrantRequestTools.BOX_PREFIX. */
         private const val BOX_PREFIX = io.mszymanski.orknux.server.chat.GrantRequestTools.BOX_PREFIX
 

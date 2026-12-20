@@ -1177,9 +1177,10 @@ the agent decides what to do, and what you get to see is the working.
 
 One turn is one round of the agent's ordinary tool loop: it is asked, it may call
 its tools, and it answers. Anything it writes without calling a tool is recorded
-as progress and it is asked to carry on. Three tools are lent to it for the run
-and belong to no agent afterwards: `task_done` says it has finished and carries
-the summary whoever asked for it reads; `task_ask` stops and asks a question;
+as progress and it is asked to carry on. Four tools are lent to it for the run and
+belong to no agent afterwards: `task_done` says it has finished and carries
+the summary whoever asked for it reads; `task_progress` publishes how far the work has got
+and when the agent expects to finish; `task_ask` stops and asks a question;
 `task_request_permission` asks for a named capability. The last two **park** the
 task — it stops, what it wants is written down, whoever should hear is told, and
 it comes back with exactly what they said.
@@ -1202,6 +1203,19 @@ already in flight. A stream can stop without saying so, which from the reader's
 side is indistinguishable from a model thinking for four minutes, so the page also
 offers an interval to re-read at — off by default, and the same setting the run
 and audit screens share.
+
+**A task says how far along it is.** Alongside the log the agent publishes
+`task_progress`: the percentage of the work it counts itself through, an estimate of the
+minutes left from that moment, and optionally one line on what it just did. The estimate
+becomes an expected finish instant when the call is made, so a page opened an hour later
+still knows whether the task is late; a later call replaces the last one, `task_done` sets
+100 and clears the estimate, and carrying a finished task on clears both. The instruction
+is to publish once it has a plan and then whenever the percentage has moved by
+`task.progress.step` points, because a call costs a turn's worth of attention and a bar
+that creeps says nothing a bar that steps does not. The Tasks list has a Progress column,
+and the task's header shows the same bar with the note as its hover title, saying "about
+12 min left" and then "overdue" once the expected finish has passed with the task still
+working. A task that never published has nothing there.
 
 **A task can be told something while it works, and after it stops.** The row is
 written by `TaskService.say` and read by the loop; nothing is signalled, which is
