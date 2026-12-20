@@ -112,7 +112,7 @@ class AgentAPI(
      */
     private val STARTING_ALWAYS_SKILLS = emptyList<String>()
 
-    private fun startingCatalogs(): MutableList<String> = defaultGrants.pluginSkillCatalogs()
+    private fun startingCatalogs(workspaceId: Long): MutableList<String> = defaultGrants.skillCatalogsFor(workspaceId)
 
     /** The agent, with what its model is called: the screen shows the name. */
     private fun describe(agent: Agent) =
@@ -257,7 +257,7 @@ class AgentAPI(
                 // are what a command means, and an agent that holds none has no
                 // commands to tell anybody about. Issue #471. With every
                 // plugin's catalog beside them; see startingCatalogs. Issue #4.
-                skillCatalogs = startingCatalogs(),
+                skillCatalogs = startingCatalogs(input.workspaceId),
                 // Every memory catalog the workspace has, which it may untick. See DefaultGrants.
                 memoryCatalogs = defaultGrants.memoryCatalogsFor(input.workspaceId),
                 // The connections marked to be given to every new agent; the caller's list, below, replaces them.
@@ -355,7 +355,7 @@ class AgentAPI(
                 // agent has. Still nothing of the workspace's, which is what the
                 // paragraph above is about: these catalogs are the
                 // installation's, and a skill runs nothing. Issues #471 and #4.
-                skillCatalogs = startingCatalogs(),
+                skillCatalogs = startingCatalogs(model.workspaceId),
                 memoryCatalogs = defaultGrants.memoryCatalogsFor(model.workspaceId),
                 connections = defaultGrants.connectionsFor(model.workspaceId),
                 requiredSkills = STARTING_ALWAYS_SKILLS.toMutableList(),

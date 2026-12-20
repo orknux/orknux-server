@@ -280,7 +280,7 @@ class ToolAndSkillAPITest(
         ).execute().path("createSkill.catalogId").entity(Long::class.java).get()
 
         assertThat(skillCatalogs.findByWorkspaceIdOrderByNameAsc(workspaceId).map { it.name })
-            .containsExactly("General")
+            .containsExactly("Workspace skills")
     }
 
     @Test
@@ -338,6 +338,8 @@ class ToolAndSkillAPITest(
     /** Deleting a folder takes what was in it, the way a memory catalog does. */
     @Test
     fun `deleting a catalog takes its skills`() {
+        // A workspace keeps one catalog at least, so another stands beside the one being deleted.
+        catalog("Bystander")
         val reviews = catalog("Reviews")
         skill("codeReview", reviews)
 
@@ -431,6 +433,8 @@ class ToolAndSkillAPITest(
      */
     @Test
     fun `a skill catalog an agent draws on cannot be deleted`() {
+        // A workspace keeps one catalog at least, so another stands beside the one being deleted.
+        catalog("Bystander")
         val reviews = catalog("Reviews")
         skill("codeReview", reviews)
         granted(skillCatalogs = listOf("Reviews"))
@@ -477,6 +481,8 @@ class ToolAndSkillAPITest(
      */
     @Test
     fun `a tool and a catalog nobody was granted still delete`() {
+        // A workspace keeps one catalog at least, so another stands beside the one being deleted.
+        catalog("Bystander")
         val spareTool = tool("unusedTool")
         val spareCatalog = catalog("Unused")
         granted(tools = listOf("somethingElse"), skillCatalogs = listOf("SomethingElse"))

@@ -15,6 +15,12 @@ released together, under one version, and a reader who has to hold two
 changelogs side by side to work out what a release contains is a reader we
 have failed.
 
+## Unreleased
+
+### 🔧 Changed
+
+- **Every workspace starts with a skill catalog of its own, Workspace skills:** a new workspace is made with it, so the Skills page lists it instead of saying "No catalogs yet." and a skill written in Orknux has somewhere to go. **Existing workspaces gain a catalog:** the update adds one, made by the system and noted in the audit log, to every workspace that has no skill catalog at all; a workspace that already has catalogs keeps them as they are and gets nothing. It is renamed and deleted like any other, except that the last catalog of a workspace cannot be deleted (the page says so, and says to add another first). A skill made with no catalog named - on the page or with `orknux_create_skill` - goes into it, and a new agent is granted it with the plugins' catalogs; agents that already exist are left as they are.
+
 ## 1.7.0
 
 ### ✨ Added

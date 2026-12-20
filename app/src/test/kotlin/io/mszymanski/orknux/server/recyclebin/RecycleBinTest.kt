@@ -187,6 +187,10 @@ class RecycleBinTest(
     /** A skill catalog deleted with what it held is one entry, and comes back as that folder with its skills in it. */
     @Test
     fun `a deleted skill catalog goes to the bin with its skills and restores as the folder it was`() {
+        // A workspace keeps one skill catalog at least, so another stands beside the one deleted.
+        graphQlTester.document(
+            """mutation { createSkillCatalog(workspaceId: $workspaceId, name: "keeper") { id } }""",
+        ).execute().path("createSkillCatalog.id").hasValue()
         val catalogId = graphQlTester.document(
             """mutation { createSkillCatalog(workspaceId: $workspaceId, name: "scratch") { id } }""",
         ).execute().path("createSkillCatalog.id").entity(Long::class.java).get()
@@ -213,6 +217,10 @@ class RecycleBinTest(
     /** An empty skill catalog is a thing somebody named: it is binned too, and refused while its name is taken. */
     @Test
     fun `an empty skill catalog goes to the bin, and is not restored over one of its name`() {
+        // A workspace keeps one skill catalog at least, so another stands beside the one deleted.
+        graphQlTester.document(
+            """mutation { createSkillCatalog(workspaceId: $workspaceId, name: "keeper") { id } }""",
+        ).execute().path("createSkillCatalog.id").hasValue()
         val catalogId = graphQlTester.document(
             """mutation { createSkillCatalog(workspaceId: $workspaceId, name: "empty") { id } }""",
         ).execute().path("createSkillCatalog.id").entity(Long::class.java).get()

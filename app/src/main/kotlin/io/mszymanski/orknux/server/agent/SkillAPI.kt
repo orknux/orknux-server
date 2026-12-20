@@ -33,6 +33,8 @@ import java.time.format.DateTimeFormatter
 class SkillAPI(
     private val skills: AgentSkillRepository,
     private val catalogs: SkillCatalogRepository,
+    /** Where a skill goes when nobody names a catalog. */
+    private val own: WorkspaceSkillCatalog,
     private val workspaces: WorkspaceRepository,
     private val access: WorkspaceAccess,
     private val auditRecorder: WorkspaceAuditRecorder,
@@ -169,6 +171,9 @@ class SkillAPI(
     @Transactional
     fun deleteSkillCatalog(@Argument id: Long): Boolean {
         val catalog = catalogs.findByIdOrNull(id)?.takeIf { access.canSee(it.workspaceId) } ?: return false
+
+        // A workspace keeps one at least: with none a skill has nowhere to be written and an agent nothing to be granted.
+        if (catalogs.countByWorkspaceId(catalog.workspaceId) <= 1) throw SkillCatalogLastException(catalog.name)
 
         val granted = dependants.of(DependencyKind.SKILL_CATALOG, id)
         if (granted.isNotEmpty()) throw SkillCatalogInUseException(catalog.name, granted.phrases())
@@ -416,16 +421,12 @@ class SkillAPI(
     )
 
     /**
-     * Where a skill goes when nobody said. A workspace that has never made a
-     * catalog gets a General rather than being refused: creating a skill is not
-     * the moment to teach somebody about folders.
+     * Where a skill goes when nobody said: the workspace's own catalog, which
+     * arrives with it. A workspace made some other way and holding none gets
+     * one here rather than a refusal: creating a skill is not the moment to
+     * teach somebody about folders.
      */
-    private fun defaultCatalog(workspaceId: Long): Long {
-        val existing = catalogs.findByWorkspaceIdOrderByNameAsc(workspaceId).firstOrNull()
-        if (existing != null) return requireNotNull(existing.id)
-        val made = catalogs.save(SkillCatalog(workspaceId = workspaceId, name = "General", createdBy = currentUser()))
-        return requireNotNull(made.id)
-    }
+    private fun defaultCatalog(workspaceId: Long): Long = requireNotNull(own.ensure(workspaceId).id)
 
     /** A skill lives in its own workspace's folder and no other's. */
     private fun requireCatalogInWorkspace(workspaceId: Long, catalogId: Long) {
