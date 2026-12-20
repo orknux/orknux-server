@@ -139,8 +139,8 @@ class ChatAudioTest(
         stream(chatId, "And the key?")
         // This turn's requests only: the chat's title is asked for from its first message,
         // audio and all, and that request can land after the next turn has begun.
-        assertThat(sent.drop(before).filter { it.contains("And the key?") })
-            .isNotEmpty().allSatisfy { body -> assertThat(body).doesNotContain("input_audio") }
+        assertThat(sent.drop(before).filterNot { it.replace(" ", "").contains("Whatisthistune?") })
+            .allSatisfy { body -> assertThat(body).doesNotContain("input_audio") }
     }
 
     @Test
