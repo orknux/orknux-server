@@ -4,7 +4,10 @@ import io.mszymanski.orknux.connector.model.ModelService
 import io.mszymanski.orknux.server.agent.AgentRepository
 import io.mszymanski.orknux.server.attachment.InstallationSettings
 import io.mszymanski.orknux.server.graphql.Refusal
+import io.mszymanski.orknux.server.security.InstallationAddress
+import io.mszymanski.orknux.server.security.WebProperties
 import io.mszymanski.orknux.server.security.WorkspaceAccess
+import io.mszymanski.orknux.server.usage.ReportWorkbook
 import io.mszymanski.orknux.server.user.AppUserRepository
 import io.mszymanski.orknux.server.workspace.WorkspaceAuditCategory
 import io.mszymanski.orknux.server.workspace.WorkspaceAuditRecorder
@@ -18,6 +21,7 @@ import org.springframework.security.core.context.SecurityContextHolder
 import org.springframework.stereotype.Controller
 import org.springframework.transaction.annotation.Transactional
 import java.time.OffsetDateTime
+import java.time.temporal.ChronoUnit
 
 /**
  * Issues -> Boards: a board's columns and cards, a query checked as it is
@@ -36,6 +40,8 @@ class IssueBoardAPI(
     private val installation: InstallationSettings,
     private val access: WorkspaceAccess,
     private val audit: WorkspaceAuditRecorder,
+    private val address: InstallationAddress,
+    private val web: WebProperties,
     /** For building a query's filter once without running it, so a word that names nothing is refused before anything is read. */
     private val entities: jakarta.persistence.EntityManager,
 ) {
@@ -65,6 +71,48 @@ class IssueBoardAPI(
         } catch (refused: IssueQueryInvalidException) {
             IssueQueryCheck(valid = false, message = refused.said, position = refused.position + 1, count = null)
         }
+    }
+
+    /**
+     * A board as a table: a row per issue its query finds - every one, not the
+     * [MOST_CARDS] a board draws - in the board's order, which is by column and
+     * then as the query sorts. Whoever may open the board may export it, and
+     * the rows are what its query finds for them and nothing else. The
+     * headings are the caller's, so a file reads in the language of the page
+     * that asked for it; the English ones stand where none are sent.
+     */
+    @QueryMapping
+    fun issueBoardExport(@Argument id: Long, @Argument columns: List<String>?): IssueBoardExport {
+        val board = boards.findByIdOrNull(id)?.takeIf { access.canSee(it.workspaceId) } ?: throw IssueBoardNotFoundException(id)
+        if (columns != null && columns.size != EXPORT_COLUMNS.size) {
+            throw IllegalArgumentException("A board exports ${EXPORT_COLUMNS.size} columns: ${EXPORT_COLUMNS.joinToString(", ")}")
+        }
+        val (spec, sort) = compiled(board.workspaceId, board.query)
+        if (issues.count(spec) > ReportWorkbook.MOST_ROWS) {
+            throw IllegalArgumentException("A board exports at most ${ReportWorkbook.MOST_ROWS} issues - narrow its query")
+        }
+        val found = issues.findAll(spec, sort)
+        val names = assigneeNames(board.workspaceId, found.mapNotNull { it.assignee })
+        val byStatus = found.groupBy { it.status }
+        val base = address.base().ifEmpty { web.allowedOrigins.firstOrNull()?.trimEnd('/').orEmpty() }
+        val rows = statuses.ensure(board.workspaceId).sortedBy { it.position }.flatMap { status ->
+            byStatus[status.key].orEmpty().map { issue ->
+                listOf(
+                    issue.number.toString(),
+                    issue.title,
+                    issue.type?.name,
+                    status.label,
+                    issue.assignee?.let { held -> held.kind?.let { kind -> held.id?.let { id -> names[kind to id] } } },
+                    issue.reporter,
+                    issue.labels.sorted().joinToString(", "),
+                    issue.createdAt.truncatedTo(ChronoUnit.SECONDS).toString(),
+                    issue.lastModifiedAt.truncatedTo(ChronoUnit.SECONDS).toString(),
+                    "$base/workspace/${board.workspaceId}/issues/${issue.number}",
+                )
+            }
+        }
+        audit.record(board.workspaceId, WorkspaceAuditCategory.WORKSPACE, "Board ${board.name} exported: ${rows.size} ${if (rows.size == 1) "issue" else "issues"}")
+        return IssueBoardExport(board.name, columns ?: EXPORT_COLUMNS, rows)
     }
 
     @MutationMapping
@@ -189,6 +237,9 @@ class IssueBoardAPI(
 
         /** A board draws this many cards at most; past it, it says so and the query should narrow. */
         const val MOST_CARDS = 500
+
+        /** What an exported board's columns are called where the caller sends no headings of its own, and their order. */
+        val EXPORT_COLUMNS = listOf("Number", "Title", "Type", "Status", "Assignee", "Reporter", "Labels", "Created", "Updated", "URL")
     }
 }
 
@@ -215,6 +266,15 @@ data class IssueCard(
     val assigneeKind: AssigneeKind?,
     val updatedAt: String,
 )
+
+/**
+ * A board exported: [rows] of text under [columns]. [workbook] is the same
+ * table as .xlsx, written by the reports' writer and only when it is asked
+ * for - a CSV is made from the rows and never pays for a workbook.
+ */
+class IssueBoardExport(val name: String, val columns: List<String>, val rows: List<List<String?>>) {
+    val workbook: String get() = ReportWorkbook.encoded(name, columns, rows)
+}
 
 data class IssueQueryCheck(val valid: Boolean, val message: String?, val position: Int?, val count: Int?)
 

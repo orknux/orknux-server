@@ -7,6 +7,15 @@ extend type Query {
     issueBoards(workspaceId: ID!): [IssueBoard!]!
     "One board, drawn: a column per status of the workspace, with the cards its query finds."
     issueBoard(id: ID!): IssueBoardDrawn!
+    """
+    A board as a table, for its Export button: a row per issue its query finds -
+    every one, not only the cards a board draws - ordered by column and then as
+    the query sorts. Each row is Number, Title, Type, Status, Assignee, Reporter,
+    Labels, Created, Updated and URL, as text; `columns` are the headings to
+    write over them, ten of them, where the page has its own words for those.
+    Whoever may see the board may export it. At most 100,000 issues.
+    """
+    issueBoardExport(id: ID!, columns: [String!]): IssueBoardExport!
     "Whether a query reads, and how many issues it finds - checked as it is typed."
     checkIssueQuery(workspaceId: ID!, query: String!): IssueQueryCheck!
 }
@@ -56,6 +65,15 @@ type IssueCard {
     assigneeKind: AssigneeKind
     "ISO-8601 offset date-time."
     updatedAt: String!
+}
+
+type IssueBoardExport {
+    "The board's name."
+    name: String!
+    columns: [String!]!
+    rows: [[String]!]!
+    "The same table as an .xlsx workbook, base64; a plain number goes into the sheet as a number."
+    workbook: String!
 }
 
 type IssueQueryCheck {
