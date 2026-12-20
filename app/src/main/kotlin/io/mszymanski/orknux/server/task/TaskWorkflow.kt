@@ -140,6 +140,13 @@ class TaskActivitiesImpl(
                 turnTimeoutSeconds = timeout,
                 heartbeatSeconds = beat,
             )
+            // No place for it: asked again after a wait, as a parked task is. Issue #41.
+            is TaskTurn.Queued -> TaskTurnReport(
+                going = true,
+                askAgainAfterSeconds = turn.after.toSeconds(),
+                turnTimeoutSeconds = timeout,
+                heartbeatSeconds = beat,
+            )
             is TaskTurn.Over -> TaskTurnReport(going = false)
         }
     }

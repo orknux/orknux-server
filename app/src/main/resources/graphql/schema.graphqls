@@ -4499,7 +4499,7 @@ a graph either walks or it does not; a task has a fourth thing it can be doing,
 which is standing still because it asked somebody a question.
 """
 enum TaskStatus {
-    "Recorded and not yet picked up."
+    "Recorded and not yet picked up, or waiting for a free place among the server's agent turns (see queuedBecause)."
     QUEUED
     "An agent is working at it."
     RUNNING
@@ -4606,6 +4606,12 @@ type Task {
     secondsAllowed: Int!
     "When a parked task gives up on being answered. Null unless it is waiting."
     waitingUntil: String
+    "When a Queued task began waiting for a free place among the server's agent turns. Null otherwise."
+    queuedAt: String
+    "Why a Queued task has no place yet, in words. Null unless it is waiting for one."
+    queuedBecause: String
+    "Its place in the queue for a free place, from 1. Null unless it is waiting for one."
+    queuePosition: Int
     """
     What the agent finally said, in markdown, with whatever it drew.
 

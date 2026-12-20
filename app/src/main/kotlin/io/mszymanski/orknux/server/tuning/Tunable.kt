@@ -1210,6 +1210,11 @@ enum class Tunable(
         "The longest an asked agent waits before its model is tried again",
         "The wait starts at fifteen seconds and doubles each time, up to this.",
     ),
+    TASKS_AT_ONCE(
+        "tasks.at.once", 0, 0, null, TuningSection.AGENTS, TuningUnit.ITEMS,
+        "How many tasks may be taking a turn at once, 0 for no limit of their own",
+        "Below Agent turns at once under Admin, Settings, Bulkheads, so tasks cannot take every place and leave chats waiting. A task past this waits as Queued and takes its turn when one of them ends. 0 leaves tasks limited only by Agent turns at once.",
+    ),
     TASK_MODEL_RETRY_LONGEST_SECONDS(
         "task.model.retry.longest.seconds", 300, 10, null, TuningSection.AGENTS, TuningUnit.SECONDS,
         "The longest a task waits before trying its model again",

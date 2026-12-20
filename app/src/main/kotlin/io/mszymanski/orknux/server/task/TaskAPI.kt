@@ -350,6 +350,9 @@ class TaskViews(
     private val agents: AgentRepository,
     private val pictures: TaskPictures,
     private val sessions: LlmSessionRepository,
+    /** What a queued task is waiting for; see [io.mszymanski.orknux.server.agent.Bulkheads.placeReason]. Issue #41. */
+    private val bulkheads: io.mszymanski.orknux.server.agent.Bulkheads,
+    private val tasks: TaskRepository,
 ) {
 
     fun of(task: Task): TaskView = of(task, task.sessionId?.let { sessions.findByIdOrNull(it) })
@@ -389,6 +392,9 @@ class TaskViews(
             workedSeconds = task.workedSeconds.toInt(),
             secondsAllowed = task.secondsAllowed.toInt(),
             waitingUntil = task.waitingUntil?.format(DateTimeFormatter.ISO_OFFSET_DATE_TIME),
+            queuedAt = task.queuedAt.takeIf { task.status == TaskStatus.QUEUED }?.format(DateTimeFormatter.ISO_OFFSET_DATE_TIME),
+            queuedBecause = queuedBecause(task),
+            queuePosition = queuePosition(task),
             /*
              * What the agent said, and what it drew.
              *
@@ -407,6 +413,17 @@ class TaskViews(
             messages = messages.findByTaskIdOrderBySentAtAscIdAsc(id).map(::of),
             spent = session?.let(SessionSpendView::of),
         )
+    }
+
+    /** Why a task waiting for a place has none, in words; null for any other task. Issue #41. */
+    private fun queuedBecause(task: Task): String? =
+        if (task.status == TaskStatus.QUEUED && task.queuedAt != null) bulkheads.placeReason(requireNotNull(task.id)) else null
+
+    /** Where a task waiting for a place is in the queue, from 1; null for any other task. Issue #41. */
+    private fun queuePosition(task: Task): Int? {
+        val since = task.queuedAt ?: return null
+        if (task.status != TaskStatus.QUEUED) return null
+        return tasks.waitingAhead(requireNotNull(task.id), since).toInt() + 1
     }
 
     fun of(request: TaskRequest) = TaskRequestView(
@@ -475,6 +492,12 @@ data class TaskView(
     val workedSeconds: Int,
     val secondsAllowed: Int,
     val waitingUntil: String?,
+    /** When it began waiting for a free place, while it is Queued for one. Issue #41. */
+    val queuedAt: String? = null,
+    /** Why it has no place yet - "waiting for a free place - 8 agent turns are running". */
+    val queuedBecause: String? = null,
+    /** Its place in the queue for one, from 1. */
+    val queuePosition: Int? = null,
     val outcome: String?,
     val endedBecause: String?,
     /** Everything it has stopped to ask, oldest first. The last is the open one. */

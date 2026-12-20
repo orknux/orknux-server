@@ -591,6 +591,7 @@ allows, the variable is ignored and the default applies.
 | `ORKNUX_TUNING_TASK_PROGRESS_STEP` | Percentage points of progress between a task's updates after its first estimate. | `25` |
 | `ORKNUX_TUNING_TASK_MODEL_RETRIES` | How many times a task tries its model again after it could not be reached, in times; 0 ends the task at the first. | `6` |
 | `ORKNUX_TUNING_TASK_MODEL_RETRY_LONGEST_SECONDS` | The longest a task waits before trying its model again, in seconds. | `300` |
+| `ORKNUX_TUNING_TASKS_AT_ONCE` | How many tasks may be taking a turn at once, in items; 0 is no limit beyond Agent turns at once. A task past it waits as Queued. | `0` |
 | `ORKNUX_TUNING_MODEL_RATE_LIMIT_RETRIES` | How many times an agent's turn waits out a rate limit, in times. | `5` |
 | `ORKNUX_TUNING_MODEL_RATE_LIMIT_LONGEST_SECONDS` | The longest an agent waits out a rate limit before asking again, in seconds. | `120` |
 | `ORKNUX_TUNING_ASK_MODEL_RETRIES` | How many times an asked agent is tried again after its model could not be reached, in times. | `4` |
