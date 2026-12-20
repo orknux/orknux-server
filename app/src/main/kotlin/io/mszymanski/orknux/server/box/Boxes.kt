@@ -117,14 +117,47 @@ class Boxes(
      * and those idle beside them, or null when it could not be asked. Counted
      * as orkbox counts when it refuses one, so a box said to have room has it.
      * The local box is not started to say so: stopped, it holds none.
+     *
+     * An orkbox from before idle sessions stopped counting refuses on every
+     * open session, and counted the newer way such a box read "9 free" while
+     * it refused every `orkbox_open` - issue #43. A box seen to do that
+     * ([refusedWithRoom]) is counted its own way from then on: every open
+     * session takes a place, and none is idle beside them.
      */
     fun capacity(box: KnownBox): BoxCapacity? = runCatching {
         val client = clientIfRunning(box) ?: return BoxCapacity(0, 0, settings.localMaxSessions())
         val open = client.sessions(null).filter { it.status in OPEN_STATUSES }
+        val most = client.info().maxSessions
+        if (box.id in countingOpen) return BoxCapacity(open.size, 0, most)
         // Being made counts as working: it is not waiting on anybody.
         val busy = open.count { it.status != "ready" || it.executions.running > 0 }
-        BoxCapacity(busy, open.size - busy, client.info().maxSessions)
+        BoxCapacity(busy, open.size - busy, most)
     }.getOrNull()
+
+    /** The boxes seen to count every open session against their limit, by id; learnt, so gone with a restart of this server. */
+    private val countingOpen: MutableSet<String> = java.util.concurrent.ConcurrentHashMap.newKeySet()
+
+    /**
+     * [box] refused a session as full. Where this side counted room on it, the
+     * box counts differently - every open session, not only those working -
+     * and [capacity] counts that way from here on.
+     */
+    fun refusedAsFull(box: KnownBox) {
+        if (box.id in countingOpen) return
+        val room = capacity(box) ?: return
+        if (room.busy < room.max && room.active >= room.max) countingOpen += box.id
+    }
+
+    /**
+     * [box] opened a session. Where it now holds more open sessions than its
+     * limit, idle ones do not count on it after all - it was upgraded since it
+     * was last refused - and [capacity] goes back to counting those working.
+     */
+    fun openedOn(box: KnownBox) {
+        if (box.id !in countingOpen) return
+        val room = capacity(box) ?: return
+        if (room.busy > room.max) countingOpen -= box.id
+    }
 
     /** A client for [box]; the local one is started if it was not. */
     fun client(box: KnownBox): BoxClient = when (box.kind) {
