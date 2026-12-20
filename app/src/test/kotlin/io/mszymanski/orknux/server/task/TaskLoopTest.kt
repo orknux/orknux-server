@@ -139,7 +139,8 @@ class TaskLoopTest(
         val shed = taskTools.shed(task)
         assertThat(shed.specs().map { it.name }).contains("task_progress")
         fun publish(args: String) = shed.run(ToolCall("call", "task_progress", args))
-        val before = java.time.OffsetDateTime.now()
+        // The database keeps milliseconds on SQLite, so compare at that precision.
+        val before = java.time.OffsetDateTime.now().truncatedTo(java.time.temporal.ChronoUnit.MILLIS)
         assertThat(publish("""{"percent":10,"remaining":20,"note":"Planned"}""")).contains("published")
         val first = requireNotNull(tasks.findByIdOrNull(taskId))
         assertThat(first.progressPercent).isEqualTo(10)
