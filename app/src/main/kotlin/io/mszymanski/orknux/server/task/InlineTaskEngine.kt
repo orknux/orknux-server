@@ -267,7 +267,7 @@ class InlineTaskEngine(
                      * Issue #40.
                      */
                     is TaskTurn.Paused -> {
-                        val wake = workers.schedule({ submit(taskId) }, turn.after.toSeconds(), TimeUnit.SECONDS)
+                        val wake = pool.schedule({ submit(taskId) }, turn.after.toSeconds(), TimeUnit.SECONDS)
                         wakes.put(taskId, wake)?.cancel(false)
                         paused = true
                         return
