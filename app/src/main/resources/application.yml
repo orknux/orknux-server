@@ -1047,6 +1047,8 @@ orknux:
     zip.files.most: ${ORKNUX_TUNING_ZIP_FILES_MOST:50}
     # A .zip or .csv imported into a memory catalog, from the Memory page or a workflow.
     memory.import.mb: ${ORKNUX_TUNING_MEMORY_IMPORT_MB:25}
+    # A .zip, .md or .csv of skills - Orknux's own export, or Claude skill folders - imported from the Skills page.
+    skill.import.mb: ${ORKNUX_TUNING_SKILL_IMPORT_MB:25}
     # sqlite_tables and sqlite_query: an attached database asked, never read whole.
     sqlite.rows.most: ${ORKNUX_TUNING_SQLITE_ROWS_MOST:100}
     sqlite.answer.characters: ${ORKNUX_TUNING_SQLITE_ANSWER_CHARACTERS:60000}
