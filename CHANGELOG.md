@@ -15,6 +15,12 @@ released together, under one version, and a reader who has to hold two
 changelogs side by side to work out what a release contains is a reader we
 have failed.
 
+## Unreleased
+
+### ✨ Added
+
+- **Task progress:** an agent publishes its percentage complete, estimated time left and an optional note; the task list and live task header show them.
+
 ## 1.7.0
 
 ### ✨ Added

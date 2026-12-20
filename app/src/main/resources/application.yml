@@ -1207,6 +1207,7 @@ orknux:
     plugin.download.mb: ${ORKNUX_TUNING_PLUGIN_DOWNLOAD_MB:5}
     plugin.upload.mb: ${ORKNUX_TUNING_PLUGIN_UPLOAD_MB:10}
     # Waited out by the tool runner, outside the sandbox and its wall clock.
+    task.progress.step: ${ORKNUX_TUNING_TASK_PROGRESS_STEP:25}
     task.model.retries: ${ORKNUX_TUNING_TASK_MODEL_RETRIES:6}
     task.model.retry.longest.seconds: ${ORKNUX_TUNING_TASK_MODEL_RETRY_LONGEST_SECONDS:300}
     # A rate-limited model call, waited out inside the turn and the round asked again.

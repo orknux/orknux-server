@@ -1180,6 +1180,11 @@ enum class Tunable(
         "The largest file a plugin may upload",
         "A file a plugin sends on from the session's store, as a picture to Slack.",
     ),
+    TASK_PROGRESS_STEP(
+        "task.progress.step", 25, 1, 100, TuningSection.AGENTS, TuningUnit.PERCENT,
+        "How far a task's progress moves before it publishes again",
+        "A task publishes its first estimate with its plan, and again after this many percentage points of progress.",
+    ),
     TASK_MODEL_RETRIES(
         "task.model.retries", 6, 0, null, TuningSection.AGENTS, TuningUnit.TIMES,
         "How many times a task tries its model again after it could not be reached",
