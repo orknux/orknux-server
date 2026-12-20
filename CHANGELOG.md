@@ -15,6 +15,12 @@ released together, under one version, and a reader who has to hold two
 changelogs side by side to work out what a release contains is a reader we
 have failed.
 
+## Unreleased
+
+### ✨ Added
+
+- **Chats over MCP:** list and start your own chats, send messages, read their answers and open request cards, and answer questions or approve and refuse grants through the same services as the chat page. A long answer continues after the bounded wait.
+
 ## 1.7.0
 
 ### ✨ Added
