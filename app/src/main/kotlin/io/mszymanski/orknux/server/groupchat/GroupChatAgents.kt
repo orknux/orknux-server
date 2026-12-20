@@ -108,6 +108,10 @@ class GroupChatAgents(
     private val hub: GroupChatHub,
     private val tuning: Tuning,
     private val links: ItemLinks,
+    /** What a message brought with it, for the model that answers it: its pictures read out as `data:` URLs. */
+    private val pictures: io.mszymanski.orknux.server.attachment.ChatAttachments,
+    /** The files that are not pictures, put in the agent's session store where its tools can read them. */
+    private val shelf: io.mszymanski.orknux.server.attachment.ChatAttachmentShelf,
 ) {
 
     /** An agent's turn being worked on, kept so a page that arrives in the middle sees it, and so Stop can reach it. */
@@ -208,7 +212,13 @@ class GroupChatAgents(
         val agentMembers = chats.membersOf(groupId).filter { it.agentId != null }
         if (agentMembers.isEmpty()) return
         val named = agentMembers.map { member -> agents.findByIdOrNull(requireNotNull(member.agentId)) }
-        val mentioned = GroupChats.mentioned(said.content, named.map { it?.name.orEmpty() })
+        /*
+         * Answering an agent's message by quoting it is naming it, as a mention is: the quote is who it is
+         * for. The agent that wrote a line is not woken by it, as for @ (it is filtered out below).
+         */
+        val quoted = said.quote?.takeUnless { it.deleted }?.agentId
+        val mentioned = GroupChats.mentioned(said.content, named.map { it?.name.orEmpty() }) +
+            agentMembers.indices.filter { quoted != null && agentMembers[it].agentId == quoted }
         val fromPerson = said.userId != null
         synchronized(round) {
             val before = round.queue.keys.toList()
@@ -431,9 +441,19 @@ class GroupChatAgents(
 
         val session = recorder.open(group.workspaceId, SESSION_PREFIX, sessionKey(groupId, agentId))
         // What was said since this agent last took a turn, into its session under each speaker's name.
-        thread.drop(member.seen.coerceAtMost(thread.size)).takeLast(tuning[Tunable.GROUP_CHAT_CONTEXT_MESSAGES]).filter { it.agentId != agentId }.forEach {
-            runCatching { recorder.userSaid(session, it.authorName, it.content) }
+        val fresh = thread.drop(member.seen.coerceAtMost(thread.size)).takeLast(tuning[Tunable.GROUP_CHAT_CONTEXT_MESSAGES]).filter { it.agentId != agentId }
+        fresh.forEach {
+            runCatching { recorder.userSaid(session, it.authorName, it.content + attachedNote(it)) }
         }
+        /*
+         * What those messages came with. The files that are not pictures go where the agent's tools can read
+         * them, as a chat's do, and the turn says the keys; the pictures go to the model as part of the turn -
+         * a model that cannot see ignores them, as it does in a chat - the newest few, so one message of many
+         * screenshots does not become a request of many megabytes.
+         */
+        val brought = fresh.flatMap { it.attachments }
+        val shelved = if (brought.isEmpty()) null else runCatching { shelf.shelve(session, brought) }.getOrNull()
+        val seen = pictures.imagesOf(brought).takeLast(MOST_PICTURES)
         member.seen = thread.size
         chats.saveMember(member)
 
@@ -445,7 +465,7 @@ class GroupChatAgents(
         val start = ChatSendStart(
             modelId = modelId,
             conversationId = group.conversationId,
-            turns = turns(group, agent, thread, ask, session),
+            turns = turns(group, agent, thread, ask, session, shelved, seen),
             agentId = agentId,
             llmSessionId = session,
         )
@@ -513,7 +533,7 @@ class GroupChatAgents(
                 ),
                 ChatTurn(
                     "user",
-                    recent.joinToString("\n\n") { "${it.authorName}: ${it.content}" } +
+                    recent.joinToString("\n\n") { "${it.authorName}: ${quoted(it).orEmpty()}${it.content}${attachedNote(it)}" } +
                         "\n\n" + whoIsHere(groupId) +
                         "\n\nShould ${agent.name} reply now? YES or NO.",
                 ),
@@ -551,7 +571,34 @@ class GroupChatAgents(
      * ([GroupChatReactTools]) is also shown each line's number, which is how
      * it names the one it reacts to.
      */
-    private fun turns(group: GroupChat, agent: Agent, thread: List<GroupSaid>, ask: Ask, session: Long): List<ChatTurn> {
+    /**
+     * What a reply quotes, written ahead of its words so an agent reads what it answers: `[replying to Alice: "..."]`,
+     * the original's words as they were when it was answered and cut to a few lines, or `[replying to a message that
+     * was deleted]`. Null for a line that is not a reply.
+     */
+    private fun quoted(line: GroupSaid): String? {
+        val quote = line.quote ?: return null
+        if (quote.deleted) return "[replying to a message of ${quote.authorName} that was deleted] "
+        val words = quote.text.orEmpty().replace(Regex("\\s+"), " ").trim()
+        return "[replying to ${quote.authorName}: \"${if (words.length > QUOTED_CHARS) words.take(QUOTED_CHARS - 1) + "…" else words}\"] "
+    }
+
+    /**
+     * What a message came with, said in words after it: the names of its files. A model that is sent no picture,
+     * and an agent reading its session back, still knows something was attached.
+     */
+    private fun attachedNote(line: GroupSaid): String =
+        if (line.attachments.isEmpty()) "" else "\n[Attached: " + line.attachments.joinToString(", ") { "${it.filename} (${it.contentType})" } + "]"
+
+    private fun turns(
+        group: GroupChat,
+        agent: Agent,
+        thread: List<GroupSaid>,
+        ask: Ask,
+        session: Long,
+        shelved: String? = null,
+        images: List<String> = emptyList(),
+    ): List<ChatTurn> {
         val system = listOfNotNull(briefing.of(agent, session = session), rules(agent)).joinToString("\n\n")
         val window = thread.takeLast(tuning[Tunable.GROUP_CHAT_CONTEXT_MESSAGES]).dropWhile { it.agentId == agent.id }
         val from = window.firstOrNull()?.index ?: thread.size
@@ -562,8 +609,8 @@ class GroupChatAgents(
             ?.joinToString("; ") { (emoji, who) -> "$emoji by " + who.joinToString(", ") { it.authorName } }
         val turns = mutableListOf(ChatTurn("system", system))
         val others = StringBuilder()
-        fun flush() {
-            if (others.isNotEmpty()) turns += ChatTurn("user", others.toString().trimEnd())
+        fun flush(pictures: List<String> = emptyList()) {
+            if (others.isNotEmpty()) turns += ChatTurn("user", others.toString().trimEnd(), pictures)
             others.clear()
         }
         fun noticesAt(index: Int) = happened[index].orEmpty().forEach { others.append("[").append(it.text).append(".]\n\n") }
@@ -575,7 +622,10 @@ class GroupChatAgents(
                 reactionsOn(line.index)?.let { others.append("[Reactions to your message above: ").append(it).append(".]\n\n") }
             } else {
                 if (numbered) others.append("#").append(line.index).append(" ")
-                others.append(line.authorName).append(if (line.agentId != null) " (agent)" else "").append(": ").append(line.content)
+                others.append(line.authorName).append(if (line.agentId != null) " (agent)" else "").append(": ")
+                quoted(line)?.let { others.append(it) }
+                others.append(line.content)
+                others.append(attachedNote(line))
                 reactionsOn(line.index)?.let { others.append(" [").append(it).append("]") }
                 others.append("\n\n")
             }
@@ -587,6 +637,7 @@ class GroupChatAgents(
         }
         others.append("[Group chat \"").append(group.title).append("\". In it: ").append(people.joinToString(", ")).append(".]\n")
         sessionSheds.standing(session)?.let { others.append("\n").append(it).append("\n") }
+        shelved?.let { others.append("\n").append(it).append("\n") }
         others.append(
             if (ask.woken) {
                 "\nSomething you set or asked for has arrived - a reminder, a watcher, an answer - and woke you. " +
@@ -599,7 +650,8 @@ class GroupChatAgents(
                     "only when it is for somebody else by name, has been answered already, or needs nothing from you."
             },
         )
-        flush()
+        // The pictures go with the last turn: it is the one that is answered.
+        flush(images)
         return turns
     }
 
@@ -685,6 +737,12 @@ class GroupChatAgents(
 
         /** How much of an agent's prompt the judging call reads to know what the agent is for. */
         private const val JUDGED_PROMPT_CHARS = 600
+
+        /** How many pictures one turn is sent: the newest, since each is megabytes of base64 on every request. */
+        private const val MOST_PICTURES = 4
+
+        /** How much of the message a reply quotes an agent is shown: the gist, not the whole of it again. */
+        private const val QUOTED_CHARS = 300
 
         fun sessionKey(groupId: Long, agentId: Long) = "$groupId:agent-$agentId"
 

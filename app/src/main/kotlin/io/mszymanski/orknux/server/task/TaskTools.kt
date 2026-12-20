@@ -8,6 +8,7 @@ import io.mszymanski.orknux.server.chat.AgentRoundHalted
 import io.mszymanski.orknux.server.chat.ToolShed
 import io.mszymanski.orknux.server.workflow.DrawToolParameters
 import org.springframework.stereotype.Service
+import tools.jackson.databind.JsonNode
 import tools.jackson.databind.ObjectMapper
 
 /**
@@ -36,6 +37,7 @@ import tools.jackson.databind.ObjectMapper
 @Service
 class TaskTools(
     private val mapper: ObjectMapper,
+    private val progressTasks: TaskRepository,
     private val pictures: TaskPictures,
     /**
      * Where a drawn picture's bytes go so that something else can send them:
@@ -59,13 +61,10 @@ class TaskTools(
     /**
      * The shed for one task's round.
      *
-     * It writes nothing about the task. What a park has to record is written by
-     * the loop that catches [TaskParked], because the loop is what owns the
-     * task's row and its transaction — a tool that wrote its own would be
-     * writing from inside a model call that holds none. A drawn picture is the
-     * exception and [TaskPictures.draw] says why: it is bytes that have already
-     * been paid for, and deferring them to the end of a round that may still
-     * throw is losing them.
+     * A park is recorded by the loop that catches [TaskParked]. Progress is
+     * saved immediately with a narrow update, so a long turn is visible while
+     * it happens without overwriting a stop made by somebody watching it.
+     * A drawn picture is also kept immediately; [TaskPictures.draw] says why.
      */
     fun shed(
         task: Task,
@@ -147,7 +146,9 @@ class TaskTools(
                 }
             }
 
-            DONE -> throw TaskFinished(argument(call, "summary").orEmpty().ifBlank { "The work is finished." })
+            PROGRESS -> progress(call)
+
+            DONE -> finishing(call)
 
             ASK -> {
                 val question = argument(call, "question")
@@ -371,6 +372,71 @@ class TaskTools(
             )
         }
 
+        /**
+         * The agent said it finished, and what it delivered.
+         *
+         * `delivered` is read when it is given; a value that is not one of the two shapes is
+         * refused rather than dropped, because a dropped delivery would move the issue back to
+         * open for work that was handed over.
+         */
+        private fun finishing(call: ToolCall): String {
+            val node = runCatching { mapper.readTree(call.arguments).path("delivered") }.getOrNull()
+            val given = node != null && !node.isMissingNode && !node.isNull
+            val delivered = node?.takeIf { given }?.let(::deliveryOf)
+            if (given && delivered == null) return refuse(BAD_DELIVERY)
+            throw TaskFinished(argument(call, "summary").orEmpty().ifBlank { "The work is finished." }, delivered)
+        }
+
+        private fun deliveryOf(node: JsonNode): TaskDelivery? = when (node.path("kind").stringValue()) {
+            "pr" -> node.path("urls").takeIf { it.isArray }
+                ?.mapNotNull { it.stringValue()?.trim()?.takeIf(String::isNotEmpty) }
+                ?.takeIf { it.isNotEmpty() }
+                ?.let { TaskDelivery.PullRequests(it) }
+            "handover" -> node.path("where").stringValue()?.trim()?.takeIf(String::isNotEmpty)?.let { TaskDelivery.Handover(it) }
+            else -> null
+        }
+
+        /** Write immediately so people following a long turn see the estimate while it is being worked. */
+        private fun progress(call: ToolCall): String {
+            val args = runCatching { mapper.readTree(call.arguments) }.getOrNull()
+                ?: return refuse("Pass percent and remaining as whole numbers.")
+            fun integer(name: String): Int? {
+                val value = args.path(name)
+                return when {
+                    value.isIntegralNumber -> value.asText().toIntOrNull()
+                    value.isTextual -> value.stringValue()?.toIntOrNull()
+                    else -> null
+                }
+            }
+            val percent = integer("percent")
+                ?: return refuse("Pass percent as a whole number from 0 to 100.")
+            if (percent !in 0..100) return refuse("Percent must be between 0 and 100.")
+            val previous = task.progressPercent
+            if (previous != null && percent < previous - 5) {
+                return refuse("Progress cannot go backwards by more than 5 percentage points (it was $previous%).")
+            }
+            val minutes = integer("remaining")
+                ?: return refuse("Pass remaining as a non-negative whole number of minutes.")
+            if (minutes < 0) return refuse("Remaining must be a non-negative number of minutes.")
+            val noteNode = args.path("note")
+            if (!noteNode.isMissingNode && !noteNode.isNull && !noteNode.isTextual) {
+                return refuse("The note must be one short line of text.")
+            }
+            val note = if (noteNode.isTextual) noteNode.stringValue().trim().takeIf { it.isNotEmpty() } else null
+            if (note != null && (note.length > 200 || note.contains('\n') || note.contains('\r'))) {
+                return refuse("The note must be one short line of at most 200 characters.")
+            }
+            val now = java.time.OffsetDateTime.now()
+            val finish = now.plusMinutes(minutes.toLong())
+            val saved = progressTasks.publishProgress(requireNotNull(task.id), TaskStatus.RUNNING, percent, note, now, finish)
+            if (saved == 0) return refuse("This task is no longer working, so progress was not published.")
+            task.progressPercent = percent
+            task.progressNote = note
+            task.progressAt = now
+            task.expectedFinishAt = finish
+            return mapper.writeValueAsString(mapOf("published" to true, "percent" to percent))
+        }
+
         private fun park(
             kind: TaskRequestKind,
             capability: TaskCapability?,
@@ -389,7 +455,12 @@ class TaskTools(
         /** How a box is written where it is listed beside tools; see GrantRequestTools.BOX_PREFIX. */
         private const val BOX_PREFIX = io.mszymanski.orknux.server.chat.GrantRequestTools.BOX_PREFIX
 
+        const val PROGRESS = "task_progress"
         const val DONE = "task_done"
+
+        /** Said when `delivered` is given and is neither shape: the agent is asked to send it again. */
+        const val BAD_DELIVERY = "delivered takes kind pr with urls, or kind handover with where, such as " +
+            "{\"kind\": \"pr\", \"urls\": [\"https://...\"]}. Call task_done again with that, or leave delivered out."
         const val ASK = "task_ask"
         const val PERMISSION = "task_request_permission"
         const val DRAW = "task_draw_picture"
@@ -404,7 +475,7 @@ class TaskTools(
          */
         const val LINK = "task_picture_link"
 
-        val NAMES = setOf(DONE, ASK, PERMISSION, DRAW, LINK)
+        val NAMES = setOf(PROGRESS, DONE, ASK, PERMISSION, DRAW, LINK)
 
         /**
          * What an agent calls when it wants the picture *in* what it writes.
@@ -432,6 +503,16 @@ class TaskTools(
 
         val SPECS = listOf(
             ToolSpec(
+                name = PROGRESS,
+                description = "Publish this task's progress and updated estimate together. Remaining is the " +
+                    "estimated number of whole minutes left, counted from now. A later call replaces the last.",
+                parameters = listOf(
+                    ToolParameterSpec("percent", "Whole percentage of the work done, from 0 to 100.", required = true, schema = mapOf("type" to "integer")),
+                    ToolParameterSpec("remaining", "Estimated whole minutes left, zero or more.", required = true, schema = mapOf("type" to "integer")),
+                    ToolParameterSpec("note", "Optional short line on what was just done (at most 200 characters)."),
+                ),
+            ),
+            ToolSpec(
                 name = DONE,
                 description =
                     "Call this when the task is finished and there is nothing further to do. Say in the summary " +
@@ -440,6 +521,20 @@ class TaskTools(
                         "write without calling a tool is recorded as progress and you will be asked to carry on.",
                 parameters = listOf(
                     ToolParameterSpec("summary", "What you did, and where the result is.", required = true),
+                    ToolParameterSpec(
+                        "delivered",
+                        "What the work delivered, when it did: {\"kind\": \"pr\", \"urls\": [...]} for pull requests, " +
+                            "or {\"kind\": \"handover\", \"where\": \"...\"} for anything else. Left out when nothing was delivered.",
+                        required = false,
+                        schema = mapOf(
+                            "type" to "object",
+                            "properties" to mapOf(
+                                "kind" to mapOf("type" to "string", "enum" to listOf("pr", "handover")),
+                                "urls" to mapOf("type" to "array", "items" to mapOf("type" to "string")),
+                                "where" to mapOf("type" to "string"),
+                            ),
+                        ),
+                    ),
                 ),
             ),
             ToolSpec(
@@ -520,7 +615,7 @@ class TaskTools(
  * @param summary what it wants whoever asked to read, which becomes the task's
  *   outcome.
  */
-class TaskFinished(val summary: String) : AgentRoundHalted(summary)
+class TaskFinished(val summary: String, val delivered: TaskDelivery? = null) : AgentRoundHalted(summary)
 
 /**
  * The agent stopped to ask for something.

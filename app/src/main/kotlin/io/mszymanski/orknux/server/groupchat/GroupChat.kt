@@ -186,6 +186,43 @@ class GroupChatLine(
 
     @Column(name = "said_at", nullable = false)
     val saidAt: OffsetDateTime = OffsetDateTime.now(),
+
+    /**
+     * The place in the thread of the message this one answers, where it quotes
+     * one. V766. A reference, not a copy: whether that message is still there
+     * is read when the thread is, and a place that holds none reads as deleted.
+     */
+    @Column(name = "quote_index")
+    val quoteIndex: Int? = null,
+
+    /** Who said the quoted message, as it was then: a person by username, an agent by id. */
+    @Column(name = "quote_user_id", length = 120)
+    val quoteUserId: String? = null,
+
+    @Column(name = "quote_agent_id")
+    val quoteAgentId: Long? = null,
+
+    @Column(name = "quote_author", length = 200)
+    val quoteAuthor: String? = null,
+
+    /**
+     * What the quoted message said when it was answered, cut to what a card shows
+     * ([GroupChats.QUOTE_LENGTH]). Kept so that an original edited afterwards does
+     * not rewrite what was answered.
+     */
+    @Column(name = "quote_text", columnDefinition = "TEXT")
+    val quoteText: String? = null,
+
+    /** When the quoted message was said. */
+    @Column(name = "quote_at")
+    val quoteAt: OffsetDateTime? = null,
+
+    /**
+     * When this message was deleted, or null. V766. A quote of it reads as deleted and carries none of
+     * its words; see [GroupChats.markDeleted].
+     */
+    @Column(name = "deleted_at")
+    var deletedAt: OffsetDateTime? = null,
 )
 
 /**
@@ -367,6 +404,7 @@ interface GroupChatNoticeRepository : JpaRepository<GroupChatNotice, Long> {
 
 interface GroupChatLineRepository : JpaRepository<GroupChatLine, Long> {
     fun findByGroupChatIdOrderByMessageIndexAsc(groupChatId: Long): List<GroupChatLine>
+    fun findByGroupChatIdAndMessageIndex(groupChatId: Long, messageIndex: Int): GroupChatLine?
 }
 
 interface GroupChatReactionRepository : JpaRepository<GroupChatReaction, Long> {

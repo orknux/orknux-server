@@ -72,6 +72,8 @@ class TaskService(
     private val grantRequests: org.springframework.beans.factory.ObjectProvider<io.mszymanski.orknux.server.chat.GrantRequestTools>,
     /** The turn a task is taking, pulled when it is stopped; see [TaskHangups]. */
     private val hangups: TaskHangups,
+    /** Moves the issue a stopped task came from; see [IssueTaskOutcome]. */
+    private val outcomes: IssueTaskOutcome,
 ) {
 
     /**
@@ -170,7 +172,7 @@ class TaskService(
             if (agentId != null && label != null) grantRequests.getObject().grantBox(agentId, label, by, task.sessionId)
         }
         settle(request, TaskDecision.GRANTED, by, answer = null)
-        return resume(task, told(request, granted = true, by = by, onAgent = task.agentId != null))
+        return resume(task, told(request, granted = true, by = by, onAgent = task.agentId != null), by)
     }
 
     /** Says no, and lets the task carry on without it or give up saying so. */
@@ -179,7 +181,7 @@ class TaskService(
         val (request, task) = settling(requestId)
         if (request.kind != TaskRequestKind.PERMISSION) throw TaskRequestSettledException()
         settle(request, TaskDecision.REFUSED, by, answer = null)
-        return resume(task, told(request, granted = false, by = by))
+        return resume(task, told(request, granted = false, by = by), by)
     }
 
     /** Answers the question it stopped to ask. */
@@ -190,7 +192,7 @@ class TaskService(
         val words = said.trim()
         if (words.isEmpty()) throw TaskRequestSettledException()
         settle(request, TaskDecision.ANSWERED, by, answer = words)
-        return resume(task, words)
+        return resume(task, words, by)
     }
 
     /**
@@ -260,6 +262,7 @@ class TaskService(
                 task.status = TaskStatus.RUNNING
                 task.finishedAt = null
                 task.endedBecause = null
+                tasks.clearProgress(requireNotNull(task.id))
                 tasks.save(task)
                 sessions.note(sessionId, "Something the task was waiting on arrived, so it carried on.")
                 engine.begin(requireNotNull(task.id))
@@ -307,6 +310,7 @@ class TaskService(
         task.endedBecause = null
         task.finishedAt = null
         task.waitingUntil = null
+        tasks.clearProgress(requireNotNull(task.id))
         tasks.save(task)
 
         task.sessionId?.let { sessions.note(it, "The task was asked to carry on.") }
@@ -337,6 +341,7 @@ class TaskService(
         // After the row says STOPPED, so the turn that comes back reads that and ends.
         hangups.hangUp(taskId)
         task.sessionId?.let { sessions.note(it, "The task was stopped by $by.") }
+        outcomes.settle(task, null)
         return task
     }
 
@@ -360,16 +365,22 @@ class TaskService(
     /**
      * Puts the task back to work with what it was told.
      *
-     * The words go into the session as a turn from the person, so the next turn
-     * reads them exactly the way it reads everything else - there is no second
-     * channel by which a task learns something, and no state carried anywhere
-     * but the transcript.
+     * The words go into the session as a turn from the person - from them, by
+     * name, so the next turn reads them exactly the way it reads everything else
+     * and anybody reading the log afterwards can see who said them. There is no
+     * second channel by which a task learns something, and no state carried
+     * anywhere but the transcript.
      */
-    private fun resume(task: Task, said: String): Task {
+    private fun resume(task: Task, said: String, by: String): Task {
         task.status = TaskStatus.RUNNING
         task.waitingUntil = null
         tasks.save(task)
-        task.sessionId?.let { sessions.userSaid(it, TASK, said) }
+        // Under the name of whoever answered, the way a message they sent
+        // unasked for is already recorded. `TASK` is the loop's own signature and
+        // this is not the loop speaking: signed `task`, the line read as the task
+        // having asked its own question, and its page had the machinery's name
+        // where the person's belongs. Issue #23.
+        task.sessionId?.let { sessions.userSaid(it, by, said) }
         engine.nudge(requireNotNull(task.id))
         return task
     }

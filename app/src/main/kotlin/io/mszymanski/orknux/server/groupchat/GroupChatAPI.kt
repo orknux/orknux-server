@@ -1,6 +1,7 @@
 package io.mszymanski.orknux.server.groupchat
 
 import io.mszymanski.orknux.server.agent.AgentRepository
+import io.mszymanski.orknux.server.attachment.view
 import io.mszymanski.orknux.server.security.WorkspaceAccess
 import io.mszymanski.orknux.server.workspace.WorkspaceAuditCategory
 import io.mszymanski.orknux.server.workspace.WorkspaceAuditRecorder
@@ -314,12 +315,20 @@ class GroupChatAPI(
      * are in, and everybody following hears them at once.
      */
     @MutationMapping
-    fun sendGroupChatMessage(@Argument id: Long, @Argument text: String): GroupChatMessageView {
+    fun sendGroupChatMessage(
+        @Argument id: Long,
+        @Argument text: String,
+        @Argument replyTo: Int?,
+        /** Files uploaded to this channel with `POST /api/group-chats/{id}/attachments`; they go with the message. */
+        @Argument attachmentIds: List<Long>?,
+    ): GroupChatMessageView {
         pages.require(io.mszymanski.orknux.server.modules.OrknuxModule.GROUP_CHATS)
-        chats.requireMember(id)
-        val said = chats.sayAsPerson(id, chats.currentUser(), text)
+        val group = chats.requireMember(id)
+        val said = chats.sayAsPerson(id, chats.currentUser(), text, replyTo = replyTo, attachmentIds = attachmentIds.orEmpty())
         val view = GroupChatMessageView.of(said)
         hub.post(id, "message", view)
+        // The author of what was quoted is told as a mention tells; an agent among them is woken by heard().
+        chats.notifyQuoted(group, said)
         answering.heard(id, said)
         return view
     }
@@ -438,6 +447,10 @@ data class GroupChatMessageView(
     val at: String?,
     /** The emoji put on it, in the order they were; empty on a message just said. */
     val reactions: List<GroupChatReactionView> = emptyList(),
+    /** The message it answers, where it quotes one: a card drawn above its words. */
+    val quote: GroupChatQuoteView? = null,
+    /** The pictures and files it came with, as a chat's message shows them. */
+    val attachments: List<io.mszymanski.orknux.server.attachment.ChatAttachmentView> = emptyList(),
 ) {
     companion object {
         fun of(said: GroupSaid, reactions: List<GroupChatReactionView> = emptyList()) = GroupChatMessageView(
@@ -448,6 +461,35 @@ data class GroupChatMessageView(
             authorName = said.authorName,
             at = said.at?.format(DateTimeFormatter.ISO_OFFSET_DATE_TIME),
             reactions = reactions,
+            quote = said.quote?.let(GroupChatQuoteView::of),
+            attachments = said.attachments.map { it.view() },
+        )
+    }
+}
+
+/**
+ * The message a line answers, as its card draws it. [index] is the reference - where the original sits in
+ * the thread, which a click scrolls to. [text] is what it said when it was answered, and null where the
+ * original is [deleted]: the card then says so and carries no words.
+ */
+data class GroupChatQuoteView(
+    val index: Int,
+    val username: String?,
+    val agentId: String?,
+    val authorName: String,
+    val text: String?,
+    val at: String?,
+    val deleted: Boolean,
+) {
+    companion object {
+        fun of(quote: GroupQuote) = GroupChatQuoteView(
+            index = quote.index,
+            username = quote.userId,
+            agentId = quote.agentId?.toString(),
+            authorName = quote.authorName,
+            text = quote.text,
+            at = quote.at?.format(DateTimeFormatter.ISO_OFFSET_DATE_TIME),
+            deleted = quote.deleted,
         )
     }
 }

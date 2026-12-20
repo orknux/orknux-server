@@ -53,6 +53,7 @@ class TaskAPITest(
     @Autowired val workspaces: WorkspaceRepository,
     @Autowired val audit: WorkspaceAuditRepository,
     @Autowired val orknuxTools: io.mszymanski.orknux.server.mcp.OrknuxTools,
+    @Autowired val issues: io.mszymanski.orknux.server.issue.IssueRepository,
 ) {
 
     private var workspaceId: Long = 0
@@ -357,7 +358,7 @@ class TaskAPITest(
         val taskId = parked("Needs access")
 
         graphQlTester.document("""mutation { deleteTask(id: $taskId) }""")
-            .execute().errors().expect { it.message?.contains("Stop the task") == true }.verify()
+            .execute().errors().expect { it.message?.contains("stop it before deleting") == true }.verify()
 
         graphQlTester.document("""mutation { stopTask(id: $taskId) { status endedBecause } }""").execute()
             .path("stopTask.status").entity(TaskStatus::class.java).isEqualTo(TaskStatus.STOPPED)
@@ -370,6 +371,76 @@ class TaskAPITest(
         // in its own right.
         assertThat(sessions.findAll()).isEmpty()
         assertThat(events.findAll()).isEmpty()
+        assertThat(audit.findAll().map { it.message }).contains("Task #$taskId deleted")
+    }
+
+    /**
+     * The task an issue started is removed, and the issue keeps what it had: its
+     * comments, and the comment that linked the task. The link is a path the
+     * page answers as removed, not one that fails. Issue #25.
+     */
+    @Test
+    fun `deleting an issue's task leaves the issue and its comments`() {
+        val issueId = requireNotNull(
+            issues.save(
+                io.mszymanski.orknux.server.issue.Issue(
+                    workspaceId = workspaceId,
+                    number = 7,
+                    title = "Crash on save",
+                    description = "It crashes.",
+                    reporter = "alice",
+                ),
+            ).id,
+        )
+        val taskId = requireNotNull(
+            tasks.save(
+                Task(
+                    workspaceId = workspaceId,
+                    title = "#7 Crash on save",
+                    prompt = "Fix it",
+                    agentId = agentId,
+                    status = TaskStatus.FAILED,
+                    createdBy = "alice",
+                    issueId = issueId,
+                    turnsAllowed = 10,
+                    secondsAllowed = 600,
+                ),
+            ).id,
+        )
+
+        graphQlTester.document("""mutation { deleteTask(id: $taskId) }""").execute()
+            .path("deleteTask").entity(Boolean::class.java).isEqualTo(true)
+
+        assertThat(tasks.findById(taskId)).isEmpty()
+        val kept = issues.findById(issueId).orElseThrow()
+        assertThat(kept.title).isEqualTo("Crash on save")
+        assertThat(kept.description).isEqualTo("It crashes.")
+        graphQlTester.document("""query { task(id: $taskId) { id } }""").execute()
+            .path("task").valueIsNull()
+        graphQlTester.document("""query { issueTasks(issueId: $issueId) { id } }""").execute()
+            .path("issueTasks").entityList(Long::class.java).hasSize(0)
+    }
+
+    /**
+     * An agent deletes an ended task through orknux_delete_task - the same
+     * service and audit line as the page - and a read-only conversation cannot.
+     */
+    @Test
+    fun `an agent can delete an ended task through its orknux tool, and a read-only one cannot`() {
+        val taskId = parked("Gone")
+        tasks.findById(taskId).orElseThrow().let {
+            it.status = TaskStatus.FAILED
+            tasks.save(it)
+        }
+        val scope = io.mszymanski.orknux.server.mcp.OrknuxScope(workspaceId = workspaceId, mayWrite = true)
+        assertThat(orknuxTools.specs(scope).map { it.name }).contains("orknux_delete_task")
+        assertThat(orknuxTools.specs(scope.copy(mayWrite = false)).map { it.name }).doesNotContain("orknux_delete_task")
+
+        assertThat(orknuxTools.run(scope.copy(mayWrite = false), "orknux_delete_task", """{ "id": $taskId }"""))
+            .contains("may read")
+        assertThat(orknuxTools.run(scope, "orknux_delete_task", """{ "id": $taskId }""")).contains("\"deleted\":$taskId")
+        assertThat(tasks.findById(taskId)).isEmpty()
+        assertThat(audit.findAll().map { it.message }).contains("Task #$taskId deleted")
     }
 
     /**

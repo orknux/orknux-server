@@ -52,8 +52,8 @@ extend type Mutation {
     "The caller leaves. The last person cannot. On a direct conversation it hides it for the caller until somebody writes in it again."
     leaveGroupChat(id: ID!): Boolean!
 
-    "Says something. The agents it wakes answer afterwards, and every page following the group chat hears both."
-    sendGroupChatMessage(id: ID!, text: String!): GroupChatMessage!
+    "Says something. The agents it wakes answer afterwards, and every page following the group chat hears both. With replyTo - the index of a message of this group chat - it answers that message by quoting it: the reference and a snapshot of its words are kept with it, and its author is told as a mention tells. With attachmentIds - files uploaded to this group chat - the message carries them: text may then be empty, and every member may fetch them."
+    sendGroupChatMessage(id: ID!, text: String!, replyTo: Int, attachmentIds: [ID!]): GroupChatMessage!
 
     "Puts an emoji on a message of a group chat, or with on false takes the caller's own back; the message's reactions as they now are. Members only; every page following it hears a reaction frame."
     reactToGroupChatMessage(groupChatId: ID!, messageIndex: Int!, emoji: String!, on: Boolean!): [GroupChatReaction!]!
@@ -128,6 +128,28 @@ type GroupChatMessage {
     at: String
     "The emoji put on it, in the order they were put on: one per member per emoji."
     reactions: [GroupChatReaction!]!
+    "The message it answers, where it is a reply that quotes one."
+    quote: GroupChatQuote
+    "The pictures and files it came with, oldest first."
+    attachments: [ChatAttachment!]!
+}
+
+"The message a reply answers, as the card above it draws it: who said it, when, and what - as it was when answered, so an original edited afterwards does not rewrite what was answered."
+type GroupChatQuote {
+    "Where the original is in the thread: what a click on the card scrolls to."
+    index: Int!
+    "Who said the original, where a person did."
+    username: String
+    "Which agent said it, where one did."
+    agentId: ID
+    "Who said it, as they were called then."
+    authorName: String!
+    "What it said when it was answered, cut to a few lines; null where the original is deleted."
+    text: String
+    "When the original was said."
+    at: String
+    "The original is gone: the card says so, and carries none of its words."
+    deleted: Boolean!
 }
 
 "One emoji one member - a person or an agent - put on a message."

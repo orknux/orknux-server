@@ -1,0 +1,44 @@
+extend type Mutation {
+    submitMarketTemplate(id: ID!, input: MarketTemplateInput!): TemplateSubmission!
+    setTemplatePublishingEnabled(enabled: Boolean!): Boolean!
+}
+
+type TemplateSubmission { id: String!, confirmUrl: String!, expires: String! }
+type TemplateSubmissionStatus { status: String!, error: String }
+
+input MarketTemplateInput {
+    slug: String!
+    version: String!
+    summary: String!
+    tags: [String!]!
+    notes: String!
+    envelope: String!
+}
+
+extend type Query {
+    templatePublishingEnabled: Boolean!
+    templateSubmissionStatus(id: String!): TemplateSubmissionStatus!
+    marketTemplates(query: String, tag: String): [MarketTemplate!]!
+    marketTemplate(slug: String!, version: String): MarketTemplate
+}
+
+type MarketTemplate {
+    slug: String!
+    name: String!
+    summary: String!
+    description: String!
+    formatVersion: Int!
+    author: String!
+    tags: [String!]!
+    version: String!
+    published: String!
+    versions: [MarketTemplateVersion!]!
+    # Present on the detail query only.
+    envelope: String
+}
+
+type MarketTemplateVersion {
+    version: String!
+    published: String!
+    notes: String!
+}

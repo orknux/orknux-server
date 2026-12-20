@@ -1185,6 +1185,11 @@ enum class Tunable(
         "The largest file a plugin may upload",
         "A file a plugin sends on from the session's store, as a picture to Slack.",
     ),
+    TASK_PROGRESS_STEP(
+        "task.progress.step", 25, 1, 100, TuningSection.AGENTS, TuningUnit.PERCENT,
+        "How far a task's progress moves before it publishes again",
+        "A task publishes its first estimate with its plan, and again after this many percentage points of progress.",
+    ),
     TASK_MODEL_RETRIES(
         "task.model.retries", 6, 0, null, TuningSection.AGENTS, TuningUnit.TIMES,
         "How many times a task tries its model again after it could not be reached",
@@ -1209,6 +1214,11 @@ enum class Tunable(
         "ask.model.retry.longest.seconds", 120, 5, null, TuningSection.AGENTS, TuningUnit.SECONDS,
         "The longest an asked agent waits before its model is tried again",
         "The wait starts at fifteen seconds and doubles each time, up to this.",
+    ),
+    TASKS_AT_ONCE(
+        "tasks.at.once", 0, 0, null, TuningSection.AGENTS, TuningUnit.ITEMS,
+        "How many tasks may be taking a turn at once, 0 for no limit of their own",
+        "Below Agent turns at once under Admin, Settings, Bulkheads, so tasks cannot take every place and leave chats waiting. A task past this waits as Queued and takes its turn when one of them ends. 0 leaves tasks limited only by Agent turns at once.",
     ),
     TASK_MODEL_RETRY_LONGEST_SECONDS(
         "task.model.retry.longest.seconds", 300, 10, null, TuningSection.AGENTS, TuningUnit.SECONDS,

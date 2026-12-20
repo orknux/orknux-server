@@ -148,6 +148,10 @@ type ModelUsageRow {
     name: String
     "What its provider's API is given, e.g. gpt-4o; null once it was removed."
     modelId: String
+    "The provider the model is on; null once the model or its provider was removed."
+    providerId: ID
+    "The workspace the model's provider is in, which is where the model's own page is; null once the provider was removed."
+    providerWorkspaceId: ID
     "Null once the model or its provider was removed."
     providerName: String
     providerType: ProviderType

@@ -105,6 +105,17 @@ class ComponentTemplateService(
     /** The stored file itself, for the download on the template's own page. */
     fun envelopeOf(id: Long): String = held(id).envelope
 
+    /** Only a saved local component export can be shared with the public catalog. */
+    fun forMarketplace(id: Long, reviewed: String): ComponentTemplate {
+        val template = held(id)
+        requireOwn(template)
+        if (template.envelope != reviewed) {
+            throw EnvelopeInvalidException("The template changed. Review the saved file again before publishing.")
+        }
+        importer.describe(template.envelope)
+        return template
+    }
+
     /**
      * The stored file, for using it: refused for a plugin's template while its
      * plugin is switched off, which is when the lists stop offering it.

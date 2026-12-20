@@ -13,7 +13,9 @@ import org.springframework.data.domain.Page
 import org.springframework.data.domain.Pageable
 import org.springframework.data.jpa.repository.JpaRepository
 import org.springframework.data.repository.query.Param
+import org.springframework.data.jpa.repository.Modifying
 import org.springframework.data.jpa.repository.Query
+import org.springframework.transaction.annotation.Transactional
 import java.time.OffsetDateTime
 
 /**
@@ -26,7 +28,11 @@ import java.time.OffsetDateTime
  * one fact the person looking at the list needs.
  */
 enum class TaskStatus {
-    /** Recorded and not yet picked up. What [TaskEngine.begin] is handed. */
+    /**
+     * Recorded and not yet picked up - or, with [Task.queuedAt] set, waiting for a
+     * free place among the server's agent turns (Admin, Settings, Bulkheads) and
+     * taking its turn the moment one frees. Issue #41.
+     */
     QUEUED,
 
     /** An agent is working at it. */
@@ -125,6 +131,21 @@ enum class TaskRequestKind {
     QUESTION,
 }
 
+/**
+ * What a finished task delivered, as the agent said it in `task_done`.
+ *
+ * The issue it came from is moved on from this (#50): a pull request or a hand-over
+ * puts the issue in review, and the delivery is linked from the issue's thread. Written
+ * by the agent, so the server checks only its shape, never that the link is real.
+ */
+sealed interface TaskDelivery {
+    /** One or more pull requests, by their links. */
+    data class PullRequests(val urls: List<String>) : TaskDelivery
+
+    /** Handed over somewhere that is not a pull request, said in words. */
+    data class Handover(val where: String) : TaskDelivery
+}
+
 /** What a person decided about a request. */
 enum class TaskDecision {
     GRANTED,
@@ -195,8 +216,32 @@ class Task(
     @Column(name = "started_at")
     var startedAt: OffsetDateTime? = null,
 
+    /**
+     * When the task began waiting for a free place among the server's agent
+     * turns, or null while it is not waiting for one. Issue #41.
+     *
+     * It is the task's place in the queue, oldest first - first in, first out -
+     * and it is on the row rather than in memory so that a restart puts the
+     * queue back in the order it was in.
+     */
+    @Column(name = "queued_at")
+    var queuedAt: OffsetDateTime? = null,
+
     @Column(name = "finished_at")
     var finishedAt: OffsetDateTime? = null,
+
+    /** The agent's most recent estimate, absent until it publishes one. */
+    @Column(name = "progress_percent", insertable = false, updatable = false)
+    var progressPercent: Int? = null,
+
+    @Column(name = "progress_note", length = 200, insertable = false, updatable = false)
+    var progressNote: String? = null,
+
+    @Column(name = "progress_at", insertable = false, updatable = false)
+    var progressAt: OffsetDateTime? = null,
+
+    @Column(name = "expected_finish_at", insertable = false, updatable = false)
+    var expectedFinishAt: OffsetDateTime? = null,
 
     @Column(name = "turns_spent", nullable = false)
     var turnsSpent: Int = 0,
@@ -400,6 +445,28 @@ class TaskMessage(
 
 interface TaskRepository : JpaRepository<Task, Long>, org.springframework.data.jpa.repository.JpaSpecificationExecutor<Task> {
 
+    /** Narrow writes: a model turn holds a detached task while people can stop it. */
+    @org.springframework.data.jpa.repository.Modifying
+    @org.springframework.transaction.annotation.Transactional
+    @Query("""update Task t set t.progressPercent = :percent, t.progressNote = :note,
+        t.progressAt = :at, t.expectedFinishAt = :finish where t.id = :id and t.status = :status""")
+    fun publishProgress(
+        @Param("id") id: Long, @Param("status") status: TaskStatus,
+        @Param("percent") percent: Int, @Param("note") note: String?,
+        @Param("at") at: OffsetDateTime, @Param("finish") finish: OffsetDateTime,
+    ): Int
+
+    @org.springframework.data.jpa.repository.Modifying
+    @org.springframework.transaction.annotation.Transactional
+    @Query("update Task t set t.progressPercent = 100, t.expectedFinishAt = null where t.id = :id")
+    fun finishProgress(@Param("id") id: Long): Int
+
+    @org.springframework.data.jpa.repository.Modifying
+    @org.springframework.transaction.annotation.Transactional
+    @Query("""update Task t set t.progressPercent = null, t.progressNote = null,
+        t.progressAt = null, t.expectedFinishAt = null where t.id = :id""")
+    fun clearProgress(@Param("id") id: Long): Int
+
     /** The task whose conversation this is, for something arriving at it; see [TaskService.wake]. */
     fun findFirstBySessionId(sessionId: Long): Task?
 
@@ -473,6 +540,55 @@ interface TaskRepository : JpaRepository<Task, Long>, org.springframework.data.j
     fun findByIssueIdOrderByCreatedAtDescIdDesc(issueId: Long): List<Task>
 
     /**
+     * Marks a task as waiting for a free place, keeping the time it first began
+     * to. Answers how many rows changed: 0 where the task was stopped, finished
+     * or put to wait for a person in the meantime, which is not for this to
+     * undo. Issue #41.
+     *
+     * An update of its own rather than a save of the row, because the row held
+     * here was read before the wait and a save would write back whatever it said
+     * then - including a status somebody changed since.
+     */
+    @Modifying(clearAutomatically = true)
+    @Transactional
+    @Query(
+        "UPDATE Task t SET t.status = io.mszymanski.orknux.server.task.TaskStatus.QUEUED, " +
+            "t.queuedAt = COALESCE(t.queuedAt, :at) WHERE t.id = :id AND t.status IN " +
+            "(io.mszymanski.orknux.server.task.TaskStatus.QUEUED, io.mszymanski.orknux.server.task.TaskStatus.RUNNING)",
+    )
+    fun queue(@Param("id") id: Long, @Param("at") at: OffsetDateTime): Int
+
+    /**
+     * Takes the place: the task is running, no longer waiting, and started now if
+     * it never had. 0 where it was no longer queued or running. Issue #41.
+     */
+    @Modifying(clearAutomatically = true)
+    @Transactional
+    @Query(
+        "UPDATE Task t SET t.status = io.mszymanski.orknux.server.task.TaskStatus.RUNNING, t.queuedAt = null, " +
+            "t.startedAt = COALESCE(t.startedAt, :at) WHERE t.id = :id AND t.status IN " +
+            "(io.mszymanski.orknux.server.task.TaskStatus.QUEUED, io.mszymanski.orknux.server.task.TaskStatus.RUNNING)",
+    )
+    fun place(@Param("id") id: Long, @Param("at") at: OffsetDateTime): Int
+
+    /**
+     * How many tasks are waiting for a place ahead of one that began to wait at
+     * [at], first in first out; ties go to the lower id. Issue #41.
+     */
+    @Query(
+        "SELECT COUNT(t) FROM Task t WHERE t.status = io.mszymanski.orknux.server.task.TaskStatus.QUEUED " +
+            "AND t.queuedAt IS NOT NULL AND (t.queuedAt < :at OR (t.queuedAt = :at AND t.id < :id))",
+    )
+    fun waitingAhead(@Param("id") id: Long, @Param("at") at: OffsetDateTime): Long
+
+    /** Waiting for a free place, oldest first: the order the queue is taken in. Issue #41. */
+    @Query(
+        "SELECT t FROM Task t WHERE t.status = io.mszymanski.orknux.server.task.TaskStatus.QUEUED " +
+            "AND t.queuedAt IS NOT NULL ORDER BY t.queuedAt ASC, t.id ASC",
+    )
+    fun waitingForAPlace(): List<Task>
+
+    /**
      * What was going when the process stopped, for the revival on the way back up.
      *
      * Read across every workspace, because a restart is not a workspace's
@@ -491,8 +607,12 @@ interface TaskRepository : JpaRepository<Task, Long>, org.springframework.data.j
      * engine reads the row it needs on its own thread.
      *
      * QUEUED is the only state with this shape. It is set once, when the row is
-     * written, and never returned to, so `created_at` is when the task entered
-     * it and no second column is needed to say so.
+     * written, so `created_at` is when the task entered it and no second column
+     * is needed to say so.
+     *
+     * A task waiting for a free place (`queued_at` set, issue #41) is in here
+     * too, and that is harmless: handing it over only makes it ask for its place
+     * again a little early, and it is the net under a queue whose engine lost it.
      */
     @Query("select t.id from Task t where t.status = :status and t.createdAt < :before")
     fun idsInStateSince(status: TaskStatus, before: OffsetDateTime): List<Long>

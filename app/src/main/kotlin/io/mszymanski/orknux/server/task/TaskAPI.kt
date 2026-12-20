@@ -4,6 +4,7 @@ import io.mszymanski.orknux.server.agent.AgentRepository
 import io.mszymanski.orknux.server.issue.IssueNotFoundException
 import io.mszymanski.orknux.server.issue.IssueRepository
 import io.mszymanski.orknux.server.llm.LlmSession
+import io.mszymanski.orknux.server.llm.LlmSessionEventKind
 import io.mszymanski.orknux.server.llm.LlmSessionEventRepository
 import io.mszymanski.orknux.server.llm.LlmSessionRepository
 import io.mszymanski.orknux.server.llm.SessionSpendView
@@ -289,11 +290,17 @@ class TaskAPI(
     }
 
     /**
-     * Throws one away, its log with it.
+     * Deletes one task that is over: its row, its requests, grants, messages and
+     * pictures, and its transcript (the LLM session it ran in).
      *
-     * Only a task that is over. A running one is stopped first, which is a
-     * decision somebody should make deliberately rather than as a side effect of
-     * tidying up.
+     * Only a task that has ended is deleted. A task still working or waiting is
+     * refused in words that say which it is, so the person stops it first -
+     * removing it under a running agent would leave the agent writing to nothing.
+     *
+     * What stays: the issue it was started from keeps its comments and history.
+     * The comment that announced the task still carries its link, which now
+     * reads as removed on the task page rather than failing. Who may stop a task
+     * may delete it, the same check [stopTask] makes.
      */
     @MutationMapping
     @Transactional
@@ -301,14 +308,17 @@ class TaskAPI(
         val task = tasks.findByIdOrNull(id) ?: return false
         if (!access.canSee(task.workspaceId)) return false
         access.requireVisible(task.workspaceId)
-        if (!task.status.over) throw TaskNotRunnableException("Stop the task before removing it")
+        if (!task.status.over) {
+            val state = if (task.status == TaskStatus.WAITING) "waiting for you" else "still working"
+            throw TaskNotRunnableException("Task #$id is $state - stop it before deleting it")
+        }
 
         task.sessionId?.let { sessionId ->
             events.deleteBySessionId(sessionId)
             sessions.findByIdOrNull(sessionId)?.let(sessions::delete)
         }
         tasks.delete(task)
-        auditRecorder.record(task.workspaceId, WorkspaceAuditCategory.TASK, "Task ${task.title} removed")
+        auditRecorder.record(task.workspaceId, WorkspaceAuditCategory.TASK, "Task #$id deleted")
         return true
     }
 
@@ -349,6 +359,7 @@ class TaskAPI(
  */
 @Component
 class TaskViews(
+    private val events: LlmSessionEventRepository,
     private val requests: TaskRequestRepository,
     private val grants: TaskGrantRepository,
     private val messages: TaskMessageRepository,
@@ -356,6 +367,9 @@ class TaskViews(
     private val pictures: TaskPictures,
     private val sessions: LlmSessionRepository,
     private val pauses: TaskPauses,
+    /** What a queued task is waiting for; see [io.mszymanski.orknux.server.agent.Bulkheads.placeReason]. Issue #41. */
+    private val bulkheads: io.mszymanski.orknux.server.agent.Bulkheads,
+    private val tasks: TaskRepository,
 ) {
 
     fun of(task: Task): TaskView = of(task, task.sessionId?.let { sessions.findByIdOrNull(it) })
@@ -386,11 +400,18 @@ class TaskViews(
             createdAt = task.createdAt.format(DateTimeFormatter.ISO_OFFSET_DATE_TIME),
             startedAt = task.startedAt?.format(DateTimeFormatter.ISO_OFFSET_DATE_TIME),
             finishedAt = task.finishedAt?.format(DateTimeFormatter.ISO_OFFSET_DATE_TIME),
+            progressPercent = task.progressPercent,
+            progressNote = task.progressNote,
+            progressAt = task.progressAt?.format(DateTimeFormatter.ISO_OFFSET_DATE_TIME),
+            expectedFinishAt = task.expectedFinishAt?.format(DateTimeFormatter.ISO_OFFSET_DATE_TIME),
             turnsSpent = task.turnsSpent,
             turnsAllowed = task.turnsAllowed,
             workedSeconds = task.workedSeconds.toInt(),
             secondsAllowed = task.secondsAllowed.toInt(),
             waitingUntil = task.waitingUntil?.format(DateTimeFormatter.ISO_OFFSET_DATE_TIME),
+            queuedAt = task.queuedAt.takeIf { task.status == TaskStatus.QUEUED }?.format(DateTimeFormatter.ISO_OFFSET_DATE_TIME),
+            queuedBecause = queuedBecause(task),
+            queuePosition = queuePosition(task),
             /*
              * What the agent said, and what it drew.
              *
@@ -409,7 +430,34 @@ class TaskViews(
             messages = messages.findByTaskIdOrderBySentAtAscIdAsc(id).map(::of),
             spent = session?.let(SessionSpendView::of),
             paused = pauses.of(task),
+            lastActivity = session?.let { activityOf(requireNotNull(it.id)) },
         )
+    }
+
+    /**
+     * The newest line of the task's session: what it said last, or the tool it
+     * is running. Null while it has written nothing. The one fact an issue's task
+     * list needs to say what a working task is doing now, without opening it.
+     */
+    private fun activityOf(sessionId: Long): TaskActivityView? {
+        val line = events.findFirstBySessionIdOrderByIdDesc(sessionId) ?: return null
+        return TaskActivityView(
+            at = line.at.format(DateTimeFormatter.ISO_OFFSET_DATE_TIME),
+            kind = line.kind,
+            actor = line.actor,
+            text = line.content ?: line.result,
+        )
+    }
+
+    /** Why a task waiting for a place has none, in words; null for any other task. Issue #41. */
+    private fun queuedBecause(task: Task): String? =
+        if (task.status == TaskStatus.QUEUED && task.queuedAt != null) bulkheads.placeReason(requireNotNull(task.id)) else null
+
+    /** Where a task waiting for a place is in the queue, from 1; null for any other task. Issue #41. */
+    private fun queuePosition(task: Task): Int? {
+        val since = task.queuedAt ?: return null
+        if (task.status != TaskStatus.QUEUED) return null
+        return tasks.waitingAhead(requireNotNull(task.id), since).toInt() + 1
     }
 
     fun of(request: TaskRequest) = TaskRequestView(
@@ -469,11 +517,21 @@ data class TaskView(
     val createdAt: String,
     val startedAt: String?,
     val finishedAt: String?,
+    val progressPercent: Int?,
+    val progressNote: String?,
+    val progressAt: String?,
+    val expectedFinishAt: String?,
     val turnsSpent: Int,
     val turnsAllowed: Int,
     val workedSeconds: Int,
     val secondsAllowed: Int,
     val waitingUntil: String?,
+    /** When it began waiting for a free place, while it is Queued for one. Issue #41. */
+    val queuedAt: String? = null,
+    /** Why it has no place yet - "waiting for a free place - 8 agent turns are running". */
+    val queuedBecause: String? = null,
+    /** Its place in the queue for one, from 1. */
+    val queuePosition: Int? = null,
     val outcome: String?,
     val endedBecause: String?,
     /** Everything it has stopped to ask, oldest first. The last is the open one. */
@@ -494,6 +552,18 @@ data class TaskView(
      * it is never out of step with them. Issue #40.
      */
     val paused: TaskPauseView? = null,
+    /** The newest line of its session, or null while it has written none. */
+    val lastActivity: TaskActivityView? = null,
+)
+
+/** One line of a task's session, as the task list shows what it is doing now. */
+data class TaskActivityView(
+    val at: String,
+    val kind: LlmSessionEventKind,
+    /** Who wrote the line: the agent that spoke, or the tool it called. */
+    val actor: String,
+    /** What it said, or the call it made and what came back; null when there is nothing to show. */
+    val text: String?,
 )
 
 data class TaskMessageView(

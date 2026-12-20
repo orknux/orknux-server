@@ -242,12 +242,15 @@ class TaskStreamAPI(
     private fun relay(id: Long, watch: SessionWatch, sse: ServerSentEvents, opening: TaskView) {
         val until = System.currentTimeMillis() + STINT.toMillis()
         var shown = opening.status
+        var queuedWhy = opening.queuedBecause
+        var queuedAt = opening.queuePosition
         var waiting = openRequestOf(opening)
         var unread = unreadOf(opening)
         // What it has spent moves at every model call, and the header says it.
         var spent = opening.spent
         // Its agent switched off or on: nothing on the task's row moves, and the page has to hear it. #40.
         var paused = opening.paused
+        var progress = listOf(opening.progressPercent, opening.progressNote, opening.progressAt, opening.expectedFinishAt)
         var lastWord = System.currentTimeMillis()
 
         while (System.currentTimeMillis() < until) {
@@ -271,13 +274,17 @@ class TaskStreamAPI(
                 sse.send("end", mapOf("reason" to "gone"))
                 return
             }
-            if (state.status != shown || openRequestOf(state) != waiting || unreadOf(state) != unread || state.spent != spent || state.paused != paused) {
+            val currentProgress = listOf(state.progressPercent, state.progressNote, state.progressAt, state.expectedFinishAt)
+            if (state.status != shown || state.queuedBecause != queuedWhy || state.queuePosition != queuedAt || openRequestOf(state) != waiting || unreadOf(state) != unread || state.spent != spent || currentProgress != progress || state.paused != paused) {
                 sse.send("state", state)
                 shown = state.status
+                queuedWhy = state.queuedBecause
+                queuedAt = state.queuePosition
                 waiting = openRequestOf(state)
                 unread = unreadOf(state)
                 spent = state.spent
                 paused = state.paused
+                progress = currentProgress
                 lastWord = System.currentTimeMillis()
             }
 

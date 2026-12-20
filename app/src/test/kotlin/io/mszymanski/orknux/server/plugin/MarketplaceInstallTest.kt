@@ -38,6 +38,8 @@ import java.nio.charset.StandardCharsets
 class MarketplaceInstallTest(
     @Autowired val graphQlTester: ExecutionGraphQlServiceTester,
     @Autowired val catalog: MarketplaceAPI,
+    @Autowired val templateApi: TemplateMarketAPI,
+    @Autowired val templates: io.mszymanski.orknux.server.transfer.ComponentTemplateService,
     @Autowired val plugins: PluginRepository,
     @Autowired val libraries: PluginLibraryRepository,
     @Autowired val functions: WorkflowFunctionRepository,
@@ -68,6 +70,53 @@ class MarketplaceInstallTest(
         proxyRules.deleteAll()
         proxies.reload()
         relayed.clear()
+    }
+
+    @Test
+    fun `a template preview requests the selected release and preserves its file`() {
+        graphQlTester.document("{ marketTemplates { slug tags versions { version notes } } }").execute()
+            .path("marketTemplates[0].slug").entity(String::class.java).isEqualTo("reports")
+            .path("marketTemplates[0].versions[1].notes").entity(String::class.java).isEqualTo("First")
+        graphQlTester.document("""{ marketTemplate(slug: "reports", version: "1") { version envelope } }""")
+            .execute().path("marketTemplate.version").entity(String::class.java).isEqualTo("1")
+            .path("marketTemplate.envelope").entity(String::class.java).isEqualTo("""{"formatVersion":1,"components":[{"kind":"WORKFLOW","name":"Reports"}]}""")
+    }
+
+    @Test
+    fun `a reviewed template needs a separate confirmation and obeys the installation switch`() {
+        val file = """{"formatVersion":1,"components":[{"kind":"WORKFLOW","name":"Reports"}]}"""
+        val template = templates.create("Reports", "Weekly report", file)
+        try {
+            val input = MarketTemplateInput("reports", "1.0", "Weekly", listOf("reports"), "First", file)
+            val limited = MarketTemplateInput("limited", "1.0", "Weekly", listOf("reports"), "First", file)
+            org.assertj.core.api.Assertions.assertThatThrownBy {
+                templateApi.submitMarketTemplate(template.id, limited)
+            }.isInstanceOf(MarketplaceUnreachableException::class.java).hasMessageContaining("try again in 42 seconds")
+            val submitted = templateApi.submitMarketTemplate(template.id, input)
+            assertThat(submitted.confirmUrl).isEqualTo("http://${where()}/templates/publish/${submitted.id}")
+            assertThat(templateApi.templateSubmissionStatus(submitted.id).status).isEqualTo("PENDING")
+            assertThat(templateApi.templateSubmissionStatus("x".repeat(43)).status).isEqualTo("EXPIRED")
+            org.assertj.core.api.Assertions.assertThatThrownBy {
+                templateApi.templateSubmissionStatus("../escape")
+            }.hasMessageContaining("Invalid")
+            assertThat(audit.findAll().map { it.message }).contains("Template Reports submitted for marketplace confirmation")
+            assertThat(audit.findAll().none { it.message.contains(submitted.id) }).isTrue()
+            try {
+                templateApi.setTemplatePublishingEnabled(false)
+                assertThat(templateApi.templatePublishingEnabled()).isFalse()
+                org.assertj.core.api.Assertions.assertThatThrownBy {
+                    templateApi.submitMarketTemplate(template.id, input)
+                }.hasMessageContaining("disabled")
+            } finally {
+                templateApi.setTemplatePublishingEnabled(true)
+            }
+            templates.update(template.id, template.name, null, file.replace("Reports", "Changed"))
+            org.assertj.core.api.Assertions.assertThatThrownBy {
+                templateApi.submitMarketTemplate(template.id, input)
+            }.hasMessageContaining("changed")
+        } finally {
+            templates.delete(template.id)
+        }
     }
 
     @Test
@@ -574,9 +623,47 @@ class MarketplaceInstallTest(
                     exchange.responseBody.use { it.write(bytes) }
                     exchange.close()
                 }
+                createContext("/api/templates/submissions") { exchange ->
+                    if (!keyed(exchange) || exchange.requestHeaders.containsKey("Authorization")) return@createContext refuse(exchange)
+                    val id = "a".repeat(43)
+                    if (exchange.requestMethod == "GET") {
+                        if (exchange.requestURI.path.endsWith("/$id")) {
+                            return@createContext answer(exchange, """{"status":"PENDING","error":null}""")
+                        }
+                        exchange.sendResponseHeaders(404, -1)
+                        exchange.close()
+                        return@createContext
+                    }
+                    val payload = exchange.requestBody.readBytes().toString(StandardCharsets.UTF_8)
+                    if (payload.contains("limited")) {
+                        exchange.responseHeaders.add("Retry-After", "42")
+                        exchange.sendResponseHeaders(429, -1)
+                        exchange.close()
+                        return@createContext
+                    }
+                    if (!payload.contains("WORKFLOW") || !payload.contains("reports")) return@createContext refuse(exchange)
+                    val reply = """{"id":"$id","confirmUrl":"/templates/publish/$id","expires":"2030-01-02T00:00:00Z"}""".toByteArray()
+                    exchange.sendResponseHeaders(201, reply.size.toLong())
+                    exchange.responseBody.use { it.write(reply) }
+                }
                 createContext("/graphql") { exchange ->
                     if (!keyed(exchange)) return@createContext refuse(exchange)
                     val asked = exchange.requestBody.readBytes().toString(StandardCharsets.UTF_8)
+                    if (asked.contains("marketTemplate")) {
+                        val fields = """
+                            "slug":"reports","name":"Reports","author":"Test","tags":["weekly"],
+                            "summary":"Reports","description":"Reports","formatVersion":1,"published":"2026-01-02","versions":[
+                              {"version":"2","published":"2026-01-02","notes":"Latest"},
+                              {"version":"1","published":"2026-01-01","notes":"First"}]
+                        """.trimIndent()
+                        val data = when {
+                            asked.contains("marketTemplates(") -> """{"marketTemplates":[{$fields,"version":"2"}]}"""
+                            asked.contains(""""v":"1"""") && asked.contains(""""s":"reports"""") ->
+                                """{"marketTemplate":{$fields,"version":"1","envelope":"{\"formatVersion\":1,\"components\":[{\"kind\":\"WORKFLOW\",\"name\":\"Reports\"}]}"}}"""
+                            else -> """{"marketTemplate":null}"""
+                        }
+                        return@createContext answer(exchange, """{"data":$data}""")
+                    }
                     if (refuseTags && asked.contains(" tags ")) {
                         return@createContext answer(
                             exchange,

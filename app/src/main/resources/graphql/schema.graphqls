@@ -694,6 +694,8 @@ type Query {
     skill(id: ID!): Skill
     "The workspace's memory catalogs, by name, each with what it holds."
     memoryCatalogs(workspaceId: ID!): [MemoryCatalog!]!
+    "Reads Claude's own files as memories without writing anything: what the preview shows before the person ticks."
+    previewClaudeMemories(workspaceId: ID!, files: [ClaudeMemoryFileInput!]!): [ClaudeMemoryEntry!]!
     memoryCatalog(id: ID!): MemoryCatalog
     "One memory, by id: what the editor opens, whichever page of its catalog it is on."
     memory(id: ID!): Memory
@@ -2292,6 +2294,8 @@ type Mutation {
     "Deletes the catalog and the memories in it."
     deleteMemoryCatalog(id: ID!): Boolean!
     createMemory(input: CreateMemoryInput!): Memory!
+    "Writes the memories the person ticked, skipping the text the catalog already holds."
+    importClaudeMemories(catalogId: ID!, memories: [ClaudeMemoryEntryInput!]!): ClaudeMemoryImportResult!
     "A copy of a memory in the same catalog, under \"(copy)\"."
     duplicateMemory(id: ID!): Memory!
     updateMemory(id: ID!, input: UpdateMemoryInput!): Memory!
@@ -4502,7 +4506,7 @@ a graph either walks or it does not; a task has a fourth thing it can be doing,
 which is standing still because it asked somebody a question.
 """
 enum TaskStatus {
-    "Recorded and not yet picked up."
+    "Recorded and not yet picked up, or waiting for a free place among the server's agent turns (see queuedBecause)."
     QUEUED
     "An agent is working at it."
     RUNNING
@@ -4588,6 +4592,14 @@ type Task {
     createdAt: String!
     startedAt: String
     finishedAt: String
+    "The agent's latest percentage complete, or null before it publishes."
+    progressPercent: Int
+    "The short note accompanying the latest estimate."
+    progressNote: String
+    "When the estimate was published, as an ISO-8601 offset date-time."
+    progressAt: String
+    "Estimated finish instant, as an ISO-8601 offset date-time."
+    expectedFinishAt: String
     "How many times the model has been asked, and how many it may be."
     turnsSpent: Int!
     turnsAllowed: Int!
@@ -4601,6 +4613,12 @@ type Task {
     secondsAllowed: Int!
     "When a parked task gives up on being answered. Null unless it is waiting."
     waitingUntil: String
+    "When a Queued task began waiting for a free place among the server's agent turns. Null otherwise."
+    queuedAt: String
+    "Why a Queued task has no place yet, in words. Null unless it is waiting for one."
+    queuedBecause: String
+    "Its place in the queue for a free place, from 1. Null unless it is waiting for one."
+    queuePosition: Int
     """
     What the agent finally said, in markdown, with whatever it drew.
 
@@ -4634,6 +4652,12 @@ type Task {
     RUNNING - so a client that shows a state reads this beside it.
     """
     paused: TaskPause
+    """
+    The newest line of its session: what it said last, or the tool it is calling
+    and what came back. Null while it has written nothing. What an issue's task
+    list shows as what a working task is doing now.
+    """
+    lastActivity: TaskActivity
 }
 
 "Why a task that is not over is not moving."
@@ -4657,6 +4681,19 @@ type TaskPause {
     "The model it thinks with."
     modelId: ID
     modelName: String
+}
+
+"""
+One line of a task's session, as a list shows what the task is doing now.
+"""
+type TaskActivity {
+    "ISO-8601 offset date-time."
+    at: String!
+    kind: LlmSessionEventKind!
+    "Who wrote it: the agent that spoke, or the tool it called."
+    actor: String!
+    "What it said, or the call it made and what came back. Null when there is nothing to show."
+    text: String
 }
 
 """
@@ -5308,6 +5345,38 @@ enum MemorySort {
     LAST_MODIFIED
     CREATED
     TITLE
+}
+
+input ClaudeMemoryFileInput {
+    name: String
+    text: String!
+}
+
+type ClaudeMemoryEntry {
+    title: String!
+    content: String!
+    "What the Claude file called it: `user`, `feedback`, `project`, `reference`, `instructions`."
+    sourceType: String!
+    "The Orknux kind it will be filed as - the one kind there is."
+    kind: String!
+    "Which Claude wrote it: `CLAUDE_AI` or `CLAUDE_CODE`."
+    shape: String!
+    "The file it was read from, where it had one."
+    file: String
+}
+
+input ClaudeMemoryEntryInput {
+    title: String!
+    content: String!
+    sourceType: String!
+    kind: String!
+    shape: String!
+}
+
+type ClaudeMemoryImportResult {
+    catalog: String!
+    imported: Int!
+    skipped: Int!
 }
 
 input CreateMemoryInput {
