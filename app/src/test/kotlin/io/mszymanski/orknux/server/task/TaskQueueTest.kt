@@ -257,7 +257,7 @@ class TaskQueueTest(
             tasks.save(task)
         }
 
-        val started = InlineTaskEngine(loop, tasks, TaskProperties(), bulkheads)
+        val started = InlineTaskEngine(loop, tasks, TaskProperties(), TaskShutdown(), bulkheads)
         try {
             started.start()
             val deadline = System.currentTimeMillis() + 60_000
