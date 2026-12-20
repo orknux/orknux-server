@@ -308,9 +308,12 @@ class InlineTaskEngine(
                 if (threw) {
                     // A turn that threw is tried again after a pause, not at once: a turn that throws every
                     // time would otherwise be resubmitted in a tight loop, a thread spinning for good.
-                    val after = tuning?.get(io.mszymanski.orknux.server.tuning.Tunable.TASK_FAILURE_RETRY_SECONDS)?.toLong() ?: AFTER_FAILURE_SECONDS
+                    val retry = io.mszymanski.orknux.server.tuning.Tunable.TASK_FAILURE_RETRY_SECONDS
+                    val after = (tuning?.get(retry) ?: retry.fallback).toLong()
                     val again = pool.schedule({ submit(taskId) }, after, TimeUnit.SECONDS)
-                    wakes.put(taskId, again)?.cancel(false)
+                    // Only where nothing newer is waiting: a nudge may have started and parked a newer turn while
+                    // this worker was letting go, and its wake must not be cancelled for this one.
+                    if (wakes.putIfAbsent(taskId, again) != null) again.cancel(false)
                 } else {
                     submit(taskId)
                 }
@@ -327,8 +330,6 @@ class InlineTaskEngine(
     private companion object {
         const val THREADS = 4
 
-        /** How long a turn that threw waits when no [io.mszymanski.orknux.server.tuning.Tuning] is given: the Tunable's default. */
-        const val AFTER_FAILURE_SECONDS = 30L
 
         val log = LoggerFactory.getLogger(InlineTaskEngine::class.java)
     }
