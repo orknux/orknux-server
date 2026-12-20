@@ -15,6 +15,12 @@ released together, under one version, and a reader who has to hold two
 changelogs side by side to work out what a release contains is a reader we
 have failed.
 
+## Unreleased
+
+### ✨ Added
+
+- **Boards keep an order, and show where a dragged card will land:** a board has its own order of the cards in each column, saved per board (one row written per move; issues nobody has placed yet follow the placed ones in the query's order, so existing boards look the same until somebody reorders). Dragging a card draws a line in the accent colour between the two cards it will go between - or at the column's end - following the pointer, and the drop puts it exactly there: within a column only its place changes, into another column its status changes too. With a card focused, Alt+Up and Alt+Down move it within its column and say so to a screen reader. Dragging a column header draws a vertical line in the gap between columns (or at either end) and the drop puts the column there. For a script: the `moveIssueOnBoard` mutation (before or after another issue id, audited as "Issue #N moved on board X"), and `issueBoard` answers each column in board order.
+
 ## 1.7.0
 
 ### ✨ Added

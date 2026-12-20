@@ -1,7 +1,8 @@
 # Boards: a workspace's issues as columns of cards, one per status, holding
 # what a query finds - written the way Jira's JQL is:
 #   status in (Open, "In progress") AND assignee = currentUser() ORDER BY updated DESC
-# Moving a card is updateIssue with a status.
+# Moving a card to another column is updateIssue with a status, or moveIssueOnBoard,
+# which also says where in the column; a board keeps its own order of its cards.
 
 extend type Query {
     issueBoards(workspaceId: ID!): [IssueBoard!]!
@@ -15,6 +16,13 @@ extend type Mutation {
     createIssueBoard(workspaceId: ID!, name: String!, query: String!): IssueBoard!
     updateIssueBoard(id: ID!, name: String!, query: String!): IssueBoard!
     deleteIssueBoard(id: ID!): Boolean!
+    """
+    A card put at a place on a board: before or after another card of the column it goes to, or at that
+    column's end when neither is named. In another column than its own (status) it changes the issue's
+    status as well; without status it stays in its column and only its place changes. Answers with the
+    board as it is drawn now. Audited as "Issue #N moved on board X".
+    """
+    moveIssueOnBoard(boardId: ID!, issueId: ID!, status: String, beforeIssueId: ID, afterIssueId: ID): IssueBoardDrawn!
 }
 
 type IssueBoard {
@@ -42,6 +50,7 @@ type IssueBoardColumn {
     color: String
     closed: Boolean!
     total: Int!
+    "In the board's own order: the cards somebody placed by their rank, then the rest in the query's order."
     issues: [IssueCard!]!
 }
 
