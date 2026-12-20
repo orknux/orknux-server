@@ -19,6 +19,7 @@ have failed.
 
 ### ✨ Added
 
+- **Export a board:** a board has Export beside Board settings, with the two formats the reports have - CSV and an Excel workbook. The file holds a row per issue the board's query finds - every one, not only the 500 cards a board draws - by column and then in the board's order: number, title, type, status, assignee, reporter, labels, created, updated and the issue's address, under headings in your language. Whoever can open the board can export it, and each export is in the workspace's audit. A board of more than 100,000 issues is refused; narrow its query. For a script: `issueBoardExport(id, columns)`.
 - **Search on a board**: narrows the cards by title, number, label, type or assignee. Each column reads how many match out of how many it holds, and Escape clears it.
 - **Auto scroll on a task's log**, its own button beside the order arrow: each new entry is scrolled into view as it arrives. It is remembered per browser.
 - **The Tasks list filters by who is doing it**, beside State. Both filters stay in the address, so going into a task and back keeps them.

@@ -21,7 +21,21 @@ class ReportWorkbookAPI(private val access: WorkspaceAccess) {
     @QueryMapping
     fun reportWorkbook(@Argument name: String, @Argument columns: List<String>, @Argument rows: List<List<String?>>): String {
         access.requireAdmin()
-        if (rows.size > MOST_ROWS) throw IllegalArgumentException("A report exports at most $MOST_ROWS rows")
+        if (rows.size > ReportWorkbook.MOST_ROWS) throw IllegalArgumentException("A report exports at most ${ReportWorkbook.MOST_ROWS} rows")
+        return ReportWorkbook.encoded(name, columns, rows)
+    }
+}
+
+/**
+ * The one writer of an exported table: [rows] of text under [columns], as an
+ * .xlsx workbook. Whoever calls it has decided who may have the rows - the
+ * reports' door above, a board's export in the tracker - so that an export
+ * added later is a caller of this and not a second writer.
+ */
+object ReportWorkbook {
+
+    /** The workbook, base64: how a GraphQL answer carries bytes. */
+    fun encoded(name: String, columns: List<String>, rows: List<List<String?>>): String {
         XSSFWorkbook().use { book ->
             // A sheet name is 31 characters at most, and refuses a few of them.
             val sheet = book.createSheet(name.replace(Regex("""[\\/?*\[\]:]"""), " ").take(31).ifBlank { "Report" })
@@ -45,11 +59,11 @@ class ReportWorkbookAPI(private val access: WorkspaceAccess) {
 
     private fun columnWidth(label: String, values: List<String?>): Int = (listOf(label.length) + values.map { it?.length ?: 0 }).max() + 2
 
-    private companion object {
-        const val MOST_ROWS = 100_000
-        /** In POI's 1/256ths of a character: about 80 characters. */
-        const val MOST_WIDTH = 80 * 256
-        /** Plain decimal numbers only: an id with leading zeros, or a date, stays text. */
-        val NUMBER = Regex("""-?(0|[1-9][0-9]*)(\.[0-9]+)?""")
-    }
+    const val MOST_ROWS = 100_000
+
+    /** In POI's 1/256ths of a character: about 80 characters. */
+    private const val MOST_WIDTH = 80 * 256
+
+    /** Plain decimal numbers only: an id with leading zeros, or a date, stays text. */
+    private val NUMBER = Regex("""-?(0|[1-9][0-9]*)(\.[0-9]+)?""")
 }
