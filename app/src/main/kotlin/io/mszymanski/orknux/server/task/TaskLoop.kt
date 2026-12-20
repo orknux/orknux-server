@@ -34,6 +34,14 @@ sealed interface TaskTurn {
     /** Stopped for a person. Ask again after this, and not before. */
     data class Parked(val after: Duration) : TaskTurn
 
+    /**
+     * Held, and not for a person: its agent or its model is switched off. The
+     * task is still RUNNING on its row; ask again after this, or when nudged.
+     * Issue #40. Its own answer rather than [Parked] because an engine tells a
+     * parked task from a working one by its status, and this one has not moved.
+     */
+    data class Paused(val after: Duration) : TaskTurn
+
     /** Finished, failed, given up on or stopped. Nothing further to ask. */
     data object Over : TaskTurn
 }
@@ -81,6 +89,8 @@ class TaskLoop(
     private val prompt: io.mszymanski.orknux.server.llm.SessionPrompt,
     /** How many times, and how long, a task waits for a model it could not reach. */
     private val tuning: io.mszymanski.orknux.server.tuning.Tuning,
+    /** Whether the agent or the model is switched off, which holds the task rather than failing it. #40. */
+    private val pauses: TaskPauses,
 ) {
 
     /**
@@ -106,6 +116,16 @@ class TaskLoop(
 
             TaskStatus.RUNNING -> Unit
         }
+
+        /*
+         * Its agent, or its model, is switched off: not a turn, and not a
+         * failure. The task stands where it is - nothing is written on its row,
+         * because the fact is the agent's and is read from there - and whatever
+         * carries it looks again later, or at once when the agent is switched
+         * on. Before the allowance is checked, so a held task is not also
+         * reported out of turns. Issue #40.
+         */
+        pauses.holding(task)?.let { return TaskTurn.Paused(pauses.pollFor(task)) }
 
         spent(task)?.let { return end(task, TaskStatus.FAILED, it, said = null) }
 
@@ -137,9 +157,11 @@ class TaskLoop(
             reached(task)
             reconsider(task) ?: end(task, TaskStatus.DONE, "finished", finished.summary)
         } catch (unrunnable: TaskNotRunnableException) {
-            // The agent was deleted, switched off, or its model is gone. Not
-            // something another turn will fix, and not a failure of the model.
-            end(task, TaskStatus.FAILED, unrunnable.message ?: "it could not be run", said = null)
+            // The agent was deleted, or its model is gone. Not something
+            // another turn will fix, and not a failure of the model. One
+            // switched off between the look above and the worker's is held.
+            pauses.holding(task)?.let { TaskTurn.Paused(pauses.pollFor(task)) }
+                ?: end(task, TaskStatus.FAILED, unrunnable.message ?: "it could not be run", said = null)
         }
     }
 
@@ -339,6 +361,18 @@ class TaskLoop(
                 )
                 log.info("Task {} could not reach its model, try {}: {}", taskId, task.modelRetries, answer.reason)
                 TaskTurn.Parked(wait)
+            }
+
+            /*
+             * Switched off while the turn was in flight - the agent, or the
+             * model under it - which is what the model then refused over. Held
+             * like any other switched-off task, and the turn given back: it
+             * was lost to a switch, not spent. Issue #40.
+             */
+            is ChatCompletion.Failed if pauses.holding(task) != null -> {
+                task.turnsSpent = (task.turnsSpent - 1).coerceAtLeast(0)
+                tasks.save(task)
+                TaskTurn.Paused(pauses.pollFor(task))
             }
 
             is ChatCompletion.Failed ->

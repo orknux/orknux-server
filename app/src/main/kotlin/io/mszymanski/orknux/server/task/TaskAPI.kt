@@ -46,6 +46,7 @@ class TaskAPI(
     private val access: WorkspaceAccess,
     private val auditRecorder: WorkspaceAuditRecorder,
     private val views: TaskViews,
+    private val pauses: TaskPauses,
 ) {
 
     /**
@@ -174,6 +175,19 @@ class TaskAPI(
         val issue = issues.findByIdOrNull(issueId) ?: return emptyList()
         if (!access.canSee(issue.workspaceId)) return emptyList()
         return fromIssues.startedBy(issue).map(::describe)
+    }
+
+    /**
+     * What an agent is doing that is not over yet, oldest first. Issue #40.
+     *
+     * What the page asks before it switches an agent off, so it can name the
+     * tasks that will pause. Empty for an agent that cannot be seen.
+     */
+    @QueryMapping
+    @Transactional(readOnly = true)
+    fun agentTasksInFlight(@Argument agentId: Long): List<TaskView> {
+        val found = pauses.onAgent(agentId).filter { access.canSee(it.workspaceId) }
+        return views.all(found)
     }
 
     /**
@@ -323,6 +337,7 @@ class TaskViews(
     private val agents: AgentRepository,
     private val pictures: TaskPictures,
     private val sessions: LlmSessionRepository,
+    private val pauses: TaskPauses,
 ) {
 
     fun of(task: Task): TaskView = of(task, task.sessionId?.let { sessions.findByIdOrNull(it) })
@@ -375,6 +390,7 @@ class TaskViews(
             grants = grants.findByTaskIdOrderByGrantedAtAscIdAsc(id).map(::of),
             messages = messages.findByTaskIdOrderBySentAtAscIdAsc(id).map(::of),
             spent = session?.let(SessionSpendView::of),
+            paused = pauses.of(task),
         )
     }
 
@@ -453,6 +469,13 @@ data class TaskView(
      * field, so the live stream's frames carry it as the query does.
      */
     val spent: SessionSpendView? = null,
+    /**
+     * Why it is not moving, where it is not over and the reason is not a
+     * person: its agent or its model switched off, or the model out of reach.
+     * Null for a task at work. Read off the agent and the model when asked, so
+     * it is never out of step with them. Issue #40.
+     */
+    val paused: TaskPauseView? = null,
 )
 
 data class TaskMessageView(

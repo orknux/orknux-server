@@ -49,6 +49,8 @@ class ModelAPI(
     private val sharing: io.mszymanski.orknux.server.sharing.WorkspaceSharing,
     /** The installation's answer time limit, which a model without its own takes. */
     private val limits: ModelCallLimits,
+    /** What switching a model does to the tasks thinking with it. Issue #40. */
+    private val taskPauses: io.mszymanski.orknux.server.task.TaskPauses,
 ) {
 
     /**
@@ -414,6 +416,15 @@ class ModelAPI(
         val updated = models.setModelEnabled(id, enabled)
         val what = if (enabled) "activated" else "deactivated"
         auditRecorder.record(model.workspaceId, WorkspaceAuditCategory.MODEL, "Model ${model.name} $what")
+        // The tasks thinking with it pause rather than fail, and carry on when it is back. #40.
+        val by = org.springframework.security.core.context.SecurityContextHolder.getContext().authentication?.name.orEmpty()
+        taskPauses.modelSwitched(id, model.name, enabled, by).forEach { task ->
+            auditRecorder.record(
+                task.workspaceId,
+                WorkspaceAuditCategory.TASK,
+                "Task ${task.title} ${if (enabled) "resumed: model ${model.name} switched on" else "paused: model ${model.name} switched off"}",
+            )
+        }
         return updated
     }
 

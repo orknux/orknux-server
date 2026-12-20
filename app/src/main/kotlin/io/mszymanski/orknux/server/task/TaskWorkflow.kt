@@ -88,6 +88,8 @@ class TaskActivitiesImpl(
         return when (val turn = loop.advance(plan.taskId)) {
             is TaskTurn.Working -> TaskTurnReport(going = true, turnTimeoutSeconds = timeout)
             is TaskTurn.Parked -> TaskTurnReport(going = true, askAgainAfterSeconds = turn.after.toSeconds(), turnTimeoutSeconds = timeout)
+            // Held for a switched-off agent or model: the same sleep, and the same look at the row afterwards. #40.
+            is TaskTurn.Paused -> TaskTurnReport(going = true, askAgainAfterSeconds = turn.after.toSeconds(), turnTimeoutSeconds = timeout)
             is TaskTurn.Over -> TaskTurnReport(going = false)
         }
     }

@@ -82,6 +82,9 @@ class InlineTaskEngine(
      */
     private val inHand = ConcurrentHashMap.newKeySet<Long>()
 
+    /** Tasks nudged while a worker held them; read once when the worker lets go. Issue #40. */
+    private val nudged = ConcurrentHashMap.newKeySet<Long>()
+
     private var running = false
 
     override fun begin(taskId: Long) = submit(taskId)
@@ -185,7 +188,11 @@ class InlineTaskEngine(
      * where a task could be dropped for good, and now something looks again.
      */
     private fun pickUp(taskId: Long): Boolean {
-        if (!inHand.add(taskId)) return false
+        if (!inHand.add(taskId)) {
+            // Heard while it was in hand; a held task is asked again for it once it is let go. #40.
+            nudged.add(taskId)
+            return false
+        }
         // Being worked on now; a turn that parks it again sets a fresh wake.
         wakes.remove(taskId)?.cancel(false)
         return try {
@@ -193,6 +200,7 @@ class InlineTaskEngine(
             true
         } catch (refused: RuntimeException) {
             inHand.remove(taskId)
+            nudged.remove(taskId)
             log.warn("Task {} could not be picked up", taskId, refused)
             false
         }
@@ -209,9 +217,11 @@ class InlineTaskEngine(
      * can reach across processes to wake it.
      */
     private fun work(taskId: Long) {
+        // Held with its status still RUNNING; see the last look below.
+        var paused = false
         try {
             while (running) {
-                when (loop.advance(taskId)) {
+                when (val turn = loop.advance(taskId)) {
                     is TaskTurn.Working -> Unit
                     is TaskTurn.Over -> {
                         wakes.remove(taskId)?.cancel(false)
@@ -220,6 +230,19 @@ class InlineTaskEngine(
                     is TaskTurn.Parked -> {
                         val wake = workers.schedule({ submit(taskId) }, properties.patience.toSeconds(), TimeUnit.SECONDS)
                         wakes.put(taskId, wake)?.cancel(false)
+                        return
+                    }
+                    /*
+                     * Its agent is switched off. Looked at again when the loop
+                     * says, and sooner when switching on nudges it - the wake
+                     * is the backstop for a switch nothing nudged for, one
+                     * made on another node or straight in the database.
+                     * Issue #40.
+                     */
+                    is TaskTurn.Paused -> {
+                        val wake = workers.schedule({ submit(taskId) }, turn.after.toSeconds(), TimeUnit.SECONDS)
+                        wakes.put(taskId, wake)?.cancel(false)
+                        paused = true
                         return
                     }
                 }
@@ -236,7 +259,19 @@ class InlineTaskEngine(
              * it a moment later. Looking once more after letting go is what
              * closes that window, and it costs one query per task that stops.
              */
-            if (running && tasks.findByIdOrNull(taskId)?.status == TaskStatus.RUNNING) submit(taskId)
+            /*
+             * A held task is the exception. It is RUNNING and has nothing to
+             * do, so picking it straight back up would spin on it for as long
+             * as its agent stayed off. It is asked again only if a nudge came
+             * while it was in hand - switching the agent on, which the turn
+             * that has just answered may have been too early to see. Issue #40.
+             */
+            val heard = nudged.remove(taskId)
+            if (running && paused) {
+                if (heard) submit(taskId)
+            } else if (running && tasks.findByIdOrNull(taskId)?.status == TaskStatus.RUNNING) {
+                submit(taskId)
+            }
         }
     }
 

@@ -288,6 +288,8 @@ class OrknuxTools(
     private val moduleSwitches: io.mszymanski.orknux.server.modules.ModuleSwitches,
     /** The schema, which is where every setting an agent's update takes is read from. Lazy: it is built from the controllers. */
     @param:Lazy private val graphQl: org.springframework.graphql.execution.GraphQlSource,
+    /** What switching an agent does to the tasks running on it. Issue #40. */
+    private val taskPauses: io.mszymanski.orknux.server.task.TaskPauses,
 ) {
 
     /**
@@ -1003,7 +1005,9 @@ class OrknuxTools(
             add(
                 ToolSpec(
                     name = "orknux_set_agent_enabled",
-                    description = "Turns an agent on or off. An agent that is off cannot be asked anything.",
+                    description = "Turns an agent on or off. An agent that is off cannot be asked anything. " +
+                        "Tasks it is working on pause - they do not fail - and carry on when it is turned on again; " +
+                        "the answer names them.",
                     parameters = listOf(
                         ToolParameterSpec("agent", "The agent's name, or its id.", required = true),
                         ToolParameterSpec("enabled", "true to turn it on, false to turn it off.", required = true),
@@ -2705,8 +2709,15 @@ class OrknuxTools(
         chosen.lastModifiedAt = OffsetDateTime.now()
         chosen.lastModifiedBy = currentUser(scope)
         agents.save(chosen)
+        // Its tasks pause rather than fail, and carry on when it is back - the same as the page's toggle. #40.
+        val touched = taskPauses.agentSwitched(chosen, wanted, currentUser(scope)).mapNotNull { it.id }
         return mapper.writeValueAsString(
-            mapOf("agent" to chosen.name, "enabled" to wanted, "url" to agentLink(scope.workspaceId, chosen.id)),
+            buildMap {
+                put("agent", chosen.name)
+                put("enabled", wanted)
+                put("url", agentLink(scope.workspaceId, chosen.id))
+                if (touched.isNotEmpty()) put(if (wanted) "tasks_resumed" else "tasks_paused", touched)
+            },
         )
     }
 

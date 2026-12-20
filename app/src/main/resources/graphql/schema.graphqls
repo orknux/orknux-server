@@ -1004,6 +1004,13 @@ type Query {
     tracker answers that way everywhere.
     """
     issueTasks(issueId: ID!): [Task!]!
+    """
+    What an agent is doing that is not over yet, oldest first: queued, working
+    or waiting for a person. What switching the agent off would pause, asked
+    before it is switched off so the tasks can be named. Empty for an agent you
+    cannot see.
+    """
+    agentTasksInFlight(agentId: ID!): [Task!]!
     "Everything that happened inside one workspace, newest first."
     workspaceActivity(
         workspaceId: ID!,
@@ -4612,6 +4619,37 @@ type Task {
     task has a session.
     """
     spent: SessionSpend
+    """
+    Why it is not moving, where it is not over and the reason is not a person:
+    its agent or its model is switched off, or the model could not be reached
+    and is being tried again. Null for a task that is at work. The status is
+    unchanged by a pause - a task held for a switched-off agent is still
+    RUNNING - so a client that shows a state reads this beside it.
+    """
+    paused: TaskPause
+}
+
+"Why a task that is not over is not moving."
+enum TaskPauseKind {
+    "Its agent is switched off. It carries on when the agent is switched on."
+    AGENT_OFF
+    "The model it thinks with is switched off. It carries on when the model is switched on."
+    MODEL_OFF
+    "The model could not be reached on the last turn and is being tried again. Nothing to do."
+    MODEL_UNREACHABLE
+}
+
+"What is holding a task, with what a page needs to link to the thing to switch on."
+type TaskPause {
+    kind: TaskPauseKind!
+    "In words, as a page shows it after Paused: Worker is switched off."
+    reason: String!
+    "The task's agent, where it has one."
+    agentId: ID
+    agentName: String
+    "The model it thinks with."
+    modelId: ID
+    modelName: String
 }
 
 """
