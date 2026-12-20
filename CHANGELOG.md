@@ -17,6 +17,10 @@ have failed.
 
 ## Unreleased
 
+### ✨ Added
+
+- **Tasks publish their progress and time to finish.** A task's own tool, `task_progress`, publishes a percentage complete, an estimate of the minutes left and an optional one-line note; the task list has a Progress column and the task header shows the same bar, percent and time left ("about 12 min left", then "overdue" once the estimate has passed while it is still working). A task publishes with its plan and then whenever progress has moved 25 percentage points or more (`ORKNUX_TUNING_TASK_PROGRESS_STEP`). `task_done` sets 100%. GraphQL's `Task` answers `progressPercent`, `progressNote`, `progressAt` and `expectedFinishAt`.
+
 ### 🐛 Fixed
 
 - **A provider with no credits left is no longer treated as a rate limit.** OpenAI's 429 `insufficient_quota` ("You have no credits remaining"), Anthropic's "credit balance is too low" and Gemini's `RESOURCE_EXHAUSTED` with billing wording were waited out and asked again - five times, two minutes apart on a task - for something that cannot succeed until a person adds money. The call is now made once and fails for good, saying so ("OpenAI has no credits left for this key - add credits, then ask again.") with the provider's billing link where it gave one; a task stops waiting on it and a chat turn ends with it. A real rate limit - a 429 without that wording, or with a Retry-After - still waits and retries as before.
