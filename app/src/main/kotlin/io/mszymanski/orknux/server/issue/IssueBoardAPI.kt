@@ -38,10 +38,10 @@ class IssueBoardAPI(
     private val agents: AgentRepository,
     private val models: ModelService,
     private val installation: InstallationSettings,
-    private val access: WorkspaceAccess,
-    private val audit: WorkspaceAuditRecorder,
     private val address: InstallationAddress,
     private val web: WebProperties,
+    private val access: WorkspaceAccess,
+    private val audit: WorkspaceAuditRecorder,
     /** For building a query's filter once without running it, so a word that names nothing is refused before anything is read. */
     private val entities: jakarta.persistence.EntityManager,
 ) {
