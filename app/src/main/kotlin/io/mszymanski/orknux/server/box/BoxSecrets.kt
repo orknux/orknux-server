@@ -36,6 +36,8 @@ class BoxSecrets(
     private val family: io.mszymanski.orknux.server.llm.SessionFamily,
     /** Reads a secret a recipe holds back by its key; lazily, as it reads boxes and recipes in turn. */
     private val typed: org.springframework.beans.factory.ObjectProvider<RecipeVariables>,
+    /** Reads a git connection's token back by its masking key, lazily as the others are; see [BoxGitCredentials]. */
+    private val git: org.springframework.beans.factory.ObjectProvider<BoxGitCredentials>,
 ) {
 
     /** Values handed to each box session in this process, by session row id. */
@@ -77,7 +79,9 @@ class BoxSecrets(
         val current = variables.findAllById(keys.mapNotNull { it.toLongOrNull() }).mapNotNull { it.value }.filter(::maskable)
         // A secret typed on a recipe has no variable: its key says which recipe and parameter, and it is read back from there.
         val typedNow = keys.filter { it.startsWith(RecipeVariables.TYPED_PREFIX) }.mapNotNull { typed.getObject().typedSecret(it) }.filter(::maskable)
-        return remembered + current + typedNow
+        // A git connection's token is read back from its connection, so a token changed since is masked as the value it has now.
+        val gitNow = keys.filter { it.startsWith(BoxGitCredentials.KEY_PREFIX) }.mapNotNull { git.getObject().tokenOf(it) }.filter(::maskable)
+        return remembered + current + typedNow + gitNow
     }
 
     /** What the row holds: a workspace secret's id, or a recipe secret's key - see [RecipeVariables.recipeKey]. */

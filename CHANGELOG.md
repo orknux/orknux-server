@@ -17,6 +17,10 @@ have failed.
 
 ## Unreleased
 
+### ✨ Added
+
+- **A box session can push to GitHub with a connection its agent holds.** A session opened for an agent granted a GitHub connection (its address `https://api.github.com`) gets git a credential helper for `https://github.com` only, and the connection's token as a secret: `git push` authenticates without the token entering the conversation, and it is masked wherever the session is shown, as any secret is. No other host is given it, an agent without the connection gets nothing, and it is not offered on Windows boxes. Needs the connection to use a bearer token; the session's environment ends with the session.
+
 ### 🐛 Fixed
 
 - **A provider with no credits left is no longer treated as a rate limit.** OpenAI's 429 `insufficient_quota` ("You have no credits remaining"), Anthropic's "credit balance is too low" and Gemini's `RESOURCE_EXHAUSTED` with billing wording were waited out and asked again - five times, two minutes apart on a task - for something that cannot succeed until a person adds money. The call is now made once and fails for good, saying so ("OpenAI has no credits left for this key - add credits, then ask again.") with the provider's billing link where it gave one; a task stops waiting on it and a chat turn ends with it. A real rate limit - a 429 without that wording, or with a Retry-After - still waits and retries as before.

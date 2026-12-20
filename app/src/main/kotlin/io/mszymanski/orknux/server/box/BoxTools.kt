@@ -95,6 +95,8 @@ class BoxTools(
     private val recipes: BoxRecipes,
     /** What a recipe's `{{var:name}}` reads for this agent; see [RecipeVariables]. */
     private val recipeVariables: RecipeVariables,
+    /** The git credential a session opened for an agent holding a git connection is given; see [BoxGitCredentials]. */
+    private val gitCredentials: BoxGitCredentials,
 ) {
 
     /** Offered while the agent holds any box label. */
@@ -265,10 +267,12 @@ class BoxTools(
         }
         val gitUrl = args.text("git_url")
         val handed = handed(agent, args, box.id)
+        // A git connection the agent holds, as a credential helper for its host - the token is masked like a secret.
+        val git = gitCredentials.handed(agent)
         val request = CreateSessionRequest(
             runtime = args.text("runtime"),
             image = args.text("image"),
-            env = args.stringMap("variables").orEmpty() + handed.env,
+            env = args.stringMap("variables").orEmpty() + handed.env + git.env,
             network = args.text("network"),
             caches = args.strings("caches").orEmpty(),
             ttlSeconds = args.long("ttl_seconds"),
@@ -299,7 +303,7 @@ class BoxTools(
                 closedAt = if (opened.status in OPEN_STATUSES) null else OffsetDateTime.now(),
             ),
         )
-        secrets.given(row, handed.secrets)
+        secrets.given(row, handed.secrets + git.secrets)
         auditRecorder.recordAutomated(
             agent.workspaceId,
             WorkspaceAuditCategory.AGENT,
