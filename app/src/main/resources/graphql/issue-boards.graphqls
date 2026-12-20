@@ -4,16 +4,19 @@
 # Moving a card is updateIssue with a status.
 
 extend type Query {
-    issueBoards(workspaceId: ID!): [IssueBoard!]!
+    "The workspace's boards; with projectId, only the ones in that project."
+    issueBoards(workspaceId: ID!, projectId: ID): [IssueBoard!]!
     "One board, drawn: a column per status of the workspace, with the cards its query finds."
     issueBoard(id: ID!): IssueBoardDrawn!
-    "Whether a query reads, and how many issues it finds - checked as it is typed."
-    checkIssueQuery(workspaceId: ID!, query: String!): IssueQueryCheck!
+    "Whether a query reads, and how many issues it finds - checked as it is typed. With projectId it is confined to that project, as a board's is."
+    checkIssueQuery(workspaceId: ID!, query: String!, projectId: ID): IssueQueryCheck!
 }
 
 extend type Mutation {
-    createIssueBoard(workspaceId: ID!, name: String!, query: String!): IssueBoard!
-    updateIssueBoard(id: ID!, name: String!, query: String!): IssueBoard!
+    "The board is made in projectId, or in the workspace's default project when absent."
+    createIssueBoard(workspaceId: ID!, name: String!, query: String!, projectId: ID): IssueBoard!
+    "projectId moves the board to another project; absent leaves it where it is."
+    updateIssueBoard(id: ID!, name: String!, query: String!, projectId: ID): IssueBoard!
     deleteIssueBoard(id: ID!): Boolean!
 }
 
@@ -21,8 +24,10 @@ type IssueBoard {
     id: ID!
     workspaceId: ID!
     name: String!
-    "The JQL-style query; blank is every issue."
+    "The JQL-style query; blank is every issue of the board's project. The project is implied, never typed."
     query: String!
+    "The project it lives in: it shows that project's issues."
+    project: IssueProjectRef
     createdBy: String!
 }
 

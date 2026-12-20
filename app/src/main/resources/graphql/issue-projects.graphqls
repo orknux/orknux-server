@@ -1,0 +1,60 @@
+# Projects: what a workspace's issues and boards belong to, as a Jira project
+# wraps a set of issues. Issue numbers stay per workspace (#28); the project's
+# key is shown beside the number (ORK #28) and is not part of it.
+
+extend type Query {
+    "The workspace's projects by name, with how many issues and boards each holds. includeArchived defaults to true."
+    issueProjects(workspaceId: ID!, includeArchived: Boolean): [IssueProject!]!
+    issueProject(id: ID!): IssueProject
+}
+
+extend type Mutation {
+    "A new project. The key is 2 to 10 capital letters and unique in the workspace; absent, one is made from the name."
+    createIssueProject(workspaceId: ID!, input: IssueProjectInput!): IssueProject!
+    "Renames it or changes its key, description, colour or icon; what is absent is left alone."
+    updateIssueProject(id: ID!, input: IssueProjectInput!): IssueProject!
+    "Archives it, or brings it back. The last project open to filing cannot be archived."
+    archiveIssueProject(id: ID!, archived: Boolean!): IssueProject!
+    "Deletes a project that holds no issue and no board; one that does is refused - archive it instead."
+    deleteIssueProject(id: ID!): Boolean!
+}
+
+type IssueProject {
+    id: ID!
+    workspaceId: ID!
+    "2 to 10 capital letters, unique in the workspace: ORK."
+    key: String!
+    name: String!
+    description: String
+    "A CSS colour, or null for the interface's own."
+    color: String
+    "The name of an icon, or null."
+    icon: String
+    archived: Boolean!
+    issues: Int!
+    boards: Int!
+    createdBy: String!
+    "ISO-8601 offset date-time."
+    createdAt: String!
+}
+
+"A project as an issue or a board carries it: enough to draw ORK #28."
+type IssueProjectRef {
+    id: ID!
+    key: String!
+    name: String!
+    color: String
+    icon: String
+    archived: Boolean!
+}
+
+input IssueProjectInput {
+    name: String
+    key: String
+    "Empty clears it; absent leaves it alone."
+    description: String
+    "Empty clears it; absent leaves it alone."
+    color: String
+    "Empty clears it; absent leaves it alone."
+    icon: String
+}

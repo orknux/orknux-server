@@ -32,6 +32,14 @@ class IssueBoard(
     @Column(nullable = false, columnDefinition = "text")
     var query: String = "",
 
+    /**
+     * The project it lives in. A board shows that project's issues: its query is
+     * scoped to the project without saying so, so `project = ORK` is implied and
+     * not typed. Nullable only so that an older jar still runs on the schema.
+     */
+    @Column(name = "project_id")
+    var projectId: Long? = null,
+
     @Column(name = "created_by", nullable = false, length = 120)
     val createdBy: String,
 
@@ -46,4 +54,8 @@ interface IssueBoardRepository : JpaRepository<IssueBoard, Long> {
     fun findByWorkspaceIdOrderByNameAsc(workspaceId: Long): List<IssueBoard>
 
     fun findByWorkspaceIdAndNameIgnoreCase(workspaceId: Long, name: String): IssueBoard?
+
+    fun findByProjectIdOrderByNameAsc(projectId: Long): List<IssueBoard>
+
+    fun countByProjectId(projectId: Long): Long
 }

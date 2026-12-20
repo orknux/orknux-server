@@ -233,6 +233,8 @@ class OrknuxTools(
     private val feedTools: FeedTools,
     /** Reading and drawing wireframes; see [WireframeTools]. Issue #655. */
     private val wireframeTools: WireframeTools,
+    /** Projects and boards: orknux_projects, orknux_boards and the rest; see [ProjectBoardTools]. */
+    private val projectBoardTools: ProjectBoardTools,
     /** Reading, writing, searching and exporting documents; see [DocumentTools]. */
     private val documentTools: DocumentTools,
     /** Searching, reading, drawing and exporting diagrams; see [DiagramTools]. */
@@ -349,7 +351,7 @@ class OrknuxTools(
             .groupBy({ it.first }, { it.second })
 
     private fun everySpec(scope: OrknuxScope): List<ToolSpec> =
-        (ownSpecs(scope) + buildTools.specs(scope) + wireframeTools.specs(scope) + diagramTools.specs(scope) + skillTools.specs(scope) + documentTools.specs(scope) + sheetTools.specs(scope) + fileTools.specs(scope) + manualTools.specs() + feedTools.specs())
+        (ownSpecs(scope) + buildTools.specs(scope) + projectBoardTools.specs(scope) + wireframeTools.specs(scope) + diagramTools.specs(scope) + skillTools.specs(scope) + documentTools.specs(scope) + sheetTools.specs(scope) + fileTools.specs(scope) + manualTools.specs() + feedTools.specs())
 
     /**
      * The module a tool serves, where that module is switched off in Admin ->
@@ -565,6 +567,11 @@ class OrknuxTools(
                             "`orknux_issue_types` lists them.",
                         required = false,
                     ),
+                    ToolParameterSpec(
+                        "project",
+                        "Only issues in this project, by key, name or id - `ORK`. `orknux_projects` lists them. Every project when absent.",
+                        required = false,
+                    ),
                     ToolParameterSpec("search", "Words to look for in the title, the description or the labels.", required = false),
                     ToolParameterSpec(
                         "labels",
@@ -620,6 +627,12 @@ class OrknuxTools(
                             required = true,
                         ),
                         ToolParameterSpec("description", "The detail; markdown is rendered.", required = false),
+                        ToolParameterSpec(
+                            "project",
+                            "The project to file it in, by key, name or id, from what `orknux_projects` lists. Left out, it goes " +
+                                "in the project last used - the only one, in a workspace with one.",
+                            required = false,
+                        ),
                         ToolParameterSpec(
                             "type",
                             "What kind of thing it is, by name - `bug` if something is broken, `feature` if " +
@@ -696,12 +709,17 @@ class OrknuxTools(
                 ToolSpec(
                     name = "orknux_update_issue",
                     description =
-                        "Changes an issue's title, description, type, labels or who is on it. " +
+                        "Changes an issue's title, description, project, type, labels or who is on it. " +
                             "What is left out is left alone.",
                     parameters = listOf(
                         ToolParameterSpec("issue", "Its number in this workspace.", required = true),
                         ToolParameterSpec("title", "A new title, 200 characters at most.", required = false),
                         ToolParameterSpec("description", "A new description; markdown is rendered.", required = false),
+                        ToolParameterSpec(
+                            "project",
+                            "Moves it to this project, by key, name or id. Its number stays; only the key drawn beside it changes.",
+                            required = false,
+                        ),
                         ToolParameterSpec(
                             "type",
                             "What kind of thing it is, by name, from what `orknux_issue_types` lists. " +
@@ -1187,6 +1205,8 @@ class OrknuxTools(
                 manualTools.run(name, arguments)
             } else if (buildTools.handles(name)) {
                 access.actingIn(scope.workspaceId, scope.actor) { buildTools.run(scope, name, arguments) }
+            } else if (projectBoardTools.handles(name)) {
+                access.actingIn(scope.workspaceId, scope.actor) { projectBoardTools.run(scope, name, arguments) }
             } else if (wireframeTools.handles(name)) {
                 access.actingIn(scope.workspaceId, scope.actor) { wireframeTools.run(scope, name, arguments) }
             } else if (documentTools.handles(name)) {
@@ -2781,7 +2801,7 @@ class OrknuxTools(
          * is turned on one agent at a time; V451 and V731 hid them on the
          * agents already there.
          */
-        val STARTS_HIDDEN: Set<String> = DiagramTools.STARTS_HIDDEN + CREATE_CONNECTION
+        val STARTS_HIDDEN: Set<String> = DiagramTools.STARTS_HIDDEN + CREATE_CONNECTION + ProjectBoardTools.STARTS_HIDDEN
         const val UPDATE_AGENT = "orknux_update_agent"
 
         /** Everything that will happen later in the workspace; `/schedules` in a chat. */

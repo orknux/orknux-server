@@ -15,6 +15,18 @@ released together, under one version, and a reader who has to hold two
 changelogs side by side to work out what a release contains is a reader we
 have failed.
 
+## Unreleased
+
+### ✨ Added
+
+- **Projects:** issues live in projects, as in Jira, so a workspace can keep "Orknux server", "Desktop" and "Website" apart. A project has a name, a key of 2 to 10 capital letters unique in the workspace, a description, a colour and an icon; it is created, renamed, archived (kept, listed apart, no longer filed into) and deleted - only while it holds no issue or board. Every issue belongs to exactly one project: a new one goes to the project chosen, else the one last used (the only one, where there is one). Issue numbers stay per workspace - `#28` - and the key is drawn beside the number, `ORK #28`; moving an issue to another project keeps its number. `project = ORK` and `project in (ORK, WEB)` work in an issue query, the issue list filters by project (`projectIds`), and an issue's history and the audit log say "Issue #28 moved to project WEB", "Project ORK created". For a script: `issueProjects`, `createIssueProject`, `updateIssueProject`, `archiveIssueProject`, `deleteIssueProject`, and `project` on `Issue`.
+- **Boards live inside projects:** every board belongs to one project and shows that project's issues - its query is scoped to the project without saying so, so `project = ORK` is implied and never typed. A board made without a project goes in the workspace's first project; `projectId` on `createIssueBoard`, `updateIssueBoard` (moves it), `issueBoards` and `checkIssueQuery`.
+- **Projects and boards for agents:** `orknux_projects`, `orknux_create_project`, `orknux_boards`, `orknux_board`, `orknux_create_board`, `orknux_update_board`, `orknux_delete_board` (off until an owner turns it on for an agent), `orknux_board_columns` (add, rename, reorder and remove a column - which is an issue status) and `orknux_move_issue_on_board`; and a `project` argument on `orknux_issues` (filter), `orknux_open_issue` and `orknux_update_issue`. They go through the same services as the pages, so the same refusals and audit lines apply. A card's position within a column is not kept yet.
+
+### 🔧 Changed
+
+- **Every existing issue lands in one project named after its workspace:** the upgrade makes a project in each workspace, named as the workspace is and keyed by the first three letters of its name (`WS` where it has fewer than two), and puts all its issues and boards in it. Nothing is renumbered. The migration is additive - two new nullable columns and a table - so an older jar still runs on the schema.
+
 ## 1.7.0
 
 ### ✨ Added
