@@ -38,6 +38,9 @@ extend type Mutation {
     "Renames a channel. A direct conversation is named after the other person and is refused."
     renameGroupChat(id: ID!, title: String!): GroupChat!
 
+    "Sets whether @all and @online in a channel also ask its agents to answer. Off by default: the two are for notifying people. Any member may change it."
+    setGroupChatGroupMentionsAskAgents(id: ID!, on: Boolean!): GroupChat!
+
     "Deletes a group chat and everything said in it: for whoever started it, or a workspace administrator."
     deleteGroupChat(id: ID!): Boolean!
 
@@ -95,6 +98,33 @@ type GroupChat {
     mayDelete: Boolean!
     "A direct conversation between two people rather than a channel; its title is then the other person's name."
     direct: Boolean!
+    "Whether @all and @online also ask the channel's agents to answer; off unless the channel says so."
+    groupMentionsAskAgents: Boolean!
+    "What @all and @online reach in this channel now, for the caller, who is never counted: people and agents each. Empty for a direct conversation."
+    groupMentions: [GroupChatGroupMention!]!
+}
+
+"The two group mentions of a channel."
+enum GroupMention {
+    "Everybody in the channel but the author, people and agents."
+    ALL
+    "Those of them online now: people with the workspace open or an MCP client connected, agents that are enabled."
+    ONLINE
+}
+
+"What one group mention reaches now."
+type GroupChatGroupMention {
+    mention: GroupMention!
+    people: Int!
+    agents: Int!
+}
+
+"One member a group mention reached when the message was said."
+type GroupChatReached {
+    kind: GroupChatMemberKind!
+    username: String
+    agentId: ID
+    name: String!
 }
 
 type GroupChatMember {
@@ -132,6 +162,10 @@ type GroupChatMessage {
     quote: GroupChatQuote
     "The pictures and files it came with, oldest first."
     attachments: [ChatAttachment!]!
+    "The group mention it made - @all or @online - or null."
+    groupMention: GroupMention
+    "Who that mention reached when it was said; empty where it made none."
+    reached: [GroupChatReached!]!
 }
 
 "The message a reply answers, as the card above it draws it: who said it, when, and what - as it was when answered, so an original edited afterwards does not rewrite what was answered."

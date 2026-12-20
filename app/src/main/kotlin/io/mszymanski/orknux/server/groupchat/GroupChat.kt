@@ -60,6 +60,13 @@ class GroupChat(
      */
     @Column(name = "direct_pair", length = 250)
     val directPair: String? = null,
+
+    /**
+     * Whether @all and @online also ask the agents they reach to answer. V767. Off: the two are for
+     * notifying people, and a message to everybody does not start every agent working.
+     */
+    @Column(name = "group_mentions_ask_agents", nullable = false)
+    var groupMentionsAskAgents: Boolean = false,
 ) {
     /** Whether this is a direct conversation between two people rather than a channel. */
     val direct: Boolean get() = directPair != null
@@ -223,6 +230,18 @@ class GroupChatLine(
      */
     @Column(name = "deleted_at")
     var deletedAt: OffsetDateTime? = null,
+
+    /** Which group mention the message made - `ALL` or `ONLINE` - or null for one that made none. V767. */
+    @Column(name = "group_mention", length = 8)
+    val groupMention: String? = null,
+
+    /**
+     * Who that mention reached when the message was said, one per line: `P` or `A` for a person or an agent,
+     * the username or agent id, and the name, separated by tabs. Kept rather than worked out again on reading,
+     * because who was online is a fact of the moment. See [GroupChats.reachedOf].
+     */
+    @Column(name = "group_reached", columnDefinition = "TEXT")
+    val groupReached: String? = null,
 )
 
 /**
