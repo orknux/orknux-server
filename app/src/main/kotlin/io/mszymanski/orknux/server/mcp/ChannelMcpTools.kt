@@ -61,10 +61,11 @@ class ChannelMcpTools(
 
     fun specs(scope: OrknuxScope): List<ToolSpec> = buildList {
         add(ToolSpec(CHANNELS, "Lists the caller's channels - group chats and direct conversations - in this workspace: title, members with how each agent replies, unread, who is answering now, and the channel's url.", readOnly = true))
-        add(ToolSpec(MESSAGES, "Reads a channel's messages oldest to newest, each with its place in the thread, who said it and its reactions, with the notices - who joined, what it was renamed - placed among them. after is the cursor from a previous answer; next is always returned, also on an empty page.", listOf(
+        add(ToolSpec(MESSAGES, "Reads a channel's messages oldest to newest, each with its place in the thread, who said it and its reactions, with the notices - who joined, what it was renamed - placed among them. after is the cursor from a previous answer; next is always returned, also on an empty page. Reading a channel marks it read for the caller, as opening it on the page does, so unread is 0 afterwards and their read receipt moves under the messages; unreadBefore is what was unread when the read began. unread_only reads just what they had not read.", listOf(
             param("channel", "The channel id from orknux_channels.", true),
             param("after", "Cursor returned as next by an earlier call; omit to read from the beginning."),
             param("limit", "At most this many messages, 50 by default, 200 at most."),
+            param("unread_only", "True to read only what the caller had not read; they are marked read either way."),
             param("notices", "Say false to leave out the notices the page draws between the messages; they are included by default."),
         ), readOnly = true))
         add(ToolSpec(WAIT, "Waits for something new in a channel the caller is in - a message, a reaction, a notice - up to wait_seconds, and answers with what arrived and where to read on. The agents in a channel answer when its rules call them, so this is how their replies are waited for.", listOf(
@@ -127,21 +128,40 @@ class ChannelMcpTools(
         return json(mapOf("channels" to held.map { view -> channelView(view) + mapOf("lastMessageAt" to view.lastMessageAt) }))
     }
 
+    /**
+     * Reading a channel is what opening it on the page does: the caller's own
+     * read receipt moves to the newest message and their unread count goes to
+     * zero, told live to every page following the channel - so the answer says
+     * what was unread when the read began ([unreadBefore]) and stands the
+     * caller among the receipts under the messages. [start] is where the window
+     * opens: the cursor a previous answer gave, or the first line they had not
+     * read when `unread_only` is asked.
+     */
     private fun messages(args: JsonNode): String {
         val group = chats.requireMember(channel(args))
         val id = requireNotNull(group.id)
+        val before = chats.unread(listOf(group), chats.currentUser())[id] ?: 0
         val said = chats.thread(group)
-        val page = page(id, said, args)
-        val after = number(args, "after") ?: 0
+        val from = start(args, said.size, before)
+        val page = page(id, said, args, from)
+        val view = api.markGroupChatRead(id)
         return json(mapOf(
             "id" to id, "url" to link(id),
             "messages" to page,
-            "notices" to notices(group, args, after),
-            "next" to said.size, "more" to (after + page.size < said.size),
-            "unread" to (chats.unread(listOf(group), chats.currentUser())[id] ?: 0),
+            "notices" to notices(group, args, from),
+            "next" to said.size, "more" to (from + page.size < said.size),
+            "unreadBefore" to before, "unread" to view.unreadCount,
             "read" to chats.reads(group),
             "working" to working(id),
         ))
+    }
+
+    /** Where a read begins: the cursor it was given, or the first unread line. */
+    private fun start(args: JsonNode, length: Int, unread: Int): Long {
+        if (args.path("unread_only").isBoolean && args.path("unread_only").asBoolean())
+            return (length - unread).coerceAtLeast(0).toLong()
+        if (args.has("unread_only") && !args.path("unread_only").isBoolean) throw IllegalArgumentException("unread_only must be true or false")
+        return number(args, "after") ?: 0
     }
 
     /**
@@ -162,13 +182,15 @@ class ChannelMcpTools(
             // Something new already, while the caller was not looking: answer at
             // once rather than sit out the wait for a frame that has passed.
             val already = chats.thread(group).drop(after.toInt())
-            if (already.isNotEmpty())
+            if (already.isNotEmpty()) {
+                val view = api.markGroupChatRead(id)
                 return json(mapOf(
                     "id" to id, "url" to link(id), "arrived" to emptyList<Map<String, Any?>>(),
                     "messages" to already.map { message(id, it) }, "next" to (after + already.size).toInt(),
-                    "unread" to (chats.unread(listOf(group), chats.currentUser())[id] ?: 0),
+                    "unread" to view.unreadCount,
                     "working" to working(id),
                 ))
+            }
             val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(wait)
             val heard = mutableListOf<Map<String, Any?>>()
             while (true) {
@@ -191,12 +213,15 @@ class ChannelMcpTools(
             }
             val held = chats.group(id) ?: return json(mapOf("id" to id, "deleted" to true, "arrived" to heard))
             val thread = chats.thread(held)
+            // What a wait hands over was shown, so it is read, as the page's
+            // window is read while somebody looks at it.
+            val view = api.markGroupChatRead(id)
             return json(mapOf(
                 "id" to id, "url" to link(id),
                 "arrived" to heard,
                 "messages" to thread.drop(after.toInt()).map { message(id, it) },
                 "next" to thread.size,
-                "unread" to (chats.unread(listOf(held), chats.currentUser())[id] ?: 0),
+                "unread" to view.unreadCount,
                 "working" to working(id),
             ))
         } finally {
@@ -291,13 +316,12 @@ class ChannelMcpTools(
             .map { notice -> mapOf("amongMessagesFrom" to notice.messageIndex, "text" to notice.text, "at" to notice.saidAt.toString()) }
     }
 
-    private fun page(groupId: Long, said: List<GroupSaid>, args: JsonNode): List<Map<String, Any?>> {
+    private fun page(groupId: Long, said: List<GroupSaid>, args: JsonNode, from: Long): List<Map<String, Any?>> {
         if ((!args.path("after").isMissingNode && number(args, "after") == null) ||
             (!args.path("limit").isMissingNode && number(args, "limit") == null)) throw IllegalArgumentException("after and limit must be integers")
-        val after = number(args, "after") ?: 0
         val limit = number(args, "limit") ?: 50
-        if (after < 0 || after > said.size || limit !in 1..200) throw IllegalArgumentException("after must be a returned cursor and limit must be between 1 and 200")
-        return said.drop(after.toInt()).take(limit.toInt()).map { message(groupId, it) }
+        if (from < 0 || from > said.size || limit !in 1..200) throw IllegalArgumentException("after must be a returned cursor and limit must be between 1 and 200")
+        return said.drop(from.toInt()).take(limit.toInt()).map { message(groupId, it) }
     }
 
     private fun message(groupId: Long, said: GroupSaid) = mapOf(

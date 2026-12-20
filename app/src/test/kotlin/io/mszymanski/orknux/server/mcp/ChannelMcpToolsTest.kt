@@ -190,6 +190,37 @@ class ChannelMcpToolsTest(
     }
 
     @Test
+    fun `reading a channel is opening it - the unread is told, spent and then only what is new remains`() {
+        val id = create(people = listOf("bob"))
+        asPerson("bob") { rpc(ChannelMcpTools.SEND, mapOf("channel" to id, "message" to "Bob first.") ) }
+        rpc(ChannelMcpTools.SEND, mapOf("channel" to id, "message" to "Alice answers.") )
+        asPerson("bob") { rpc(ChannelMcpTools.MESSAGES, mapOf("channel" to id)) }
+        asPerson("bob") { rpc(ChannelMcpTools.SEND, mapOf("channel" to id, "message" to "Bob again.") ) }
+
+        // The first read says what was unread and spends it, the page's own way.
+        val read = rpc(ChannelMcpTools.MESSAGES, mapOf("channel" to id))
+        assertThat(read.path("unreadBefore").asInt()).describedAs(read.toString()).isEqualTo(1)
+        assertThat(read.path("unread").asInt()).isZero()
+        assertThat(read.path("messages").values().map { it.path("text").stringValue() })
+            .containsExactly("Bob first.", "Alice answers.", "Bob again.")
+        assertThat(read.path("read").values().map { it.path("username").stringValue() to it.path("index").asInt() })
+            .contains("alice" to 2)
+
+        // Read again with nothing new: the same page, nothing left unread.
+        val again = rpc(ChannelMcpTools.MESSAGES, mapOf("channel" to id))
+        assertThat(again.path("unreadBefore").asInt()).isZero()
+        assertThat(again.path("next").asInt()).isEqualTo(3)
+
+        // unread_only hands over just what was not read yet, and spends that too.
+        asPerson("bob") { rpc(ChannelMcpTools.SEND, mapOf("channel" to id, "message" to "Bob once more.") ) }
+        val fresh = rpc(ChannelMcpTools.MESSAGES, mapOf("channel" to id, "unread_only" to true))
+        assertThat(fresh.path("messages").values().map { it.path("text").stringValue() }).containsExactly("Bob once more.")
+        assertThat(fresh.path("next").asInt()).isEqualTo(4)
+        assertThat(rpc(ChannelMcpTools.MESSAGES, mapOf("channel" to id, "unread_only" to true)).path("messages").size()).isZero()
+        assertThat(call(ChannelMcpTools.MESSAGES, mapOf("channel" to id, "unread_only" to "yes")).path("error").stringValue()).contains("unread_only")
+    }
+
+    @Test
     fun `marking a channel read is the page's read receipt, shown by the receipt and the unread count`() {
         val id = create(people = listOf("bob"))
         asPerson("bob") { rpc(ChannelMcpTools.SEND, mapOf("channel" to id, "message" to "Bob speaks.")) }
