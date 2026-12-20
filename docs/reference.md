@@ -603,6 +603,7 @@ allows, the variable is ignored and the default applies.
 | `ORKNUX_TUNING_NPM_PACKAGES_MOST` | The most npm packages one library may pull in, in items. | `60` |
 | `ORKNUX_TUNING_LIVE_LET_GO_SECONDS` | How long a browser tab is out of sight before it lets go of its live connection, in seconds. | `30` |
 | `ORKNUX_TUNING_LIVE_AWAY_HOURS` | How long a person whose editor tab is in the background is still shown in it, as inactive, in hours. | `8` |
+| `ORKNUX_TUNING_WORKSPACE_ONLINE_SECONDS` | How long since a person was last heard from they still count as online in a workspace, for `@online` in a channel, in seconds. | `90` |
 | `ORKNUX_TUNING_MARKETPLACE_ICON_HOURS` | How long a marketplace icon is kept before it is fetched again, in hours. | `6` |
 | `ORKNUX_TUNING_TEMPORARY_FILE_MB` | The largest temporary file - a file an MCP client or an agent keeps for a few minutes under a key, in the database - in MB. | `100` |
 | `ORKNUX_TUNING_TEMPORARY_FILES_PER_SESSION` | How many temporary files one session holds at once, in items. | `3` |

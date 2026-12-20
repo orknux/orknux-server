@@ -1227,6 +1227,7 @@ orknux:
     npm.packages.most: ${ORKNUX_TUNING_NPM_PACKAGES_MOST:60}
     live.let.go.seconds: ${ORKNUX_TUNING_LIVE_LET_GO_SECONDS:30}
     live.away.hours: ${ORKNUX_TUNING_LIVE_AWAY_HOURS:8}
+    workspace.online.seconds: ${ORKNUX_TUNING_WORKSPACE_ONLINE_SECONDS:90}
     marketplace.icon.hours: ${ORKNUX_TUNING_MARKETPLACE_ICON_HOURS:6}
     # Files kept for a few minutes under a key, for the tools that take one; kept in the database.
     temporary.file.mb: ${ORKNUX_TUNING_TEMPORARY_FILE_MB:100}

@@ -1325,6 +1325,11 @@ enum class Tunable(
         "How long a person whose editor tab is in the background is still shown in it",
         "A tab out of sight lets go of its connection and its person is shown as inactive to the others in the editor. Past this they are no longer listed, as a tab left open and forgotten.",
     ),
+    WORKSPACE_ONLINE_SECONDS(
+        "workspace.online.seconds", 90, 15, null, TuningSection.WORKFLOWS, TuningUnit.SECONDS,
+        "How long since a person was last heard from they still count as online in a workspace",
+        "What @online in a channel reaches: a person whose page of the workspace was in view, whose channel stream was open or whose MCP client spoke in it within this long. A page says it is there every half minute while it is looked at.",
+    ),
     MARKETPLACE_ICON_HOURS(
         "marketplace.icon.hours", 6, 1, null, TuningSection.PLUGINS, TuningUnit.HOURS,
         "How long a marketplace icon is kept before it is fetched again",

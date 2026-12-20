@@ -46,7 +46,8 @@ class ChannelMcpTools(
                 name = READ,
                 description = "Reads a channel's messages, oldest first: each with its id (its place in the channel), " +
                     "author, time, text, the emoji put on it, and - where it is a reply - the message it quotes " +
-                    "(id, author, a snippet, or that it was deleted). Reading marks the channel read for you.",
+                    "(id, author, a snippet, or that it was deleted) and, where it made an @all or @online mention, who that " +
+                    "mention reached. Reading marks the channel read for you.",
                 parameters = listOf(
                     ToolParameterSpec("channel", "The channel's id, or its name.", required = true),
                     ToolParameterSpec("after", "Only messages after this id; omit to read from the beginning.", required = false),
@@ -60,7 +61,10 @@ class ChannelMcpTools(
                 ToolSpec(
                     name = SEND,
                     description = "Says something in a channel you are in, as you. Markdown is rendered and @name mentions " +
-                        "work as in the page, so naming an agent makes it answer. With reply_to it answers that message " +
+                        "work as in the page, so naming an agent makes it answer. @all notifies everybody in the channel " +
+                        "and @online everybody in it who is online now - people with the workspace open or an MCP client " +
+                        "connected, agents that are enabled; they are for notifying people, so the agents they reach " +
+                        "answer only where the channel's setting says so, and the answer names who the message reached. With reply_to it answers that message " +
                         "by quoting it, as Teams does: the quote is kept with it, and its author is notified as a mention " +
                         "notifies. Answers the new message's id and url.",
                     parameters = listOf(
@@ -132,7 +136,19 @@ class ChannelMcpTools(
             }
         },
         "url" to link("/chat/group/$channel?message=${message.index}"),
+        // @all / @online: which, and who it reached when it was said - names, people and agents apart.
+        "reached" to reachedOf(message.groupMention, message.reached),
     )
+
+    /** What a group mention reached, as an answer says it; null for a message that made none. */
+    private fun reachedOf(mention: io.mszymanski.orknux.server.groupchat.GroupMention?, reached: List<io.mszymanski.orknux.server.groupchat.GroupChatReachedView>): Map<String, Any?>? =
+        mention?.let {
+            mapOf(
+                "mention" to "@${it.word}",
+                "people" to reached.filter { who -> who.username != null }.map { who -> who.name },
+                "agents" to reached.filter { who -> who.agentId != null }.map { who -> who.name },
+            )
+        }
 
     private fun send(group: GroupChat, args: JsonNode): String {
         val id = requireNotNull(group.id)
@@ -153,6 +169,7 @@ class ChannelMcpTools(
                 "channel" to id,
                 "replyTo" to replyTo,
                 "quote" to sent.quote?.let { mapOf("id" to it.index, "author" to it.authorName, "snippet" to snippet(it.text.orEmpty())) },
+                "reached" to reachedOf(sent.groupMention, sent.reached),
                 "url" to link("/chat/group/$id?message=${sent.index}"),
             ),
         )

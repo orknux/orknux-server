@@ -204,7 +204,7 @@ class GroupChatAgents(
      */
     fun heard(groupId: Long, said: GroupSaid) {
         val round = round(groupId)
-        chats.group(groupId) ?: return
+        val channel = chats.group(groupId) ?: return
         val agentMembers = chats.membersOf(groupId).filter { it.agentId != null }
         if (agentMembers.isEmpty()) return
         val named = agentMembers.map { member -> agents.findByIdOrNull(requireNotNull(member.agentId)) }
@@ -213,8 +213,17 @@ class GroupChatAgents(
          * for. The agent that wrote a line is not woken by it, as for @ (it is filtered out below).
          */
         val quoted = said.quote?.takeUnless { it.deleted }?.agentId
+        /*
+         * @all and @online are for notifying people. They name the agents they reached only where the channel
+         * says so ("@all and @online also ask the agents here to answer"); otherwise they wake no agent, and a
+         * message that makes one is not put to the agents that judge for themselves either - it is not for them.
+         */
+        val groupAsked = said.groupMention != null && channel.groupMentionsAskAgents
+        val reachedAgents = if (groupAsked) said.reached.mapNotNull { it.agentId }.toSet() else emptySet()
+        val groupNotForAgents = said.groupMention != null && !channel.groupMentionsAskAgents
         val mentioned = GroupChats.mentioned(said.content, named.map { it?.name.orEmpty() }) +
-            agentMembers.indices.filter { quoted != null && agentMembers[it].agentId == quoted }
+            agentMembers.indices.filter { quoted != null && agentMembers[it].agentId == quoted } +
+            agentMembers.indices.filter { agentMembers[it].agentId in reachedAgents }
         val fromPerson = said.userId != null
         synchronized(round) {
             val before = round.queue.keys.toList()
@@ -253,7 +262,7 @@ class GroupChatAgents(
                         round.agentRepliesLeft--
                         round.queue[agentId] = Ask(named = true, woken = round.queue[agentId]?.woken == true)
                     }
-                    fromPerson && member.replies == GroupChatReplies.JUDGES -> judging += agentId
+                    fromPerson && !groupNotForAgents && member.replies == GroupChatReplies.JUDGES -> judging += agentId
                 }
             }
             // In an order of their own each message, so the agent that joined first does not always lead.
@@ -473,6 +482,8 @@ class GroupChatAgents(
                 }
                 val said = chats.sayAsAgent(groupId, agent, text)
                 hub.post(groupId, "message", GroupChatMessageView.of(said))
+                // An agent that writes @all or @online notifies the people it reaches, as a person's does.
+                chats.group(groupId)?.let { chats.notifyGroupMention(it, said) }
                 heard(groupId, said)
             }
             is ChatCompletion.Failed ->
