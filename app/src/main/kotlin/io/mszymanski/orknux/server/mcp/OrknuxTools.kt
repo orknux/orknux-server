@@ -235,6 +235,8 @@ class OrknuxTools(
     private val wireframeTools: WireframeTools,
     /** Projects and boards: orknux_projects, orknux_boards and the rest; see [ProjectBoardTools]. */
     private val projectBoardTools: ProjectBoardTools,
+    /** A project's automation: orknux_project_automations, orknux_create_automation and the rest; see [AutomationTools]. */
+    private val automationTools: AutomationTools,
     /** Reading, writing, searching and exporting documents; see [DocumentTools]. */
     private val documentTools: DocumentTools,
     /** Searching, reading, drawing and exporting diagrams; see [DiagramTools]. */
@@ -351,7 +353,7 @@ class OrknuxTools(
             .groupBy({ it.first }, { it.second })
 
     private fun everySpec(scope: OrknuxScope): List<ToolSpec> =
-        (ownSpecs(scope) + buildTools.specs(scope) + projectBoardTools.specs(scope) + wireframeTools.specs(scope) + diagramTools.specs(scope) + skillTools.specs(scope) + documentTools.specs(scope) + sheetTools.specs(scope) + fileTools.specs(scope) + manualTools.specs() + feedTools.specs())
+        (ownSpecs(scope) + buildTools.specs(scope) + projectBoardTools.specs(scope) + automationTools.specs(scope) + wireframeTools.specs(scope) + diagramTools.specs(scope) + skillTools.specs(scope) + documentTools.specs(scope) + sheetTools.specs(scope) + fileTools.specs(scope) + manualTools.specs() + feedTools.specs())
 
     /**
      * The module a tool serves, where that module is switched off in Admin ->
@@ -1205,6 +1207,8 @@ class OrknuxTools(
                 manualTools.run(name, arguments)
             } else if (buildTools.handles(name)) {
                 access.actingIn(scope.workspaceId, scope.actor) { buildTools.run(scope, name, arguments) }
+            } else if (automationTools.handles(name)) {
+                access.actingIn(scope.workspaceId, scope.actor) { automationTools.run(scope, name, arguments) }
             } else if (projectBoardTools.handles(name)) {
                 access.actingIn(scope.workspaceId, scope.actor) { projectBoardTools.run(scope, name, arguments) }
             } else if (wireframeTools.handles(name)) {
@@ -2801,7 +2805,7 @@ class OrknuxTools(
          * is turned on one agent at a time; V451 and V731 hid them on the
          * agents already there.
          */
-        val STARTS_HIDDEN: Set<String> = DiagramTools.STARTS_HIDDEN + CREATE_CONNECTION + ProjectBoardTools.STARTS_HIDDEN
+        val STARTS_HIDDEN: Set<String> = DiagramTools.STARTS_HIDDEN + CREATE_CONNECTION + ProjectBoardTools.STARTS_HIDDEN + AutomationTools.STARTS_HIDDEN
         const val UPDATE_AGENT = "orknux_update_agent"
 
         /** Everything that will happen later in the workspace; `/schedules` in a chat. */

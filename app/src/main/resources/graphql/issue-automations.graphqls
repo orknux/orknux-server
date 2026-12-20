@@ -1,0 +1,183 @@
+# Project automation: rules of the form "when this happens to an issue in the
+# project (and it matches), do that". Rules live on a project; the page and the
+# orknux_* tools go through the same service.
+
+extend type Query {
+    "A project's rules, in the order they were drawn, each with its last firing."
+    issueAutomations(projectId: ID!): [IssueAutomation!]!
+    issueAutomation(id: ID!): IssueAutomation
+    "A rule's firings, newest first: the rule's history."
+    issueAutomationHistory(id: ID!, most: Int): [IssueAutomationFiring!]!
+    "A dry run against an issue number: which conditions held and what each action would send. Nothing is sent."
+    testIssueAutomation(id: ID!, issueNumber: Int!): IssueAutomationTest!
+    "A condition query read: the builder's groups for it, or none (with a note) where it is too complex to show as rows."
+    readIssueAutomationConditions(projectId: ID!, query: String!): IssueAutomationConditions!
+    "The builder's groups written as the query that is stored."
+    writeIssueAutomationConditions(group: IssueConditionGroupInput!): String!
+    "What the builder offers: triggers, fields, operators."
+    issueAutomationVocabulary: IssueAutomationVocabulary!
+}
+
+extend type Mutation {
+    createIssueAutomation(projectId: ID!, input: IssueAutomationInput!): IssueAutomation!
+    "What is absent is left alone; actions, where given, replace the whole list."
+    updateIssueAutomation(id: ID!, input: IssueAutomationInput!): IssueAutomation!
+    setIssueAutomationEnabled(id: ID!, enabled: Boolean!): IssueAutomation!
+    deleteIssueAutomation(id: ID!): Boolean!
+}
+
+type IssueAutomation {
+    id: ID!
+    projectId: ID!
+    name: String!
+    enabled: Boolean!
+    trigger: IssueAutomationTrigger!
+    "The conditions as a query in the board's language: the one thing stored."
+    conditions: String!
+    "The same conditions as the builder's groups; null where the query is too complex to show as rows."
+    conditionGroups: IssueConditionGroup
+    actions: [IssueAutomationAction!]!
+    lastFiring: IssueAutomationFiring
+    createdBy: String!
+    createdAt: String!
+    updatedAt: String!
+}
+
+type IssueAutomationTrigger {
+    "issue_created, status_changed or comment_added."
+    kind: String!
+    "status_changed: the status key it moved from; null is any."
+    from: String
+    to: String
+    "comment_added: any, person or agent."
+    by: String!
+}
+
+type IssueAutomationAction {
+    "run_workflow or send_http."
+    kind: String!
+    workflowId: ID
+    workflowName: String
+    "A JSON object of extra input, whose string values are templates."
+    inputMapping: String
+    connectionId: ID
+    connectionName: String
+    method: String
+    url: String
+    path: String
+    "A JSON object of header name to template. Never a credential."
+    headers: String
+    body: String
+}
+
+type IssueAutomationFiring {
+    id: ID!
+    automationId: ID!
+    issueNumber: Int
+    event: String!
+    from: String
+    to: String
+    by: String
+    "ok, failed or skipped."
+    outcome: String!
+    detail: String
+    "The workflow run it started, where one."
+    executionId: ID
+    "The HTTP status it got, where one."
+    httpStatus: Int
+    at: String!
+}
+
+type IssueAutomationTest {
+    triggerMatched: Boolean!
+    "Null where the trigger did not match or the issue is not in the project: the conditions were not asked."
+    conditionsHeld: Boolean
+    skippedBecause: String
+    actions: [IssueAutomationPlanned!]!
+}
+
+type IssueAutomationPlanned {
+    kind: String!
+    summary: String!
+    workflowName: String
+    "The JSON the workflow would be handed."
+    input: String
+    method: String
+    url: String
+    headers: String
+    "Headers the connection adds, by name: their values are the connection's and are not shown."
+    connectionHeaders: [String!]!
+    body: String
+    problem: String
+}
+
+type IssueConditionGroup {
+    "all or any."
+    mode: String!
+    rows: [IssueConditionRow!]!
+    groups: [IssueConditionGroup!]!
+}
+
+type IssueConditionRow {
+    field: String!
+    op: String!
+    values: [String!]!
+}
+
+type IssueAutomationConditions {
+    groups: IssueConditionGroup
+    "Why there are no groups: the page opens the query as text with this note."
+    note: String
+}
+
+type IssueAutomationVocabulary {
+    triggers: [String!]!
+    fields: [String!]!
+    operators: [String!]!
+    "The fields a {{placeholder}} in an action may name."
+    placeholders: [String!]!
+}
+
+input IssueAutomationInput {
+    name: String
+    enabled: Boolean
+    trigger: IssueAutomationTriggerInput
+    "A query in the board's language; empty is always."
+    conditions: String
+    actions: [IssueAutomationActionInput!]
+}
+
+input IssueAutomationTriggerInput {
+    kind: String
+    from: String
+    to: String
+    by: String
+}
+
+input IssueAutomationActionInput {
+    kind: String!
+    "run_workflow: a workflow by name or id."
+    workflow: String
+    "run_workflow: a JSON object of extra input; string values are templates."
+    inputMapping: String
+    "send_http: a workspace connection by name or id; its credential is used, never typed here."
+    connection: String
+    method: String
+    path: String
+    url: String
+    "A JSON object of header name to template."
+    headers: String
+    body: String
+}
+
+input IssueConditionGroupInput {
+    mode: String!
+    rows: [IssueConditionRowInput!]
+    groups: [IssueConditionGroupInput!]
+}
+
+input IssueConditionRowInput {
+    field: String!
+    op: String!
+    values: [String!]!
+}
