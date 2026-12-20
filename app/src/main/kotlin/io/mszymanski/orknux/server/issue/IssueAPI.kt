@@ -70,6 +70,8 @@ class IssueAPI(
     private val audit: WorkspaceAuditRecorder,
     private val access: WorkspaceAccess,
     private val newsDesk: IssueNewsDesk,
+    /** What happened to an issue, for the project's automation rules; see [io.mszymanski.orknux.server.automation.AutomationDispatcher]. */
+    private val automations: io.mszymanski.orknux.server.automation.AutomationEvents,
     private val history: IssueHistoryRecorder,
     private val events: IssueEventRepository,
     private val attachments: IssueAttachmentRepository,
@@ -304,6 +306,7 @@ class IssueAPI(
         audit.record(workspaceId, WorkspaceAuditCategory.WORKSPACE, "Issue #${made.number} \"$title\" opened")
         newsDesk.assigned(made, currentUser())
         newsDesk.opened(made, currentUser())
+        automations.created(made, currentUser())
         /*
          * The labels an issue is filed with are recorded like any other.
          *
@@ -402,6 +405,7 @@ class IssueAPI(
         }
         if (handedOver) newsDesk.assigned(saved, currentUser())
         if (statusChanged) newsDesk.statusChanged(saved, currentUser())
+        if (statusChanged) automations.statusChanged(saved, statusWas, saved.status, currentUser())
         /*
          * The history is written from what changed rather than from what was
          * sent: the page posts the whole form on every save, so an issue saved
@@ -578,6 +582,7 @@ class IssueAPI(
         val posted = requireNotNull(saved.comments.maxByOrNull { requireNotNull(it.id) })
         tie(saved, attachmentIds.orEmpty(), commentId = posted.id)
         newsDesk.commented(saved, currentUser(), said, commentId = posted.id)
+        automations.commented(saved, said, currentUser())
         return describe(saved)
     }
 

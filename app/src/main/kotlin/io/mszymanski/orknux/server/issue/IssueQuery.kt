@@ -48,6 +48,9 @@ class IssueQuery private constructor(val where: Node?, val order: List<Pair<Stri
     data class Not(val inner: Node) : Node
     data class Clause(val field: String, val op: String, val values: List<Value>, val at: Int) : Node
 
+    /** A condition already decided, which an automation makes of a clause about its event (`actor = ...`). */
+    data class Const(val holds: Boolean) : Node
+
     sealed interface Value
     data class Text(val text: String) : Value
     data class Call(val name: String) : Value
@@ -103,7 +106,11 @@ class IssueQuery private constructor(val where: Node?, val order: List<Pair<Stri
         is Or -> builder.or(predicate(node.left, scope, root, query, builder), predicate(node.right, scope, root, query, builder))
         is Not -> builder.not(predicate(node.inner, scope, root, query, builder))
         is Clause -> clause(node, scope, root, query, builder)
+        is Const -> if (node.holds) builder.conjunction() else builder.disjunction()
     }
+
+    /** The same query with its conditions replaced; an automation decides the clauses about its event before compiling. */
+    fun withWhere(replaced: Node?): IssueQuery = IssueQuery(replaced, order)
 
     private fun clause(clause: Clause, scope: Scope, root: Root<Issue>, query: CriteriaQuery<*>, builder: CriteriaBuilder): Predicate {
         val op = clause.op
@@ -249,6 +256,8 @@ class IssueQuery private constructor(val where: Node?, val order: List<Pair<Stri
                     else -> refuse("${clause.field} takes <, <=, >, >= or =, not $op")
                 }
             }
+            // Who acted belongs to an automation rule's event; a board has no event to ask.
+            "actor" -> refuse("actor is only for an automation's conditions: a board has no event, so nobody acted")
             else -> refuse("There is no field \"${clause.field}\"; try status, type, project, labels, assignee, reporter, text, number, created or updated")
         }
     }
@@ -317,8 +326,8 @@ class IssueQuery private constructor(val where: Node?, val order: List<Pair<Stri
 
     companion object {
         private val RELATIVE = Regex("([+-]?)(\\d+)([mhdwMHDW])")
-        private val ALIASES = mapOf("label" to "labels", "key" to "number", "id" to "number", "issue" to "number", "resolution" to "status")
-        private val FIELDS = setOf("status", "type", "project", "labels", "assignee", "reporter", "text", "title", "description", "number", "created", "updated", "commented")
+        private val ALIASES = mapOf("label" to "labels", "priority" to "labels", "by" to "actor", "who" to "actor", "key" to "number", "id" to "number", "issue" to "number", "resolution" to "status")
+        private val FIELDS = setOf("status", "type", "project", "labels", "assignee", "reporter", "text", "title", "description", "number", "created", "updated", "commented", "actor")
 
         /** Parses [text]; blank is every issue, newest first. */
         fun parse(text: String): IssueQuery = Parser(text).query()

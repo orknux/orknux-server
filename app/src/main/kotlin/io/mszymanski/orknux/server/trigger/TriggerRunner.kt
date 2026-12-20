@@ -197,6 +197,49 @@ class TriggerRunner(
         return started.size
     }
 
+    /** What [startFor] answers: the run, and where it had got to when the start returned. */
+    data class StartedRun(val executionId: Long, val workflowName: String, val status: String)
+
+    /** Why [startFor] did not start anything, worded for whoever reads the firing. */
+    class NotStartedException(said: String) : RuntimeException(said)
+
+    /**
+     * Starts one workflow for something that is not a trigger definition - a
+     * project's automation rule naming the workflow it wants run - by the road
+     * every trigger starts runs: the same switch, the same published-only rule,
+     * the same stored trigger type and the same audit line. Nobody is signed in
+     * when a rule fires, so the run is attributed to [actor], as a trigger's is.
+     *
+     * @throws NotStartedException where the workflow is not here, is switched
+     *   off, is not published, or failed to start.
+     */
+    fun startFor(workspaceId: Long, workflowId: Long, payload: String, actor: String): StartedRun {
+        val assigned = assignments.findByWorkspaceIdAndWorkflowId(workspaceId, workflowId)
+            ?: throw NotStartedException("Workflow #$workflowId is not in this workspace")
+        if (!assigned.enabled) throw NotStartedException("${assigned.workflow.name} is switched off in this workspace")
+        if (!graphs.published(workflowId)) throw NotStartedException("${assigned.workflow.name} has never been published")
+        val started = try {
+            runs.startExecution(
+                StartExecutionInput(
+                    workspaceId = workspaceId,
+                    workflowId = workflowId,
+                    // Stored as WEBHOOK like every run something started by itself; see start().
+                    trigger = ExecutionTrigger.WEBHOOK,
+                    payload = payload,
+                ),
+            )
+        } catch (notPublished: WorkflowNotPublishedException) {
+            throw NotStartedException(notPublished.message ?: "${assigned.workflow.name} has never been published")
+        }
+        auditRecorder.recordAutomated(
+            workspaceId = workspaceId,
+            category = WorkspaceAuditCategory.WORKFLOW,
+            message = "Workflow ${started.workflowName} run started by $actor",
+            actor = actor,
+        )
+        return StartedRun(started.id, started.workflowName, started.status.name)
+    }
+
     /**
      * A firing that came to nothing, and why — or null when it should go ahead.
      */

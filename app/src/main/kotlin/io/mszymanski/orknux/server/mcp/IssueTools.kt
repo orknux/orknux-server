@@ -72,6 +72,8 @@ class IssueTools(
     private val users: AppUserRepository,
     private val agents: AgentRepository,
     private val newsDesk: IssueNewsDesk,
+    /** What happened to an issue, for the project's automation rules. */
+    private val automations: io.mszymanski.orknux.server.automation.AutomationEvents,
     private val history: IssueHistoryRecorder,
     private val audit: WorkspaceAuditRecorder,
     private val observers: IssueObserverRepository,
@@ -496,6 +498,7 @@ class IssueTools(
         // for somebody added to an issue that was already there, and that is where
         // it still gets said.
         newsDesk.opened(made, currentUser(scope))
+        automations.created(made, currentUser(scope))
         /*
          * The labels an issue is filed with are recorded like any other.
          *
@@ -629,6 +632,7 @@ class IssueTools(
         val saved = issues.saveAndFlush(held)
         val posted = saved.comments.maxByOrNull { requireNotNull(it.id) }
         newsDesk.commented(saved, currentUser(scope), said.trim(), commentId = posted?.id)
+        automations.commented(saved, said.trim(), currentUser(scope))
         return mapper.writeValueAsString(
             mapOf("said" to true, "issue" to held.number, "url" to issueLink(scope.workspaceId, held.number)),
         )
@@ -659,6 +663,7 @@ class IssueTools(
         issues.save(held)
         if (moved) {
             newsDesk.statusChanged(held, currentUser(scope))
+            automations.statusChanged(held, was, wanted, currentUser(scope))
             audited(scope, scope.workspaceId, "Issue #${held.number} ${statuses.auditedAs(scope.workspaceId, wanted, was)}")
         }
         // Written here as well as in the controller, because this is the other

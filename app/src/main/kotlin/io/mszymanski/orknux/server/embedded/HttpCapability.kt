@@ -232,6 +232,26 @@ class HttpCapability(
         }
     }
 
+    /**
+     * One request made for the server itself - a project automation's "send an
+     * HTTP request" - rather than for an agent or a function. Through the same
+     * door a function's call goes out by: the installation's proxy rules and
+     * host list, the address guard at every hop, no redirects followed. Admin
+     * Settings -> HTTP tools fences an agent's own choice of address and so is
+     * not asked: somebody who may change the project chose this one.
+     *
+     * Answers what the tools answer: a JSON object with `status`, `ok`,
+     * `headers`, `body` and `json`, or one with an `error`.
+     */
+    fun request(url: String, method: String, body: String?, headers: Map<String, String>): String {
+        val asked = mapper.createObjectNode().put(URL, url).put(METHOD, method)
+        body?.let { asked.put(BODY, it) }
+        val sent = mapper.createObjectNode()
+        headers.forEach { (name, value) -> sent.put(name, value) }
+        asked.set(HEADERS, sent)
+        return perform(REQUEST, mapper.writeValueAsString(asked), null, fenced = false)
+    }
+
     override fun call(name: String, arguments: List<String>, workspaceId: Long, sessionId: Long?): ScriptResult? {
         val declared = functions().firstOrNull { it.name == name } ?: return null
         val named = linkedMapOf<String, Any?>()

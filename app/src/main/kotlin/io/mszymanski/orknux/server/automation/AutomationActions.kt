@@ -1,0 +1,189 @@
+package io.mszymanski.orknux.server.automation
+
+import io.mszymanski.orknux.connector.connection.ConnectionCredentials
+import io.mszymanski.orknux.connector.connection.WorkspaceConnectionRepository
+import io.mszymanski.orknux.server.chat.ConnectionRequests
+import io.mszymanski.orknux.server.embedded.HttpCapability
+import io.mszymanski.orknux.server.trigger.TriggerRunner
+import io.mszymanski.orknux.server.workflow.Placeholders
+import io.mszymanski.orknux.server.workflow.WorkspaceWorkflowRepository
+import org.springframework.data.repository.findByIdOrNull
+import org.springframework.stereotype.Service
+import tools.jackson.databind.ObjectMapper
+import tools.jackson.databind.node.ObjectNode
+import java.net.URI
+
+/**
+ * One action, worked out against one event but not yet done: what a dry run
+ * shows and what a firing then does. [headers] holds the rule's own headers and,
+ * once [withCredentials], the connection's; shown, the connection's are named and
+ * never valued.
+ */
+data class PlannedAction(
+    val kind: AutomationActionKind,
+    val summary: String,
+    val workflowId: Long? = null,
+    val workflowName: String? = null,
+    val input: String? = null,
+    val method: String? = null,
+    val url: String? = null,
+    val headers: Map<String, String> = emptyMap(),
+    /** Headers a connection adds, by name only: their values are the connection's and are not shown. */
+    val connectionHeaders: List<String> = emptyList(),
+    val body: String? = null,
+    /** Why this action cannot be done, where it cannot. */
+    val problem: String? = null,
+)
+
+/** What one action came to when it was done. */
+data class ActionResult(
+    val kind: AutomationActionKind,
+    val ok: Boolean,
+    val detail: String,
+    val executionId: Long? = null,
+    val httpStatus: Int? = null,
+)
+
+/**
+ * Doing a rule's actions: running a workflow, and sending an HTTP request.
+ *
+ * Neither is a second way of doing what exists. A workflow is started by
+ * [TriggerRunner.startFor] - the road every trigger starts runs by, with its
+ * switch, its published-only rule and its audit line. A request goes out through
+ * [HttpCapability], so the installation's proxy rules, its host list and the
+ * address guard apply as they do to every other outbound call, and a connection's
+ * credential is read where it is read for everything else - [ConnectionCredentials]
+ * - and added here, on the server, never held by the rule.
+ */
+@Service
+class AutomationActions(
+    private val triggers: TriggerRunner,
+    private val http: HttpCapability,
+    private val connections: WorkspaceConnectionRepository,
+    private val credentials: ConnectionCredentials,
+    private val requests: ConnectionRequests,
+    private val assignments: WorkspaceWorkflowRepository,
+    private val context: AutomationContext,
+    private val mapper: ObjectMapper,
+) {
+
+    /** Every action of [rule] worked out for [input]; nothing is sent or started. */
+    fun plan(rule: IssueAutomation, input: ObjectNode, withCredentials: Boolean): List<PlannedAction> {
+        val values = context.values(input)
+        return rule.actions.sortedBy { it.position }.map { plan(rule, it, input, values, withCredentials) }
+    }
+
+    private fun plan(rule: IssueAutomation, action: IssueAutomationAction, input: ObjectNode, values: Map<String, String>, withCredentials: Boolean): PlannedAction =
+        when (action.kind) {
+            AutomationActionKind.RUN_WORKFLOW -> planWorkflow(rule, action, input, values)
+            AutomationActionKind.SEND_HTTP -> planHttp(rule, action, values, withCredentials)
+        }
+
+    private fun planWorkflow(rule: IssueAutomation, action: IssueAutomationAction, input: ObjectNode, values: Map<String, String>): PlannedAction {
+        val id = action.workflowId
+        val held = id?.let { assignments.findByWorkspaceIdAndWorkflowId(rule.workspaceId, it) }
+        val handed = input.deepCopy()
+        action.inputMapping?.let { raw ->
+            runCatching { mapper.readTree(raw) }.getOrNull()?.takeIf { it.isObject }?.properties()?.forEach { (name, value) ->
+                handed.put(name, fill(value.asString(), values, json = false))
+            }
+        }
+        val name = held?.workflow?.name
+        return PlannedAction(
+            kind = action.kind,
+            summary = "Run workflow ${name ?: "#$id"}",
+            workflowId = id,
+            workflowName = name,
+            input = mapper.writeValueAsString(handed),
+            problem = if (held == null) "Workflow #$id is not in this workspace any more" else null,
+        )
+    }
+
+    private fun planHttp(rule: IssueAutomation, action: IssueAutomationAction, values: Map<String, String>, withCredentials: Boolean): PlannedAction {
+        val method = action.method ?: "POST"
+        val body = action.body?.let { fill(it, values, json = looksJson(it)) }
+        val own = linkedMapOf<String, String>()
+        action.headers?.let { raw ->
+            runCatching { mapper.readTree(raw) }.getOrNull()?.takeIf { it.isObject }?.properties()?.forEach { (name, value) ->
+                own[name] = fill(value.asString(), values, json = false)
+            }
+        }
+        if (body != null && looksJson(body) && own.keys.none { it.equals("content-type", true) }) own["content-type"] = "application/json"
+        val connection = action.connectionId?.let { connections.findByIdOrNull(it) }
+        if (action.connectionId != null && (connection == null || connection.workspaceId != rule.workspaceId)) {
+            return PlannedAction(action.kind, "$method (connection #${action.connectionId})", method = method, problem = "Connection #${action.connectionId} is not in this workspace any more")
+        }
+        if (connection == null) {
+            val url = fill(action.url.orEmpty(), values, json = false)
+            return PlannedAction(action.kind, "$method $url", method = method, url = url, headers = own, body = body)
+        }
+        val target = credentials.target(connection)
+        val base = runCatching { URI.create(target.url.trim()) }.getOrNull()?.takeIf { it.scheme?.lowercase() in setOf("http", "https") && it.host != null }
+            ?: return PlannedAction(action.kind, "$method via ${connection.name}", method = method, problem = "Connection ${connection.name} is not reached over HTTP")
+        val path = fill(action.path.orEmpty(), values, json = false)
+        val url = requests.joined(base, path)
+            ?: return PlannedAction(action.kind, "$method via ${connection.name}", method = method, problem = "\"$path\" is not a path under ${connection.name}'s address")
+        val fromConnection = target.requestHeaders()
+        val headers = linkedMapOf<String, String>()
+        headers.putAll(own)
+        if (withCredentials) {
+            // The connection's headers last, so the credential is the connection's and never the rule's.
+            fromConnection.forEach { (name, value) ->
+                headers.keys.filter { it.equals(name, true) }.forEach { headers.remove(it) }
+                headers[name] = value
+            }
+        }
+        return PlannedAction(
+            kind = action.kind,
+            summary = "$method $url (via ${connection.name})",
+            method = method,
+            url = url,
+            headers = headers,
+            connectionHeaders = if (withCredentials) emptyList() else fromConnection.map { it.first },
+            body = body,
+        )
+    }
+
+    /** Does one planned action; a problem or a refusal is a result, not an exception. */
+    fun execute(planned: PlannedAction, workspaceId: Long, actor: String): ActionResult {
+        planned.problem?.let { return ActionResult(planned.kind, false, it) }
+        return when (planned.kind) {
+            AutomationActionKind.RUN_WORKFLOW -> try {
+                val started = triggers.startFor(workspaceId, requireNotNull(planned.workflowId), requireNotNull(planned.input), actor)
+                ActionResult(planned.kind, true, "Started ${started.workflowName} (run #${started.executionId}, ${started.status.lowercase()})", executionId = started.executionId)
+            } catch (refused: TriggerRunner.NotStartedException) {
+                ActionResult(planned.kind, false, refused.message.orEmpty())
+            } catch (failure: Exception) {
+                ActionResult(planned.kind, false, "Could not start the workflow: ${failure.message ?: failure::class.simpleName}")
+            }
+            AutomationActionKind.SEND_HTTP -> try {
+                val answer = mapper.readTree(http.request(requireNotNull(planned.url), requireNotNull(planned.method), planned.body, planned.headers))
+                val error = answer.path("error").takeIf { it.isTextual }?.stringValue()
+                val status = answer.path("status").takeIf { it.isNumber }?.asInt()
+                when {
+                    error != null -> ActionResult(planned.kind, false, "${planned.method} ${planned.url}: $error")
+                    status == null -> ActionResult(planned.kind, false, "${planned.method} ${planned.url}: no answer")
+                    status >= 400 -> ActionResult(planned.kind, false, "${planned.method} ${planned.url}: HTTP $status", httpStatus = status)
+                    else -> ActionResult(planned.kind, true, "${planned.method} ${planned.url}: HTTP $status", httpStatus = status)
+                }
+            } catch (failure: Exception) {
+                ActionResult(planned.kind, false, "${planned.method} ${planned.url}: ${failure.message ?: failure::class.simpleName}")
+            }
+        }
+    }
+
+    /**
+     * The placeholders of [text] filled from [values], the way a workflow's are.
+     * Into a JSON body they go escaped, so a title with a quote in it cannot break
+     * the body or add a field to it.
+     */
+    private fun fill(text: String, values: Map<String, String>, json: Boolean): String =
+        Placeholders.filled(text) { field ->
+            val value = values[field].orEmpty()
+            if (json) escaped(value) else value
+        }
+
+    private fun looksJson(body: String): Boolean = body.trimStart().let { it.startsWith("{") || it.startsWith("[") }
+
+    private fun escaped(value: String): String = mapper.writeValueAsString(value).let { it.substring(1, it.length - 1) }
+}
