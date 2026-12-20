@@ -208,7 +208,13 @@ class GroupChatAgents(
         val agentMembers = chats.membersOf(groupId).filter { it.agentId != null }
         if (agentMembers.isEmpty()) return
         val named = agentMembers.map { member -> agents.findByIdOrNull(requireNotNull(member.agentId)) }
-        val mentioned = GroupChats.mentioned(said.content, named.map { it?.name.orEmpty() })
+        /*
+         * Answering an agent's message by quoting it is naming it, as a mention is: the quote is who it is
+         * for. The agent that wrote a line is not woken by it, as for @ (it is filtered out below).
+         */
+        val quoted = said.quote?.takeUnless { it.deleted }?.agentId
+        val mentioned = GroupChats.mentioned(said.content, named.map { it?.name.orEmpty() }) +
+            agentMembers.indices.filter { quoted != null && agentMembers[it].agentId == quoted }
         val fromPerson = said.userId != null
         synchronized(round) {
             val before = round.queue.keys.toList()
@@ -513,7 +519,7 @@ class GroupChatAgents(
                 ),
                 ChatTurn(
                     "user",
-                    recent.joinToString("\n\n") { "${it.authorName}: ${it.content}" } +
+                    recent.joinToString("\n\n") { "${it.authorName}: ${quoted(it).orEmpty()}${it.content}" } +
                         "\n\n" + whoIsHere(groupId) +
                         "\n\nShould ${agent.name} reply now? YES or NO.",
                 ),
@@ -551,6 +557,18 @@ class GroupChatAgents(
      * ([GroupChatReactTools]) is also shown each line's number, which is how
      * it names the one it reacts to.
      */
+    /**
+     * What a reply quotes, written ahead of its words so an agent reads what it answers: `[replying to Alice: "..."]`,
+     * the original's words as they were when it was answered and cut to a few lines, or `[replying to a message that
+     * was deleted]`. Null for a line that is not a reply.
+     */
+    private fun quoted(line: GroupSaid): String? {
+        val quote = line.quote ?: return null
+        if (quote.deleted) return "[replying to a message of ${quote.authorName} that was deleted] "
+        val words = quote.text.orEmpty().replace(Regex("\\s+"), " ").trim()
+        return "[replying to ${quote.authorName}: \"${if (words.length > QUOTED_CHARS) words.take(QUOTED_CHARS - 1) + "…" else words}\"] "
+    }
+
     private fun turns(group: GroupChat, agent: Agent, thread: List<GroupSaid>, ask: Ask, session: Long): List<ChatTurn> {
         val system = listOfNotNull(briefing.of(agent, session = session), rules(agent)).joinToString("\n\n")
         val window = thread.takeLast(tuning[Tunable.GROUP_CHAT_CONTEXT_MESSAGES]).dropWhile { it.agentId == agent.id }
@@ -575,7 +593,9 @@ class GroupChatAgents(
                 reactionsOn(line.index)?.let { others.append("[Reactions to your message above: ").append(it).append(".]\n\n") }
             } else {
                 if (numbered) others.append("#").append(line.index).append(" ")
-                others.append(line.authorName).append(if (line.agentId != null) " (agent)" else "").append(": ").append(line.content)
+                others.append(line.authorName).append(if (line.agentId != null) " (agent)" else "").append(": ")
+                quoted(line)?.let { others.append(it) }
+                others.append(line.content)
                 reactionsOn(line.index)?.let { others.append(" [").append(it).append("]") }
                 others.append("\n\n")
             }
@@ -685,6 +705,9 @@ class GroupChatAgents(
 
         /** How much of an agent's prompt the judging call reads to know what the agent is for. */
         private const val JUDGED_PROMPT_CHARS = 600
+
+        /** How much of the message a reply quotes an agent is shown: the gist, not the whole of it again. */
+        private const val QUOTED_CHARS = 300
 
         fun sessionKey(groupId: Long, agentId: Long) = "$groupId:agent-$agentId"
 

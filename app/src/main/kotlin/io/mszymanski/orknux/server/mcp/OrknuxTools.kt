@@ -225,6 +225,8 @@ class OrknuxTools(
     private val variables: WorkspaceVariableRepository,
     private val revisions: ComponentRevisionRecorder,
     private val issueTools: IssueTools,
+    /** Reading a channel and saying something in it, as a reply or not; see [ChannelMcpTools]. */
+    private val channelTools: ChannelMcpTools,
     /** Reading, building and publishing workflows; see [WorkflowBuildTools]. */
     private val buildTools: WorkflowBuildTools,
     /** The manual, read-only and the same for every workspace; see [ManualTools]. */
@@ -354,7 +356,7 @@ class OrknuxTools(
             .groupBy({ it.first }, { it.second })
 
     private fun everySpec(scope: OrknuxScope): List<ToolSpec> =
-        (ownSpecs(scope) + buildTools.specs(scope) + wireframeTools.specs(scope) + diagramTools.specs(scope) + skillTools.specs(scope) + claudeMemoryTools.specs(scope) + documentTools.specs(scope) + sheetTools.specs(scope) + fileTools.specs(scope) + manualTools.specs() + feedTools.specs(scope) + setupTools.specs(scope) + installationTools.specs(scope))
+        (ownSpecs(scope) + buildTools.specs(scope) + wireframeTools.specs(scope) + diagramTools.specs(scope) + skillTools.specs(scope) + claudeMemoryTools.specs(scope) + documentTools.specs(scope) + sheetTools.specs(scope) + fileTools.specs(scope) + manualTools.specs() + feedTools.specs(scope) + setupTools.specs(scope) + installationTools.specs(scope) + channelTools.specs(scope))
 
     /**
      * The module a tool serves, where that module is switched off in Admin ->
@@ -376,6 +378,7 @@ class OrknuxTools(
             sheetTools.handles(name) -> io.mszymanski.orknux.server.modules.OrknuxModule.SHEETS
             diagramTools.handles(name) -> io.mszymanski.orknux.server.modules.OrknuxModule.DIAGRAMS
             feedTools.handles(name) -> io.mszymanski.orknux.server.modules.OrknuxModule.FEEDS
+            channelTools.handles(name) -> io.mszymanski.orknux.server.modules.OrknuxModule.GROUP_CHATS
             else -> null
         }
 
@@ -1245,6 +1248,9 @@ class OrknuxTools(
                 access.actingIn(scope.workspaceId, scope.actor) { diagramTools.run(scope, name, arguments) }
             } else if (fileTools.handles(name)) {
                 fileTools.run(scope, name, arguments)
+            } else if (channelTools.handles(name)) {
+                // No ActingIn: a channel is a signed-in person's own, never an unattended agent's synthetic actor.
+                channelTools.run(scope, name, arguments)
             } else if (feedTools.handles(name)) {
                 feedTools.run(scope, name, arguments)
             } else if (setupTools.handles(name)) {

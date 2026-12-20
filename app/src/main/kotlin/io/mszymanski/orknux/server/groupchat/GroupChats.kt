@@ -30,6 +30,27 @@ data class GroupSaid(
     val agentId: Long?,
     val authorName: String,
     val at: OffsetDateTime?,
+    /** The message this one answers, where it quotes one. */
+    val quote: GroupQuote? = null,
+)
+
+/**
+ * The message a line answers, as it is drawn on a card above the line: who said it, when, and what -
+ * the words as they were when it was answered, so an original edited afterwards does not rewrite
+ * what was answered. [index] is the reference: the place in the thread of the message answered.
+ *
+ * [deleted] is read when the thread is, off the reference: a place that holds no message reads as
+ * one that was deleted, and then [text] is null - what was said is not handed out for a message
+ * that is gone, though who said it and when still are, so the card can say whose it was.
+ */
+data class GroupQuote(
+    val index: Int,
+    val userId: String?,
+    val agentId: Long?,
+    val authorName: String,
+    val text: String?,
+    val at: OffsetDateTime?,
+    val deleted: Boolean,
 )
 
 /**
@@ -67,6 +88,8 @@ class GroupChats(
     transactions: PlatformTransactionManager,
     /** Where a read receipt that moved is told; everything else said in a group chat is told by its caller. */
     private val hub: GroupChatHub,
+    /** The bell, for the author of a message somebody quoted; see [notifyQuoted]. */
+    private val desk: io.mszymanski.orknux.server.issue.IssueNewsDesk,
 ) {
 
     private val writing = TransactionTemplate(transactions)
@@ -287,6 +310,7 @@ class GroupChats(
                 agentId = line?.agentId,
                 authorName = line?.authorName ?: if (message.messageType == MessageType.USER) "somebody" else "an agent",
                 at = line?.saidAt,
+                quote = line?.let { quoteOf(it, said.size, who) },
             )
         }
     }
@@ -327,28 +351,107 @@ class GroupChats(
         }
     }
 
+    /**
+     * What [line] quotes as a card draws it, or null where it quotes nothing; [size] is how many messages the
+     * thread holds now and [who] its lines by place. The original is deleted where its place holds no message
+     * or its line is marked ([markDeleted]) - read here, every time, so a deletion made after the reply was
+     * written still shows on it.
+     */
+    private fun quoteOf(line: GroupChatLine, size: Int, who: Map<Int, GroupChatLine>): GroupQuote? {
+        val at = line.quoteIndex ?: return null
+        val gone = at < 0 || at >= size || who[at]?.deletedAt != null
+        return GroupQuote(
+            index = at,
+            userId = line.quoteUserId,
+            agentId = line.quoteAgentId,
+            authorName = line.quoteAuthor.orEmpty(),
+            text = if (gone) null else line.quoteText.orEmpty(),
+            at = line.quoteAt,
+            deleted = gone,
+        )
+    }
+
+    /**
+     * Marks the message at [index] deleted, which is what a quote of it then says. Not a door of its own: nothing
+     * in a channel deletes a message yet, and whatever does - its words blanked, its author or an administrator
+     * asking - calls this rather than writing the column. Nothing happens for a place nothing was said at.
+     */
+    fun markDeleted(groupId: Long, index: Int) {
+        synchronized(locks.computeIfAbsent(groupId) { Any() }) {
+            writing.executeWithoutResult {
+                lines.findByGroupChatIdAndMessageIndex(groupId, index)?.let {
+                    it.deletedAt = OffsetDateTime.now()
+                    lines.save(it)
+                }
+            }
+        }
+    }
+
+    /**
+     * Tells the person whose message [said] quotes, as a mention tells the person it names: their bell,
+     * and the mail or the phone where they chose those. Not the one who wrote it - nobody is told of their
+     * own reply - and not somebody no longer in the channel, who could not open it. An agent that was
+     * quoted is not told here: it is woken, as a mention wakes it, by [GroupChatAgents.heard].
+     */
+    fun notifyQuoted(group: GroupChat, said: GroupSaid) {
+        val quote = said.quote?.takeUnless { it.deleted } ?: return
+        val to = quote.userId ?: return
+        if (to.equals(said.userId, ignoreCase = true)) return
+        if (members.findByGroupChatIdAndUserId(requireNotNull(group.id), to) == null) return
+        // A NOTE, as an agent's reminder is: its words are the line the bell and the lock screen show, and its
+        // link opens the channel at the reply. Its own kind of news would be one an older jar cannot read.
+        desk.note(
+            workspaceId = group.workspaceId,
+            actor = said.authorName,
+            says = "${said.authorName} replied to your message in ${if (group.direct) "your conversation" else group.title}: ${said.content.take(NOTIFIED_LENGTH)}",
+            link = "/chat/group/${group.id}?message=${said.index}",
+            to = io.mszymanski.orknux.server.issue.NewsReader(io.mszymanski.orknux.server.issue.AssigneeKind.USER, to),
+        )
+    }
+
     /** What [username] says, put on the end of the thread. */
-    fun sayAsPerson(groupId: Long, username: String, text: String): GroupSaid {
+    fun sayAsPerson(groupId: Long, username: String, text: String, replyTo: Int? = null): GroupSaid {
         val message = text.trim()
         if (message.isEmpty()) throw GroupChatMessageEmptyException()
-        return append(groupId, message, userId = username, agentId = null, name = nameOf(username))
+        return append(groupId, message, userId = username, agentId = null, name = nameOf(username), replyTo = replyTo)
     }
 
     /** What an agent answered, put on the end of the thread. */
     fun sayAsAgent(groupId: Long, agent: Agent, text: String): GroupSaid =
         append(groupId, text.trim(), userId = null, agentId = agent.id, name = agent.name)
 
-    private fun append(groupId: Long, text: String, userId: String?, agentId: Long?, name: String): GroupSaid =
+
+    private fun append(groupId: Long, text: String, userId: String?, agentId: Long?, name: String, replyTo: Int? = null): GroupSaid =
         synchronized(locks.computeIfAbsent(groupId) { Any() }) {
             requireNotNull(
                 writing.execute {
                     val group = groups.findByIdOrNull(groupId) ?: throw GroupChatNotFoundException(groupId)
                     val thread = history.findByConversationId(group.conversationId)
+                    /*
+                     * A reply keeps what it answers: the place, and a snapshot of who said it, when, and
+                     * what - taken now, under the lock, so what is quoted is what the thread held when it
+                     * was answered. Refused for a place nothing was said at.
+                     */
+                    val answered = replyTo?.let { at ->
+                        if (at < 0 || at >= thread.size) throw GroupChatMessageNotFoundException(at)
+                        val original = lines.findByGroupChatIdAndMessageIndex(groupId, at)
+                        val words = thread[at].text.orEmpty()
+                        GroupChatLine(
+                            groupChatId = groupId, messageIndex = thread.size, userId = userId, agentId = agentId,
+                            authorName = name.take(TITLE_LENGTH), saidAt = OffsetDateTime.now(),
+                            quoteIndex = at,
+                            quoteUserId = original?.userId,
+                            quoteAgentId = original?.agentId,
+                            quoteAuthor = (original?.authorName ?: if (thread[at].messageType == MessageType.USER) "somebody" else "an agent").take(TITLE_LENGTH),
+                            quoteText = if (words.length > QUOTE_LENGTH) words.take(QUOTE_LENGTH - 1) + "…" else words,
+                            quoteAt = original?.saidAt,
+                        )
+                    }
                     val message = if (userId != null) UserMessage(text) else AssistantMessage(text)
                     history.saveAll(group.conversationId, thread + message)
                     val now = OffsetDateTime.now()
-                    lines.save(
-                        GroupChatLine(
+                    val line = lines.save(
+                        answered ?: GroupChatLine(
                             groupChatId = groupId, messageIndex = thread.size, userId = userId, agentId = agentId,
                             authorName = name.take(TITLE_LENGTH), saidAt = now,
                         ),
@@ -367,7 +470,7 @@ class GroupChats(
                         if (userId != null) it.seen = thread.size + 1
                         read(it, thread.size)
                     }
-                    GroupSaid(thread.size, text, userId, agentId, name, now)
+                    GroupSaid(thread.size, text, userId, agentId, name, now, quote = replyTo?.let { at -> quoteOf(line, thread.size + 1, listOfNotNull(lines.findByGroupChatIdAndMessageIndex(groupId, at)).associateBy { it.messageIndex }) })
                 },
             )
         }
@@ -466,6 +569,12 @@ class GroupChats(
 
         /** Matches the reaction's column. */
         const val EMOJI_LENGTH = 32
+
+        /** How much of a quoted message is kept: a card shows two or three lines of it, and the rest would only be carried. */
+        const val QUOTE_LENGTH = 500
+
+        /** How much of a reply the bell carries: it is read on a lock screen. */
+        private const val NOTIFIED_LENGTH = 140
 
         /**
          * [raw] as a reaction: one emoji, trimmed. A picture rather than a
