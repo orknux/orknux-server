@@ -52,10 +52,11 @@ class DefaultGrants(
 
     /**
      * The skill catalogs a new agent of [workspaceId] starts with: every
-     * plugin's, and the workspace's own - the one its skills go into.
+     * plugin's, and the workspace's own flagged catalog - only a flagged one,
+     * never a catalog standing in for it by name.
      */
     fun skillCatalogsFor(workspaceId: Long): MutableList<String> =
-        (pluginSkillCatalogs() + listOfNotNull(ownSkills.of(workspaceId)?.name)).distinct().toMutableList()
+        (pluginSkillCatalogs() + listOfNotNull(ownSkills.flagged(workspaceId)?.name)).distinct().toMutableList()
 
     /** A memory catalog just made in [workspaceId], granted to the agents already there. */
     @Transactional

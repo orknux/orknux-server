@@ -28,6 +28,14 @@ class WorkspaceSkillCatalog(
     private val auditRecorder: WorkspaceAuditRecorder,
 ) {
 
+    /**
+     * The catalog the workspace flagged as its own, and nothing else - what a new agent is granted.
+     * Never the first-by-name stand-in [of] falls back to: in a workspace whose catalogs predate the
+     * flag, that is whichever catalog sorts first, and granting it to every new agent hands out a
+     * catalog nobody chose to (UngrantedSkillsTest caught it).
+     */
+    fun flagged(workspaceId: Long): SkillCatalog? = catalogs.findDefaults(workspaceId).firstOrNull()
+
     /** The catalog a skill goes into when none is named, or null where the workspace has no catalog. */
     fun of(workspaceId: Long): SkillCatalog? =
         catalogs.findDefaults(workspaceId).firstOrNull() ?: catalogs.findByWorkspaceIdOrderByNameAsc(workspaceId).firstOrNull()

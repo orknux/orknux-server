@@ -21,6 +21,10 @@ have failed.
 
 - **Every workspace starts with a skill catalog of its own, Workspace skills:** a new workspace is made with it, so the Skills page lists it instead of saying "No catalogs yet." and a skill written in Orknux has somewhere to go. **Existing workspaces gain a catalog:** the update adds one, made by the system and noted in the audit log, to every workspace that has no skill catalog at all; a workspace that already has catalogs keeps them as they are and gets nothing. It is renamed and deleted like any other, except that the last catalog of a workspace cannot be deleted (the page says so, and says to add another first). A skill made with no catalog named - on the page or with `orknux_create_skill` - goes into it, and a new agent is granted it with the plugins' catalogs; agents that already exist are left as they are.
 
+### 🐛 Fixed
+
+- **A provider with no credits left is no longer treated as a rate limit.** OpenAI's 429 `insufficient_quota` ("You have no credits remaining"), Anthropic's "credit balance is too low" and Gemini's `RESOURCE_EXHAUSTED` with billing wording were waited out and asked again - five times, two minutes apart on a task - for something that cannot succeed until a person adds money. The call is now made once and fails for good, saying so ("OpenAI has no credits left for this key - add credits, then ask again.") with the provider's billing link where it gave one; a task stops waiting on it and a chat turn ends with it. A real rate limit - a 429 without that wording, or with a Retry-After - still waits and retries as before.
+
 ## 1.7.0
 
 ### ✨ Added
