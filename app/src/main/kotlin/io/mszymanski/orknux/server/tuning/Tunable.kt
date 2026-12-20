@@ -1190,6 +1190,11 @@ enum class Tunable(
         "How far a task's progress moves before it publishes again",
         "A task publishes its first estimate with its plan, and again after this many percentage points of progress.",
     ),
+    TASK_FAILURE_RETRY_SECONDS(
+        "task.failure.retry.seconds", 30, 1, null, TuningSection.AGENTS, TuningUnit.SECONDS,
+        "How long a task whose turn failed unexpectedly waits before it is tried again",
+        "A turn that threw something the loop did not expect is tried again after this pause rather than at once, so a turn that fails every time does not spin a thread.",
+    ),
     TASK_MODEL_RETRIES(
         "task.model.retries", 6, 0, null, TuningSection.AGENTS, TuningUnit.TIMES,
         "How many times a task tries its model again after it could not be reached",
