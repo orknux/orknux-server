@@ -1,0 +1,95 @@
+# PUBLISHING, AS A PERSON DOES IT. Anybody with an account here may publish,
+# and the instance holds no credential of theirs:
+#
+# 1. The instance sends the release: `POST /api/templates/submissions`,
+#    application/json, with the install key. It is checked at once (422, 413)
+#    and kept for 15 minutes. 201 `{id, confirmUrl, expires}`.
+# 2. The instance opens `confirmUrl` (`/templates/publish/{id}` here) in a
+#    window. The person signs in if they are not, sees what is about to become
+#    public, and presses Publish or Cancel.
+# 3. The instance asks `GET /api/templates/submissions/{id}`, with the install
+#    key: `{status, slug, version, published, error}`, where status is
+#    PENDING, PUBLISHED, REFUSED or CANCELLED, `published` is set once it is
+#    PUBLISHED and `error` once it is REFUSED. 404 for an id nobody was given
+#    and for one past its 15 minutes. The page runs no script, so asking is
+#    how the instance learns.
+#
+# On Publish the release is stored under the person's account: the first
+# publication claims the slug, a version never takes other content, a new
+# version is newer than the latest, and an account offers at most 50
+# templates. A refusal is shown on the page and is the submission's `error`.
+#
+# TAKING DOWN. Every template has a page here, `/templates/{slug}`, naming its
+# publisher, who may take it down there. It then leaves both queries at once
+# (`marketTemplate` answers null, also for a version by number): a server that
+# installed it treats that as gone, not as an error. The slug stays the
+# publisher's, and a newer version from them offers it again.
+#
+# PUBLISHING WITH A TOKEN, for a build rather than a person: `POST
+# /api/templates`, application/json, with `Authorization: Bearer` and a
+# personal token of the publish scope made at /tokens, from an account on the
+# publishers list. No install key. The same body and the same rules.
+#
+# The body, either way, is
+# `{slug,name,summary,description,tags,version,notes,formatVersion,envelope}`,
+# every field required and no other accepted:
+#
+# - slug: lowercase kebab, at most 64, and not `publish`. The first
+#   publication claims it.
+# - name: 1 to 120 characters. summary: at most 300. description: markdown, at
+#   most 1000. notes: at most 2000.
+# - tags: at most 10 strings of 1 to 32 characters.
+# - version: dotted numbers, compared segment by segment (1.10 is newer than
+#   1.9), and newer than the slug's latest.
+# - formatVersion: a whole number from 1.
+# - envelope: a JSON object, sent as a string, at most 1 MiB of UTF-8. This site
+#   does not look inside it and vouches for none of it; an export never carries
+#   a credential, and the installing server refuses a format it cannot read.
+#
+# The token door answers 201 for a new release and 200 for the same release
+# sent again unchanged, both with `{slug,version,published}`. 401 for no token
+# or one this site does not know; 403 for a token without the publish scope,
+# an account that may not publish, or a slug that is somebody else's; 409 for
+# a version that exists with other content, one not newer than the latest, or
+# a fifty-first template; 413 for an envelope over the limit; 422 with
+# `{error}` naming the field and the rule; 429 from the publishing rate limit,
+# which both doors share. A release is never changed.
+#
+# Template catalog, rung 1. POST to ORKNUX_MARKETPLACE_URL with X-Orknux-Install-Key.
+# List one current release per slug. Null filters list all. Match query against
+# name, summary, description and tags, tag against a whole tag, ignoring case.
+# Detail returns null for an unknown slug or version. Omit version for latest.
+# Versions are immutable within a slug, newest publication first. Times are ISO-8601.
+# An envelope is the Orknux component export JSON (up to 1 MiB UTF-8).
+# Workflow components carry nodes (key, kind, name, x, y) and edges (source, target).
+# Component exports reference secret variables by name and never include their values.
+# Reject newer formats and invalid files before installation. Preserve release history.
+# Name length 1–120, summary up to 300, description up to 1000 characters, as on local templates.
+#
+# query($q: String, $t: String) { marketTemplates(query: $q, tag: $t) { slug name summary description formatVersion author tags version published versions { version published notes } } }
+# query($s: String!, $v: String) { marketTemplate(slug: $s, version: $v) { slug name summary description formatVersion author tags version published versions { version published notes } envelope } }
+
+extend type Query {
+    marketTemplates(query: String, tag: String): [MarketTemplate!]!
+    marketTemplate(slug: String!, version: String): MarketTemplate
+}
+
+type MarketTemplate {
+    slug: String!
+    name: String!
+    summary: String!
+    description: String!
+    formatVersion: Int!
+    author: String!
+    tags: [String!]!
+    version: String!
+    published: String!
+    versions: [MarketTemplateVersion!]!
+    envelope: String!
+}
+
+type MarketTemplateVersion {
+    version: String!
+    published: String!
+    notes: String!
+}

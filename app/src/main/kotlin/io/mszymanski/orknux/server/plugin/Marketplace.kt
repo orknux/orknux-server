@@ -1,6 +1,8 @@
 package io.mszymanski.orknux.server.plugin
 
 import io.mszymanski.orknux.connector.proxy.ProxyRouter
+import io.mszymanski.orknux.server.transfer.ComponentTemplate
+import io.mszymanski.orknux.server.transfer.EnvelopeInvalidException
 import org.springframework.beans.factory.annotation.Value
 import org.springframework.stereotype.Component
 import tools.jackson.databind.ObjectMapper
@@ -139,6 +141,10 @@ class Marketplace(
     /** Where the marketplace's GraphQL lives; empty means this installation has none. */
     @Value("\${orknux.marketplace.url:https://orknux.ai/graphql}") private val endpoint: String,
 ) {
+
+    // Never forward the installation key on a redirect.
+    private val uploads = proxies.builder().connectTimeout(Duration.ofSeconds(10))
+        .followRedirects(HttpClient.Redirect.NEVER).build()
 
     private val http: HttpClient = proxies.builder()
         .connectTimeout(Duration.ofSeconds(10))
@@ -432,6 +438,136 @@ class Marketplace(
         throw refusal ?: MarketplaceUnreachableException("it refused every shape of the query")
     }
 
+    // Rung 1 in docs/orknux-ai/templates.graphql. Keep this selection for older sites.
+    private val templateFields = "slug name summary description formatVersion author tags version published versions { version published notes }"
+
+    fun submitTemplate(template: ComponentTemplate, input: MarketTemplateInput): TemplateSubmission {
+        if (template.envelope.toByteArray().size > TEMPLATE_BYTES) {
+            throw EnvelopeInvalidException("A marketplace template must fit in 1 MiB.")
+        }
+        val payload = mapOf(
+            "slug" to input.slug, "name" to template.name, "version" to input.version,
+            "summary" to input.summary, "description" to template.description.orEmpty(),
+            "tags" to input.tags, "notes" to input.notes,
+            "formatVersion" to mapper.readTree(template.envelope).path("formatVersion").asInt(),
+            "envelope" to template.envelope,
+        )
+        val request = submissionRequest("")
+            .header("Content-Type", "application/json")
+            .POST(HttpRequest.BodyPublishers.ofString(mapper.writeValueAsString(payload))).build()
+        val row = submissionAnswer(request, 201)!!
+        val id = submissionId(row.path("id").asString(""))
+        val path = "/templates/publish/$id"
+        val expected = URI.create(endpoint).resolve(path)
+        val confirm = row.path("confirmUrl").asString("")
+        if (confirm != path && confirm != expected.toString()) {
+            throw MarketplaceUnreachableException("unexpected template confirmation address")
+        }
+        val expires = row.path("expires").asString("")
+        if (runCatching { java.time.Instant.parse(expires) }.isFailure) {
+            throw MarketplaceUnreachableException("invalid template expiration")
+        }
+        return TemplateSubmission(id, expected.toString(), expires)
+    }
+
+    private fun submissionId(id: String): String {
+        if (!id.matches(Regex("[A-Za-z0-9_-]{43}"))) throw EnvelopeInvalidException("Invalid template submission.")
+        return id
+    }
+
+    fun submissionStatus(id: String): TemplateSubmissionStatus {
+        val request = submissionRequest("/${submissionId(id)}").GET().build()
+        val row = submissionAnswer(request, 200) ?: return TemplateSubmissionStatus("EXPIRED", null)
+        val status = row.path("status").asString("")
+        if (status !in setOf("PENDING", "PUBLISHED", "CANCELLED", "REFUSED")) {
+            throw MarketplaceUnreachableException("unknown template submission status")
+        }
+        return TemplateSubmissionStatus(status, row.path("error").stringValue(null))
+    }
+
+    private fun submissionRequest(suffix: String): HttpRequest.Builder {
+        if (!configured) throw MarketplaceUnreachableException("this installation has no marketplace configured")
+        val key = installKey.today() ?: throw MarketplaceUnreachableException(MarketplaceInstallKey.MISSING)
+        return HttpRequest.newBuilder(URI.create(endpoint).resolve("/api/templates/submissions$suffix"))
+            .timeout(Duration.ofSeconds(30))
+            .header(MarketplaceInstallKey.HEADER, key)
+    }
+
+    private fun submissionAnswer(request: HttpRequest, expected: Int): tools.jackson.databind.JsonNode? {
+        val response = try {
+            uploads.send(request, HttpResponse.BodyHandlers.ofString())
+        } catch (_: java.io.IOException) {
+            throw MarketplaceUnreachableException("the submission could not be confirmed")
+        } catch (_: InterruptedException) {
+            Thread.currentThread().interrupt()
+            throw MarketplaceUnreachableException("the submission was interrupted")
+        }
+        when (val status = response.statusCode()) {
+            expected -> return try {
+                mapper.readTree(response.body()).takeIf { it.isObject }
+                    ?: throw MarketplaceUnreachableException("missing template submission")
+            } catch (_: tools.jackson.core.JacksonException) {
+                throw MarketplaceUnreachableException("invalid template submission response")
+            }
+            404 -> if (expected == 200) return null else throw MarketplaceUnreachableException("template publishing unavailable")
+            401 -> throw MarketplaceUnreachableException(MarketplaceInstallKey.REFUSED)
+            413 -> throw EnvelopeInvalidException("A marketplace template must fit in 1 MiB.")
+            429 -> {
+                val seconds = response.headers().firstValue("Retry-After").orElse(null)
+                    ?.toLongOrNull()?.takeIf { it >= 0 }
+                val retry = seconds?.let { "try again in $it seconds" } ?: "try again later"
+                throw MarketplaceUnreachableException("the publishing rate limit was reached, $retry")
+            }
+            400, 422 -> throw EnvelopeInvalidException("Check the template key, version, tags and summary.")
+            else -> throw MarketplaceUnreachableException("the submission returned HTTP $status")
+        }
+    }
+
+    fun marketTemplates(query: String?, tag: String?): List<MarketTemplate> {
+        val rows = asked(
+            "query(\$q: String, \$t: String) { marketTemplates(query: \$q, tag: \$t) { $templateFields } }",
+            mapOf("q" to query, "t" to tag),
+        ).path("data").path("marketTemplates")
+        if (!rows.isArray) throw MarketplaceUnreachableException("missing template catalog")
+        return rows.asSequence().map { readTemplate(it, null) }.toList()
+    }
+
+    fun marketTemplate(slug: String, version: String?): MarketTemplate? {
+        val row = asked(
+            "query(\$s: String!, \$v: String) { marketTemplate(slug: \$s, version: \$v) { $templateFields envelope } }",
+            mapOf("s" to slug, "v" to version),
+        ).path("data").path("marketTemplate")
+        if (row.isNull) return null
+        val envelope = row.path("envelope").stringValue(null)
+            ?: throw MarketplaceUnreachableException("missing template file")
+        if (envelope.toByteArray().size > TEMPLATE_BYTES) throw MarketplaceUnreachableException("template exceeds the 1 MiB file format limit")
+        val release = readTemplate(row, envelope)
+        if (release.slug != slug || (version != null && release.version != version)) {
+            throw MarketplaceUnreachableException("the catalog returned a different template release")
+        }
+        return release
+    }
+
+    private fun readTemplate(row: tools.jackson.databind.JsonNode, envelope: String?): MarketTemplate {
+        fun tools.jackson.databind.JsonNode.requiredText(field: String) = path(field).stringValue(null)
+            ?: throw MarketplaceUnreachableException("missing template field $field")
+        return MarketTemplate(
+            slug = row.requiredText("slug"),
+            name = row.requiredText("name"),
+            summary = row.requiredText("summary"),
+            description = row.requiredText("description"),
+            formatVersion = row.path("formatVersion").asInt(),
+            author = row.requiredText("author"),
+            tags = row.path("tags").values().map { it.asString() },
+            version = row.requiredText("version"),
+            published = row.requiredText("published"),
+            versions = row.path("versions").values().map {
+                MarketTemplateVersion(it.requiredText("version"), it.requiredText("published"), it.requiredText("notes"))
+            },
+            envelope = envelope,
+        )
+    }
+
     private fun readIntegration(node: tools.jackson.databind.JsonNode): OfferedIntegration? {
         val key = node.path("key").asString("").takeIf { it.isNotBlank() } ?: return null
         val setup = node.path("setup")
@@ -659,6 +795,7 @@ class Marketplace(
     }
 
     private companion object {
+        const val TEMPLATE_BYTES = 1024 * 1024 // Public catalog wire format, docs/orknux-ai/templates.graphql.
         /*
          * The recipe fields, word for word as docs/orknux-ai/recipes.graphql
          * gives them, newest rung first. A released server sends exactly its

@@ -69,6 +69,7 @@ object SettingNames {
     /** Whether a diagram's picture on this machine or its network is fetched for its exports. */
     const val DIAGRAM_PICTURES_INTERNAL = "diagram.pictures.internal"
     const val SLACK_LISTENING = "slack.listening"
+    const val TEMPLATE_PUBLISHING = "templates.publishing"
     const val USAGE_TRACKING = "usage.tracking"
     const val CHAT_COMPLETION_MODEL = "chat.completion.model"
     const val SESSION_RATINGS = "session.ratings"
@@ -460,6 +461,12 @@ class InstallationSettings(
 
     @Transactional
     fun setUsageTracking(enabled: Boolean, by: String) = hold(SettingNames.USAGE_TRACKING, enabled, by)
+
+    fun templatePublishing(): Boolean =
+        settings.findByIdOrNull(SettingNames.TEMPLATE_PUBLISHING)?.value?.toBooleanStrictOrNull() ?: true
+
+    @Transactional
+    fun setTemplatePublishing(enabled: Boolean, by: String) = hold(SettingNames.TEMPLATE_PUBLISHING, enabled, by)
 
     /**
      * Whether agents are offered rate_session, which records the rating a
