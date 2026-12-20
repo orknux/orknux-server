@@ -21,7 +21,7 @@ function withoutPicture(event) {
 
 /** A drag needs data to be a drag at all; what is moving is known to tabs.js, which was told at the start. */
 function begin(event, what) {
-  event.dataTransfer.setData('application/x-orknux-tab', '1');
+  event.dataTransfer.setData('application/x-orknux-tab', String(what.tab ?? what.divider ?? '1'));
   event.dataTransfer.effectAllowed = 'move';
   // After the event: Chromium ends a drag whose source is covered during dragstart.
   setTimeout(() => ipcRenderer.send('tabs:drag-start', what), 0);

@@ -31,6 +31,8 @@ const STRIP_HEIGHT = 36;
  * shows the same layout smaller, which is also what keeps every control reachable.
  */
 const PAGE_WIDTH = 900;
+/** Globally unique tab id counter so moving a tab between windows never collides. */
+let nextTabId = 0;
 
 class Tabs {
   /**
@@ -43,17 +45,33 @@ class Tabs {
    * @param {() => string|null} given.home what a new tab opens, null while
    *   there is nothing to open
    */
-  constructor(win, { webPreferences, prepare, home, tabMenu = () => [] }) {
+  constructor(win, {
+    webPreferences,
+    prepare,
+    home,
+    tabMenu = () => [],
+    moveToNewWindow = null,
+    otherWindows = () => [],
+    moveToWindow = null,
+    onDragStart = null,
+    onDragEnd = null,
+    onCrossWindowDrop = null,
+  }) {
     this.win = win;
     this.webPreferences = webPreferences;
     this.prepare = prepare;
     this.home = home;
     this.tabMenu = tabMenu;
+    this.moveToNewWindow = moveToNewWindow;
+    this.otherWindows = otherWindows;
+    this.moveToWindow = moveToWindow;
+    this.onDragStart = onDragStart;
+    this.onDragEnd = onDragEnd;
+    this.onCrossWindowDrop = onCrossWindowDrop;
     /** @type {Tab[]} every tab of the window; which pane holds which, and in what order, is the layout's */
     this.list = [];
     /** The tab being worked in: of the panes' active tabs, the one with the focus. */
     this.active = null;
-    this.serial = 0;
     this.layoutTree = new Layout();
     /** What is being dragged: `{ tab: id }` or `{ divider: id }`, null the rest of the time. */
     this.dragging = null;
@@ -76,7 +94,7 @@ class Tabs {
     said.on('tabs:menu', (_event, id) => this.menu(this.find(id)));
     said.on('tabs:divider-menu', (_event, id) => this.dividerMenu(id));
     said.on('tabs:drag-start', (_event, what) => this.dragStart(what));
-    said.on('tabs:drag-end', () => this.dragEnd());
+    said.on('tabs:drag-end', () => this.dragEnd('end'));
     said.on('tabs:even', (_event, id) => {
       this.layoutTree.even(id);
       this.layout();
@@ -92,7 +110,7 @@ class Tabs {
     const over = this.overlay.webContents.ipc;
     over.on('overlay:over', (_event, x, y) => this.dragOver(x, y));
     over.on('overlay:drop', (_event, x, y) => this.drop(x, y));
-    over.on('overlay:end', () => this.dragEnd());
+    over.on('overlay:end', () => this.dragEnd('cancel'));
 
     for (const event of ['resize', 'maximize', 'unmaximize', 'enter-full-screen', 'leave-full-screen']) {
       win.on(event, () => this.layout());
@@ -129,31 +147,33 @@ class Tabs {
     const view = new WebContentsView({ webPreferences: this.webPreferences });
     view.setBackgroundColor('#09090b');
     /** @type {Tab} */
-    const tab = { id: ++this.serial, view, contents: view.webContents, title: 'Orknux', committed: false };
+    const tab = { id: ++nextTabId, view, contents: view.webContents, title: 'Orknux', committed: false, tabs: this };
     this.list.push(tab);
     const beside = after === null ? null : this.layoutTree.paneOf(after.id);
     const into = beside ?? (pane === null ? null : this.layoutTree.pane(pane)) ?? this.focusedPane();
     this.layoutTree.add(tab.id, into.id, beside === null ? null : after.id);
 
     const contents = tab.contents;
+    // Listeners read tab.tabs instead of closing over `this`, so a tab moved to another window reports to it.
     contents.on('page-title-updated', (_event, title) => {
       tab.title = title || 'Orknux';
-      this.draw();
+      tab.tabs?.draw();
     });
     // A tab that never showed a page is one a link sent elsewhere or turned into a download; see main.js.
     contents.on('did-navigate', () => {
       tab.committed = true;
       // A page in a new process starts without what fit() asked of the old one.
       tab.fitted = undefined;
-      this.layout();
+      tab.tabs?.layout();
     });
     // A press in another pane's page moves the work there, without anything to click in the strip.
     contents.on('focus', () => {
-      if (this.active === tab || !this.list.includes(tab)) return;
-      this.active = tab;
-      this.draw();
+      const host = tab.tabs;
+      if (host === null || host.active === tab || !host.list.includes(tab)) return;
+      host.active = tab;
+      host.draw();
     });
-    contents.on('destroyed', () => this.forget(tab));
+    contents.on('destroyed', () => tab.tabs?.forget(tab));
 
     this.prepare(tab);
     view.setVisible(false);
@@ -207,6 +227,10 @@ class Tabs {
         canRight: canCut(rect, 'right'),
         canBottom: canCut(rect, 'bottom'),
         split: (which, side) => this.split(which, side),
+        canDetach: this.list.length > 1,
+        moveToNewWindow: this.moveToNewWindow,
+        otherWindows: this.otherWindows(),
+        moveToWindow: this.moveToWindow,
         extra: this.tabMenu(),
       }),
     ).popup({ window: this.win });
@@ -284,14 +308,61 @@ class Tabs {
     else tab.contents.close({ waitForBeforeUnload: true });
   }
 
+  /**
+   * Removes a tab from this window without closing its page, so another window
+   * can adopt the live WebContentsView with its state and unsaved work intact.
+   */
+  detach(tab, { closeIfEmpty = true } = {}) {
+    return this.removeTab(tab, { closeIfEmpty, clearOwner: true });
+  }
+
+  /**
+   * Moves an already-live tab into this window. The page keeps running without
+   * reloading, and its events now route here through `tab.tabs`.
+   *
+   * @param {Tab} tab
+   * @param {{activate?: boolean, after?: Tab|null, pane?: string|null, zone?: string}} [where]
+   */
+  adopt(tab, { activate = true, after = null, pane = null, zone = 'center' } = {}) {
+    if (tab === null || tab.contents.isDestroyed()) return null;
+    if (this.list.includes(tab)) {
+      if (pane !== null) this.layoutTree.move(tab.id, pane, zone);
+      if (activate) this.select(tab);
+      else this.refresh();
+      return tab;
+    }
+    tab.tabs = this;
+    tab.fitted = undefined;
+    this.list.push(tab);
+    const beside = after === null ? null : this.layoutTree.paneOf(after.id);
+    const into = beside ?? (pane === null ? null : this.layoutTree.pane(pane)) ?? this.focusedPane();
+    this.layoutTree.add(tab.id, into.id, beside === null ? null : after.id);
+    if (zone !== 'center' && into.tabs.length > 1) {
+      this.layoutTree.move(tab.id, into.id, zone);
+    }
+    tab.view.setVisible(false);
+    this.win.contentView.addChildView(tab.view);
+    // Keep the drag overlay above adopted views.
+    this.win.contentView.addChildView(this.overlay);
+    if (activate || this.active === null) this.select(tab);
+    else this.refresh();
+    return tab;
+  }
+
   forget(tab) {
+    this.removeTab(tab, { closeIfEmpty: true, clearOwner: false });
+  }
+
+  removeTab(tab, { closeIfEmpty, clearOwner }) {
     const at = this.list.indexOf(tab);
-    if (at === -1) return;
+    if (at === -1) return null;
     this.list.splice(at, 1);
     const pane = this.layoutTree.paneOf(tab.id);
     const panes = this.layoutTree.panes();
     const place = pane === null ? -1 : panes.indexOf(pane);
     this.layoutTree.remove(tab.id);
+    if (this.sidePane !== null && this.layoutTree.pane(this.sidePane) === null) this.sidePane = null;
+    if (clearOwner && tab.tabs === this) tab.tabs = null;
     if (!this.win.isDestroyed()) this.win.contentView.removeChildView(tab.view);
     if (this.active === tab) {
       this.active = null;
@@ -302,7 +373,9 @@ class Tabs {
       if (next !== null) this.select(next);
     }
     this.refresh();
-    if (this.list.length === 0 && !this.win.isDestroyed()) this.win.close();
+    if (!clearOwner && this.dragging?.tab === tab.id) this.dragEnd('cancel');
+    if (closeIfEmpty && this.list.length === 0 && !this.win.isDestroyed()) this.win.close();
+    return tab;
   }
 
   arranged() {
@@ -382,12 +455,29 @@ class Tabs {
     this.overlay.setBounds({ x: 0, y: 0, width, height });
   }
 
-  /** The strip says a drag began: the overlay goes over the pages, in time for the pointer to leave the strip. */
-  dragStart(what) {
+  /** Shows this window's drag overlay without re-broadcasting a cross-window drag start. */
+  showDragOverlay(what) {
+    if (this.win.isDestroyed()) return;
     this.dragging = what;
     this.coverWindow();
     this.win.contentView.addChildView(this.overlay);
     this.overlay.setVisible(true);
+  }
+
+  /** Hides this window's drag overlay without notifying main.js about ending the drag. */
+  hideDragOverlay({ focus = false } = {}) {
+    if (this.dragging === null) return;
+    this.dragging = null;
+    if (this.win.isDestroyed()) return;
+    this.overlay.setVisible(false);
+    this.overlay.webContents.send('overlay:light', null);
+    if (focus && this.active !== null && !this.active.contents.isDestroyed()) this.active.contents.focus();
+  }
+
+  /** The strip says a drag began: the overlay goes over the pages, in time for the pointer to leave the strip. */
+  dragStart(what) {
+    this.showDragOverlay(what);
+    if (what.tab !== undefined) this.onDragStart?.(what);
   }
 
   dragOver(x, y) {
@@ -403,21 +493,31 @@ class Tabs {
 
   drop(x, y) {
     const dragged = this.dragging;
-    this.dragEnd();
-    if (dragged === null || dragged.tab === undefined) return;
-    const tab = this.find(dragged.tab);
+    if (dragged === null || dragged.tab === undefined) {
+      this.dragEnd('drop');
+      return;
+    }
     const drop = dropAt(this.layoutTree, this.arranged(), dragged.tab, x, y, STRIP_HEIGHT);
-    if (tab === null || drop === null) return;
+    const tab = this.find(dragged.tab);
+    if (tab === null) {
+      if (this.onCrossWindowDrop !== null && drop !== null) this.onCrossWindowDrop(dragged.tab, drop);
+      else this.dragEnd('drop');
+      return;
+    }
+    this.dragEnd('drop');
+    if (drop === null) return;
     this.layoutTree.move(tab.id, drop.pane, drop.zone);
     this.select(tab);
   }
 
-  dragEnd() {
-    if (this.dragging === null) return;
-    this.dragging = null;
-    this.overlay.setVisible(false);
-    this.overlay.webContents.send('overlay:light', null);
-    if (this.active !== null) this.active.contents.focus();
+  dragEnd(reason = 'cancel') {
+    const was = this.dragging;
+    if (was === null) return;
+    if (was.tab !== undefined && this.onDragEnd !== null) {
+      this.onDragEnd(reason);
+      return;
+    }
+    this.hideDragOverlay({ focus: true });
   }
 }
 
@@ -428,6 +528,7 @@ class Tabs {
  * @property {import('electron').WebContents} contents
  * @property {string} title the page's own title, which is what the strip shows
  * @property {boolean} committed whether it has shown a page yet
+ * @property {Tabs|null} tabs the window currently holding this tab
  */
 
 module.exports = { Tabs, STRIP_HEIGHT };
