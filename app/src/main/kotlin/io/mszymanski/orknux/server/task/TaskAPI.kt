@@ -275,11 +275,17 @@ class TaskAPI(
     }
 
     /**
-     * Throws one away, its log with it.
+     * Deletes one task that is over: its row, its requests, grants, messages and
+     * pictures, and its transcript (the LLM session it ran in).
      *
-     * Only a task that is over. A running one is stopped first, which is a
-     * decision somebody should make deliberately rather than as a side effect of
-     * tidying up.
+     * Only a task that has ended is deleted. A task still working or waiting is
+     * refused in words that say which it is, so the person stops it first -
+     * removing it under a running agent would leave the agent writing to nothing.
+     *
+     * What stays: the issue it was started from keeps its comments and history.
+     * The comment that announced the task still carries its link, which now
+     * reads as removed on the task page rather than failing. Who may stop a task
+     * may delete it, the same check [stopTask] makes.
      */
     @MutationMapping
     @Transactional
@@ -287,14 +293,17 @@ class TaskAPI(
         val task = tasks.findByIdOrNull(id) ?: return false
         if (!access.canSee(task.workspaceId)) return false
         access.requireVisible(task.workspaceId)
-        if (!task.status.over) throw TaskNotRunnableException("Stop the task before removing it")
+        if (!task.status.over) {
+            val state = if (task.status == TaskStatus.WAITING) "waiting for you" else "still working"
+            throw TaskNotRunnableException("Task #$id is $state - stop it before deleting it")
+        }
 
         task.sessionId?.let { sessionId ->
             events.deleteBySessionId(sessionId)
             sessions.findByIdOrNull(sessionId)?.let(sessions::delete)
         }
         tasks.delete(task)
-        auditRecorder.record(task.workspaceId, WorkspaceAuditCategory.TASK, "Task ${task.title} removed")
+        auditRecorder.record(task.workspaceId, WorkspaceAuditCategory.TASK, "Task #$id deleted")
         return true
     }
 

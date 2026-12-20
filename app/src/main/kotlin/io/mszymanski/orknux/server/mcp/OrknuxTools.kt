@@ -1016,6 +1016,15 @@ class OrknuxTools(
                     ),
                 ),
             )
+            if (scope.mayWrite) add(
+                ToolSpec(
+                    name = "orknux_delete_task",
+                    description = "Deletes a task that has ended - stopped, failed or finished - with its requests, grants, " +
+                        "messages and transcript. Its issue keeps its comments. A task still working or waiting is refused: " +
+                        "stop it first. This cannot be undone.",
+                    parameters = listOf(ToolParameterSpec("id", "The task's id, as orknux_start_task or the task's link gave it.", required = true)),
+                ),
+            )
             add(
                 ToolSpec(
                     name = "orknux_rerun_execution",
@@ -1206,6 +1215,7 @@ class OrknuxTools(
             "orknux_suggest_function_code" -> if (scope.watched) suggest(scope, arguments) else refuse("There is no tool called $name")
             "orknux_run_workflow" -> runWorkflow(scope, arguments)
             "orknux_start_task" -> startTask(scope, arguments)
+            "orknux_delete_task" -> deleteTask(scope, arguments)
             START_RESEARCH -> startResearch(scope, arguments)
             RESEARCH -> research(scope, arguments)
             RESTART_RESEARCH -> restartResearch(scope, arguments)
@@ -2476,6 +2486,17 @@ class OrknuxTools(
      * where one is asking. What can refuse it - an agent switched off, one with
      * no model - refuses here in that mutation's words.
      */
+    /**
+     * Deletes an ended task through the task's own mutation, under the caller's
+     * name, so the refusal and the audit line are the page's. Writing scope only.
+     */
+    private fun deleteTask(scope: OrknuxScope, arguments: String): String {
+        if (!scope.mayWrite) return readOnly()
+        val id = number(arguments, "id") ?: return refuse("Which task? Give its id.")
+        val deleted = access.actingIn(scope.workspaceId, scope.actor) { taskApi.deleteTask(id) }
+        return if (deleted) mapper.writeValueAsString(mapOf("deleted" to id)) else refuse("There is no task $id here")
+    }
+
     private fun startTask(scope: OrknuxScope, arguments: String): String {
         if (!scope.mayWrite) return readOnly()
 
