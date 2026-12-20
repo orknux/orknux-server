@@ -37,7 +37,7 @@ import tools.jackson.databind.ObjectMapper
 @Service
 class AutomationTools(
     private val service: IssueAutomations,
-    private val dispatcher: AutomationDispatcher,
+    @param:org.springframework.context.annotation.Lazy private val dispatcher: AutomationDispatcher,
     private val views: AutomationViews,
     private val projects: IssueProjects,
     private val workspaces: WorkspaceRepository,
@@ -272,6 +272,8 @@ class AutomationTools(
 
     private fun projectOf(scope: OrknuxScope, arguments: String): IssueProject {
         val word = text(arguments, PROJECT) ?: number(arguments, PROJECT)?.toString() ?: throw AutomationInvalidException("Which project? Give its key, name or id.")
+        // A workspace always has its own project; one written straight into the table gets it now.
+        projects.ensure(scope.workspaceId, workspaces.findById(scope.workspaceId).map { it.name }.orElse("Workspace"))
         return projects.match(scope.workspaceId, word)
     }
 

@@ -52,7 +52,12 @@ class AutomationDispatcher(
     private val tuning: Tuning,
 ) {
 
+    /*
+     * No transaction of its own: the writer's has committed, a webhook must not hold
+     * a connection while it is called, and each save below is then its own commit.
+     */
     @TransactionalEventListener(phase = TransactionPhase.AFTER_COMMIT, fallbackExecution = true)
+    @org.springframework.transaction.annotation.Transactional(propagation = org.springframework.transaction.annotation.Propagation.NOT_SUPPORTED)
     fun onEvent(event: AutomationEvent) {
         runCatching { fire(event) }.onFailure { log.error("Automations could not be run for issue {}", event.issueId, it) }
     }
