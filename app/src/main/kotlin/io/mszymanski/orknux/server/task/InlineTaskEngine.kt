@@ -48,6 +48,7 @@ class InlineTaskEngine(
     private val loop: TaskLoop,
     private val tasks: TaskRepository,
     private val properties: TaskProperties,
+    private val shutdown: TaskShutdown,
 ) : TaskEngine, SmartLifecycle {
 
     /**
@@ -58,7 +59,17 @@ class InlineTaskEngine(
      * spend the whole of its model allowance on whichever four were started
      * first anyway.
      */
-    private val workers = ScheduledThreadPoolExecutor(THREADS, named("orknux-task")).apply {
+    @Volatile
+    private var workers = pool()
+
+    /**
+     * A pool is built on each start rather than once, because a stopped one cannot be
+     * started again - `shutdownNow` is permanent and handing it work throws. A context
+     * stopped and started again in place is not hypothetical (see [TaskSweeper]), and
+     * a task that was mid-turn when it stopped is the first thing the start hands over.
+     * Issue #28.
+     */
+    private fun pool() = ScheduledThreadPoolExecutor(THREADS, named("orknux-task")).apply {
         // A cancelled wake leaves the queue at once rather than sitting there until it was due. Issue #616.
         removeOnCancelPolicy = true
     }
@@ -107,6 +118,13 @@ class InlineTaskEngine(
      */
     override fun recover(taskId: Long): Boolean {
         if (!running) return false
+        /*
+         * A task parked for a model that could not be reached is RUNNING with no
+         * worker, and its wake is on the clock: that is carried, and taking it
+         * now would cut the wait short. Issue #28 made the sweep look at RUNNING
+         * rows, which is where this started to matter.
+         */
+        if (wakes.containsKey(taskId)) return false
         return pickUp(taskId)
     }
 
@@ -122,7 +140,9 @@ class InlineTaskEngine(
      * transaction anywhere near it.
      */
     override fun start() {
+        if (workers.isShutdown) workers = pool()
         running = true
+        shutdown.cameUp()
         val carried = tasks.inState(listOf(TaskStatus.QUEUED, TaskStatus.RUNNING, TaskStatus.WAITING))
         if (carried.isEmpty()) return
         log.info("Picking up {} task(s) left running", carried.size)
@@ -130,9 +150,13 @@ class InlineTaskEngine(
     }
 
     override fun stop() {
+        // First, so the turns interrupted below are read as what they are. Issue #28.
+        shutdown.down()
         running = false
         workers.shutdownNow()
         wakes.clear()
+        // Whatever was in hand was interrupted with the pool; the next start takes it up again from its row.
+        inHand.clear()
     }
 
     /** How many callbacks are on the clock, for the test that a task holds one at most. Issue #616. */
@@ -188,8 +212,9 @@ class InlineTaskEngine(
         if (!inHand.add(taskId)) return false
         // Being worked on now; a turn that parks it again sets a fresh wake.
         wakes.remove(taskId)?.cancel(false)
+        val pool = workers
         return try {
-            workers.execute { work(taskId) }
+            pool.execute { work(taskId, pool) }
             true
         } catch (refused: RuntimeException) {
             inHand.remove(taskId)
@@ -208,9 +233,11 @@ class InlineTaskEngine(
      * is the one place this differs from Temporal, which polls because nothing
      * can reach across processes to wake it.
      */
-    private fun work(taskId: Long) {
+    private fun work(taskId: Long, pool: ScheduledThreadPoolExecutor) {
         try {
-            while (running) {
+            // Only while this pool is the current one: a turn that outlives a stop and start in place
+            // belongs to the process before, and the start has already handed the task to the new pool.
+            while (running && pool === workers) {
                 when (loop.advance(taskId)) {
                     is TaskTurn.Working -> Unit
                     is TaskTurn.Over -> {
@@ -218,7 +245,7 @@ class InlineTaskEngine(
                         return
                     }
                     is TaskTurn.Parked -> {
-                        val wake = workers.schedule({ submit(taskId) }, properties.patience.toSeconds(), TimeUnit.SECONDS)
+                        val wake = pool.schedule({ submit(taskId) }, properties.patience.toSeconds(), TimeUnit.SECONDS)
                         wakes.put(taskId, wake)?.cancel(false)
                         return
                     }
@@ -229,14 +256,14 @@ class InlineTaskEngine(
             // loop did not expect would otherwise disappear into an executor.
             log.error("Task {} stopped on an unexpected failure", taskId, failure)
         } finally {
-            inHand.remove(taskId)
+            if (pool === workers) inHand.remove(taskId)
             /*
              * A nudge that arrived while this was letting go was dropped: the
              * task was still in hand when it came, and nothing was left to hear
              * it a moment later. Looking once more after letting go is what
              * closes that window, and it costs one query per task that stops.
              */
-            if (running && tasks.findByIdOrNull(taskId)?.status == TaskStatus.RUNNING) submit(taskId)
+            if (running && pool === workers && tasks.findByIdOrNull(taskId)?.status == TaskStatus.RUNNING) submit(taskId)
         }
     }
 

@@ -38,7 +38,7 @@ class InlineTaskEngineWakeTest {
      */
     private val letGo = LinkedBlockingQueue<Long>()
 
-    private val engine = InlineTaskEngine(loop, tasks, TaskProperties())
+    private val engine = InlineTaskEngine(loop, tasks, TaskProperties(), TaskShutdown())
 
     init {
         `when`(tasks.inState(anyList())).thenReturn(emptyList())
