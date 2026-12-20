@@ -285,13 +285,16 @@ enum class ProviderType {
 
 /** How a provider is authenticated. */
 /**
- * Which of the two OpenAI chat APIs an Azure OpenAI provider's chats are asked
- * through. See [OpenAiResponses].
+ * Which of the two OpenAI chat APIs an Azure OpenAI or OpenAI provider's chats
+ * are asked through. See [OpenAiResponses].
  *
- * Responses is the default because it is the one that takes a reasoning model
- * with its tools: chat completions refuse that combination outright. Chat
- * completions stays so an installation can go back to the road it was on,
- * from the provider's page, the day the new one misbehaves.
+ * Responses is the default on Azure because it is the one that takes a
+ * reasoning model with its tools: chat completions refuse that combination
+ * outright. Chat completions stays so an installation can go back to the road
+ * it was on, from the provider's page, the day the new one misbehaves.
+ *
+ * An OpenAI provider holds none until somebody chooses, and then decides per
+ * request - see [OpenAiResponses.speaks].
  */
 enum class ChatApi {
     RESPONSES,
@@ -299,7 +302,7 @@ enum class ChatApi {
 }
 
 class ProviderChatApiNotTakenException(type: ProviderType) : RuntimeException(
-    "A $type provider speaks chat completions only; the chat API is chosen on Azure OpenAI providers. Leave it unset",
+    "A $type provider speaks chat completions only; the chat API is chosen on Azure OpenAI and OpenAI providers. Leave it unset",
 )
 
 class ModelProviderToolCapInvalidException(count: Int) : RuntimeException(
@@ -541,9 +544,10 @@ class ModelProvider(
     var maxTools: Int? = null,
 
     /**
-     * Which API an Azure OpenAI provider's chats go through; null on every
-     * other type, which speaks chat completions. Null on an Azure provider is
-     * read as Responses, the default - see [OpenAiResponses.speaks].
+     * Which API an Azure OpenAI or OpenAI provider's chats go through; null on
+     * every other type, which speaks chat completions. Null on an Azure
+     * provider is read as Responses, the default; null on an OpenAI one as
+     * "whichever works" - see [OpenAiResponses.speaks].
      */
     @Enumerated(EnumType.STRING)
     @Column(name = "chat_api", length = 24)

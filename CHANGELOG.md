@@ -15,6 +15,12 @@ released together, under one version, and a reader who has to hold two
 changelogs side by side to work out what a release contains is a reader we
 have failed.
 
+## Unreleased
+
+### 🐛 Fixed
+
+- **OpenAI providers can use the Responses API:** an OpenAI provider now chooses its chat API, Responses or Chat completions, as an Azure one does - on the provider's page, in `createModelProvider`/`updateModelProvider` and in `modelProvider`. Left unset, a request that carries tools and asks for reasoning goes over Responses on OpenAI's own host, where the newest models refuse that pairing over chat completions (`Function tools with reasoning_effort are not supported ... use /v1/responses`); every other request stays on chat completions. Anywhere else, a 400 with that wording is asked again once over Responses and the model is remembered until the server restarts. Nothing changes for an installation that does not use a reasoning effort with tools, and an agent set to `none` as a stopgap can have its effort back.
+
 ## 1.7.0
 
 ### ✨ Added

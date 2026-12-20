@@ -6264,8 +6264,10 @@ enum EditMask {
 }
 
 """
-Which OpenAI API an Azure OpenAI provider's chats are sent through. RESPONSES
-is the default: chat completions refuse a reasoning model its tools.
+Which OpenAI API an Azure OpenAI or OpenAI provider's chats are sent through.
+On Azure RESPONSES is the default: chat completions refuse a reasoning model
+its tools. On OpenAI, with none chosen, a request carrying tools and asking for
+reasoning goes over RESPONSES and every other over CHAT_COMPLETIONS.
 CHAT_COMPLETIONS is the old road, kept so an installation can go back to it.
 """
 enum ChatApi {
@@ -6338,7 +6340,7 @@ type ModelProvider {
     throttleRequestsPerSecond: Float
     "Whether a 429's Retry-After is obeyed, ahead of a node's own retry. On by default. Issue #426."
     acceptRetryAfter: Boolean!
-    "Which API an Azure OpenAI provider's chats go through; null on every other type."
+    "Which API an Azure OpenAI or OpenAI provider's chats go through. Null on OpenAI is automatic; on every other type there is no choice."
     chatApi: ChatApi
     """
     Whether the model's own earlier thinking is sent back in later requests.
@@ -6599,7 +6601,7 @@ input CreateModelProviderInput {
     throttleRequestsPerSecond: Float
     "Whether a 429's Retry-After is obeyed by default. Null is true."
     acceptRetryAfter: Boolean
-    "Azure OpenAI only, refused on any other type. Null is RESPONSES."
+    "Azure OpenAI and OpenAI only, refused on any other type. Null is RESPONSES on Azure and automatic on OpenAI."
     chatApi: ChatApi
     "Whether the model's earlier thinking is sent back. Null is false."
     sendsReasoning: Boolean
@@ -6644,7 +6646,7 @@ input UpdateModelProviderInput {
     throttleRequestsPerSecond: Float
     "Whether a 429's Retry-After is obeyed by default. Null leaves it as it is. Issue #426."
     acceptRetryAfter: Boolean
-    "Azure OpenAI only, refused on any other type. Null leaves it as it is."
+    "Azure OpenAI and OpenAI only, refused on any other type. Null leaves it as it is."
     chatApi: ChatApi
     "Whether the model's earlier thinking is sent back. Null leaves it as it is."
     sendsReasoning: Boolean
