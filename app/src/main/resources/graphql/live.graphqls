@@ -7,3 +7,8 @@ extend type Query {
     "How long an editor waits after the last change before it saves, in milliseconds: Admin Settings' Workflow Autosave, which every editor that saves as it goes follows."
     editorAutosaveMillis: Int!
 }
+
+extend type Mutation {
+    "Says the caller is looking at a workspace now: the page's heartbeat, which is what makes them online for @online in a channel. True once it is noted."
+    workspacePresent(workspaceId: ID!): Boolean!
+}

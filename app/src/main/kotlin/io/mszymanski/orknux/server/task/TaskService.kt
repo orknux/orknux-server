@@ -65,6 +65,8 @@ class TaskService(
     private val models: ModelService,
     private val sessions: LlmSessionRecorder,
     private val engine: TaskEngine,
+    /** The box sessions a stopped task leaves behind are closed with it. Issue #43. */
+    private val boxSessions: io.mszymanski.orknux.server.box.TaskBoxSessions,
     private val properties: TaskProperties,
     /** Where the turn count is decided now: the workspace, falling back to the file. */
     private val workspaces: WorkspaceRepository,
@@ -342,7 +344,36 @@ class TaskService(
         hangups.hangUp(taskId)
         task.sessionId?.let { sessions.note(it, "The task was stopped by $by.") }
         outcomes.settle(task, null)
+        closeBoxSessions(task)
         return task
+    }
+
+    /**
+     * Closes what a stopped task holds on its boxes, and says in its log - the
+     * last line of it - what was closed and whether the work in it was pushed.
+     *
+     * After the stop is committed and on a thread of its own: it talks to a
+     * box, which can take seconds, and neither the person who pressed Stop nor
+     * a database transaction should wait for that. A turn still in flight
+     * finds its session closed under it, which is what stopping means; a
+     * command that was running in it is ended with it.
+     */
+    private fun closeBoxSessions(task: Task) {
+        val close = Runnable {
+            runCatching { boxSessions.ended(task)?.let { said -> task.sessionId?.let { sessions.note(it, said) } } }
+        }
+        val start = { Thread.ofVirtual().name("task-${task.id}-box-sessions").start(close) }
+        if (org.springframework.transaction.support.TransactionSynchronizationManager.isSynchronizationActive()) {
+            org.springframework.transaction.support.TransactionSynchronizationManager.registerSynchronization(
+                object : org.springframework.transaction.support.TransactionSynchronization {
+                    override fun afterCommit() {
+                        start()
+                    }
+                },
+            )
+        } else {
+            start()
+        }
     }
 
     /** The request and its task, or why neither can be decided on. */

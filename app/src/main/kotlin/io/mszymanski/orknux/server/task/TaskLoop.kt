@@ -90,6 +90,10 @@ class TaskLoop(
     /** The agent's setup, written into the log where it changes; see [AgentDetails]. #391, #441. */
     private val agentDetails: io.mszymanski.orknux.server.agent.AgentDetails,
     private val news: TaskNewsDesk,
+    /** How long a turn stood in line for a full box, which is not charged to the task. Issue #43. */
+    private val boxSlots: io.mszymanski.orknux.server.box.BoxSlots,
+    /** The box sessions a task leaves behind are closed when it ends. Issue #43. */
+    private val boxSessions: io.mszymanski.orknux.server.box.TaskBoxSessions,
     private val properties: TaskProperties,
     /** What the task's model was sent, sent again as it was; see [io.mszymanski.orknux.server.llm.SessionPrompt]. */
     private val prompt: io.mszymanski.orknux.server.llm.SessionPrompt,
@@ -410,7 +414,8 @@ class TaskLoop(
             // left open is one a page reads as still being thought, and on a
             // turn that threw there is nothing left to close it later.
             watching.settle()
-            record(task, Duration.ofNanos(System.nanoTime() - begun))
+            // Less what it stood in line for a full box: that is somebody else's work, not this task's. See BoxSlots.
+            record(task, Duration.ofNanos(System.nanoTime() - begun).minus(boxSlots.takeWaited(taskId)).coerceAtLeast(Duration.ZERO))
         }
 
         // Stopped while the turn was running: the row already says so, and a torn
@@ -798,8 +803,18 @@ class TaskLoop(
         }
         tasks.save(task)
 
+        /*
+         * Its box sessions end with it, so a place on a full box is not held
+         * by work that is over - and whether what it built was pushed is said
+         * here, in the last line, where whoever reads a finished task looks.
+         */
+        val boxes = boxSessions.ended(task)
         task.sessionId?.let {
-            sessions.note(it, said?.let { summary -> "The task is finished. $summary" } ?: "The task stopped: $because")
+            sessions.note(
+                it,
+                (said?.let { summary -> "The task is finished. $summary" } ?: "The task stopped: $because") +
+                    boxes?.let { closed -> "\n\n$closed" }.orEmpty(),
+            )
         }
         // The issue follows how the task ended (#50). Never allowed to be the reason the task
         // did not end: it is over already, and an issue that could not be moved is one a person fixes.

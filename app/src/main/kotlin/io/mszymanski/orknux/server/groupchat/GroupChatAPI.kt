@@ -215,6 +215,27 @@ class GroupChatAPI(
         return describe(renamed)
     }
 
+    /**
+     * Whether @all and @online also ask the agents of a channel to answer: off by default, because the two are
+     * for notifying people. Any member may change it, as any member may add somebody; it is said in the channel
+     * and audited, as the other changes to it are.
+     */
+    @MutationMapping
+    @Transactional
+    fun setGroupChatGroupMentionsAskAgents(@Argument id: Long, @Argument on: Boolean): GroupChatView {
+        val group = chats.requireMember(id)
+        if (group.direct) throw DirectChatPeopleFixedException()
+        if (group.groupMentionsAskAgents != on) {
+            chats.setGroupMentionsAskAgents(group, on)
+            audit.record(
+                group.workspaceId, WorkspaceAuditCategory.CHAT,
+                "@all and @online in group chat ${group.title} now ${if (on) "also ask the agents to answer" else "only notify people"}",
+            )
+            hub.post(id, "members", mapOf<String, Any>())
+        }
+        return describe(group)
+    }
+
     @MutationMapping
     @Transactional
     fun deleteGroupChat(@Argument id: Long): Boolean {
@@ -329,6 +350,8 @@ class GroupChatAPI(
         hub.post(id, "message", view)
         // The author of what was quoted is told as a mention tells; an agent among them is woken by heard().
         chats.notifyQuoted(group, said)
+        // @all and @online: each person reached is told as a direct mention tells them; agents only where the channel says.
+        chats.notifyGroupMention(group, said)
         answering.heard(id, said)
         return view
     }
@@ -384,6 +407,11 @@ class GroupChatAPI(
             },
             mayDelete = mayDelete(group),
             direct = group.direct,
+            groupMentionsAskAgents = group.groupMentionsAskAgents,
+            groupMentions = if (group.direct) emptyList() else GroupMention.entries.map { mention ->
+                val reach = chats.reachOf(group, mention, me, null)
+                GroupChatGroupMentionView(mention, reach.count { it.username != null }, reach.count { it.agentId != null })
+            },
         )
     }
 
@@ -411,6 +439,10 @@ data class GroupChatView(
     val mayDelete: Boolean,
     /** A direct conversation between two people, listed among Chats, rather than a channel. */
     val direct: Boolean = false,
+    /** Whether @all and @online also ask the agents of the channel to answer. */
+    val groupMentionsAskAgents: Boolean = false,
+    /** What @all and @online reach for the caller now; empty for a direct conversation, which has no group. */
+    val groupMentions: List<GroupChatGroupMentionView> = emptyList(),
 )
 
 data class GroupChatMemberView(
@@ -451,6 +483,10 @@ data class GroupChatMessageView(
     val quote: GroupChatQuoteView? = null,
     /** The pictures and files it came with, as a chat's message shows them. */
     val attachments: List<io.mszymanski.orknux.server.attachment.ChatAttachmentView> = emptyList(),
+    /** The group mention it made - ALL or ONLINE - or null; see [reached]. */
+    val groupMention: GroupMention? = null,
+    /** Who that mention reached when it was said; empty for a message that made none. */
+    val reached: List<GroupChatReachedView> = emptyList(),
 ) {
     companion object {
         fun of(said: GroupSaid, reactions: List<GroupChatReactionView> = emptyList()) = GroupChatMessageView(
@@ -463,9 +499,17 @@ data class GroupChatMessageView(
             reactions = reactions,
             quote = said.quote?.let(GroupChatQuoteView::of),
             attachments = said.attachments.map { it.view() },
+            groupMention = said.groupMention,
+            reached = said.reached.map { GroupChatReachedView(if (it.username != null) GroupChatMemberKind.PERSON else GroupChatMemberKind.AGENT, it.username, it.agentId?.toString(), it.name) },
         )
     }
 }
+
+/** One member a group mention reached: a person by [username], an agent by [agentId], as they were called then. */
+data class GroupChatReachedView(val kind: GroupChatMemberKind, val username: String?, val agentId: String?, val name: String)
+
+/** What @all and @online reach in a channel now, for the composer's hint: [people] and [agents] each reaches, for the caller. */
+data class GroupChatGroupMentionView(val mention: GroupMention, val people: Int, val agents: Int)
 
 /**
  * The message a line answers, as its card draws it. [index] is the reference - where the original sits in

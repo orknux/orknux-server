@@ -594,6 +594,9 @@ allows, the variable is ignored and the default applies.
 | `ORKNUX_TUNING_TASK_MODEL_RETRIES` | How many times a task tries its model again after it could not be reached, in times; 0 ends the task at the first. | `6` |
 | `ORKNUX_TUNING_TASK_MODEL_RETRY_LONGEST_SECONDS` | The longest a task waits before trying its model again, in seconds. | `300` |
 | `ORKNUX_TUNING_TASKS_AT_ONCE` | How many tasks may be taking a turn at once, in items; 0 is no limit beyond Agent turns at once. A task past it waits as Queued. | `0` |
+| `ORKNUX_TUNING_BOX_OPEN_WAIT_SECONDS` | How long opening a box session waits in line for a full box before the agent is told to try later, in seconds; 0 never waits. Keep it under `ORKNUX_TEMPORAL_STEP_TIMEOUT_SECONDS`. | `1200` |
+| `ORKNUX_TUNING_BOX_OPEN_RETRY_SECONDS` | How often a full box is asked again for a session by whoever is first in line, in seconds. | `5` |
+| `ORKNUX_TUNING_BOX_UNPUSHED_KEPT_SECONDS` | How long a box session holding unpushed work outlives the task that opened it, in seconds; 0 closes it with the task. | `3600` |
 | `ORKNUX_TUNING_MODEL_RATE_LIMIT_RETRIES` | How many times an agent's turn waits out a rate limit, in times. | `5` |
 | `ORKNUX_TUNING_MODEL_RATE_LIMIT_LONGEST_SECONDS` | The longest an agent waits out a rate limit before asking again, in seconds. | `120` |
 | `ORKNUX_TUNING_ASK_MODEL_RETRIES` | How many times an asked agent is tried again after its model could not be reached, in times. | `4` |
@@ -607,6 +610,7 @@ allows, the variable is ignored and the default applies.
 | `ORKNUX_TUNING_NPM_PACKAGES_MOST` | The most npm packages one library may pull in, in items. | `60` |
 | `ORKNUX_TUNING_LIVE_LET_GO_SECONDS` | How long a browser tab is out of sight before it lets go of its live connection, in seconds. | `30` |
 | `ORKNUX_TUNING_LIVE_AWAY_HOURS` | How long a person whose editor tab is in the background is still shown in it, as inactive, in hours. | `8` |
+| `ORKNUX_TUNING_WORKSPACE_ONLINE_SECONDS` | How long since a person was last heard from they still count as online in a workspace, for `@online` in a channel, in seconds. | `90` |
 | `ORKNUX_TUNING_MARKETPLACE_ICON_HOURS` | How long a marketplace icon is kept before it is fetched again, in hours. | `6` |
 | `ORKNUX_TUNING_TEMPORARY_FILE_MB` | The largest temporary file - a file an MCP client or an agent keeps for a few minutes under a key, in the database - in MB. | `100` |
 | `ORKNUX_TUNING_TEMPORARY_FILES_PER_SESSION` | How many temporary files one session holds at once, in items. | `3` |

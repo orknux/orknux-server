@@ -60,7 +60,11 @@ import java.util.Base64
  * with its code and both streams. What orkbox refuses - no such file, an edit
  * that matched nothing, a session that has stopped - comes back as an error in
  * orkbox's words with orkbox's code beside it, which is the part a model can
- * act on.
+ * act on. Two are put into words here rather than passed on. A box that is
+ * full is waited for, in line - [BoxSlots] - and where the wait ends with
+ * nothing the agent is told to try later, not to ask a person. A session the
+ * box no longer has - it restarted, and orkbox keeps its sessions in memory -
+ * is said to be gone, with what to do about it, on whichever call finds out.
  *
  * **What is written down.** Opening and closing a session, in the audit log
  * under the agent's name. The commands themselves are in the box's own log,
@@ -95,6 +99,10 @@ class BoxTools(
     private val recipes: BoxRecipes,
     /** What a recipe's `{{var:name}}` reads for this agent; see [RecipeVariables]. */
     private val recipeVariables: RecipeVariables,
+    /** The line in front of a full box; see [BoxSlots]. */
+    private val slots: BoxSlots,
+    /** Which task a session works for and which branch it is on, for the box's page; see [BoxHolders]. */
+    private val holders: BoxHolders,
 ) {
 
     /** Offered while the agent holds any box label. */
@@ -159,7 +167,8 @@ class BoxTools(
         } catch (refused: Refused) {
             refuse(refused.message, refused.code)
         } catch (failed: BoxCallException) {
-            refuse(failed.message ?: "The box refused that", failed.code)
+            (if (failed.code == BoxSessionGone.NOT_FOUND) gone(args) else null)
+                ?: refuse(failed.message ?: "The box refused that", failed.code)
         } catch (broken: LinkageError) {
             /*
              * This server's own code would not load - a library replaced under it.
@@ -243,8 +252,30 @@ class BoxTools(
         resources.pids?.let { put("pids", it) }
     }
 
+    /**
+     * The session a call named is one its box no longer has. The record is put
+     * right - it read `ready` for ever otherwise - and the agent is told in
+     * words what happened and what to do, rather than orkbox's "No session
+     * ses_...", an id it was never shown.
+     */
+    private fun gone(args: JsonNode): String? {
+        val row = args.long("session")?.let { sessions.findByIdOrNull(it) } ?: return null
+        if (row.open || row.closedAt == null) {
+            remember(row, "stopped")
+            exposed.closed(row)
+            holders.forget(row)
+        }
+        return refuse(
+            "Box session ${row.id} no longer exists - box ${row.boxName} was restarted, or stopped the session long enough " +
+                "ago to have forgotten it. What was in it and not pushed is gone. Open a new one with $OPEN and carry on there.",
+            BoxSessionGone.NOT_FOUND,
+        )
+    }
+
     private fun open(agent: Agent, args: JsonNode, sessionId: Long?): String {
         val conversation = sessionId ?: throw Refused("A box session belongs to a conversation, and this call has none")
+        // A turn still in flight when its task was stopped: the task's sessions were closed with it, and it opens no more.
+        if (slots.taskOver(agent)) throw Refused("This task has ended, so no box session was opened for it", BoxSlots.STOPPED)
         val usable = boxes.usableBy(agent)
         val asked = args.text("box")
         val box = when {
@@ -279,11 +310,12 @@ class BoxTools(
                 "orknux.workspace" to agent.workspaceId.toString(),
                 "orknux.session" to conversation.toString(),
                 "orknux.agent" to (agent.id?.toString() ?: agent.name),
-            ),
+            ) + listOfNotNull(holders.taskOf(conversation)?.id?.let { BoxHolders.TASK to it.toString() }),
             source = gitUrl?.let { Source(GitSource(url = it, ref = args.text("git_ref"), depth = args.long("git_depth")?.toInt())) },
         )
         val client = boxes.client(box)
-        val opened = client.create(request)
+        // A full box is waited for, in line, rather than handed to the agent as a failure; see BoxSlots.
+        val opened = slots.opening(box, agent, conversation) { client.create(request) }
         val row = sessions.save(
             BoxSession(
                 workspaceId = agent.workspaceId,
@@ -307,6 +339,7 @@ class BoxTools(
             agent.name,
         )
         sessionLog.recordQuietly(row, client)
+        if (gitUrl != null && opened.status in OPEN_STATUSES) holders.branchSeen(row, client, "git clone", null)
         // Handed over with the session whatever the agent did first, so a box's Always recipes are read before any command is.
         val always = recipes.alwaysOn(box.id, agent)
         return answer(
@@ -566,10 +599,18 @@ class BoxTools(
             .filter { closed || it.open }
         return answer(
             mapOf(
-                "sessions" to rows.map { row ->
-                    val live = runCatching { clientFor(agent, row).session(row.remoteSessionId) }.getOrNull()
+                "sessions" to rows.mapNotNull { row ->
+                    val live = try {
+                        clientFor(agent, row).session(row.remoteSessionId)
+                    } catch (failed: BoxCallException) {
+                        // The box no longer has it - it restarted: said as stopped rather than listed as ready for ever.
+                        if (failed.code == BoxSessionGone.NOT_FOUND) remember(row, "stopped")
+                        null
+                    } catch (failed: Exception) {
+                        null
+                    }
                     live?.let { remember(row, it.status) }
-                    described(row, live)
+                    if (closed || row.open) described(row, live) else null
                 },
             ),
         )
@@ -583,6 +624,7 @@ class BoxTools(
         held.row.closedAt = OffsetDateTime.now()
         exposed.closed(held.row)
         history.forget(held.row)
+        holders.forget(held.row)
         remember(held.row, stopped.status)
         // And after it, for what stopping it finished.
         sessionLog.recordQuietly(held.row, held.client)
@@ -666,6 +708,7 @@ class BoxTools(
             }
         }
         touch(held)
+        holders.branchSeen(held.row, held.client, command ?: argv?.joinToString(" "), request.cwd)
         // The names the command was given, so a model reads the one that is set rather than guessing its case.
         val given = handed.named.sorted()
         return answer(
@@ -1632,7 +1675,7 @@ class BoxTools(
                     "image and the images a session may name, default and maximum limits (cpus, memoryMb, diskMb, pids), " +
                     "the container runtime (sysbox-runc means a session can run Docker of its own, with an image that has it), " +
                     "and freeSessions - how many more sessions may work on it now. Only sessions running a " +
-                    "command count; with none free, orkbox_open and a command in an idle session are refused until one finishes. Call it first to choose where to open a session.",
+                    "command count; with none free, orkbox_open waits in line for one and a command in an idle session is refused until one finishes. Call it first to choose where to open a session.",
             ),
             ToolSpec(
                 RECIPES,
@@ -1666,7 +1709,9 @@ class BoxTools(
                     "hand over for something that may take a while (trying an exposed port, answering you), give a " +
                     "longer idle_timeout_seconds here or raise it with orkbox_extend. The answer says the timeout. To read or search more than a handful of a repository's files, clone it here with " +
                     "git_url and use orkbox_search and orkbox_read rather than fetching files one at a time from a " +
-                    "code-hosting service: one clone answers every later search at once.",
+                    "code-hosting service: one clone answers every later search at once. On a box that is full this " +
+                    "call waits in line for a session - minutes, sometimes - rather than failing; if it gives up, carry " +
+                    "on with what needs no box and call it again later. A full box is not something to ask a person about.",
                 listOf(
                     text("box", "Which box, by name from orkbox_list. May be left out when you may use only one."),
                     text("runtime", "docker or local, where the box offers both; its default otherwise."),

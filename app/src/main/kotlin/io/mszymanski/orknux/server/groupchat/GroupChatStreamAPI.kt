@@ -51,6 +51,8 @@ class GroupChatStreamAPI(
     private val answering: GroupChatAgents,
     private val hub: GroupChatHub,
     private val readers: ReaderWatch,
+    /** A page following a channel is there, which is what @online counts. */
+    private val presence: io.mszymanski.orknux.server.live.WorkspacePresence,
     private val mapper: ObjectMapper,
     /** Whether this door is switched off in Admin -> Settings -> Modules. */
     private val pages: io.mszymanski.orknux.server.modules.ModuleSwitches,
@@ -81,6 +83,7 @@ class GroupChatStreamAPI(
                 if (runCatching { stream.send("state", state) }.isFailure) return@StreamingResponseBody
                 val gone = AtomicBoolean(false)
                 var checked = System.nanoTime()
+                presence.seen(group.workspaceId, reader)
                 readers.whileReading(stream, gone = { gone.set(true) }) {
                     while (!gone.get() && hub.registered(id, queue)) {
                         /*
@@ -92,6 +95,8 @@ class GroupChatStreamAPI(
                          */
                         if (System.nanoTime() - checked >= ACCESS_CHECK_NANOS) {
                             checked = System.nanoTime()
+                            // Followed and still open: online, as a tab in view says it is.
+                            presence.seen(group.workspaceId, reader)
                             if (!stillMember(group, reader, asker)) {
                                 runCatching { stream.send("removed", mapOf<String, Any>()) }
                                 break

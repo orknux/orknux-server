@@ -54,6 +54,8 @@ class BoxAPI(
     private val recipes: BoxRecipes,
     /** A conversation's box sessions are its family's: an asker's and the subagents' it asked. */
     private val family: io.mszymanski.orknux.server.llm.SessionFamily,
+    /** Which task a session works for, for the box's page; see [BoxHolders]. */
+    private val holders: BoxHolders,
 ) {
 
     // ------------------------------------------------------------------ boxes
@@ -104,6 +106,8 @@ class BoxAPI(
             }
         }
         val byRemoteId = held.orEmpty().associateBy { it.id }
+        // Looked up once per conversation: a task's agent and the agents it asked open many sessions in one.
+        val tasksOf = HashMap<Long, io.mszymanski.orknux.server.task.Task?>()
         val ours = recorded.map { row ->
             val live = byRemoteId[row.remoteSessionId]
             val status = when {
@@ -114,7 +118,9 @@ class BoxAPI(
                 held != null -> remembered(row, "stopped")
                 else -> row.status
             }
-            BoxRemoteSessionView.of(row, status, live, mapper)
+            // Who holds it is asked only of a session that still holds a place - which is what the question is for.
+            val task = if (status in OPEN_STATUSES) tasksOf.getOrPut(row.llmSessionId) { holders.taskOf(row.llmSessionId) } else null
+            BoxRemoteSessionView.of(row, status, live, mapper, task)
         }
         val known = recorded.map { it.remoteSessionId }.toSet()
         val others = held.orEmpty().filter { it.id !in known }.map { BoxRemoteSessionView.of(it, mapper) }
@@ -885,10 +891,24 @@ data class BoxRemoteSessionView(
     val orknuxSessionUrl: String? = null,
     val agentName: String? = null,
     val active: Boolean = status in OPEN_STATUSES,
+    /** The task it works for, where a task's agent - or one that agent asked - opened it and it is still open. */
+    val taskId: Long? = null,
+    val taskTitle: String? = null,
+    val taskStatus: String? = null,
+    /** That task's page; relative, since the browser follows it. */
+    val taskUrl: String? = null,
+    /** The branch its clone is on, as last seen after a git command: the box's `orknux.branch` label. */
+    val branch: String? = null,
 ) {
     companion object {
         /** A session recorded here: the box's own account of it where [live] is one, the record otherwise. */
-        fun of(row: BoxSession, status: String, live: SessionDto?, mapper: ObjectMapper) = BoxRemoteSessionView(
+        fun of(
+            row: BoxSession,
+            status: String,
+            live: SessionDto?,
+            mapper: ObjectMapper,
+            task: io.mszymanski.orknux.server.task.Task? = null,
+        ) = BoxRemoteSessionView(
             id = row.remoteSessionId,
             status = status,
             runtime = live?.runtime,
@@ -902,6 +922,11 @@ data class BoxRemoteSessionView(
             orknuxSessionId = row.llmSessionId,
             orknuxSessionUrl = "/workspace/${row.workspaceId}/sessions/${row.llmSessionId}?box=${row.id}",
             agentName = row.agentName,
+            taskId = task?.id,
+            taskTitle = task?.title,
+            taskStatus = task?.status?.name,
+            taskUrl = task?.let { "/workspace/${it.workspaceId}/tasks/${it.id}" },
+            branch = live?.labels?.get(BoxHolders.BRANCH),
         )
 
         /** A session the box holds that nobody here opened. */
@@ -916,6 +941,7 @@ data class BoxRemoteSessionView(
             expiresAt = session.expiresAt,
             runningExecutions = session.executions.running,
             totalExecutions = session.executions.total,
+            branch = session.labels[BoxHolders.BRANCH],
         )
     }
 }

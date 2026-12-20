@@ -37,7 +37,24 @@ data class GroupSaid(
     val quote: GroupQuote? = null,
     /** The pictures and files it came with, oldest first; empty for a message of words alone. */
     val attachments: List<ChatAttachment> = emptyList(),
+    /** The group mention it made - @all or @online - or null. */
+    val groupMention: GroupMention? = null,
+    /** Who that mention reached when it was said; empty for a message that made none. */
+    val reached: List<GroupReached> = emptyList(),
 )
+
+/**
+ * A mention that names a group of the channel's members rather than one of them. `@all` is everybody in the
+ * channel, people and agents; `@online` is those of them online now - a person with the workspace open or an MCP
+ * client connected (see [io.mszymanski.orknux.server.live.WorkspacePresence]), an agent that is enabled.
+ *
+ * They are for notifying people: each person reached is told as a mention tells them, and an agent reached does
+ * not answer unless the channel's [GroupChat.groupMentionsAskAgents] is on.
+ */
+enum class GroupMention(val word: String) { ALL("all"), ONLINE("online") }
+
+/** One member a group mention reached: a person by [username], or an agent by [agentId]; [name] as they were called then. */
+data class GroupReached(val username: String?, val agentId: Long?, val name: String)
 
 /**
  * The message a line answers, as it is drawn on a card above the line: who said it, when, and what -
@@ -98,6 +115,8 @@ class GroupChats(
     /** The rows of what was attached to a message; the bytes are [store]'s, as a chat's are. */
     private val attached: ChatAttachmentRepository,
     private val store: AttachmentStore,
+    /** Who is online, for @online. */
+    private val presence: io.mszymanski.orknux.server.live.WorkspacePresence,
 ) {
 
     private val writing = TransactionTemplate(transactions)
@@ -330,6 +349,8 @@ class GroupChats(
                 at = line?.saidAt,
                 quote = line?.let { quoteOf(it, said.size, who) },
                 attachments = files[at].orEmpty(),
+                groupMention = line?.groupMention?.let { word -> GroupMention.entries.firstOrNull { it.name == word } },
+                reached = line?.groupReached?.let(::reachedFrom).orEmpty(),
             )
         }
     }
@@ -416,6 +437,60 @@ class GroupChats(
     }
 
     /**
+     * Who [mention] reaches in [group] when [author] - a person, or an agent - says it: every member but the author;
+     * for @online only the people online now in the channel's workspace and the agents that are enabled. Read when
+     * the message is said and kept with it, because who was online is a fact of that moment.
+     */
+    fun reachOf(group: GroupChat, mention: GroupMention, author: String?, authorAgent: Long?): List<GroupReached> {
+        val online = mention == GroupMention.ONLINE
+        return membersOf(requireNotNull(group.id)).mapNotNull { member ->
+            val person = member.userId
+            when {
+                person != null -> {
+                    if (person.equals(author, ignoreCase = true)) return@mapNotNull null
+                    if (online && !presence.online(group.workspaceId, person)) return@mapNotNull null
+                    GroupReached(person, null, nameOf(person))
+                }
+                else -> {
+                    val id = member.agentId ?: return@mapNotNull null
+                    if (id == authorAgent) return@mapNotNull null
+                    val agent = agents.findByIdOrNull(id) ?: return@mapNotNull null
+                    if (online && !agent.enabled) return@mapNotNull null
+                    GroupReached(null, id, agent.name)
+                }
+            }
+        }
+    }
+
+    /** What @all and @online would reach for the caller now, for the composer's hint: how many people and agents, each. */
+    fun reachCounts(group: GroupChat): Map<GroupMention, Int> =
+        GroupMention.entries.associateWith { reachOf(group, it, currentUser(), null).size }
+
+    /** Sets whether @all and @online also ask the agents of [group] to answer. */
+    fun setGroupMentionsAskAgents(group: GroupChat, on: Boolean): GroupChat {
+        group.groupMentionsAskAgents = on
+        return groups.save(group)
+    }
+
+    /**
+     * Tells each person [said]'s group mention reached, as a mention tells the person it names: their bell, and the
+     * mail or the phone where they chose those. Never the author. An agent reached gets no bell; whether it
+     * answers is [GroupChatAgents.heard]'s question and the channel's setting.
+     */
+    fun notifyGroupMention(group: GroupChat, said: GroupSaid) {
+        val mention = said.groupMention ?: return
+        said.reached.mapNotNull { it.username }.filterNot { it.equals(said.userId, ignoreCase = true) }.forEach { to ->
+            desk.note(
+                workspaceId = group.workspaceId,
+                actor = said.authorName,
+                says = "${said.authorName} mentioned @${mention.word} in ${if (group.direct) "your conversation" else group.title}: ${said.content.take(NOTIFIED_LENGTH)}",
+                link = "/chat/group/${group.id}?message=${said.index}",
+                to = io.mszymanski.orknux.server.issue.NewsReader(io.mszymanski.orknux.server.issue.AssigneeKind.USER, to),
+            )
+        }
+    }
+
+    /**
      * Tells the person whose message [said] quotes, as a mention tells the person it names: their bell,
      * and the mail or the phone where they chose those. Not the one who wrote it - nobody is told of their
      * own reply - and not somebody no longer in the channel, who could not open it. An agent that was
@@ -469,6 +544,10 @@ class GroupChats(
                      * what - taken now, under the lock, so what is quoted is what the thread held when it
                      * was answered. Refused for a place nothing was said at.
                      */
+                    // A group mention: who it reaches is settled now, under the lock, and kept with the line.
+                    val made = groupMentionsIn(text)
+                    val groupMade = if (GroupMention.ALL in made) GroupMention.ALL else made.firstOrNull()
+                    val reachedNow = groupMade?.let { reachOf(group, it, userId, agentId) }.orEmpty()
                     val answered = replyTo?.let { at ->
                         if (at < 0 || at >= thread.size) throw GroupChatMessageNotFoundException(at)
                         val original = lines.findByGroupChatIdAndMessageIndex(groupId, at)
@@ -482,6 +561,8 @@ class GroupChats(
                             quoteAuthor = (original?.authorName ?: if (thread[at].messageType == MessageType.USER) "somebody" else "an agent").take(TITLE_LENGTH),
                             quoteText = if (words.length > QUOTE_LENGTH) words.take(QUOTE_LENGTH - 1) + "…" else words,
                             quoteAt = original?.saidAt,
+                            groupMention = groupMade?.name,
+                            groupReached = reachedNow.takeIf { groupMade != null }?.let(::reachedText),
                         )
                     }
                     /*
@@ -508,6 +589,8 @@ class GroupChats(
                         answered ?: GroupChatLine(
                             groupChatId = groupId, messageIndex = thread.size, userId = userId, agentId = agentId,
                             authorName = name.take(TITLE_LENGTH), saidAt = now,
+                            groupMention = groupMade?.name,
+                            groupReached = reachedNow.takeIf { groupMade != null }?.let(::reachedText),
                         ),
                     )
                     group.lastMessageAt = now
@@ -524,7 +607,13 @@ class GroupChats(
                         if (userId != null) it.seen = thread.size + 1
                         read(it, thread.size)
                     }
-                    GroupSaid(thread.size, text, userId, agentId, name, now, quote = replyTo?.let { at -> quoteOf(line, thread.size + 1, listOfNotNull(lines.findByGroupChatIdAndMessageIndex(groupId, at)).associateBy { it.messageIndex }) }, attachments = claimed)
+                    GroupSaid(
+                        thread.size, text, userId, agentId, name, now,
+                        quote = replyTo?.let { at -> quoteOf(line, thread.size + 1, listOfNotNull(lines.findByGroupChatIdAndMessageIndex(groupId, at)).associateBy { it.messageIndex }) },
+                        groupMention = groupMade,
+                        reached = reachedNow,
+                        attachments = claimed,
+                    )
                 },
             )
         }
@@ -648,6 +737,30 @@ class GroupChats(
 
         /** The combining keycap that makes 1️⃣ of a digit. */
         private const val KEYCAP = 0x20E3
+
+        /** `@all` or `@online`, whole and case-blind, after anything that cannot carry a name on, as a name's mention is. */
+        private val GROUP_MENTION = Regex("(^|[^\\w@])@(all|online)(?![\\w-])", RegexOption.IGNORE_CASE)
+
+        /** The group mentions [text] makes. */
+        fun groupMentionsIn(text: String): Set<GroupMention> =
+            GROUP_MENTION.findAll(text).map { found -> GroupMention.entries.first { it.word.equals(found.groupValues[2], ignoreCase = true) } }.toSet()
+
+        /** [reached] as the column keeps it: one line each, kind, id and name apart by tabs. */
+        fun reachedText(reached: List<GroupReached>): String = reached.joinToString("\n") {
+            val name = it.name.replace(Regex("[\\t\\r\\n]+"), " ")
+            if (it.username != null) "P\t${it.username}\t$name" else "A\t${it.agentId}\t$name"
+        }
+
+        /** What [reachedText] wrote, read back. */
+        fun reachedFrom(text: String): List<GroupReached> = text.lines().filter { it.isNotBlank() }.mapNotNull { row ->
+            val parts = row.split('\t', limit = 3)
+            if (parts.size < 3) return@mapNotNull null
+            when (parts[0]) {
+                "P" -> GroupReached(parts[1], null, parts[2])
+                "A" -> parts[1].toLongOrNull()?.let { GroupReached(null, it, parts[2]) }
+                else -> null
+            }
+        }
 
         /**
          * Which of [names] a message @-mentions, by the name's position in the
