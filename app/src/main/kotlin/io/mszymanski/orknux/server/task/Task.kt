@@ -125,6 +125,21 @@ enum class TaskRequestKind {
     QUESTION,
 }
 
+/**
+ * What a finished task delivered, as the agent said it in `task_done`.
+ *
+ * The issue it came from is moved on from this (#50): a pull request or a hand-over
+ * puts the issue in review, and the delivery is linked from the issue's thread. Written
+ * by the agent, so the server checks only its shape, never that the link is real.
+ */
+sealed interface TaskDelivery {
+    /** One or more pull requests, by their links. */
+    data class PullRequests(val urls: List<String>) : TaskDelivery
+
+    /** Handed over somewhere that is not a pull request, said in words. */
+    data class Handover(val where: String) : TaskDelivery
+}
+
 /** What a person decided about a request. */
 enum class TaskDecision {
     GRANTED,

@@ -21,6 +21,10 @@ have failed.
 
 - **A provider with no credits left is no longer treated as a rate limit.** OpenAI's 429 `insufficient_quota` ("You have no credits remaining"), Anthropic's "credit balance is too low" and Gemini's `RESOURCE_EXHAUSTED` with billing wording were waited out and asked again - five times, two minutes apart on a task - for something that cannot succeed until a person adds money. The call is now made once and fails for good, saying so ("OpenAI has no credits left for this key - add credits, then ask again.") with the provider's billing link where it gave one; a task stops waiting on it and a chat turn ends with it. A real rate limit - a 429 without that wording, or with a Retry-After - still waits and retries as before.
 
+### 🔧 Changed
+
+- **An issue's status follows the task started from it.** "Start by AI" moves the issue to In progress, and the status now moves on when the task ends, written by the server rather than left to the agent: a task that finishes with a delivery (`task_done` with `delivered`: a pull request's links, or a hand-over) moves the issue to Review with a comment linking what was delivered; one that is stopped, fails, or finishes with nothing delivered moves it back to Open with a comment saying its task ended without delivering. An issue a person has moved in the meantime is left where they put it. The briefing for issue work asks agents to report delivery this way. Review to Closed on merged pull requests is not done yet: a person closes the issue.
+
 ## 1.7.0
 
 ### ✨ Added

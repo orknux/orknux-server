@@ -70,6 +70,8 @@ class TaskService(
     private val workspaces: WorkspaceRepository,
     /** Where a box approved for a task is written to its agent, as a chat's approval writes one; see [approve]. A provider: it reaches far. */
     private val grantRequests: org.springframework.beans.factory.ObjectProvider<io.mszymanski.orknux.server.chat.GrantRequestTools>,
+    /** Moves the issue a stopped task came from; see [IssueTaskOutcome]. */
+    private val outcomes: IssueTaskOutcome,
 ) {
 
     /**
@@ -333,6 +335,7 @@ class TaskService(
         task.finishedAt = OffsetDateTime.now()
         tasks.save(task)
         task.sessionId?.let { sessions.note(it, "The task was stopped by $by.") }
+        outcomes.settle(task, null)
         return task
     }
 

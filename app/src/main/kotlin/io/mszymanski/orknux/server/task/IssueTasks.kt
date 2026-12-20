@@ -58,7 +58,7 @@ import java.time.OffsetDateTime
  *   the only cut that cannot do that, and saying how many were dropped stops the
  *   agent believing it has read everything.
  *
- * There is deliberately **no instruction here about what to do when finished**.
+ * The one instruction here about finishing is how to report what was delivered, because the issue's status is written from it (#50); the rest of finishing is `TaskLoop`'s.
  * `TaskLoop` already tells every task, every turn, to call `task_done` with a
  * summary and what its two other tools are for; a second set of instructions in
  * the prompt is a second set to drift from the first. The prompt is the problem.
@@ -77,6 +77,16 @@ object IssueTaskPrompt {
      */
     const val THREAD_BUDGET = 8_000
 
+    /**
+     * How to report delivery, so the issue's status can follow it (#50). The server writes the
+     * status from `task_done`, so an agent that does not say what it delivered leaves the issue
+     * back at open.
+     */
+    const val DELIVERY = "When you finish, call task_done and say what was delivered, so the issue can say what happened. " +
+        "For a pull request, pass delivered as {\"kind\": \"pr\", \"urls\": [\"<the link of each pull request>\"]}. " +
+        "For anything else you handed over, pass {\"kind\": \"handover\", \"where\": \"<where it is>\"}. " +
+        "Leave delivered out only when nothing was delivered: the issue then goes back to open."
+
     /** The whole issue, in the order somebody reading it would meet it. */
     fun of(issue: Issue): String = buildString {
         appendLine("Issue #${issue.number}: ${issue.title}")
@@ -89,6 +99,7 @@ object IssueTaskPrompt {
         appendLine(said.ifEmpty { "(nothing was written under the title)" })
 
         thread(issue)?.let { appendLine().append(it) }
+        appendLine().appendLine(DELIVERY)
     }
 
     /** The name the task carries, so a list of tasks says which issue each is. */
@@ -308,15 +319,10 @@ class IssueTaskStarter(
      * refusal above is what stops a button press quietly reopening work somebody
      * had finished.
      *
-     * **Nothing moves it back.** A task that fails, runs out of turns or is
-     * stopped leaves the issue exactly where the person who pressed the button
-     * put it, and that is the conservative answer rather than an oversight: the
-     * status is a person's statement about their own tracker, and a machine that
-     * reverted it hours later would be editing somebody's board while they were
-     * not looking - most often after they had already picked the work up
-     * themselves. The issue's room is told what became of the task by
-     * [TaskNewsDesk], which is the notification that is actually wanted, and
-     * whoever reads it can put the issue back if that is what they mean.
+     * **Moving it on is not done here.** When the task ends, [IssueTaskOutcome]
+     * moves the issue to Review or back to Open, from how the task ended (#50),
+     * and only while it is still in progress - a status a person has changed in
+     * the meantime is left alone.
      */
     private fun pickUp(issue: Issue, by: String) {
         val was = issue.status
