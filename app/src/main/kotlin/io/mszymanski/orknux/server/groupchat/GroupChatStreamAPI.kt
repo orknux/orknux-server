@@ -65,6 +65,7 @@ class GroupChatStreamAPI(
         response.setHeader("X-Accel-Buffering", "no")
         val reader = chats.currentUser()
         val asker = SecurityContextHolder.getContext()
+        ServerSentEvents.open(response)
         return StreamingResponseBody { _ ->
             val stream = ServerSentEvents(response, mapper)
             // Listening before the state is read, so nothing falls between the two; a frame in both is numbered, and drawn once.

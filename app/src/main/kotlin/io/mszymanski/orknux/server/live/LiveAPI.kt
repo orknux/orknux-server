@@ -69,6 +69,7 @@ class LiveAPI(
         response.setHeader("Cache-Control", "no-cache, no-transform")
         response.setHeader("X-Accel-Buffering", "no")
 
+        ServerSentEvents.open(response)
         return StreamingResponseBody { _ ->
             val sse = ServerSentEvents(response, mapper)
             val seat = rooms.join(key, viewer, login)

@@ -20,6 +20,7 @@ have failed.
 ### 🐛 Fixed
 
 - **A provider with no credits left is no longer treated as a rate limit.** OpenAI's 429 `insufficient_quota` ("You have no credits remaining"), Anthropic's "credit balance is too low" and Gemini's `RESOURCE_EXHAUSTED` with billing wording were waited out and asked again - five times, two minutes apart on a task - for something that cannot succeed until a person adds money. The call is now made once and fails for good, saying so ("OpenAI has no credits left for this key - add credits, then ask again.") with the provider's billing link where it gave one; a task stops waiting on it and a chat turn ends with it. A real rate limit - a 429 without that wording, or with a Retry-After - still waits and retries as before.
+- **A live stream no longer fails to open now and then.** A chat's answer, a task's page, a group chat, a live editor and a workflow's live room each open a stream whose first frame was written by one thread while another was still writing the response's security headers; most of the time a header went out twice, and occasionally the connection was closed with no answer at all. The response is now committed before the stream is handed over, so its headers are written once.
 
 ## 1.7.0
 
