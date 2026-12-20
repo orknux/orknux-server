@@ -1,0 +1,27 @@
+{
+  "exported_at": "2026-11-02T09:14:22Z",
+  "plan": "pro",
+  "conversations_memory": "Ola wants answers in three sentences or fewer, and asks for the command rather than a description of it.",
+  "project_memories": {
+    "Home": {
+      "type": "project",
+      "content": "The Orknux server at home runs on the box at 192.168.0.190, port 8070. Backups go to the NAS on Sundays."
+    },
+    "Garden": {
+      "type": "project",
+      "content": "Two raised beds, tomatoes on the south side. Watering on Tuesday and Friday."
+    }
+  },
+  "memories": [
+    {
+      "title": "Coffee",
+      "type": "user",
+      "content": "Two flat whites a day, before eleven. Never after lunch."
+    },
+    {
+      "title": "Travel",
+      "type": "reference",
+      "content": "Window seat, no checked bag, hotel near a train station."
+    }
+  ]
+}
