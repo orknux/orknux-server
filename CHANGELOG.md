@@ -15,6 +15,12 @@ released together, under one version, and a reader who has to hold two
 changelogs side by side to work out what a release contains is a reader we
 have failed.
 
+## Unreleased
+
+### 🐛 Fixed
+
+- **A task's log said a person's answer was something the task asked:** the line an answer to a task's question left in "What it is doing" read as `ASKED · task` - the word describing the agent's act rather than the person's, and the machinery's name where theirs belongs. An answer, a Say something message and the prompt are now drawn as what a person said, labelled Answered, Said and Prompt, and the server records an answer and an approval under the name of whoever gave it rather than under `task`, as a message sent unasked for already was.
+
 ## 1.7.0
 
 ### ✨ Added

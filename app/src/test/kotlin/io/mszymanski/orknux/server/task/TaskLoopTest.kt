@@ -314,6 +314,49 @@ class TaskLoopTest(
     }
 
     /**
+     * Who an answer is recorded as coming from. Issue #23.
+     *
+     * The loop signs its own lines `task`, and the answer used to be written
+     * under that signature. The transcript then read as the task having asked
+     * its own question, and its page - which names whoever spoke every line -
+     * showed `task` where the person’s name belongs. A person’s words are
+     * signed with the person, exactly as a message they sent unasked for has
+     * always been.
+     *
+     * Whoever answers is deliberately not whoever started the task: the field
+     * pinned here is the answer, not the ownership of the task.
+     */
+    @Test
+    fun `an answer is recorded under the name of whoever gave it`() {
+        val taskId = taskFor(serve { body ->
+            if (body.contains("Email it to ops@example.com")) {
+                finishing("Sent it to ops.")
+            } else {
+                calling("task_ask", """{\"question\":\"Where should I put the report?\"}""")
+            }
+        })
+
+        assertThat(loop.advance(taskId)).isInstanceOf(TaskTurn.Parked::class.java)
+        val asked = requireNotNull(requests.findFirstByTaskIdAndDecisionIsNullOrderByAskedAtAscIdAsc(taskId))
+        assertThat(asked.kind).isEqualTo(TaskRequestKind.QUESTION)
+
+        service.answer(requireNotNull(asked.id), "Email it to ops@example.com", "bob")
+
+        assertThat(loop.advance(taskId)).isEqualTo(TaskTurn.Over)
+        val task = requireNotNull(tasks.findByIdOrNull(taskId))
+        assertThat(task.status).isEqualTo(TaskStatus.DONE)
+
+        val lines = events.findAll()
+            .filter { it.sessionId == task.sessionId && it.kind == LlmSessionEventKind.USER }
+            .sortedBy { it.id }
+        assertThat(lines.single { it.content == "Email it to ops@example.com" }.actor).isEqualTo("bob")
+        // And the prompt still belongs to whoever started it: both of these are
+        // a person’s line, and neither of them is the loop speaking.
+        assertThat(lines.single { it.content == PROMPT }.actor).isEqualTo("alice")
+        assertThat(lines.map { it.actor }).doesNotContain("task")
+    }
+
+    /**
      * The ceiling, which is the whole reason there is one.
      *
      * An agent that never says it is done is stopped and the reason is legible.
