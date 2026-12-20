@@ -39,6 +39,7 @@ class AgentExceptionResolver : DataFetcherExceptionResolverAdapter() {
             is SkillCatalogNameTakenException,
             is SkillCatalogNameInvalidException,
             is SkillCatalogInUseException,
+            is SkillCatalogLastException,
             is ToolInUseException,
             is ImportNameInvalidException,
             is ImportNameTakenException,

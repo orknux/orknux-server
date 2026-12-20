@@ -40,6 +40,7 @@ have failed.
 - **A task may take 5000 turns by default** (was 40), so honest long work is not stopped by the count; its working time still bounds it. A workspace's own limit, and `ORKNUX_TASK_MAX_TURNS`, still win.
 - **The Tasks list refreshes itself every 5 seconds** unless you chose otherwise.
 - **An agent that asks for a grant now watches for it:** after asking for a tool, a connection or a box, it is told to set a watcher on what it still lacks - every 5 minutes, for up to 4 hours - and to carry on as soon as it is granted, or say nobody granted it. Both numbers are settings (`ORKNUX_TUNING_GRANT_WATCH_EVERY_MINUTES`, `ORKNUX_TUNING_GRANT_WATCH_HOURS`).
+- **Every workspace starts with a skill catalog of its own, Workspace skills:** a new workspace is made with it, so the Skills page lists it instead of saying "No catalogs yet." and a skill written in Orknux has somewhere to go. **Existing workspaces gain a catalog:** the update adds one, made by the system and noted in the audit log, to every workspace that has no skill catalog at all; a workspace that already has catalogs keeps them as they are and gets nothing. It is renamed and deleted like any other, except that the last catalog of a workspace cannot be deleted (the page says so, and says to add another first). A skill made with no catalog named - on the page or with `orknux_create_skill` - goes into it, and a new agent is granted it with the plugins' catalogs; agents that already exist are left as they are.
 
 ### 🐛 Fixed
 

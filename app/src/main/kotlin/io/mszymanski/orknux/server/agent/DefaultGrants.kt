@@ -26,6 +26,7 @@ class DefaultGrants(
     private val agents: AgentRepository,
     private val memoryCatalogs: MemoryCatalogRepository,
     private val pluginSkills: PluginSkills,
+    private val ownSkills: WorkspaceSkillCatalog,
     private val auditRecorder: WorkspaceAuditRecorder,
     private val connections: io.mszymanski.orknux.connector.connection.WorkspaceConnectionRepository,
     private val exemptions: org.springframework.beans.factory.ObjectProvider<GrantExemptions>,
@@ -48,6 +49,14 @@ class DefaultGrants(
     /** Every plugin's skill catalog, for a new agent; the server's own skills reach it another way. */
     fun pluginSkillCatalogs(): MutableList<String> =
         pluginSkills.catalogs().map { it.name }.filter { it != BuiltInSkills.CATALOG }.distinct().toMutableList()
+
+    /**
+     * The skill catalogs a new agent of [workspaceId] starts with: every
+     * plugin's, and the workspace's own flagged catalog - only a flagged one,
+     * never a catalog standing in for it by name.
+     */
+    fun skillCatalogsFor(workspaceId: Long): MutableList<String> =
+        (pluginSkillCatalogs() + listOfNotNull(ownSkills.flagged(workspaceId)?.name)).distinct().toMutableList()
 
     /** A memory catalog just made in [workspaceId], granted to the agents already there. */
     @Transactional

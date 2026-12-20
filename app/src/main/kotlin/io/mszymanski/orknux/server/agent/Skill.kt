@@ -176,9 +176,25 @@ class SkillCatalog(
 
     @Column(name = "created_by", nullable = false, length = 120)
     val createdBy: String = "",
+
+    /**
+     * The catalog a skill goes into when nobody names one, and the one a new
+     * agent is granted: the workspace's own, which arrives with it. A flag and
+     * not the name, so renaming it does not lose it. See [WorkspaceSkillCatalog].
+     */
+    @Column(name = "is_default", nullable = false)
+    var isDefault: Boolean = false,
 )
 
 interface SkillCatalogRepository : JpaRepository<SkillCatalog, Long> {
+
+    /** The flagged catalog of the workspace, the oldest where more than one is. */
+    @org.springframework.data.jpa.repository.Query(
+        "select c from SkillCatalog c where c.workspaceId = :workspaceId and c.isDefault = true order by c.id",
+    )
+    fun findDefaults(@org.springframework.data.repository.query.Param("workspaceId") workspaceId: Long): List<SkillCatalog>
+
+    fun countByWorkspaceId(workspaceId: Long): Long
 
     fun findByWorkspaceIdOrderByNameAsc(workspaceId: Long): List<SkillCatalog>
 
@@ -277,6 +293,21 @@ class SkillCatalogNameTakenException(val name: String) :
 }
 
 class SkillCatalogNameInvalidException : RuntimeException("A skill catalog needs a name")
+
+/**
+ * The last skill catalog a workspace has, asked to be deleted.
+ *
+ * Said rather than quietly ignored, and it names the way out: another catalog
+ * to make first, or a rename for somebody who only dislikes the name. A
+ * workspace with none has nowhere to write a skill and nothing to grant.
+ */
+class SkillCatalogLastException(val name: String) : RuntimeException(
+    "$name is the only skill catalog this workspace has, so it cannot be deleted. " +
+        "Add another catalog first, or rename it.",
+), Refusal {
+
+    override val arguments get() = mapOf("name" to name)
+}
 
 class SkillNameTakenException(val name: String) :
     RuntimeException("A skill named \"$name\" already exists in this workspace"), Refusal {

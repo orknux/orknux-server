@@ -118,6 +118,7 @@ class WorkspaceDuplicator(
     @param:org.springframework.context.annotation.Lazy
     private val secrets: io.mszymanski.orknux.connector.security.SecretReferences,
     private val designCatalogs: io.mszymanski.orknux.server.design.DesignCatalogs,
+    private val skillCatalog: io.mszymanski.orknux.server.agent.WorkspaceSkillCatalog,
     private val headerVariables: HeaderVariableNames,
     private val chatHistory: ChatHistoryTransfer,
     private val feedTransfer: FeedTransfer,
@@ -348,6 +349,8 @@ class WorkspaceDuplicator(
         log.info("Copy of {} into {}: workspace created", from, into)
         // Design's General catalogs come with any workspace; nothing drawn is copied into them.
         step(wait) { designCatalogs.ensureDefaults(into) }
+        // And its own skill catalog, which the skills copied in are put beside or into by name.
+        step(wait) { skillCatalog.ensure(into) }
 
         val counts = linkedMapOf<String, Int>()
         val problems = origin.caveats().toMutableList()
