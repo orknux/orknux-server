@@ -72,6 +72,8 @@ class TaskService(
     private val grantRequests: org.springframework.beans.factory.ObjectProvider<io.mszymanski.orknux.server.chat.GrantRequestTools>,
     /** The turn a task is taking, pulled when it is stopped; see [TaskHangups]. */
     private val hangups: TaskHangups,
+    /** Moves the issue a stopped task came from; see [IssueTaskOutcome]. */
+    private val outcomes: IssueTaskOutcome,
 ) {
 
     /**
@@ -337,6 +339,7 @@ class TaskService(
         // After the row says STOPPED, so the turn that comes back reads that and ends.
         hangups.hangUp(taskId)
         task.sessionId?.let { sessions.note(it, "The task was stopped by $by.") }
+        outcomes.settle(task, null)
         return task
     }
 

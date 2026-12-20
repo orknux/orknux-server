@@ -70,6 +70,10 @@ have failed.
 - **A task's log said a person's answer was something the task asked:** the line an answer to a task's question left in "What it is doing" read as `ASKED · task` - the word describing the agent's act rather than the person's, and the machinery's name where theirs belongs. An answer, a Say something message and the prompt are now drawn as what a person said, labelled Answered, Said and Prompt, and the server records an answer and an approval under the name of whoever gave it rather than under `task`, as a message sent unasked for already was.
 - **`orknux_create_agent` and `orknux_update_agent` take a list of connections, MCP servers, agents to ask and tools as a JSON array, as text or as one value.** A JSON array sent as text was read as one name, so `connections: ["Orknux GitHub (plugin)"]` was refused as "There is no connection called [...] here", which pointed at the wrong name rather than the wrong shape. An unknown entry is now named on its own.
 
+### 🔧 Changed
+
+- **An issue's status follows the task started from it.** "Start by AI" moves the issue to In progress, and the status now moves on when the task ends, written by the server rather than left to the agent: a task that finishes with a delivery (`task_done` with `delivered`: a pull request's links, or a hand-over) moves the issue to Review with a comment linking what was delivered; one that is stopped, fails, or finishes with nothing delivered moves it back to Open with a comment saying its task ended without delivering. An issue a person has moved in the meantime is left where they put it. The briefing for issue work asks agents to report delivery this way. Review to Closed on merged pull requests is not done yet: a person closes the issue.
+
 ## 1.7.0
 
 ### ✨ Added

@@ -8,6 +8,7 @@ import io.mszymanski.orknux.server.chat.AgentRoundHalted
 import io.mszymanski.orknux.server.chat.ToolShed
 import io.mszymanski.orknux.server.workflow.DrawToolParameters
 import org.springframework.stereotype.Service
+import tools.jackson.databind.JsonNode
 import tools.jackson.databind.ObjectMapper
 
 /**
@@ -147,7 +148,7 @@ class TaskTools(
                 }
             }
 
-            DONE -> throw TaskFinished(argument(call, "summary").orEmpty().ifBlank { "The work is finished." })
+            DONE -> finishing(call)
 
             ASK -> {
                 val question = argument(call, "question")
@@ -371,6 +372,30 @@ class TaskTools(
             )
         }
 
+        /**
+         * The agent said it finished, and what it delivered.
+         *
+         * `delivered` is read when it is given; a value that is not one of the two shapes is
+         * refused rather than dropped, because a dropped delivery would move the issue back to
+         * open for work that was handed over.
+         */
+        private fun finishing(call: ToolCall): String {
+            val node = runCatching { mapper.readTree(call.arguments).path("delivered") }.getOrNull()
+            val given = node != null && !node.isMissingNode && !node.isNull
+            val delivered = node?.takeIf { given }?.let(::deliveryOf)
+            if (given && delivered == null) return refuse(BAD_DELIVERY)
+            throw TaskFinished(argument(call, "summary").orEmpty().ifBlank { "The work is finished." }, delivered)
+        }
+
+        private fun deliveryOf(node: JsonNode): TaskDelivery? = when (node.path("kind").stringValue()) {
+            "pr" -> node.path("urls").takeIf { it.isArray }
+                ?.mapNotNull { it.stringValue()?.trim()?.takeIf(String::isNotEmpty) }
+                ?.takeIf { it.isNotEmpty() }
+                ?.let { TaskDelivery.PullRequests(it) }
+            "handover" -> node.path("where").stringValue()?.trim()?.takeIf(String::isNotEmpty)?.let { TaskDelivery.Handover(it) }
+            else -> null
+        }
+
         private fun park(
             kind: TaskRequestKind,
             capability: TaskCapability?,
@@ -390,6 +415,10 @@ class TaskTools(
         private const val BOX_PREFIX = io.mszymanski.orknux.server.chat.GrantRequestTools.BOX_PREFIX
 
         const val DONE = "task_done"
+
+        /** Said when `delivered` is given and is neither shape: the agent is asked to send it again. */
+        const val BAD_DELIVERY = "delivered takes kind pr with urls, or kind handover with where, such as " +
+            "{\"kind\": \"pr\", \"urls\": [\"https://...\"]}. Call task_done again with that, or leave delivered out."
         const val ASK = "task_ask"
         const val PERMISSION = "task_request_permission"
         const val DRAW = "task_draw_picture"
@@ -440,6 +469,20 @@ class TaskTools(
                         "write without calling a tool is recorded as progress and you will be asked to carry on.",
                 parameters = listOf(
                     ToolParameterSpec("summary", "What you did, and where the result is.", required = true),
+                    ToolParameterSpec(
+                        "delivered",
+                        "What the work delivered, when it did: {\"kind\": \"pr\", \"urls\": [...]} for pull requests, " +
+                            "or {\"kind\": \"handover\", \"where\": \"...\"} for anything else. Left out when nothing was delivered.",
+                        required = false,
+                        schema = mapOf(
+                            "type" to "object",
+                            "properties" to mapOf(
+                                "kind" to mapOf("type" to "string", "enum" to listOf("pr", "handover")),
+                                "urls" to mapOf("type" to "array", "items" to mapOf("type" to "string")),
+                                "where" to mapOf("type" to "string"),
+                            ),
+                        ),
+                    ),
                 ),
             ),
             ToolSpec(
@@ -520,7 +563,7 @@ class TaskTools(
  * @param summary what it wants whoever asked to read, which becomes the task's
  *   outcome.
  */
-class TaskFinished(val summary: String) : AgentRoundHalted(summary)
+class TaskFinished(val summary: String, val delivered: TaskDelivery? = null) : AgentRoundHalted(summary)
 
 /**
  * The agent stopped to ask for something.

@@ -89,6 +89,8 @@ class TaskLoop(
     private val shutdown: TaskShutdown,
     /** Where a task's last word was written, to tell a task a restart left behind. */
     private val sessionRows: io.mszymanski.orknux.server.llm.LlmSessionRepository,
+    /** Moves the issue a task came from when the task ends; see [IssueTaskOutcome]. */
+    private val outcomes: IssueTaskOutcome,
 ) {
 
     /**
@@ -143,7 +145,7 @@ class TaskLoop(
              */
             // The model was reached to call task_done, so any run of waits for it is over.
             reached(task)
-            reconsider(task) ?: end(task, TaskStatus.DONE, "finished", finished.summary)
+            reconsider(task) ?: end(task, TaskStatus.DONE, "finished", finished.summary, finished.delivered)
         } catch (unrunnable: TaskNotRunnableException) {
             // The agent was deleted, switched off, or its model is gone. Not
             // something another turn will fix, and not a failure of the model.
@@ -656,7 +658,13 @@ class TaskLoop(
      * The one place a task stops, so what is written down when it does cannot
      * differ between the six ways of getting here.
      */
-    private fun end(task: Task, status: TaskStatus, because: String, said: String?): TaskTurn {
+    private fun end(
+        task: Task,
+        status: TaskStatus,
+        because: String,
+        said: String?,
+        delivered: TaskDelivery? = null,
+    ): TaskTurn {
         task.status = status
         // Ended, so no run of waits for the model is still going on.
         task.modelRetries = 0
@@ -668,6 +676,10 @@ class TaskLoop(
         task.sessionId?.let {
             sessions.note(it, said?.let { summary -> "The task is finished. $summary" } ?: "The task stopped: $because")
         }
+        // The issue follows how the task ended (#50). Never allowed to be the reason the task
+        // did not end: it is over already, and an issue that could not be moved is one a person fixes.
+        runCatching { outcomes.settle(task, delivered) }
+            .onFailure { log.warn("Could not move the issue of task {} after it ended", task.id, it) }
         news.finished(task)
         return TaskTurn.Over
     }
