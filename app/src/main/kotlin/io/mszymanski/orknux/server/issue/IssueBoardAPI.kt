@@ -27,6 +27,7 @@ import java.time.OffsetDateTime
 @Controller
 class IssueBoardAPI(
     private val boards: IssueBoardRepository,
+    private val projects: IssueProjects,
     private val issues: IssueRepository,
     private val types: IssueTypeRepository,
     private val statuses: IssueStatusCatalogue,
@@ -41,9 +42,11 @@ class IssueBoardAPI(
 ) {
 
     @QueryMapping
-    fun issueBoards(@Argument workspaceId: Long): List<IssueBoardView> {
+    @Transactional(readOnly = true)
+    fun issueBoards(@Argument workspaceId: Long, @Argument projectId: Long?): List<IssueBoardView> {
         access.requireVisible(workspaceId)
-        return boards.findByWorkspaceIdOrderByNameAsc(workspaceId).map(::IssueBoardView)
+        val held = boards.findByWorkspaceIdOrderByNameAsc(workspaceId).filter { projectId == null || it.projectId == projectId }
+        return held.map(::view)
     }
 
     /** One board, drawn: a column per status, each with the cards the query finds in it. */
@@ -51,16 +54,16 @@ class IssueBoardAPI(
     @Transactional(readOnly = true)
     fun issueBoard(@Argument id: Long): IssueBoardDrawn {
         val board = boards.findByIdOrNull(id)?.takeIf { access.canSee(it.workspaceId) } ?: throw IssueBoardNotFoundException(id)
-        return drawn(board.workspaceId, board.query, IssueBoardView(board))
+        return drawn(board.workspaceId, board.projectId, board.query, view(board))
     }
 
     /** A query as typed: whether it reads, and how many issues it finds - for the editor, before anything is saved. */
     @QueryMapping
     @Transactional(readOnly = true)
-    fun checkIssueQuery(@Argument workspaceId: Long, @Argument query: String): IssueQueryCheck {
+    fun checkIssueQuery(@Argument workspaceId: Long, @Argument query: String, @Argument projectId: Long?): IssueQueryCheck {
         access.requireVisible(workspaceId)
         return try {
-            val (spec, _) = compiled(workspaceId, query)
+            val (spec, _) = compiled(workspaceId, projectId?.let { projects.inWorkspace(workspaceId, it)?.id ?: throw IssueProjectNotFoundException(it) }, query)
             IssueQueryCheck(valid = true, message = null, position = null, count = issues.count(spec).toInt())
         } catch (refused: IssueQueryInvalidException) {
             IssueQueryCheck(valid = false, message = refused.said, position = refused.position + 1, count = null)
@@ -68,28 +71,39 @@ class IssueBoardAPI(
     }
 
     @MutationMapping
-    fun createIssueBoard(@Argument workspaceId: Long, @Argument name: String, @Argument query: String): IssueBoardView {
-        access.requireVisible(workspaceId)
+    @Transactional
+    fun createIssueBoard(@Argument workspaceId: Long, @Argument name: String, @Argument query: String, @Argument projectId: Long?): IssueBoardView {
+        val workspace = access.requireVisible(workspaceId)
+        // Made from inside a project it asks for nothing more; from outside, it goes to the default one.
+        val project = projectId?.let { projects.inWorkspace(workspaceId, it) ?: throw IssueProjectNotFoundException(it) }
+            ?: projects.default(workspaceId, workspace.name)
         val named = name.trim().ifEmpty { throw IssueBoardNameInvalidException() }.take(NAME_MOST)
         if (boards.findByWorkspaceIdAndNameIgnoreCase(workspaceId, named) != null) throw IssueBoardNameTakenException(named)
-        compiled(workspaceId, query)
-        val saved = boards.save(IssueBoard(workspaceId = workspaceId, name = named, query = query.trim(), createdBy = me() ?: "system"))
-        audit.record(workspaceId, WorkspaceAuditCategory.WORKSPACE, "Board $named added")
-        return IssueBoardView(saved)
+        compiled(workspaceId, project.id, query)
+        val saved = boards.save(IssueBoard(workspaceId = workspaceId, name = named, query = query.trim(), projectId = project.id, createdBy = me() ?: "system"))
+        audit.record(workspaceId, WorkspaceAuditCategory.WORKSPACE, "Board $named added to project ${project.key}")
+        return view(saved)
     }
 
     @MutationMapping
-    fun updateIssueBoard(@Argument id: Long, @Argument name: String, @Argument query: String): IssueBoardView {
+    @Transactional
+    fun updateIssueBoard(@Argument id: Long, @Argument name: String, @Argument query: String, @Argument projectId: Long?): IssueBoardView {
         val board = boards.findByIdOrNull(id)?.takeIf { access.canSee(it.workspaceId) } ?: throw IssueBoardNotFoundException(id)
         val named = name.trim().ifEmpty { throw IssueBoardNameInvalidException() }.take(NAME_MOST)
         boards.findByWorkspaceIdAndNameIgnoreCase(board.workspaceId, named)?.takeIf { it.id != board.id }?.let { throw IssueBoardNameTakenException(named) }
-        compiled(board.workspaceId, query)
+        val projectWas = board.projectId
+        val project = projectId?.let { projects.inWorkspace(board.workspaceId, it) ?: throw IssueProjectNotFoundException(it) }
+        compiled(board.workspaceId, project?.id ?: board.projectId, query)
         board.name = named
         board.query = query.trim()
+        project?.let { board.projectId = it.id }
         board.updatedAt = OffsetDateTime.now()
         val saved = boards.save(board)
         audit.record(board.workspaceId, WorkspaceAuditCategory.WORKSPACE, "Board $named changed")
-        return IssueBoardView(saved)
+        if (project != null && project.id != projectWas) {
+            audit.record(board.workspaceId, WorkspaceAuditCategory.WORKSPACE, "Board $named moved to project ${project.key}")
+        }
+        return view(saved)
     }
 
     @MutationMapping
@@ -100,8 +114,15 @@ class IssueBoardAPI(
         return true
     }
 
-    private fun drawn(workspaceId: Long, query: String, board: IssueBoardView): IssueBoardDrawn {
-        val (spec, sort) = compiled(workspaceId, query)
+    private fun view(board: IssueBoard) = IssueBoardView(
+        board,
+        board.projectId?.let { projects.inWorkspace(board.workspaceId, it) }?.let {
+            IssueProjectRef(requireNotNull(it.id), it.key, it.name, it.color, it.icon, it.archived)
+        },
+    )
+
+    private fun drawn(workspaceId: Long, projectId: Long?, query: String, board: IssueBoardView): IssueBoardDrawn {
+        val (spec, sort) = compiled(workspaceId, projectId, query)
         val found = issues.findAll(spec, PageRequest.of(0, MOST_CARDS, sort))
         val names = assigneeNames(workspaceId, found.content.mapNotNull { it.assignee })
         val byStatus = found.content.groupBy { it.status }
@@ -118,8 +139,8 @@ class IssueBoardAPI(
      * workspace has not got - is only found while it is built, and found
      * inside the database call it said nothing a person could read.
      */
-    private fun compiled(workspaceId: Long, query: String): Pair<org.springframework.data.jpa.domain.Specification<Issue>, org.springframework.data.domain.Sort> {
-        val compiled = IssueQuery.parse(query).compile(scope(workspaceId))
+    private fun compiled(workspaceId: Long, projectId: Long?, query: String): Pair<org.springframework.data.jpa.domain.Specification<Issue>, org.springframework.data.domain.Sort> {
+        val compiled = IssueQuery.parse(query).compile(scope(workspaceId, projectId))
         val builder = entities.criteriaBuilder
         val dry = builder.createQuery(Issue::class.java)
         compiled.first.toPredicate(dry.from(Issue::class.java), dry, builder)
@@ -150,12 +171,14 @@ class IssueBoardAPI(
     }
 
     /** How the query's words become this workspace's statuses, types and people. */
-    private fun scope(workspaceId: Long): IssueQuery.Scope {
+    private fun scope(workspaceId: Long, boardProject: Long?): IssueQuery.Scope {
         val held = statuses.ensure(workspaceId)
         val typed = types.findByWorkspaceIdOrderByNameAsc(workspaceId)
         val asking = me()
         return object : IssueQuery.Scope {
             override val workspaceId = workspaceId
+            override val projectId = boardProject
+            override fun project(word: String) = projects.find(workspaceId, word)?.id
             override val zone = installation.workingZone()
             override val now: OffsetDateTime = OffsetDateTime.now()
             override fun status(word: String) =
@@ -192,9 +215,10 @@ class IssueBoardAPI(
     }
 }
 
-class IssueBoardView(board: IssueBoard) {
+class IssueBoardView(board: IssueBoard, val project: IssueProjectRef? = null) {
     val id: Long = requireNotNull(board.id)
     val workspaceId: Long = board.workspaceId
+    val projectId: Long? = board.projectId
     val name: String = board.name
     val query: String = board.query
     val createdBy: String = board.createdBy

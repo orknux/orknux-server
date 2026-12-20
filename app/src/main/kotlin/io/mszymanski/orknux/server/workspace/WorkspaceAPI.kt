@@ -60,6 +60,8 @@ class WorkspaceAPI(
     private val issueTypes: IssueTypeRepository,
     /** Where a new workspace's four issue statuses are written; see `createWorkspace`. */
     private val issueStatuses: IssueStatusCatalogue,
+    /** Where a new workspace's one project, named after it, is made; see `createWorkspace`. */
+    private val issueProjects: io.mszymanski.orknux.server.issue.IssueProjects,
     /** Where a new workspace's seven image size presets are written; see `createWorkspace`. */
     private val imageSizePresets: ImageSizePresetCatalogue,
     /** Where a new workspace's one memory catalog is made; see `createWorkspace`. */
@@ -299,6 +301,8 @@ class WorkspaceAPI(
          * with the same silence: they arrive with the workspace. Issue #428.
          */
         issueStatuses.ensure(requireNotNull(workspace.id))
+        /* And the project its issues and boards belong to, named after it: every issue is in exactly one. */
+        issueProjects.ensure(requireNotNull(workspace.id), workspace.name)
         /*
          * And the sizes an image node offers in its Preset menu, the same way:
          * a menu with nothing in it is a workspace setting nobody was told to

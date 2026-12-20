@@ -80,6 +80,8 @@ class IssueAPI(
     private val installation: InstallationSettings,
     /** What the workspace's statuses are, and which one a caller meant. */
     private val statuses: IssueStatusCatalogue,
+    /** Which project an issue is in, and the rules for putting it in one. */
+    private val projects: IssueProjects,
     /** Where a deleted issue is written down, files and all, before it goes. */
     private val issueBin: IssueBin? = null,
 ) {
@@ -117,6 +119,12 @@ class IssueAPI(
          * two are separate arguments and may be combined.
          */
         @Argument labels: List<String>?,
+        /**
+         * Only the issues in these projects, by id; absent is every project of the
+         * workspace. An id the workspace has no project under is refused rather
+         * than answered with nothing, for the reason an unknown type is.
+         */
+        @Argument projectIds: List<Long>?,
         @Argument page: Int?,
         @Argument size: Int?,
         @Argument order: IssueOrder?,
@@ -174,6 +182,7 @@ class IssueAPI(
                 search = search,
                 labels = labels.orEmpty().map { it.trim() }.filter { it.isNotEmpty() },
                 type = typeWanted(workspaceId, typeId),
+                projects = projectIds?.map { projects.inWorkspace(workspaceId, it)?.id ?: throw IssueProjectNotFoundException(it) },
             ),
             asked,
         )
@@ -272,6 +281,11 @@ class IssueAPI(
         val title = input.title?.trim().orEmpty()
         if (title.isEmpty()) throw IssueTitleInvalidException()
 
+        val workspace = access.requireVisible(workspaceId)
+        // Where it is filed: the project chosen, or the last used - the only one in a workspace that has one.
+        val project = input.projectId?.toLongOrNull()?.let { projects.forFiling(workspaceId, it) }
+            ?: projects.forFiling(workspaceId, workspace.name)
+
         val made = issues.save(
             Issue(
                 workspaceId = workspaceId,
@@ -280,6 +294,7 @@ class IssueAPI(
                 description = input.description?.trim()?.takeIf { it.isNotEmpty() },
                 status = input.status?.let { statuses.resolve(workspaceId, it).key } ?: statuses.initialOf(workspaceId),
                 type = typeFrom(workspaceId, input.typeId),
+                projectId = project.id,
                 reporter = currentUser(),
                 assignee = assigneeFrom(workspaceId, input),
                 labels = cleanLabels(input.labels),
@@ -333,6 +348,14 @@ class IssueAPI(
          */
         val typeWas = held.type?.name
         input.typeId?.let { held.type = typeFrom(held.workspaceId, it) }
+        /*
+         * Into another project, which changes the key it is drawn with and not its
+         * number. An archived project is not filed into; staying in one is fine.
+         */
+        val projectWas = held.projectId?.let { projects.inWorkspace(held.workspaceId, it) }
+        input.projectId?.toLongOrNull()?.takeIf { it != held.projectId }?.let { wanted ->
+            held.projectId = projects.forFiling(held.workspaceId, wanted).id
+        }
         val statusWas = held.status
         var statusChanged = false
         input.status?.let { asked ->
@@ -372,6 +395,11 @@ class IssueAPI(
         held.lastModifiedAt = OffsetDateTime.now()
         held.lastModifiedBy = currentUser()
         val saved = issues.save(held)
+        val projectNow = saved.projectId?.let { projects.inWorkspace(saved.workspaceId, it) }
+        if (projectNow != null && projectNow.id != projectWas?.id) {
+            audit.record(saved.workspaceId, WorkspaceAuditCategory.WORKSPACE, "Issue #${saved.number} moved to project ${projectNow.key}")
+            history.projectChanged(saved, projectWas?.key, projectNow.key, currentUser())
+        }
         if (handedOver) newsDesk.assigned(saved, currentUser())
         if (statusChanged) newsDesk.statusChanged(saved, currentUser())
         /*
@@ -635,6 +663,9 @@ class IssueAPI(
             id = requireNotNull(issue.id),
             workspaceId = issue.workspaceId,
             number = issue.number,
+            project = issue.projectId?.let { projects.inWorkspace(issue.workspaceId, it) }?.let {
+                IssueProjectRef(requireNotNull(it.id), it.key, it.name, it.color, it.icon, it.archived)
+            },
             title = issue.title,
             description = issue.description,
             status = issue.status,
@@ -1259,6 +1290,8 @@ data class IssueView(
     val id: Long,
     val workspaceId: Long,
     val number: Int,
+    /** The project it is in: its key is drawn beside the number, `ORK #28`. */
+    val project: IssueProjectRef?,
     val title: String,
     val description: String?,
     /** The key of one of the workspace's statuses; the page reads its label off the definitions. */
@@ -1422,6 +1455,12 @@ data class IssueInput(
     val labels: List<String>?,
     val assigneeKind: AssigneeKind?,
     val assigneeId: String?,
+    /**
+     * The project it is filed in. On creation, absent files it in the last project
+     * used (the only one, where there is one); afterwards, absent leaves it where
+     * it is and an id moves it, keeping its number.
+     */
+    val projectId: String? = null,
 )
 
 /**
