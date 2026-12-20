@@ -34,6 +34,8 @@ class IssueBin(
     private val observers: IssueObserverRepository,
     private val events: IssueEventRepository,
     private val statuses: IssueStatusCatalogue,
+    private val projects: IssueProjects,
+    private val workspaces: io.mszymanski.orknux.server.workspace.WorkspaceRepository,
     private val store: AttachmentStore,
     private val recycleBin: RecycleBin,
     private val mapper: ObjectMapper,
@@ -53,6 +55,7 @@ class IssueBin(
             "title" to issue.title,
             "description" to issue.description,
             "status" to issue.status,
+            "project" to issue.projectId?.let { projects.inWorkspace(issue.workspaceId, it)?.key },
             "type" to issue.type?.name,
             "reporter" to issue.reporter,
             "assigneeKind" to issue.assignee?.kind?.name,
@@ -139,6 +142,9 @@ class IssueBin(
                 title = tree.path("title").asString(),
                 description = tree.text("description"),
                 status = status,
+                // Its project where that still exists and is open to filing; otherwise where a new issue would go.
+                projectId = (tree.text("project")?.let { projects.find(workspaceId, it) }?.takeUnless { it.archived }
+                    ?: projects.forFiling(workspaceId, workspaces.findById(workspaceId).map { it.name }.orElse("Workspace"))).id,
                 type = tree.text("type")?.let { types.named(workspaceId, it) },
                 reporter = tree.text("reporter") ?: "system",
                 assignee = assigneeKind?.let { Assignee(it, tree.text("assigneeId")) },

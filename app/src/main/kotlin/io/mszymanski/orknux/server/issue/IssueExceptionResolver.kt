@@ -65,6 +65,20 @@ class IssueExceptionResolver : DataFetcherExceptionResolverAdapter() {
              * A board's: a query that does not read, or names what the
              * workspace has not got, says where; a name blank or taken.
              */
+            /*
+             * A project's: a key that is not letters or is taken, a name blank or
+             * taken, one that is archived, the last one open, one that holds issues.
+             */
+            is IssueProjectUnknownException,
+            is IssueProjectKeyInvalidException,
+            is IssueProjectKeyTakenException,
+            is IssueProjectNameInvalidException,
+            is IssueProjectNameTakenException,
+            is IssueProjectIconInvalidException,
+            is IssueProjectArchivedException,
+            is IssueProjectNoneOpenException,
+            is IssueProjectLastException,
+            is IssueProjectInUseException,
             is IssueQueryInvalidException,
             is IssueBoardNameInvalidException,
             is IssueBoardNameTakenException,
@@ -92,6 +106,7 @@ class IssueExceptionResolver : DataFetcherExceptionResolverAdapter() {
             is IssueTypeNotFoundException,
             is IssueStatusNotFoundException,
             is IssueBoardNotFoundException,
+            is IssueProjectNotFoundException,
             -> ErrorType.NOT_FOUND
 
             else -> return null

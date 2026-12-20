@@ -74,6 +74,7 @@ class IssueMoveAPI(
     private val newsDesk: IssueNewsDesk,
     private val reading: IssueAPI,
     private val statuses: IssueStatusCatalogue,
+    private val projects: IssueProjects,
 ) {
 
     /**
@@ -115,6 +116,14 @@ class IssueMoveAPI(
          * workspace that does not is where the move is refused.
          */
         held.type = held.type?.let { types.named(requireNotNull(destination.id), it.name) }
+
+        /*
+         * Its project is the one with the same key over there where there is one
+         * open to filing, and otherwise the destination's default: a project is a
+         * row in one workspace, so like the type it cannot travel as itself.
+         */
+        held.projectId = (held.projectId?.let { projects.inWorkspace(held.workspaceId, it) }?.let { projects.find(requireNotNull(destination.id), it.key) }
+            ?.takeUnless { it.archived } ?: projects.forFiling(requireNotNull(destination.id), destination.name)).id
 
         val was = held.number
         val files = attachments.findByIssueIdOrderByUploadedAtAsc(requireNotNull(held.id))

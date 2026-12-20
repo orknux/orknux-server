@@ -119,6 +119,19 @@ class Issue(
     @JoinColumn(name = "type_id")
     var type: IssueType? = null,
 
+    /**
+     * The project it belongs to: exactly one, always, though the column is
+     * nullable so that an older jar still runs on the schema (see the
+     * migration). The number above is per workspace and does not change when an
+     * issue moves from one project to another - the project's key is drawn
+     * beside it ("ORK #28"), it is not part of it.
+     *
+     * A bare id rather than a row, like [workspaceId]: the key and name are
+     * read from [IssueProjects] where they are drawn.
+     */
+    @Column(name = "project_id")
+    var projectId: Long? = null,
+
     /** The username that filed it, kept as a name so it survives them. */
     @Column(nullable = false, length = 120)
     val reporter: String,
@@ -209,6 +222,16 @@ interface IssueRepository : JpaRepository<Issue, Long>, JpaSpecificationExecutor
      */
     @Query("select i from Issue i join i.comments c where c.id = :commentId")
     fun findByCommentId(commentId: Long): Issue?
+
+    /** The project the workspace's newest issue is in, or null where it has none: where a new issue goes when nobody said. */
+    @Query(
+        "select i.projectId from Issue i where i.workspaceId = :workspaceId and i.projectId is not null " +
+            "order by i.number desc limit 1",
+    )
+    fun latestProjectId(workspaceId: Long): Long?
+
+    /** What archiving or deleting a project has to ask. */
+    fun countByProjectId(projectId: Long): Long
 
     /** The highest number used here, so the next one follows it. */
     @Query("select coalesce(max(i.number), 0) from Issue i where i.workspaceId = :workspaceId")
@@ -400,8 +423,14 @@ fun issueFilter(
      * nobody classified yet".
      */
     type: IssueTypeWanted = AnyType,
+    /** Only the issues in one of these projects, by id; null is every project, empty matches nothing. */
+    projects: Collection<Long>? = null,
 ): Specification<Issue> = Specification { root, query, builder ->
     val predicates = mutableListOf(builder.equal(root.get<Long>("workspaceId"), workspaceId))
+
+    projects?.let { held ->
+        predicates += if (held.isEmpty()) builder.disjunction() else root.get<Long>("projectId").`in`(held)
+    }
 
     status?.let { predicates += builder.equal(root.get<String>("status"), it) }
 
