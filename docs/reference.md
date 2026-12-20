@@ -455,6 +455,7 @@ allows, the variable is ignored and the default applies.
 | `ORKNUX_TUNING_LARGE_FILES_WAIT_SECONDS` | How long a large file waits for room in memory, in seconds. | `30` |
 | `ORKNUX_TUNING_ZIP_MB` | ZIP archives: the most their files may come to, in MB. | `25` |
 | `ORKNUX_TUNING_MEMORY_IMPORT_MB` | Memory imports: the most a file may hold, in MB. | `25` |
+| `ORKNUX_TUNING_SKILL_IMPORT_MB` | Skill imports: the most a file may hold, in MB. | `25` |
 | `ORKNUX_TUNING_ZIP_FILES_MOST` | ZIP archives: how many files one may hold, in items. | `50` |
 | `ORKNUX_TUNING_SQLITE_ROWS_MOST` | How many rows one SQLite query answers, in items. | `100` |
 | `ORKNUX_TUNING_SQLITE_ANSWER_CHARACTERS` | How much of a SQLite query's result one answer hands a model, in characters. | `60000` |

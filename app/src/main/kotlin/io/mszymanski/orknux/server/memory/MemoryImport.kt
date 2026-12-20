@@ -242,7 +242,7 @@ class MemoryImport(
         }
 
         /** The export guards a cell a spreadsheet would run with a leading apostrophe; reading it back takes the apostrophe off. */
-        private fun plainCell(value: String): String =
+        fun plainCell(value: String): String =
             if (value.length >= 2 && value[0] == '\'' && value[1] in CELL_GUARD) value.substring(1) else value
 
         /** The catalog an import writes, and what goes in it. */
