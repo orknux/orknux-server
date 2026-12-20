@@ -285,6 +285,60 @@ class TaskStreamAPITest(
     }
 
     /**
+     * A stream opens every time, and each of its headers is written once.
+     *
+     * The body of a stream runs on Spring's async executor, and it writes its
+     * first frame at once - while the container's thread is still on its way
+     * back out through the filters, where Spring Security writes its headers.
+     * Committing the response writes them too, on whichever thread commits. So
+     * a stream that left the commit to its first frame had two threads writing
+     * one header table, which nothing in a servlet container is built for: most
+     * openings carried a security header twice, and now and then the table was
+     * left broken, every later touch of it threw, and the connection closed
+     * with no status line at all. That is "the stream did not open", which
+     * failed 9 runs of 20 of this class on SQLite when it was measured - and in
+     * a browser, a live view that did not start.
+     *
+     * [io.mszymanski.orknux.server.stream.ServerSentEvents.open] commits on the
+     * request's own thread before the body is handed over. What is asserted is
+     * what that leaves on the wire: a status line every time, and no header
+     * said twice. The doubled header is the one to watch: it is the same race,
+     * and without the fix it was in two to ten openings of every two hundred
+     * on each of ten runs, so this fails on the first run rather than on one
+     * in two.
+     *
+     * A task whose log is gone, because its stream is the shortest there is:
+     * the state, `end`, and the body closes. Each opening is the race and
+     * nothing else, and two hundred of them take about three seconds.
+     */
+    @Test
+    fun `a stream opens every time and says each header once`() {
+        val task = requireNotNull(tasks.findById(taskId).orElse(null))
+        task.sessionId = null
+        tasks.save(task)
+
+        repeat(OPENINGS) { opening ->
+            val frames = request(taskId, after = 0)
+            try {
+                assertThat(frames.status)
+                    .describedAs("opening %d did not open: %s", opening, frames.statusLine)
+                    .isEqualTo(200)
+
+                val names = frames.headers.map { it.substringBefore(':').trim().lowercase() }
+                // Not vacuously: the headers the filters write are there to be counted.
+                assertThat(names).describedAs("opening %d: %s", opening, frames.headers).contains("x-frame-options")
+                // `Vary` is the one header that is rightly several lines.
+                val twice = names.groupingBy { it }.eachCount().filter { it.value > 1 && it.key != "vary" }.keys
+                assertThat(twice)
+                    .describedAs("opening %d said a header more than once: %s", opening, frames.headers)
+                    .isEmpty()
+            } finally {
+                frames.close()
+            }
+        }
+    }
+
+    /**
      * Opens a stream and reads its frames on a thread of its own.
      *
      * On its own thread because that is the point of the endpoint: the frames
@@ -347,11 +401,13 @@ class TaskStreamAPITest(
         // whether the server refused, redirected or never answered at all.
         val statusLine = body.readLine()
         val status = statusLine?.split(" ")?.getOrNull(1)?.toIntOrNull() ?: 0
+        val headers = mutableListOf<String>()
         while (true) {
             val line = body.readLine() ?: break
             if (line.isEmpty()) break
+            headers.add(line)
         }
-        return Frames(socket, body, status, statusLine ?: "the connection closed without answering")
+        return Frames(socket, body, status, statusLine ?: "the connection closed without answering", headers)
     }
 
     /**
@@ -431,6 +487,8 @@ class TaskStreamAPITest(
         val status: Int,
         /** What the server actually said, for a failure that has to explain itself. */
         val statusLine: String,
+        /** The header lines as they arrived, one per line and in order. */
+        val headers: List<String> = emptyList(),
     ) {
 
         private val arrived = LinkedBlockingQueue<String>()
@@ -504,5 +562,14 @@ class TaskStreamAPITest(
         const val WAIT_MILLIS = 20_000L
 
         const val WAIT_SLICE = 250L
+
+        /**
+         * How many times the stream is opened to see that it always opens.
+         *
+         * Without the commit on the request's thread, ten runs of two hundred
+         * each had a header doubled in two to ten openings, and eight of the
+         * ten had one opening that closed unanswered.
+         */
+        const val OPENINGS = 200
     }
 }

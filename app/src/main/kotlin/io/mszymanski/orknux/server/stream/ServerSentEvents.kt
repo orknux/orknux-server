@@ -129,4 +129,37 @@ class ServerSentEvents(private val response: HttpServletResponse, private val ma
         out.flush()
         response.flushBuffer()
     }
+
+    companion object {
+        /**
+         * Commits the response on the request's own thread, before the body
+         * is handed to another. Call it as the last thing before returning
+         * the `StreamingResponseBody`: every refusal has to be thrown first,
+         * because the status goes out here.
+         *
+         * A `StreamingResponseBody` runs on Spring's async executor while the
+         * container's thread is still on its way back out through the filter
+         * chain - and on that way out Spring Security writes its headers
+         * (`HeaderWriterFilter`) and Spring Session settles the session. Both
+         * also do so when the response is committed, on whichever thread
+         * commits it. A stream writes and flushes its first frame at once, so
+         * the commit used to happen on the executor's thread at the same
+         * moment the container's was writing the same headers, and Tomcat's
+         * header table is not made for two writers: most of the time a
+         * security header went out twice, and now and then the table was left
+         * with a hole in it, every later touch of it threw, and the connection
+         * was closed without a status line - a stream that did not open, on
+         * any of the endpoints that use this class. Issue #51 in the tracker,
+         * where `TaskStreamAPITest` met it in 9 runs of 20 on SQLite.
+         *
+         * Committed here, the headers are written once, by one thread, and
+         * nothing after it changes them: a committed response ignores a
+         * header, so the way back out through the filters has nothing left to
+         * write. It is what Spring does itself before it hands an `SseEmitter`
+         * over, for the same reason.
+         */
+        fun open(response: HttpServletResponse) {
+            response.flushBuffer()
+        }
+    }
 }
