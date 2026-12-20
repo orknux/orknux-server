@@ -147,6 +147,12 @@ class GroupChatAgents(
         val working = java.util.EnumMap<Lane, Working>(Lane::class.java)
         /** Who set the agents going, for the turns' audit lines and for whose usage they are. */
         var asker: SecurityContext? = null
+        /**
+         * Agents a person stopped, which judge no message again until somebody names them. Without it the
+         * next post anybody made - an answer to the Stop itself, often - queued the agent to judge the whole
+         * backlog again, and it was "working" seconds after it had been stopped.
+         */
+        val stopped = HashSet<Long>()
     }
 
     private val rounds = ConcurrentHashMap<Long, Round>()
@@ -240,7 +246,10 @@ class GroupChatAgents(
                 val agentId = requireNotNull(member.agentId)
                 if (agentId == said.agentId || named[at] == null) return@forEachIndexed
                 when {
-                    at in mentioned && fromPerson -> round.queue[agentId] = Ask(named = true, woken = round.queue[agentId]?.woken == true)
+                    at in mentioned && fromPerson -> {
+                        round.stopped -= agentId
+                        round.queue[agentId] = Ask(named = true, woken = round.queue[agentId]?.woken == true)
+                    }
                     at in mentioned -> {
                         // An agent naming an agent spends the allowance; at nought it is not woken.
                         /*
@@ -264,9 +273,10 @@ class GroupChatAgents(
                             return@forEachIndexed
                         }
                         round.agentRepliesLeft--
+                        round.stopped -= agentId
                         round.queue[agentId] = Ask(named = true, woken = round.queue[agentId]?.woken == true)
                     }
-                    fromPerson && !groupNotForAgents && member.replies == GroupChatReplies.JUDGES -> judging += agentId
+                    fromPerson && !groupNotForAgents && member.replies == GroupChatReplies.JUDGES && agentId !in round.stopped -> judging += agentId
                 }
             }
             // In an order of their own each message, so the agent that joined first does not always lead.
@@ -325,6 +335,7 @@ class GroupChatAgents(
     fun stop(groupId: Long, agentId: Long): Boolean {
         val round = rounds[groupId] ?: return false
         synchronized(round) {
+            round.stopped += agentId
             val queued = round.queue.remove(agentId) != null
             if (queued) tellQueue(groupId, round)
             // Whichever lane holds it; an agent is never in both.

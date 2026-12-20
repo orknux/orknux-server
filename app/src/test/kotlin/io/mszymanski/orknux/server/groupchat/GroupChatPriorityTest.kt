@@ -233,6 +233,40 @@ class GroupChatPriorityTest(
     }
 
     /**
+     * Stopped, an agent that judges for itself stays out of the conversation until it is named: the next
+     * post - somebody answering the Stop, as on prod - queued it to judge the backlog again, and it was
+     * working three seconds after it had been stopped.
+     */
+    @Test
+    fun `a stopped agent judges nothing more until it is named`() {
+        hold("You are Quiet,")
+        val endpoint = serve { body ->
+            when {
+                body.contains("Should Quiet reply") -> "YES"
+                body.contains("You are Quiet,") -> "Quiet says."
+                else -> "?"
+            }
+        }
+        val quiet = agent("Quiet", model(endpoint))
+        val id = create("Room", agents = listOf(quiet to "JUDGES"))
+
+        say(id, "thoughts?")
+        awaitAsked("You are Quiet,")
+        awaitWorking(id, "Quiet")
+        assertThat(stopAgent(id, quiet)).isTrue()
+        awaitWorking(id)
+        release("You are Quiet,")
+
+        say(id, "did it stop?")
+        Thread.sleep(700)
+        assertThat(answering.queued(id)).isEmpty()
+        assertThat(lines(id)).containsExactly("thoughts?", "did it stop?")
+
+        say(id, "@Quiet you may speak now")
+        awaitAgentLines(id, "Quiet says.")
+    }
+
+    /**
      * An agent named by an agent while it answers in the open lane is queued
      * for the named lane, not dropped, and answers once that turn ends - the
      * mention its first turn never read, although that turn's answer is the
