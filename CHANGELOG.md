@@ -17,6 +17,10 @@ have failed.
 
 ## Unreleased
 
+### 🔧 Changed
+
+- **A task mid-turn says what it is doing, not only how many turns have ended.** The Tasks list and a task's header read "0/5000" for a task that had worked for half an hour, because the count is finished turns and a first turn can be an hour of model rounds and tool calls - the same reading a stuck task has. Beside the count, which stays, a working task now says the turn in progress and its rounds ("turn 1 · 37 rounds"), and a task that is not over says when its last step was recorded ("last step 20 minutes ago") beside when it started - so a busy task reads "just now" and one that has stopped moving says for how long. For a script: `roundsThisTurn` (null when no turn is in progress) and `lastStepAt` on `Task`; `turnsSpent` is unchanged.
+
 ### 🐛 Fixed
 
 - **A provider with no credits left is no longer treated as a rate limit.** OpenAI's 429 `insufficient_quota` ("You have no credits remaining"), Anthropic's "credit balance is too low" and Gemini's `RESOURCE_EXHAUSTED` with billing wording were waited out and asked again - five times, two minutes apart on a task - for something that cannot succeed until a person adds money. The call is now made once and fails for good, saying so ("OpenAI has no credits left for this key - add credits, then ask again.") with the provider's billing link where it gave one; a task stops waiting on it and a chat turn ends with it. A real rate limit - a 429 without that wording, or with a Retry-After - still waits and retries as before.
