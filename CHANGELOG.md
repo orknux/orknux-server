@@ -43,6 +43,7 @@ have failed.
 
 ### 🐛 Fixed
 
+- **Stopping a task stops it.** A stopped task used to finish the turn it was taking, which can run for an hour of model calls. When that turn ended it was marked running again and carried on.
 - **The reaction button on somebody else's channel message sits beside it.** It used to sit at the far edge of the channel.
 - **Assignees on board cards look like who they are**: an agent shows its own face, and a person shows their initials on their own colour. Every card used to show the same grey initials.
 - **An approved request came back on a task's page for a moment:** a refresh read before the click drew the old card over the answer; a refresh that predates a decision made on the page is now dropped.

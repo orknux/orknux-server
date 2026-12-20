@@ -83,6 +83,8 @@ class TaskLoop(
     private val tuning: io.mszymanski.orknux.server.tuning.Tuning,
     /** The issue a task was started from, so its pull request can be hung on it by number. */
     private val issues: io.mszymanski.orknux.server.issue.IssueRepository,
+    /** The turn in flight, so stopping the task stops it; see [TaskHangups]. */
+    private val hangups: TaskHangups,
 ) {
 
     /**
@@ -261,6 +263,7 @@ class TaskLoop(
         val watching = io.mszymanski.orknux.server.llm.SessionThinking(session, agent.name, sessions)
 
         val begun = System.nanoTime()
+        val hangup = hangups.open(taskId)
         val answer = try {
             // Booked to whoever started the task; one an agent made is nobody's.
             Prompting.by(Prompter(PromptSource.ORKNUX, task.createdBy)) {
@@ -271,16 +274,22 @@ class TaskLoop(
                     session,
                     shed,
                     watching,
+                    hangup = hangup,
                     interjections = { pickUp(taskId, session) },
                 )
             }
         } finally {
+            hangups.close(taskId, hangup)
             // Before the turn is counted, and whatever the turn did. A line
             // left open is one a page reads as still being thought, and on a
             // turn that threw there is nothing left to close it later.
             watching.settle()
             record(task, Duration.ofNanos(System.nanoTime() - begun))
         }
+
+        // Stopped while the turn was running: the row already says so, and a torn
+        // round must not be written down as the model failing over it.
+        if (hangup.hungUp || task.status.over) return TaskTurn.Over
 
         return when (answer) {
             /*
@@ -580,6 +589,20 @@ class TaskLoop(
     private fun record(task: Task, took: Duration) {
         task.turnsSpent += 1
         task.workedSeconds += took.toSeconds()
+        /*
+         * The row as it is now, not as the turn found it: a task stopped while
+         * the turn ran is STOPPED on the row and RUNNING on [task], and saving
+         * [task] wrote RUNNING back - the stopped task then took its next turn.
+         * Where the row has ended, only the counts are added to it.
+         */
+        val now = task.id?.let { tasks.findByIdOrNull(it) }
+        if (now != null && now.status.over) {
+            now.turnsSpent = task.turnsSpent
+            now.workedSeconds = task.workedSeconds
+            tasks.save(now)
+            task.status = now.status
+            return
+        }
         tasks.save(task)
     }
 

@@ -70,6 +70,8 @@ class TaskService(
     private val workspaces: WorkspaceRepository,
     /** Where a box approved for a task is written to its agent, as a chat's approval writes one; see [approve]. A provider: it reaches far. */
     private val grantRequests: org.springframework.beans.factory.ObjectProvider<io.mszymanski.orknux.server.chat.GrantRequestTools>,
+    /** The turn a task is taking, pulled when it is stopped; see [TaskHangups]. */
+    private val hangups: TaskHangups,
 ) {
 
     /**
@@ -332,6 +334,8 @@ class TaskService(
         task.endedBecause = "stopped by $by"
         task.finishedAt = OffsetDateTime.now()
         tasks.save(task)
+        // After the row says STOPPED, so the turn that comes back reads that and ends.
+        hangups.hangUp(taskId)
         task.sessionId?.let { sessions.note(it, "The task was stopped by $by.") }
         return task
     }

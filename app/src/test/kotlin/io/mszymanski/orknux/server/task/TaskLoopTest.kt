@@ -129,6 +129,34 @@ class TaskLoopTest(
     }
 
     /**
+     * Stopping a task stops the turn it is taking, not only the next one. Tasks
+     * 54 to 57 on 2026-12-20 read Stopped for an hour while their turns went on
+     * calling the model: a task's turn was given no hang-up, and the turn's end
+     * wrote RUNNING back over STOPPED. Here the task is stopped from inside its
+     * first round, and the round it asked for after it must never be made.
+     */
+    @Test
+    fun `stopping a task stops the turn it is taking, and it stays stopped`() {
+        val stopping = java.util.concurrent.atomic.AtomicLong(0)
+        val taskId = taskFor(serve {
+            service.stop(stopping.get(), "alice")
+            // A tool call, so the loop would ask for another round if nothing stopped it.
+            calling("no_such_tool", "{}")
+        })
+        stopping.set(taskId)
+
+        assertThat(loop.advance(taskId)).isEqualTo(TaskTurn.Over)
+
+        assertThat(received).describedAs("rounds asked of the model").hasSize(1)
+        val task = requireNotNull(tasks.findByIdOrNull(taskId))
+        assertThat(task.status).isEqualTo(TaskStatus.STOPPED)
+        assertThat(task.endedBecause).isEqualTo("stopped by alice")
+        // And it is not taken up again.
+        assertThat(loop.advance(taskId)).isEqualTo(TaskTurn.Over)
+        assertThat(received).hasSize(1)
+    }
+
+    /**
      * Code is delivered where somebody can look at it: a task's standing instructions say to open a pull
      * request, or push a branch and give the diff, unless the task says otherwise - an agent once left its
      * work as commits on a box that was then cleaned away.
