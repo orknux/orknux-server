@@ -1,4 +1,4 @@
--- Replying to a message by quoting it; see the Postgres V766.
+-- Replying to a message by quoting it; see the Postgres V773.
 ALTER TABLE group_chat_line ADD COLUMN quote_index INTEGER;
 ALTER TABLE group_chat_line ADD COLUMN quote_user_id VARCHAR(120);
 ALTER TABLE group_chat_line ADD COLUMN quote_agent_id INTEGER;
