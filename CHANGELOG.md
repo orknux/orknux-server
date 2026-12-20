@@ -21,6 +21,10 @@ have failed.
 
 - **Boards keep an order, and show where a dragged card will land:** a board has its own order of the cards in each column, saved per board (one row written per move; issues nobody has placed yet follow the placed ones in the query's order, so existing boards look the same until somebody reorders). Dragging a card draws a line in the accent colour between the two cards it will go between - or at the column's end - following the pointer, and the drop puts it exactly there: within a column only its place changes, into another column its status changes too. With a card focused, Alt+Up and Alt+Down move it within its column and say so to a screen reader. Dragging a column header draws a vertical line in the gap between columns (or at either end) and the drop puts the column there. For a script: the `moveIssueOnBoard` mutation (before or after another issue id, audited as "Issue #N moved on board X"), and `issueBoard` answers each column in board order.
 
+### 🐛 Fixed
+
+- **A provider with no credits left is no longer treated as a rate limit.** OpenAI's 429 `insufficient_quota` ("You have no credits remaining"), Anthropic's "credit balance is too low" and Gemini's `RESOURCE_EXHAUSTED` with billing wording were waited out and asked again - five times, two minutes apart on a task - for something that cannot succeed until a person adds money. The call is now made once and fails for good, saying so ("OpenAI has no credits left for this key - add credits, then ask again.") with the provider's billing link where it gave one; a task stops waiting on it and a chat turn ends with it. A real rate limit - a 429 without that wording, or with a Retry-After - still waits and retries as before.
+
 ## 1.7.0
 
 ### ✨ Added
