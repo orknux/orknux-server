@@ -77,11 +77,23 @@ class ChatAttachment(
      */
     @Column(name = "audio_location", length = 1000)
     var audioLocation: String? = null,
+
+    /**
+     * The channel it was sent to, once the message it came with is sent; null for a chat's file and for one
+     * still in somebody's composer. V767. A file with this set is the channel's, not its uploader's: whoever
+     * is in the channel may fetch it, and nobody else - see `AttachmentAPI.readable`. [chatSessionId] stays
+     * null, and [messageIndex] says which message of the channel's thread it came with.
+     */
+    @Column(name = "group_chat_id")
+    var groupChatId: Long? = null,
 )
 
 interface ChatAttachmentRepository : JpaRepository<ChatAttachment, Long> {
 
     fun findByChatSessionIdOrderByUploadedAtAsc(chatSessionId: Long): List<ChatAttachment>
+
+    /** Everything sent to one channel, oldest first. */
+    fun findByGroupChatIdOrderByUploadedAtAsc(groupChatId: Long): List<ChatAttachment>
 }
 
 class AttachmentNotFoundException(val id: Long) : RuntimeException("No attachment with id $id"), Refusal {

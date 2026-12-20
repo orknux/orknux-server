@@ -58,6 +58,8 @@ class RestAccessExceptionHandler {
         WorkspaceNotFoundException::class,
         WorkspaceForbiddenException::class,
         AttachmentNotFoundException::class,
+        // A channel the caller is not in, as a file of one: not there.
+        io.mszymanski.orknux.server.groupchat.GroupChatNotFoundException::class,
         TaskPictureNotFoundException::class,
         ExecutionPictureNotFoundException::class,
         ExecutionSpeechNotFoundException::class,
