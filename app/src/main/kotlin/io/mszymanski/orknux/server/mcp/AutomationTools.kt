@@ -318,7 +318,9 @@ class AutomationTools(
     }
 
     private fun actor(scope: OrknuxScope): String =
-        org.springframework.security.core.context.SecurityContextHolder.getContext().authentication?.name ?: scope.actor ?: "orknux"
+        scope.actor?.trim()?.takeIf { it.isNotEmpty() }
+            ?: org.springframework.security.core.context.SecurityContextHolder.getContext().authentication?.name
+            ?: "orknux"
 
     private fun refuse(says: String): String = mapper.writeValueAsString(mapOf("error" to says))
 

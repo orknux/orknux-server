@@ -178,7 +178,7 @@ class FileTools(
         "largestMb" to temporary.mostBytes() / (1024 * 1024),
     )
 
-    private fun who(scope: OrknuxScope): String? = signedIn().ifEmpty { null } ?: scope.actor
+    private fun who(scope: OrknuxScope): String? = scope.actor?.trim()?.takeIf { it.isNotEmpty() } ?: signedIn().ifEmpty { null }
 
     private fun signedIn(): String = SecurityContextHolder.getContext().authentication?.name.orEmpty()
 

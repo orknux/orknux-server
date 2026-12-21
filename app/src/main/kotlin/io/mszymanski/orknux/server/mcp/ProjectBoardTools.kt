@@ -357,12 +357,13 @@ class ProjectBoardTools(
     }
 
     private fun audited(scope: OrknuxScope, message: String) {
-        val who = org.springframework.security.core.context.SecurityContextHolder.getContext().authentication?.name ?: scope.actor ?: "orknux"
-        audit.recordAutomated(scope.workspaceId, io.mszymanski.orknux.server.workspace.WorkspaceAuditCategory.WORKSPACE, message, who)
+        audit.recordAutomated(scope.workspaceId, io.mszymanski.orknux.server.workspace.WorkspaceAuditCategory.WORKSPACE, message, actor(scope))
     }
 
     private fun actor(scope: OrknuxScope): String =
-        org.springframework.security.core.context.SecurityContextHolder.getContext().authentication?.name ?: scope.actor ?: "orknux"
+        scope.actor?.trim()?.takeIf { it.isNotEmpty() }
+            ?: org.springframework.security.core.context.SecurityContextHolder.getContext().authentication?.name
+            ?: "orknux"
 
     private fun refuse(says: String): String = mapper.writeValueAsString(mapOf("error" to says))
 

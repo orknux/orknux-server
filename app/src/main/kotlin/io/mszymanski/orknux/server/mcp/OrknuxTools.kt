@@ -2929,14 +2929,16 @@ class OrknuxTools(
     }
 
     /**
-     * Whoever is asking, for the stamp a revision of this state will carry.
+     * Whoever is acting, for the stamp a revision of this state will carry.
      *
-     * A signed-in name wins; an agent reaching these in-process has none and is
-     * named by [OrknuxScope.actor] instead. See `IssueTools.currentUser` for why
-     * that order and not the other one.
+     * See `IssueTools.currentUser`: an in-process agent's [OrknuxScope.actor]
+     * wins over the asker's security context (#77); external MCP calls leave
+     * [OrknuxScope.actor] null and resolve to their authenticated owner.
      */
     private fun currentUser(scope: OrknuxScope): String =
-        SecurityContextHolder.getContext().authentication?.name ?: scope.actor ?: "orknux"
+        scope.actor?.trim()?.takeIf { it.isNotEmpty() }
+            ?: SecurityContextHolder.getContext().authentication?.name
+            ?: "orknux"
 
     private fun readOnly(): String = refuse("This conversation may read what is here, but not change it")
 

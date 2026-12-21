@@ -1097,21 +1097,21 @@ class IssueTools(
     }
 
     /**
-     * Whoever is asking.
+     * Whoever is acting on the issue.
      *
-     * Three doors, three answers. A token on the MCP endpoint carries its owner,
-     * so that is a real username and it wins - a name passed in a scope must
-     * never be able to sign somebody else's name to a change. An agent working a
-     * task comes through in-process with no session at all, and [OrknuxScope.actor]
-     * is the agent's own name: issue #230, where every comment an agent left and
-     * every status it moved was filed as "orknux", so an issue's history could
-     * not say which agent had done the work or even that an agent had.
-     *
-     * The product's own name is what is left when neither applies, which is
-     * something calling these tools with no principal and no agent behind it.
+     * An explicit [OrknuxScope.actor] is only ever set by trusted in-process
+     * callers (such as [io.mszymanski.orknux.server.chat.AgentTools.scopeFor],
+     * which passes the agent's own name). It must win over [SecurityContextHolder]
+     * because group-chat agent turns run under the asker's security context for
+     * workspace access checks — otherwise every issue and comment an agent writes
+     * is attributed to whichever participant woke it (#77). External MCP token
+     * calls leave [OrknuxScope.actor] null, so they still resolve strictly to
+     * their authenticated owner.
      */
     private fun currentUser(scope: OrknuxScope): String =
-        SecurityContextHolder.getContext().authentication?.name ?: scope.actor ?: "orknux"
+        scope.actor?.trim()?.takeIf { it.isNotEmpty() }
+            ?: SecurityContextHolder.getContext().authentication?.name
+            ?: "orknux"
 
     /**
      * The same audit entry the controller writes, from the other door.
