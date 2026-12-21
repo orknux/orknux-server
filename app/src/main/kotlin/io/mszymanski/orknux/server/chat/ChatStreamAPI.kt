@@ -234,9 +234,11 @@ class ChatStreamAPI(
             val stream = ServerSentEvents(response, mapper)
             val generation = ChatGeneration(durable = false)
             if (!generations.registerIfIdle(id, generation)) {
+                (response as? McpChatResponse)?.refused(ChatAnsweringException().message ?: "This chat is answering already")
                 runCatching { stream.send("error", mapOf("reason" to ChatAnsweringException().message)) }
                 return@StreamingResponseBody
             }
+            (response as? McpChatResponse)?.claimed()
             val worker = Thread.ofPlatform().name("chat-$id-claude-code").daemon().start {
                 SecurityContextHolder.setContext(asker)
                 val begun = System.currentTimeMillis()
@@ -455,6 +457,7 @@ class ChatStreamAPI(
                     try { joining() } finally { SecurityContextHolder.clearContext() }
                 }
                 if (joined.isSuccess) {
+                    (response as? McpChatResponse)?.joined()
                     relay(stream, running) {}
                     return@StreamingResponseBody
                 }
@@ -463,10 +466,12 @@ class ChatStreamAPI(
             }
             if (!claimed) {
                 val reason = refusal?.message ?: ChatAnsweringException().message
+                (response as? McpChatResponse)?.refused(reason ?: "This chat is answering already")
                 runCatching { stream.send("error", mapOf("reason" to reason)) }
                 return@StreamingResponseBody
             }
 
+            (response as? McpChatResponse)?.claimed()
             val worker = Thread.ofPlatform().name("chat-$id-answer").daemon().start {
                 // The person who asked, carried onto this thread so the turn's
                 // audit lines have somebody to be attributed to.
@@ -783,6 +788,53 @@ class ChatStreamAPI(
                 }
             }
         }
+    }
+
+    /**
+     * Starts exactly the page's send without tying its lifetime to an HTTP
+     * response. MCP needs the same claimed turn, inbox, ledger and Claude Code
+     * relay as the page, not a second implementation of the conversation.
+     *
+     * [stream] is called on the authenticated caller's thread. The relay below
+     * discards frames and observes its own deadline; the turn's worker is owned
+     * by [answering], so a reader timing out never stops the answer. The latch
+     * is completed when the turn is claimed (before the model is asked), or
+     * when a concurrent send was joined/refused. This prevents an immediate
+     * poll from reporting an idle chat before the worker has started.
+     */
+    fun startForMcp(id: Long, text: String, waitMillis: Long): java.util.concurrent.CompletableFuture<String?> {
+        val ready = java.util.concurrent.CompletableFuture<String?>()
+        val person = SecurityContextHolder.getContext()
+        val response = McpChatResponse(ready, waitMillis)
+        val session = chats.session(id) ?: throw ChatSessionNotFoundException(id)
+        // Claude Code's stream normally refuses a busy turn. Its page's
+        // mid-turn send instead relays directly to that person's plugin.
+        if (claudeCode.isClaudeCode(session) && generations.answering(id) && chatApiPostDuringTurn(id, text, session)) {
+            ready.complete(null)
+            return ready
+        }
+        val body = stream(id, ChatStreamRequest(text), response)
+        Thread.ofVirtual().name("chat-$id-mcp-reader").start {
+            SecurityContextHolder.setContext(person)
+            try {
+                body.writeTo(response.outputStream)
+                if (!ready.isDone) ready.complete(null)
+            } catch (failure: Throwable) {
+                ready.complete(failure.message ?: "The chat could not be started")
+            } finally {
+                SecurityContextHolder.clearContext()
+            }
+        }
+        return ready
+    }
+
+    private fun chatApiPostDuringTurn(id: Long, text: String, session: ChatSession): Boolean {
+        pages.require(io.mszymanski.orknux.server.modules.OrknuxModule.CHATS)
+        requireOwn(session)
+        if (text.isBlank()) throw ChatMessageEmptyException()
+        if (!generations.answering(id)) return false
+        chats.postDuringTurn(id, SecurityContextHolder.getContext().authentication?.name ?: "system", text)
+        return true
     }
 
     private fun requireOwn(session: ChatSession) = ownership.requireOwn(session)

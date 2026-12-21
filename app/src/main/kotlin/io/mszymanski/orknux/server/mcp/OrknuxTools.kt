@@ -227,6 +227,8 @@ class OrknuxTools(
     private val issueTools: IssueTools,
     /** Reading a channel and saying something in it, as a reply or not; see [ChannelMcpTools]. */
     private val channelTools: ChannelMcpTools,
+    /** A person's own chats, through the chat page's own services; see [ChatMcpTools]. */
+    @param:Lazy private val chatMcpTools: ChatMcpTools,
     /** Reading, building and publishing workflows; see [WorkflowBuildTools]. */
     private val buildTools: WorkflowBuildTools,
     /** The manual, read-only and the same for every workspace; see [ManualTools]. */
@@ -360,7 +362,7 @@ class OrknuxTools(
             .groupBy({ it.first }, { it.second })
 
     private fun everySpec(scope: OrknuxScope): List<ToolSpec> =
-        (ownSpecs(scope) + buildTools.specs(scope) + wireframeTools.specs(scope) + diagramTools.specs(scope) + skillTools.specs(scope) + claudeMemoryTools.specs(scope) + documentTools.specs(scope) + sheetTools.specs(scope) + fileTools.specs(scope) + taskTools.specs(scope) + manualTools.specs() + feedTools.specs(scope) + setupTools.specs(scope) + installationTools.specs(scope) + channelTools.specs(scope))
+        (ownSpecs(scope) + buildTools.specs(scope) + wireframeTools.specs(scope) + diagramTools.specs(scope) + skillTools.specs(scope) + claudeMemoryTools.specs(scope) + documentTools.specs(scope) + sheetTools.specs(scope) + fileTools.specs(scope) + taskTools.specs(scope) + manualTools.specs() + feedTools.specs(scope) + setupTools.specs(scope) + installationTools.specs(scope) + channelTools.specs(scope) + chatMcpTools.specs(scope))
 
     /**
      * The module a tool serves, where that module is switched off in Admin ->
@@ -1257,6 +1259,10 @@ class OrknuxTools(
             } else if (channelTools.handles(name)) {
                 // No ActingIn: a channel is a signed-in person's own, never an unattended agent's synthetic actor.
                 channelTools.run(scope, name, arguments)
+            } else if (chatMcpTools.handles(name)) {
+                // No ActingIn: a chat is a signed-in person's own, never an
+                // unattended agent's synthetic workspace or actor.
+                chatMcpTools.run(scope, name, arguments)
             } else if (taskTools.handles(name)) {
                 // Through the Tasks page's own mutations, which check access again; see ActingIn.
                 access.actingIn(scope.workspaceId, scope.actor) { taskTools.run(scope, name, arguments) }
