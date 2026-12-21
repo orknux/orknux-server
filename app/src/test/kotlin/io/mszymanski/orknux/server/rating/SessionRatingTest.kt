@@ -44,6 +44,7 @@ class SessionRatingTest(
     @Autowired val history: org.springframework.ai.chat.memory.ChatMemoryRepository,
     @Autowired val events: io.mszymanski.orknux.server.llm.LlmSessionEventRepository,
     @Autowired val ratingRows: SessionRatingRepository,
+    @Autowired val users: io.mszymanski.orknux.server.user.AppUserRepository,
 ) {
 
     private var workspaceId: Long = 0
@@ -246,7 +247,8 @@ class SessionRatingTest(
         graphQlTester.document("""query { chatReviews(chatId: $answered) { score review personName } }""").execute()
             .path("chatReviews[0].score").entity(Int::class.java).isEqualTo(5)
             .path("chatReviews[0].review").entity(String::class.java).isEqualTo("pretty good")
-            .path("chatReviews[0].personName").entity(String::class.java).isEqualTo("alice")
+            // The name they go by, which another class of the suite may have given them; their username where nobody did.
+            .path("chatReviews[0].personName").entity(String::class.java).isEqualTo(users.findByUsername("alice")?.displayName ?: "alice")
         graphQlTester.document("""query { chatReviews(chatId: $chat) { score } }""").execute()
             .path("chatReviews").entityList(Int::class.java).hasSize(0)
     }
