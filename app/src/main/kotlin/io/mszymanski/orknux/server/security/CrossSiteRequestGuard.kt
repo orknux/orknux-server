@@ -75,6 +75,8 @@ class CrossSiteRequestGuard(private val web: WebProperties) : OncePerRequestFilt
         if (request.method.uppercase() in SAFE) return null
         if (!request.getHeader(HttpHeaders.AUTHORIZATION).isNullOrBlank()) return null
         if (request.requestURI.removePrefix(request.contextPath).startsWith("$WEBHOOK_PATH/")) return null
+        // A box's git pushing: no session is read, the nonce in the path is the proof, and git sends no Origin.
+        if (request.requestURI.removePrefix(request.contextPath).startsWith("${io.mszymanski.orknux.server.box.BoxGitProxy.PATH}/")) return null
         // A pairing code traded for a client credential: no session is read, the code is the only proof, so nothing is forgeable.
         if (request.requestURI.removePrefix(request.contextPath) == io.mszymanski.orknux.server.client.ClientPairRestAPI.PAIR_PATH) return null
 

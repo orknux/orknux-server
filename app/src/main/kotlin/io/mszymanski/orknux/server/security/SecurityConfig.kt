@@ -174,6 +174,14 @@ class SecurityConfig {
                  */
                 authorize(HttpMethod.POST, "$WEBHOOK_PATH/**", permitAll)
                 /*
+                 * A box session's git, pushing through this server: it has no
+                 * sign-in to give. The nonce in the path is the proof - random,
+                 * per session, dead when the session is - and BoxGitProxy
+                 * re-checks the agent's grant on every request.
+                 */
+                authorize(HttpMethod.GET, "${io.mszymanski.orknux.server.box.BoxGitProxy.PATH}/**", permitAll)
+                authorize(HttpMethod.POST, "${io.mszymanski.orknux.server.box.BoxGitProxy.PATH}/**", permitAll)
+                /*
                  * Where Teams delivers a bot's messages. Open for the reason a
                  * webhook is - Microsoft cannot sign in here - and proven
                  * otherwise: every request carries a token Microsoft signed,

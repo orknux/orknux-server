@@ -142,6 +142,19 @@ class BoxSession(
      */
     @Column(name = "secret_variable_ids", columnDefinition = "text")
     var secretVariableIds: String? = null,
+
+    /**
+     * The SHA-256 of the nonce that names this session in the git push proxy -
+     * see [BoxGitProxy]. The nonce itself is only ever in the session's own
+     * environment; a read of this row opens nothing. Null where the session
+     * was opened with no git connection to push with.
+     */
+    @Column(name = "git_nonce_hash", length = 64)
+    val gitNonceHash: String? = null,
+
+    /** The connection the proxy adds the credential of, by id; null with [gitNonceHash]. */
+    @Column(name = "git_connection_id")
+    val gitConnectionId: Long? = null,
 ) {
     /** The box's id as the API spells it: `local`, or the row id. */
     val boxRef: String get() = if (boxKind == BoxKind.LOCAL) LOCAL_BOX_ID else boxId.toString()
@@ -155,6 +168,9 @@ interface BoxSessionRepository : JpaRepository<BoxSession, Long> {
 
     /** A conversation's sessions across its family - the asker and the agents it asked. */
     fun findByLlmSessionIdInOrderByCreatedAtDescIdDesc(llmSessionIds: Collection<Long>): List<BoxSession>
+
+    /** The session a push proxy nonce names, by the nonce's hash. */
+    fun findFirstByGitNonceHash(gitNonceHash: String): BoxSession?
     fun findByBoxKindAndBoxIdAndClosedAtIsNull(boxKind: BoxKind, boxId: Long?): List<BoxSession>
     fun findTop200ByBoxKindAndBoxIdOrderByCreatedAtDescIdDesc(boxKind: BoxKind, boxId: Long?): List<BoxSession>
 }

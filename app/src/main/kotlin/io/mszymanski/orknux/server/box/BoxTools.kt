@@ -103,6 +103,8 @@ class BoxTools(
     private val slots: BoxSlots,
     /** Which task a session works for and which branch it is on, for the box's page; see [BoxHolders]. */
     private val holders: BoxHolders,
+    /** What a session is given to push with; see [BoxGitProxy]. */
+    private val gitProxy: BoxGitProxy,
 ) {
 
     /** Offered while the agent holds any box label. */
@@ -296,10 +298,12 @@ class BoxTools(
         }
         val gitUrl = args.text("git_url")
         val handed = handed(agent, args, box.id)
+        // An address to push through, never a credential: see [BoxGitProxy].
+        val push = gitProxy.provision(agent, args.text("network"))
         val request = CreateSessionRequest(
             runtime = args.text("runtime"),
             image = args.text("image"),
-            env = args.stringMap("variables").orEmpty() + handed.env,
+            env = args.stringMap("variables").orEmpty() + handed.env + push?.env.orEmpty(),
             network = args.text("network"),
             caches = args.strings("caches").orEmpty(),
             ttlSeconds = args.long("ttl_seconds"),
@@ -329,6 +333,8 @@ class BoxTools(
                 status = opened.status,
                 lastUsedAt = OffsetDateTime.now(),
                 closedAt = if (opened.status in OPEN_STATUSES) null else OffsetDateTime.now(),
+                gitNonceHash = push?.nonceHash,
+                gitConnectionId = push?.connectionId,
             ),
         )
         secrets.given(row, handed.secrets)
