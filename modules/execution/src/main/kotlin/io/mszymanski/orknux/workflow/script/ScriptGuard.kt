@@ -134,6 +134,7 @@ internal class ScriptGuard(name: String, private val bounds: Bounds) {
         stopped: AtomicReference<Overrun?>,
         newContext: () -> Context,
         timeoutMillis: Long? = null,
+        onCancel: ((() -> Unit) -> AutoCloseable)? = null,
         body: (Context) -> T,
     ): T {
         acquire()
@@ -152,27 +153,26 @@ internal class ScriptGuard(name: String, private val bounds: Bounds) {
                     SAMPLE_MILLIS,
                     TimeUnit.MILLISECONDS,
                 )
+                val cancel: () -> Unit = {
+                    stopped.compareAndSet(null, Overrun.STOPPED)
+                    runCatching { polyglot.close(true) }
+                }
+                val cancelHook = onCancel?.invoke(cancel)
                 try {
                     /*
                      * And cancelled the same way, from outside, if the workflow
                      * run this script belongs to is asked to stop while it is
-                     * running. A script blocks nothing the interrupt could wake
-                     * - it is computing, or waiting on the host - and the one
-                     * thing that ends it is the context being closed, which is
-                     * exactly what the watchdog does for an overrun. Off any
-                     * workflow step - the editor's Run, a chat's tool - there is
-                     * nothing to register with and the body simply runs. #440.
+                     * running, or if the caller supplied a cancel hook (such as
+                     * a chat turn's Hangup). #440, #74.
                      */
                     val interrupt = StepInterrupts.current()
                     if (interrupt == null) {
                         body(polyglot)
                     } else {
-                        interrupt.holding({
-                            stopped.compareAndSet(null, Overrun.STOPPED)
-                            runCatching { polyglot.close(true) }
-                        }) { body(polyglot) }
+                        interrupt.holding(cancel) { body(polyglot) }
                     }
                 } finally {
+                    cancelHook?.close()
                     sampler.cancel(false)
                 }
             }

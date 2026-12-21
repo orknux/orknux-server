@@ -105,7 +105,18 @@ class SessionTurns(private val inbox: SessionInbox) {
                 return Outcome.Joined(other.executionId)
             }
             val left = inbox.postArrived(session, question())
-            waitOut(other)
+            try {
+                waitOut(other)
+            } catch (interrupted: InterruptedException) {
+                // Clear the flag while deleting from SQLite so the DB write isn't interrupted, then restore it.
+                val wasInterrupted = Thread.interrupted()
+                try {
+                    inbox.withdraw(session, left)
+                } finally {
+                    if (wasInterrupted) Thread.currentThread().interrupt()
+                }
+                throw interrupted
+            }
             if (!inbox.withdraw(session, left)) return Outcome.Joined(other.executionId)
             // The turn ended before reading it, so this run takes the session itself - or, if a
             // third run got there first, leaves it with that one.
@@ -114,6 +125,13 @@ class SessionTurns(private val inbox: SessionInbox) {
 
     /** Until [other] has ended, however it ended: a turn that threw is still a turn that is over. */
     private fun waitOut(other: Turn) {
-        runCatching { other.ended.join() }
+        try {
+            other.ended.get()
+        } catch (interrupted: InterruptedException) {
+            Thread.currentThread().interrupt()
+            throw interrupted
+        } catch (_: Throwable) {
+            // A turn that threw is still a turn that is over.
+        }
     }
 }

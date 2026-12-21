@@ -1688,6 +1688,13 @@ class AgentConversation(
                         // and told to anybody watching for the same reason.
                         val line = into?.let { sessions.toolCalled(it, call.name, asked) }
                         watch?.called(here, call.name, asked)
+                        if (hangup?.hungUp == true) {
+                            val skipped = "Skipped: this turn was stopped before ${call.name} ran."
+                            sessions.toolReturned(line, skipped)
+                            watch?.returned(here, skipped, failed = true)
+                            conversation += ChatTurn(role = "user", content = skipped, respondingTo = call.id)
+                            return@forEach
+                        }
                         /*
                          * A turn does not end on a failure nobody acknowledged.
                          * Issue #494: a tool answered with an error, and the

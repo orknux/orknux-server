@@ -319,6 +319,50 @@ class SessionTurnsTest(
         assertThat(sibling.get(30, TimeUnit.SECONDS)).isEqualTo(SessionTurns.Outcome.Joined<String>(7L))
     }
 
+    @Test
+    fun `an interrupted waiter withdraws its inbox message and never runs after the owner finishes`() {
+        val session = recorder.open(workspaceId, "slack", "C42-interrupt-${System.nanoTime()}")
+        val releaseOwner = CompletableFuture<Unit>()
+        val ownerStarted = CompletableFuture<Unit>()
+        val waiterRan = CompletableFuture<Boolean>()
+        val waiterError = CompletableFuture<Throwable>()
+
+        val owner = CompletableFuture.supplyAsync {
+            turns.oneAtATime(session, 10L, { "first question" }, step = "agent-1") {
+                ownerStarted.complete(Unit)
+                releaseOwner.get(30, TimeUnit.SECONDS)
+                "owner done"
+            }
+        }
+        ownerStarted.get(10, TimeUnit.SECONDS)
+
+        val waiterThread = Thread {
+            try {
+                turns.oneAtATime(session, 11L, { "queued question" }, step = "agent-1") {
+                    waiterRan.complete(true)
+                    "waiter ran"
+                }
+            } catch (failure: Throwable) {
+                waiterError.complete(failure)
+            }
+        }
+        waiterThread.start()
+
+        val postedAt = System.currentTimeMillis()
+        while (inbox.findAll().isEmpty() && System.currentTimeMillis() - postedAt < 5_000) Thread.sleep(10)
+        assertThat(inbox.findAll()).hasSize(1)
+
+        waiterThread.interrupt()
+        val thrown = waiterError.get(5, TimeUnit.SECONDS)
+        assertThat(thrown).isInstanceOf(InterruptedException::class.java)
+        assertThat(inbox.findAll()).isEmpty()
+
+        releaseOwner.complete(Unit)
+        assertThat(owner.get(10, TimeUnit.SECONDS)).isEqualTo(SessionTurns.Outcome.Ran("owner done"))
+        waiterThread.join(5_000)
+        assertThat(waiterRan.isDone).isFalse()
+    }
+
     /** Started on a thread of its own, as a second Slack event is, with the test's user on it. */
     private fun startAside(input: String): CompletableFuture<Long> {
         val context = SecurityContextHolder.getContext()

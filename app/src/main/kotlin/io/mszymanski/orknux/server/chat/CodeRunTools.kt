@@ -1,5 +1,6 @@
 package io.mszymanski.orknux.server.chat
 
+import io.mszymanski.orknux.connector.model.Hangup
 import io.mszymanski.orknux.connector.model.ToolParameterSpec
 import io.mszymanski.orknux.connector.model.ToolSpec
 import io.mszymanski.orknux.connector.model.ToolCall
@@ -7,6 +8,7 @@ import io.mszymanski.orknux.server.agent.Agent
 import io.mszymanski.orknux.server.llm.LlmSessionRepository
 import io.mszymanski.orknux.server.tuning.Tunable
 import io.mszymanski.orknux.server.tuning.Tuning
+import io.mszymanski.orknux.workflow.execution.StepInterrupts
 import io.mszymanski.orknux.workflow.script.ScriptLanguage
 import io.mszymanski.orknux.workflow.script.ScriptResult
 import io.mszymanski.orknux.workflow.script.ScriptRunner
@@ -139,6 +141,11 @@ class CodeRunTools(
             TOP_LEVEL_RETURN.containsMatchIn(code) -> topLevelReturning(code)
             else -> code + SCRIPT_MAIN
         }
+        val hangup = Hangup.current()
+        val stepInterrupt = StepInterrupts.current()
+        if (hangup?.hungUp == true || stepInterrupt?.wasStopped == true) {
+            return refusal("This turn was stopped or timed out before code_run started.")
+        }
         val called = linkedMapOf<String, Int>()
         val result = runner.call(
             source = program,
@@ -151,9 +158,10 @@ class CodeRunTools(
             timeoutMillis = tuning[Tunable.CODE_RUN_SECONDS] * 1000L,
             // Its own count, none by default: the clock above is what stops a program, not its row count.
             statementLimit = tuning[Tunable.CODE_RUN_STATEMENTS] * 1_000_000L,
-            tools = agent?.let { door(it, session, called) },
+            tools = agent?.let { door(it, session, called, hangup, stepInterrupt) },
             // Nothing a function gets without asking: what it reaches is the agent's grants, through the door.
             confined = true,
+            onCancel = hangup?.let { h -> { close -> h.whenHungUp(close) } },
         )
         return mapper.writeValueAsString(
             when (result) {
@@ -178,13 +186,21 @@ class CodeRunTools(
      * a program has no business calling. [called] is what the answer reports,
      * since the transcript shows one code_run where a hundred calls ran.
      */
-    private fun door(agent: Agent, session: Long, called: MutableMap<String, Int>): ScriptToolDoor {
+    private fun door(
+        agent: Agent,
+        session: Long,
+        called: MutableMap<String, Int>,
+        hangup: Hangup?,
+        stepInterrupt: StepInterrupts.Handle?,
+    ): ScriptToolDoor {
         val most = tuning[Tunable.CODE_RUN_TOOL_CALLS]
         // Taken now, on the round's thread: the program itself runs on the sandbox's.
         val round = ROUND.get()
         var made = 0
         return ScriptToolDoor { name, arguments ->
             when {
+                hangup?.hungUp == true || stepInterrupt?.wasStopped == true ->
+                    refusal("This turn was stopped or timed out; no more tools will be called.")
                 name in NOT_FROM_A_PROGRAM -> refusal("$name cannot be called from a program; call it yourself.")
                 made >= most -> refusal("This program has called $most tools, which is as many as one run may.")
                 else -> {

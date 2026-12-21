@@ -333,4 +333,33 @@ class CodeRunTest(
         assertThat(written.has("shared")).isFalse()
         assertThat(call(session, ScratchpadTools.LIST, emptyMap()).path("scratchpads").first().has("shared")).isFalse()
     }
+
+    @Test
+    fun `a hung-up turn refuses code_run immediately and stops a running one freeing its permit`() {
+        val already = io.mszymanski.orknux.connector.model.Hangup()
+        already.hangUp()
+        val refused = io.mszymanski.orknux.connector.model.Hangup.during(already) {
+            run("def main():\n    return 42\n")
+        }
+        assertThat(refused.path("error").stringValue()).contains("stopped or timed out")
+
+        val live = io.mszymanski.orknux.connector.model.Hangup()
+        val executor = java.util.concurrent.Executors.newSingleThreadExecutor()
+        try {
+            val future = executor.submit<JsonNode> {
+                io.mszymanski.orknux.connector.model.Hangup.during(live) {
+                    run("def main():\n    while True:\n        pass\n")
+                }
+            }
+            Thread.sleep(300)
+            live.hangUp()
+            val stopped = future.get(10, java.util.concurrent.TimeUnit.SECONDS)
+            assertThat(stopped.path("error").stringValue()).describedAs(stopped.toString()).contains("asked to stop")
+
+            val after = run("def main():\n    return 7\n")
+            assertThat(after.path("returned").asInt()).describedAs(after.toString()).isEqualTo(7)
+        } finally {
+            executor.shutdownNow()
+        }
+    }
 }

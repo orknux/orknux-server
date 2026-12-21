@@ -350,4 +350,43 @@ class ScriptGuardTest {
 
         stillAnswering()
     }
+
+    @Test
+    fun `an external cancel hook stops a running script and frees its permit`() {
+        val hookRef = AtomicReference<(() -> Unit)?>(null)
+        val registered = CountDownLatch(1)
+        val executor = Executors.newSingleThreadExecutor()
+        try {
+            val future = executor.submit<ScriptResult> {
+                relaxed.call(
+                    """
+                    export default function spin() {
+                      while (true) { }
+                    }
+                    """.trimIndent(),
+                    "spin",
+                    emptyList(),
+                    timeoutMillis = 30_000,
+                    onCancel = { cancel ->
+                        hookRef.set(cancel)
+                        registered.countDown()
+                        AutoCloseable { hookRef.set(null) }
+                    },
+                )
+            }
+            assertThat(registered.await(5, TimeUnit.SECONDS)).isTrue()
+            Thread.sleep(100)
+            hookRef.get()!!.invoke()
+
+            val result = future.get(5, TimeUnit.SECONDS)
+            assertThat(result).isInstanceOf(ScriptResult.Failed::class.java)
+            val failed = result as ScriptResult.Failed
+            assertThat(failed.reason).contains("asked to stop")
+            assertThat(failed.durationMillis).isLessThan(5_000)
+
+            stillAnswering(relaxed)
+        } finally {
+            executor.shutdownNow()
+        }
+    }
 }

@@ -209,6 +209,12 @@ class ScriptRunner(
          * hundred thousand rows in, well inside its clock.
          */
         statementLimit: Long? = null,
+        /**
+         * Optional external cancel hook (e.g. a chat turn's `Hangup.whenHungUp`).
+         * Registers a callback that closes the polyglot context if the caller stops
+         * outside a workflow step (#74).
+         */
+        onCancel: ((() -> Unit) -> AutoCloseable)? = null,
     ): ScriptResult {
         val started = System.nanoTime()
         val statements = statementLimit ?: scriptStatements()
@@ -224,7 +230,7 @@ class ScriptRunner(
             if (language == ScriptLanguage.PYTHON && (modules.isNotEmpty() || imports.isNotEmpty())) {
                 throw ScriptContractException("$functionName is Python, and a Python script cannot import JavaScript functions or libraries")
             }
-            scopedIn(memory) { guard.bounded(stopped, contextFor(language, statements), timeoutMillis) {
+            scopedIn(memory) { guard.bounded(stopped, contextFor(language, statements), timeoutMillis, onCancel = onCancel) {
                 val answer = when (language) {
                     ScriptLanguage.JAVASCRIPT ->
                         evaluate(it, source, functionName, arguments, context, modules, imports, on, said, functionName, origin, sessionId, tools, confined)
