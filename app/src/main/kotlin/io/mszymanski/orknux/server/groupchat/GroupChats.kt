@@ -660,6 +660,13 @@ class GroupChats(
                     val parent = inThread?.let { at ->
                         if (group.direct) throw DirectChatNoThreadsException()
                         rootOf(groupId, at, thread.size) ?: throw GroupChatMessageNotFoundException(at)
+                    } ?: replyTo?.let { at ->
+                        /*
+                         * A reply to a message in a thread is said in that thread unless a thread was named: a
+                         * client that knows nothing of threads answers by quoting, and its answer landed in the
+                         * channel, out of the conversation it answered (alice, rc.14).
+                         */
+                        lines.findByGroupChatIdAndMessageIndex(groupId, at)?.parentIndex
                     }
                     /*
                      * A reply keeps what it answers: the place, and a snapshot of who said it, when, and

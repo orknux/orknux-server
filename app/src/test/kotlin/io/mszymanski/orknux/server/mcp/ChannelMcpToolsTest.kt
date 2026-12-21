@@ -165,6 +165,28 @@ class ChannelMcpToolsTest(
             .map { it.path("text").stringValue() }).containsExactly("Where do we stand?")
     }
 
+    /**
+     * A quote-reply to a message in a thread stays in that thread: a client that knows nothing of threads answered
+     * a thread's question in the channel (alice, rc.14). Naming a thread outright still wins, and a quote of a
+     * channel message is still said in the channel.
+     */
+    @Test
+    fun `a reply to a message in a thread stays in that thread`() {
+        val id = create("Threads", people = listOf("bob"))
+        // Something before it, so the thread's id is not 0 - which an absent field would also read as.
+        rpc(ChannelMcpTools.SEND, mapOf("channel" to id, "message" to "Morning"))
+        val root = rpc(ChannelMcpTools.SEND, mapOf("channel" to id, "message" to "Opening")).path("id").asInt()
+        val inThread = rpc(ChannelMcpTools.SEND, mapOf("channel" to id, "message" to "Can you see this?", "thread" to root)).path("id").asInt()
+
+        val answered = rpc(ChannelMcpTools.SEND, mapOf("channel" to id, "message" to "Yes", "reply_to" to inThread))
+        assertThat(answered.has("error")).describedAs(answered.toString()).isFalse()
+        assertThat(root).isPositive()
+        assertThat(answered.path("thread").isNumber && answered.path("thread").asInt() == root).describedAs(answered.toString()).isTrue()
+
+        val inChannel = rpc(ChannelMcpTools.SEND, mapOf("channel" to id, "message" to "About the opening", "reply_to" to root))
+        assertThat(inChannel.path("thread").isNull || inChannel.path("thread").isMissingNode).describedAs(inChannel.toString()).isTrue()
+    }
+
     @Test
     fun `wait hears what arrives, including an agent answering when it was mentioned`() {
         replies.add { answered("Echo here.") }

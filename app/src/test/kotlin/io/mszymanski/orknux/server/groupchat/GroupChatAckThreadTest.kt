@@ -112,7 +112,7 @@ class GroupChatAckThreadTest(
         await().pollInSameThread().atMost(Duration.ofSeconds(15)).untilAsserted {
             val now = thread(id)
             assertThat(now.map { it["content"] }).containsExactly("@Helper rebase the branch", "On it: doing the rebase myself in this turn.")
-            assertThat((now[1]["quote"] as Map<*, *>)["index"]).isEqualTo(0)
+            assertThat((now[1]["quote"] as? Map<*, *>)?.get("index")).isEqualTo(0)
             assertThat(now[1]["agentId"]).isEqualTo(helper.toString())
         }
         assertThat(working(id)).isNotEmpty()
@@ -153,7 +153,7 @@ class GroupChatAckThreadTest(
             val now = thread(id)
             assertThat(now).hasSize(2)
             assertThat(now[1]["content"].toString()).startsWith("On it")
-            assertThat((now[1]["quote"] as Map<*, *>)["index"]).isEqualTo(0)
+            assertThat((now[1]["quote"] as? Map<*, *>)?.get("index")).isEqualTo(0)
         }
         assertThat(working(id)).isNotEmpty()
         await().pollInSameThread().atMost(Duration.ofSeconds(15)).untilAsserted { assertThat(thread(id)).hasSize(3) }
