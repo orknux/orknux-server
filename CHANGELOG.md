@@ -102,7 +102,8 @@ have failed.
 
 ### 🐛 Fixed
 
-- **Reactions in a thread are no longer cut off:** the ones to choose from stay inside the thread's panel.
+- **Reactions in a thread are no longer cut off:** the ones to choose from stay inside the thread's panel. The ones given stand under the words.
+- **A thread stays at its end:** it opens at the newest reply and follows what you send, pictures included.
 - **Seen by opens below the message:** the list of who has read a message in a channel no longer covers the message.
 - **Attach files in a thread:** the thread's box takes pictures and files - picked with +, pasted or dropped - as the channel's does.
 - **The microphone works in Orknux Client** on a server reached over plain http, as one on a local network usually is. The app starts itself again once after the first connection to such a server. A page of the server may record sound, notify and use the clipboard; the camera is refused.
