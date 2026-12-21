@@ -92,6 +92,10 @@ have failed.
 
 ### 🐛 Fixed
 
+- **Stopping a turn stops its `code_run`.** A script an agent ran kept running after its workflow step timed out or its chat turn was stopped - up to five minutes, unbounded in statements - and held the session: the next message waited behind it, its step PENDING with no session, until the session was deleted. A stop now closes the script at once, a stopped turn starts no new one, and a step waiting its turn behind another can itself be stopped.
+- A channel you have scrolled up in stays where you are reading when a message arrives; it used to jump to the bottom on every message, from anybody.
+- The project board leaves two full columns beside the issue panel when it opens, keeps the panel inside the project's card, and its header sticks flush to the top.
+- The box's git push goes through the installation's proxy rules like every other outbound call.
 - A desktop notification for a channel note (a mention, a reply, a quote) read "#null" and opened an issue that does not exist; it says what was said and opens the channel.
 - The board's issue panel, dragged wide, draws every part to its own edge; the description, links and comment box used to stop short of the fields above them.
 - "Add people or agents" in a channel can be walked with the arrow keys, and Enter adds the highlighted one.
