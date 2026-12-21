@@ -126,6 +126,14 @@ class GroupChatAgents(
          */
         @Volatile var asked: Int? = null
 
+        /**
+         * The thread everything the turn says goes in: the one it was asked in, or else the thread of the message
+         * it answers - an agent answers *under* what it was asked, not beside it in the channel. A quote alone was
+         * read as a thread and was not one (alice, rc.14: "this response should be in thread"). Null in a direct
+         * conversation, which has no threads, and for a woken turn with nothing to answer.
+         */
+        @Volatile var under: Int? = null
+
         /** Whether the turn has said anything in the channel yet, through chat_say or the server's own acknowledgement. */
         @Volatile var posted = false
 
@@ -504,6 +512,7 @@ class GroupChatAgents(
 
         val working = Working(agentId, agent.name, session)
         working.asked = askedOf(thread, agentId, ask)
+        working.under = if (group.direct) null else ask.thread ?: working.asked
         val round = round(groupId)
         synchronized(round) { round.working[lane] = working }
         hub.post(groupId, "working", workingView(working))
@@ -512,7 +521,8 @@ class GroupChatAgents(
         val start = ChatSendStart(
             modelId = modelId,
             conversationId = group.conversationId,
-            turns = turns(group, agent, scope(thread, ask.thread), ask, session, shelved, seen),
+            // It reads what it answers as the thread it answers in: what was asked, and what has been said under it.
+            turns = turns(group, agent, scope(thread, working.under), ask, session, shelved, seen),
             agentId = agentId,
             llmSessionId = session,
         )
@@ -542,7 +552,7 @@ class GroupChatAgents(
                     return
                 }
                 // In the thread of the message it answers (and quoting it), with what it said along the way.
-                val said = chats.sayAsAgent(groupId, agent, text, replyTo = working.asked, inThread = ask.thread)
+                val said = chats.sayAsAgent(groupId, agent, text, replyTo = working.asked, inThread = working.under)
                 hub.post(groupId, "message", GroupChatMessageView.of(said))
                 // An agent that writes @all or @online notifies the people it reaches, as a person's does.
                 chats.group(groupId)?.let {
@@ -598,7 +608,7 @@ class GroupChatAgents(
         val said = synchronized(turn) {
             if (turn.finished) return null
             turn.posted = true
-            chats.sayAsAgent(groupId, agent, text, replyTo = turn.asked).also { hub.post(groupId, "message", GroupChatMessageView.of(it)) }
+            chats.sayAsAgent(groupId, agent, text, replyTo = turn.asked, inThread = turn.under).also { hub.post(groupId, "message", GroupChatMessageView.of(it)) }
         }
         chats.group(groupId)?.let { chats.notifyGroupMention(it, said) }
         heard(groupId, said)
@@ -619,10 +629,10 @@ class GroupChatAgents(
                 synchronized(working) {
                     if (working.finished || working.posted || working.hangup.hungUp) return@runCatching
                     working.posted = true
-                    val where = if (ask.thread != null) "in this thread" else "here"
+                    val where = if (working.under != null) "in this thread" else "here"
                     val line = "On it - I am working on this and will report back $where." +
                         (working.task?.let { " The work is [a task]($it)." } ?: "")
-                    val said = chats.sayAsAgent(groupId, agent, line, replyTo = working.asked, inThread = ask.thread)
+                    val said = chats.sayAsAgent(groupId, agent, line, replyTo = working.asked, inThread = working.under)
                     hub.post(groupId, "message", GroupChatMessageView.of(said))
                 }
             }.onFailure { log.warn("Could not acknowledge for agent {} in group chat {}", agent.id, groupId, it) }
@@ -866,7 +876,7 @@ class GroupChatAgents(
                 working.posted = true
             }
             runCatching {
-                val posted = chats.sayAsAgent(groupId, agent, trimmed, replyTo = working.asked, inThread = ask.thread)
+                val posted = chats.sayAsAgent(groupId, agent, trimmed, replyTo = working.asked, inThread = working.under)
                 hub.post(groupId, "message", GroupChatMessageView.of(posted))
             }.onFailure { log.warn("Could not post intermediate line for agent {} in group chat {}", agent.id, groupId, it) }
         }

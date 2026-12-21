@@ -92,6 +92,7 @@ have failed.
 
 ### 🐛 Fixed
 
+- **An agent answers under the message it was asked in, as a thread.** Its acknowledgement, what it says along the way and its answer go in the thread of that message, and it reads that thread - not as a quote beside it in the channel, which read as a thread and was not one. A direct conversation, which has no threads, is unchanged.
 - What an agent says while it works in a channel - between its tool calls, not its thinking - appears in the channel as it says it, in the thread of what it was asked; it used to be seen only as "is working". Its acknowledgement says "here" in the channel and "in this thread" only in a thread.
 - In a channel: Reply in thread on one's own message sits beside the time, clear of the read receipts; reactions sit a little below other people's messages; thread replies have the reaction button too.
 - The project page's header stays above the board's sticky header and the issue panel when the board scrolls; Boards are listed again below Projects in the Issues menu.

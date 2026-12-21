@@ -181,20 +181,21 @@ class GroupChatThreadTest(
         assertThat(messages(id).first { it["index"] == root }["replyCount"]).isEqualTo(2)
     }
 
+    /** Under what it was asked, as a thread: a quote beside it in the channel read as a thread and was not one (alice, rc.14). */
     @Test
-    fun `an agent named in the channel itself still answers in the channel, as before`() {
+    fun `an agent named in the channel answers in the thread of the message that named it`() {
         val endpoint = serve { body -> if (body.contains("You are Named,")) "Here." else "?" }
         val named = agent("Named", model(endpoint))
         val id = create("Room", agents = listOf(named to "MENTIONED"))
 
-        say(id, "@Named are you there?")
+        val asking = say(id, "@Named are you there?")
 
         await().pollInSameThread().atMost(Duration.ofSeconds(15)).untilAsserted {
             val agentLines = messages(id).filter { it["agentId"] != null }
             assertThat(agentLines.map { it["content"] }).containsExactly("Here.")
-            assertThat(agentLines.single()["parentIndex"]).isNull()
+            assertThat(agentLines.single()["parentIndex"]).isEqualTo(asking)
         }
-        assertThat(asked.first { it.contains("You are Named,") }).doesNotContain("in a thread under")
+        assertThat(messages(id).first { it["index"] == asking }["replyCount"]).isEqualTo(1)
     }
 
     @Test
@@ -214,19 +215,19 @@ class GroupChatThreadTest(
     }
 
     @Test
-    fun `an agent named in the channel reads the channel, not the threads under it`() {
+    fun `an agent named in the channel reads the channel, not the other threads under it`() {
         val endpoint = serve { body -> if (body.contains("You are Named,")) "Channel answer." else "?" }
         val named = agent("Named", model(endpoint))
         val id = create("Room", agents = listOf(named to "MENTIONED"))
 
         val root = say(id, "topic: the release plan")
         say(id, "a side remark kept in its thread", parent = root)
-        say(id, "@Named what is the plan?")
+        val asking = say(id, "@Named what is the plan?")
 
         await().pollInSameThread().atMost(Duration.ofSeconds(15)).untilAsserted {
             val agentLines = messages(id).filter { it["agentId"] != null }
             assertThat(agentLines.map { it["content"] }).containsExactly("Channel answer.")
-            assertThat(agentLines.single()["parentIndex"]).isNull()
+            assertThat(agentLines.single()["parentIndex"]).isEqualTo(asking)
         }
         val turn = asked.first { it.contains("You are Named,") }
         assertThat(turn).contains("topic: the release plan").contains("what is the plan")
