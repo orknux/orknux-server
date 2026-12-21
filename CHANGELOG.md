@@ -19,6 +19,7 @@ have failed.
 
 ### ✨ Added
 
+- **Edit a template where it is:** Admin → Templates → a template → *Open in editor* shows what it holds as JSON, editable; JSON that does not read is said so, and Save Changes writes the edit into the template, as choosing a file does.
 - **What changed on an issue reads among its comments:** a status moved, a label added, the issue handed on, appear as one line each between the comments they happened between - on the issue's page and in a board's issue panel. The History tab keeps the full record.
 - **A board exports and imports as itself:** the board's Export menu has *Board definition (.json)* beside CSV and Excel - its name, query, project, columns and card order - and *Import board*, beside + New board, makes it again from that file, in the project open (statuses it names that the workspace lacks are added, by an administrator). `issueBoardDefinition` and `importIssueBoard` for a script.
 
