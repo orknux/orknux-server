@@ -54,7 +54,12 @@ class InlineTaskEngineRetryRaceTest {
             engine.begin(7L)
             assertThat(firstRead.await(5, SECONDS)).isTrue()
             engine.nudge(7L)
-            parked.await(1, SECONDS)
+            // The newer turn has parked and its wake is on the clock before the failed worker is let go: the
+            // count is told inside advance, before the wake is set, so wait for the wake itself (server Codex).
+            assertThat(parked.await(5, SECONDS)).isTrue()
+            val by = System.currentTimeMillis() + 5_000
+            while (engine.queued() < 1 && System.currentTimeMillis() < by) Thread.sleep(10)
+            assertThat(engine.queued()).describedAs("the newer turn's wake, before the failed worker lets go").isEqualTo(1)
             release.countDown()
             assertThat(parked.await(5, SECONDS)).isTrue()
             assertThat(early.await(3, SECONDS)).isFalse()
