@@ -23,6 +23,7 @@ class GroupChatExceptionResolver : DataFetcherExceptionResolverAdapter() {
             is DirectChatWithYourselfException,
             is DirectChatPeopleFixedException,
             is DirectChatNotRenamableException,
+            is DirectChatNoThreadsException,
             -> ErrorType.BAD_REQUEST
 
             is GroupChatNotDeletableException,

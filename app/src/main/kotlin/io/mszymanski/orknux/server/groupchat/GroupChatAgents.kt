@@ -124,8 +124,10 @@ class GroupChatAgents(
      * Why an agent is queued: [named] agents answer without being asked
      * whether to, and a [woken] one answers although the thread's last line is
      * its own - what it is answering is in its session's inbox, not the thread.
+     * [thread] is the message whose thread it was asked in, or null for the
+     * channel itself: it reads that thread and answers there.
      */
-    private data class Ask(val named: Boolean, val woken: Boolean = false)
+    private data class Ask(val named: Boolean, val woken: Boolean = false, val thread: Int? = null)
 
     /**
      * Which line an agent waits in: [NAMED] for one named with @, [OPEN] for
@@ -248,7 +250,7 @@ class GroupChatAgents(
                 when {
                     at in mentioned && fromPerson -> {
                         round.stopped -= agentId
-                        round.queue[agentId] = Ask(named = true, woken = round.queue[agentId]?.woken == true)
+                        round.queue[agentId] = Ask(named = true, woken = round.queue[agentId]?.woken == true, thread = said.parentIndex)
                     }
                     at in mentioned -> {
                         // An agent naming an agent spends the allowance; at nought it is not woken.
@@ -274,14 +276,14 @@ class GroupChatAgents(
                         }
                         round.agentRepliesLeft--
                         round.stopped -= agentId
-                        round.queue[agentId] = Ask(named = true, woken = round.queue[agentId]?.woken == true)
+                        round.queue[agentId] = Ask(named = true, woken = round.queue[agentId]?.woken == true, thread = said.parentIndex)
                     }
                     fromPerson && !groupNotForAgents && member.replies == GroupChatReplies.JUDGES && agentId !in round.stopped -> judging += agentId
                 }
             }
             // In an order of their own each message, so the agent that joined first does not always lead.
             judging.shuffle(order)
-            judging.forEach { round.queue.putIfAbsent(it, Ask(named = false)) }
+            judging.forEach { round.queue.putIfAbsent(it, Ask(named = false, thread = said.parentIndex)) }
             if (round.queue.keys.toList() != before) tellQueue(groupId, round)
             startIdle(groupId, round)
         }
@@ -298,7 +300,7 @@ class GroupChatAgents(
         val round = round(groupId)
         synchronized(round) {
             val fresh = agentId !in round.queue
-            round.queue[agentId] = Ask(named = round.queue[agentId]?.named == true, woken = true)
+            round.queue[agentId] = Ask(named = round.queue[agentId]?.named == true, woken = true, thread = round.queue[agentId]?.thread)
             if (fresh) tellQueue(groupId, round)
             startIdle(groupId, round)
         }
@@ -449,7 +451,7 @@ class GroupChatAgents(
             reading[groupId] = judging
             hub.post(groupId, "reading", readingView(judging))
             val answers = try {
-                Prompting.by(prompter) { judges(groupId, agent, modelId, thread) }
+                Prompting.by(prompter) { judges(groupId, agent, modelId, scope(thread, ask.thread)) }
             } finally {
                 reading.remove(groupId, judging)
             }
@@ -485,7 +487,7 @@ class GroupChatAgents(
         val start = ChatSendStart(
             modelId = modelId,
             conversationId = group.conversationId,
-            turns = turns(group, agent, thread, ask, session, shelved, seen),
+            turns = turns(group, agent, scope(thread, ask.thread), ask, session, shelved, seen),
             agentId = agentId,
             llmSessionId = session,
         )
@@ -508,10 +510,11 @@ class GroupChatAgents(
                     hub.post(groupId, "passed", mapOf("agentId" to agentId.toString(), "name" to agent.name))
                     return
                 }
-                val said = chats.sayAsAgent(groupId, agent, text)
+                // Answered where it was asked: a channel's line stays the channel's, a thread's answer goes in the thread.
+                val said = chats.sayAsAgent(groupId, agent, text, inThread = ask.thread)
                 hub.post(groupId, "message", GroupChatMessageView.of(said))
                 // An agent that writes @all or @online notifies the people it reaches, as a person's does.
-                chats.group(groupId)?.let { chats.notifyGroupMention(it, said); chats.notifyMentioned(it, said) }
+                chats.group(groupId)?.let { chats.notifyGroupMention(it, said); chats.notifyMentioned(it, said); chats.notifyThread(it, said) }
                 heard(groupId, said)
             }
             is ChatCompletion.Failed ->
@@ -519,6 +522,19 @@ class GroupChatAgents(
             is ChatCompletion.CalledTools ->
                 hub.post(groupId, "failed", mapOf("agentId" to agentId.toString(), "reason" to "The model asked for a tool that could not be run"))
         }
+    }
+
+    /**
+     * What an agent asked under [root] reads as the conversation: that thread - the message that opened it and
+     * its replies - with the channel's latest few messages of its own before it, so it knows what the thread is
+     * about. Where [root] is null, the channel's own messages: replies in threads are conversations of their own,
+     * and read in among the channel's they answered a line that was never in front of the agent.
+     */
+    private fun scope(thread: List<GroupSaid>, root: Int?): List<GroupSaid> {
+        if (root == null) return thread.filter { it.parentIndex == null }
+        val inThread = thread.filter { it.index == root || it.parentIndex == root }
+        val before = thread.filter { it.parentIndex == null && it.index < root }.takeLast(THREAD_BACKGROUND)
+        return before + inThread
     }
 
     /** Whether something unread and due is waiting in [agentId]'s session in [group]. */
@@ -663,8 +679,16 @@ class GroupChatAgents(
         others.append("[Group chat \"").append(group.title).append("\". In it: ").append(people.joinToString(", ")).append(".]\n")
         sessionSheds.standing(session)?.let { others.append("\n").append(it).append("\n") }
         shelved?.let { others.append("\n").append(it).append("\n") }
+        // Which thread it is in, said where the question is: the system turn is the same for every turn and is not changed for this.
+        val inThread = ask.thread?.let { root -> thread.firstOrNull { it.index == root } }
         others.append(
-            if (ask.woken) {
+            if (inThread != null) {
+                "\nThe latest message is in a thread under #${inThread.index} (${inThread.authorName}: \"${inThread.content.take(THREAD_QUOTED)}\"). " +
+                    "Only that thread and the few lines of the channel before it are shown above. Your reply goes in the thread, so write it for those in it." +
+                    (if (ask.named) "\nYou were named in the latest message: answer it."
+                    else if (ask.woken) "\nSomething you set or asked for has arrived and woke you: act on it, or answer with exactly PASS."
+                    else "\nNobody named you. Answer only if you have something the people in the thread need; otherwise answer with exactly PASS.")
+            } else if (ask.woken) {
                 "\nSomething you set or asked for has arrived - a reminder, a watcher, an answer - and woke you. " +
                     "Act on it, and say in the group chat what the others should know; if there is nothing, answer with exactly PASS."
             } else if (ask.named) {
@@ -762,6 +786,12 @@ class GroupChatAgents(
 
         /** How much of an agent's prompt the judging call reads to know what the agent is for. */
         private const val JUDGED_PROMPT_CHARS = 600
+
+        /** How many of the channel's own messages before a thread an agent asked there is shown, to know what it is about. */
+        private const val THREAD_BACKGROUND = 3
+
+        /** How much of the message that opened a thread is quoted to the agent answering in it. */
+        private const val THREAD_QUOTED = 200
 
         /** How many pictures one turn is sent: the newest, since each is megabytes of base64 on every request. */
         private const val MOST_PICTURES = 4

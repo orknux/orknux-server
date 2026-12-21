@@ -58,7 +58,8 @@ class ChannelMcpTools(
                     "author, time, text, the emoji put on it, the pictures and files it came with - each with its id, name, " +
                     "type, size and a link to fetch it - and, where it is a reply, the message it quotes " +
                     "(id, author, a snippet, or that it was deleted) and, where it made an @all or @online mention, who that " +
-                    "mention reached. Reading marks the channel read for you.",
+                    "mention reached, and where it is a reply in a thread, the id of the message that opened it (thread), " +
+                    "or on a message that opened one, how many replies it holds (replies). Reading marks the channel read for you.",
                 parameters = listOf(
                     ToolParameterSpec("channel", "The channel's id, or its name.", required = true),
                     ToolParameterSpec("after", "Only messages after this id; omit to read from the beginning.", required = false),
@@ -77,13 +78,19 @@ class ChannelMcpTools(
                         "connected, agents that are enabled; they are for notifying people, so the agents they reach " +
                         "answer only where the channel's setting says so, and the answer names who the message reached. With reply_to it answers that message " +
                         "by quoting it, as Teams does: the quote is kept with it, and its author is notified as a mention " +
-                        "notifies. With attachments it sends pictures and files with the message: each by the key of a file you keep " +
+                        "notifies. With thread it is a reply in the thread of that message, not in the channel itself; a reply " +
+                        "in a thread may quote as well. With attachments it sends pictures and files with the message: each by the key of a file you keep " +
                         "(contentKey, as ${FileTools.KEEP} answers) or as base64 with its name and type. Answers the new message's id, url and " +
                         "the attachments it carries.",
                     parameters = listOf(
                         ToolParameterSpec("channel", "The channel's id, or its name.", required = true),
                         ToolParameterSpec("message", "What to say; may be left out when there are attachments.", required = false),
-                        ToolParameterSpec("reply_to", "The id of the message to answer, as $READ shows it; omit to say it to the channel.", required = false),
+                        ToolParameterSpec("reply_to", "The id of the message to answer by quoting it, as $READ shows it; omit to quote nothing.", required = false),
+                        ToolParameterSpec(
+                            "thread",
+                            "The id of a message whose thread to reply in, as $READ shows it; a reply's id is its thread's. Omit to say it in the channel.",
+                            required = false,
+                        ),
                         ToolParameterSpec(
                             "attachments",
                             "Pictures and files to send with the message, each {\"contentKey\": \"temp.12\"} for a file you keep " +
@@ -170,6 +177,9 @@ class ChannelMcpTools(
         // What it came with, inline: the same answer, no tool of its own.
         "attachments" to message.attachments.map { attachment(it.id, it.filename, it.contentType, it.sizeBytes) },
         "url" to link("/chat/group/$channel?message=${message.index}"),
+        // Threads: which one a reply is in, and how many replies one that opened a thread has. Left out where neither.
+        "thread" to message.parentIndex,
+        "replies" to message.replyCount.takeIf { it > 0 },
         // @all / @online: which, and who it reached when it was said - names, people and agents apart.
         "reached" to reachedOf(message.groupMention, message.reached),
     )
@@ -197,15 +207,8 @@ class ChannelMcpTools(
         val said = text(args, "message").orEmpty()
         val sending = args.path("attachments")
         if (said.isEmpty() && !(sending.isArray && sending.size() > 0)) return refuse("There is nothing to send")
-        val replyTo = args.path("reply_to").let { node ->
-            when {
-                node.isNull || node.isMissingNode -> null
-                node.isNumber -> node.asInt()
-                node.isString && node.stringValue().isBlank() -> null
-                node.isString -> node.stringValue().trim().toIntOrNull() ?: return refuse("reply_to is a message id, a number as $READ shows it")
-                else -> return refuse("reply_to is a message id, a number as $READ shows it")
-            }
-        }
+        val replyTo = messageId(args, "reply_to").getOrElse { return refuse("reply_to is a message id, a number as $READ shows it") }
+        val thread = messageId(args, "thread").getOrElse { return refuse("thread is a message id, a number as $READ shows it") }
         // Filed before the message is said, all of them or none: a file that cannot be read says so and nothing is sent.
         val filed = mutableListOf<ChatAttachment>()
         if (sending.isArray) {
@@ -220,18 +223,30 @@ class ChannelMcpTools(
             }
         }
         files.audited(group, filed)
-        val sent = api.sendGroupChatMessage(id, said, replyTo, filed.map { requireNotNull(it.id) })
+        val sent = api.sendGroupChatMessage(id, said, replyTo, filed.map { requireNotNull(it.id) }, thread)
         return json(
             mapOf(
                 "id" to sent.index,
                 "attachments" to sent.attachments.map { attachment(it.id, it.filename, it.contentType, it.sizeBytes) },
                 "channel" to id,
                 "replyTo" to replyTo,
+                "thread" to sent.parentIndex,
                 "quote" to sent.quote?.let { mapOf("id" to it.index, "author" to it.authorName, "snippet" to snippet(it.text.orEmpty())) },
                 "reached" to reachedOf(sent.groupMention, sent.reached),
                 "url" to link("/chat/group/$id?message=${sent.index}"),
             ),
         )
+    }
+
+    /** A message id given as [name]: absent or blank is null, a number or a numeral is that, anything else a failure. */
+    private fun messageId(args: JsonNode, name: String): Result<Int?> = args.path(name).let { node ->
+        when {
+            node.isNull || node.isMissingNode -> Result.success(null)
+            node.isNumber -> Result.success(node.asInt())
+            node.isString && node.stringValue().isBlank() -> Result.success(null)
+            node.isString -> node.stringValue().trim().toIntOrNull()?.let { Result.success(it) } ?: Result.failure(IllegalArgumentException(name))
+            else -> Result.failure(IllegalArgumentException(name))
+        }
     }
 
     private sealed interface Filed {

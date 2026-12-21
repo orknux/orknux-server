@@ -85,12 +85,16 @@ class GroupChatAPI(
         return describe(group)
     }
 
-    /** The thread, each message with the reactions on it. */
+    /** The thread, each message with the reactions on it and, on one that opened a thread, how many replies it holds. */
     @QueryMapping
     fun groupChatMessages(@Argument id: Long): List<GroupChatMessageView> {
         val group = chats.requireMember(id)
         val reacted = chats.reactions(group).groupBy { it.messageIndex }
-        return chats.thread(group).map { GroupChatMessageView.of(it, reacted[it.index].orEmpty().map(GroupChatReactionView::of)) }
+        val thread = chats.thread(group)
+        val replies = thread.mapNotNull { it.parentIndex }.groupingBy { it }.eachCount()
+        return thread.map {
+            GroupChatMessageView.of(it, reacted[it.index].orEmpty().map(GroupChatReactionView::of), replies[it.index] ?: 0)
+        }
     }
 
     /**
@@ -342,10 +346,12 @@ class GroupChatAPI(
         @Argument replyTo: Int?,
         /** Files uploaded to this channel with `POST /api/group-chats/{id}/attachments`; they go with the message. */
         @Argument attachmentIds: List<Long>?,
+        /** A message of the channel this is a reply in the thread of; a channel's only. Not [replyTo], which quotes. */
+        @Argument parentIndex: Int?,
     ): GroupChatMessageView {
         pages.require(io.mszymanski.orknux.server.modules.OrknuxModule.GROUP_CHATS)
         val group = chats.requireMember(id)
-        val said = chats.sayAsPerson(id, chats.currentUser(), text, replyTo = replyTo, attachmentIds = attachmentIds.orEmpty())
+        val said = chats.sayAsPerson(id, chats.currentUser(), text, replyTo = replyTo, attachmentIds = attachmentIds.orEmpty(), inThread = parentIndex)
         val view = GroupChatMessageView.of(said)
         hub.post(id, "message", view)
         // The author of what was quoted is told as a mention tells; an agent among them is woken by heard().
@@ -353,6 +359,8 @@ class GroupChatAPI(
         // @all and @online: each person reached is told as a direct mention tells them; agents only where the channel says.
         chats.notifyGroupMention(group, said)
         chats.notifyMentioned(group, said)
+        // A reply in a thread: those who wrote in it are told the conversation went on.
+        chats.notifyThread(group, said)
         answering.heard(id, said)
         return view
     }
@@ -488,9 +496,16 @@ data class GroupChatMessageView(
     val groupMention: GroupMention? = null,
     /** Who that mention reached when it was said; empty for a message that made none. */
     val reached: List<GroupChatReachedView> = emptyList(),
+    /** Where it is a reply in a thread: the place of the message that opened it. Null on a message of the channel itself. */
+    val parentIndex: Int? = null,
+    /**
+     * How many replies the thread this message opened holds. Nought on a message just said, and on a reply:
+     * a page counts a `message` frame carrying a [parentIndex] against that parent as it arrives.
+     */
+    val replyCount: Int = 0,
 ) {
     companion object {
-        fun of(said: GroupSaid, reactions: List<GroupChatReactionView> = emptyList()) = GroupChatMessageView(
+        fun of(said: GroupSaid, reactions: List<GroupChatReactionView> = emptyList(), replyCount: Int = 0) = GroupChatMessageView(
             index = said.index,
             content = said.content,
             username = said.userId,
@@ -502,6 +517,8 @@ data class GroupChatMessageView(
             attachments = said.attachments.map { it.view() },
             groupMention = said.groupMention,
             reached = said.reached.map { GroupChatReachedView(if (it.username != null) GroupChatMemberKind.PERSON else GroupChatMemberKind.AGENT, it.username, it.agentId?.toString(), it.name) },
+            parentIndex = said.parentIndex,
+            replyCount = replyCount,
         )
     }
 }

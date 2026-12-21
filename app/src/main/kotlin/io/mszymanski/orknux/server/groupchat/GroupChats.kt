@@ -41,6 +41,12 @@ data class GroupSaid(
     val groupMention: GroupMention? = null,
     /** Who that mention reached when it was said; empty for a message that made none. */
     val reached: List<GroupReached> = emptyList(),
+    /**
+     * The place of the message whose thread this is a reply in, or null for a message of the channel itself.
+     * Not [quote]: a reply that quotes is a line of the channel with a card above it, and a reply in a thread
+     * is a line under another one; a line in a thread may quote too.
+     */
+    val parentIndex: Int? = null,
 )
 
 /**
@@ -351,6 +357,7 @@ class GroupChats(
                 attachments = files[at].orEmpty(),
                 groupMention = line?.groupMention?.let { word -> GroupMention.entries.firstOrNull { it.name == word } },
                 reached = line?.groupReached?.let(::reachedFrom).orEmpty(),
+                parentIndex = line?.parentIndex,
             )
         }
     }
@@ -518,6 +525,41 @@ class GroupChats(
     }
 
     /**
+     * Tells the people in the thread [said] is a reply in - whoever opened it and whoever has replied there - that
+     * somebody answered, as a thread does in any chat: the conversation went on under a message they may no longer
+     * have open. Never the author, nobody no longer in the channel, and not twice: one named with @, reached by
+     * @all or @online, or whose message it quotes is told there instead. Nothing for a message of the channel itself.
+     */
+    fun notifyThread(group: GroupChat, said: GroupSaid) {
+        val root = said.parentIndex ?: return
+        val groupId = requireNotNull(group.id)
+        val people = membersOf(groupId).mapNotNull { it.userId }
+        if (people.isEmpty()) return
+        val toldElsewhere = buildSet {
+            if (said.groupMention != null) said.reached.mapNotNull { it.username }.forEach { add(it.lowercase()) }
+            said.quote?.takeUnless { it.deleted }?.userId?.let { add(it.lowercase()) }
+            mentioned(said.content, people).forEach { add(people[it].lowercase()) }
+            said.userId?.let { add(it.lowercase()) }
+        }
+        val inThread = lines.findByGroupChatIdOrderByMessageIndexAsc(groupId)
+            .filter { (it.messageIndex == root || it.parentIndex == root) && it.deletedAt == null }
+            .mapNotNull { it.userId }
+        val present = people.associateBy { it.lowercase() }
+        inThread.map { it.lowercase() }.distinct()
+            .filterNot { it in toldElsewhere }
+            .mapNotNull { present[it] }
+            .forEach { to ->
+                desk.note(
+                    workspaceId = group.workspaceId,
+                    actor = said.authorName,
+                    says = "${said.authorName} replied in a thread in ${group.title}: ${said.content.take(NOTIFIED_LENGTH)}",
+                    link = "/chat/group/${group.id}?message=${said.index}",
+                    to = io.mszymanski.orknux.server.issue.NewsReader(io.mszymanski.orknux.server.issue.AssigneeKind.USER, to),
+                )
+            }
+    }
+
+    /**
      * Tells the person whose message [said] quotes, as a mention tells the person it names: their bell,
      * and the mail or the phone where they chose those. Not the one who wrote it - nobody is told of their
      * own reply - and not somebody no longer in the channel, who could not open it. An agent that was
@@ -539,18 +581,36 @@ class GroupChats(
         )
     }
 
-    /** What [username] says, put on the end of the thread. */
-    fun sayAsPerson(groupId: Long, username: String, text: String, replyTo: Int? = null, attachmentIds: List<Long> = emptyList()): GroupSaid {
+    /**
+     * What [username] says, put on the end of the thread. [replyTo] is a message it quotes; [inThread] a message
+     * of the channel it is a reply under - a reply to a reply goes under the message that opened its thread.
+     */
+    fun sayAsPerson(
+        groupId: Long,
+        username: String,
+        text: String,
+        replyTo: Int? = null,
+        attachmentIds: List<Long> = emptyList(),
+        inThread: Int? = null,
+    ): GroupSaid {
         val message = text.trim()
         // A picture or a file is something said: only a message with nothing at all in it is refused.
         if (message.isEmpty() && attachmentIds.isEmpty()) throw GroupChatMessageEmptyException()
-        return append(groupId, message, userId = username, agentId = null, name = nameOf(username), replyTo = replyTo, attachmentIds = attachmentIds)
+        return append(groupId, message, userId = username, agentId = null, name = nameOf(username), replyTo = replyTo, attachmentIds = attachmentIds, inThread = inThread)
     }
 
-    /** What an agent answered, put on the end of the thread. */
-    fun sayAsAgent(groupId: Long, agent: Agent, text: String): GroupSaid =
-        append(groupId, text.trim(), userId = null, agentId = agent.id, name = agent.name)
+    /** What an agent answered, put on the end of the thread - in [inThread]'s thread where it was asked in one. */
+    fun sayAsAgent(groupId: Long, agent: Agent, text: String, inThread: Int? = null): GroupSaid =
+        append(groupId, text.trim(), userId = null, agentId = agent.id, name = agent.name, inThread = inThread)
 
+    /**
+     * The message that opened the thread [index] belongs to: [index] itself where it is a message of the channel,
+     * its parent where it is a reply. Null where nothing was said at [index] of a thread [size] long.
+     */
+    private fun rootOf(groupId: Long, index: Int, size: Int): Int? {
+        if (index < 0 || index >= size) return null
+        return lines.findByGroupChatIdAndMessageIndex(groupId, index)?.parentIndex ?: index
+    }
 
     private fun append(
         groupId: Long,
@@ -560,12 +620,21 @@ class GroupChats(
         name: String,
         replyTo: Int? = null,
         attachmentIds: List<Long> = emptyList(),
+        inThread: Int? = null,
     ): GroupSaid =
         synchronized(locks.computeIfAbsent(groupId) { Any() }) {
             requireNotNull(
                 writing.execute {
                     val group = groups.findByIdOrNull(groupId) ?: throw GroupChatNotFoundException(groupId)
                     val thread = history.findByConversationId(group.conversationId)
+                    /*
+                     * Threads are a channel's. A direct conversation is one line of talk between two people, and a
+                     * reply there is refused rather than quietly stored as a message of the conversation.
+                     */
+                    val parent = inThread?.let { at ->
+                        if (group.direct) throw DirectChatNoThreadsException()
+                        rootOf(groupId, at, thread.size) ?: throw GroupChatMessageNotFoundException(at)
+                    }
                     /*
                      * A reply keeps what it answers: the place, and a snapshot of who said it, when, and
                      * what - taken now, under the lock, so what is quoted is what the thread held when it
@@ -590,6 +659,7 @@ class GroupChats(
                             quoteAt = original?.saidAt,
                             groupMention = groupMade?.name,
                             groupReached = reachedNow.takeIf { groupMade != null }?.let(::reachedText),
+                            parentIndex = parent,
                         )
                     }
                     /*
@@ -618,6 +688,7 @@ class GroupChats(
                             authorName = name.take(TITLE_LENGTH), saidAt = now,
                             groupMention = groupMade?.name,
                             groupReached = reachedNow.takeIf { groupMade != null }?.let(::reachedText),
+                            parentIndex = parent,
                         ),
                     )
                     group.lastMessageAt = now
@@ -640,6 +711,7 @@ class GroupChats(
                         groupMention = groupMade,
                         reached = reachedNow,
                         attachments = claimed,
+                        parentIndex = parent,
                     )
                 },
             )

@@ -242,6 +242,15 @@ class GroupChatLine(
      */
     @Column(name = "group_reached", columnDefinition = "TEXT")
     val groupReached: String? = null,
+
+    /**
+     * The place of the message this one is a reply under, or null for a message of the channel itself. V776.
+     * One level: it is always the message that opened the thread, never another reply. Only a channel has
+     * threads; a direct conversation's lines are all null. Not [quoteIndex], which is what a line answers by
+     * quoting and is drawn wherever the line is.
+     */
+    @Column(name = "parent_index")
+    val parentIndex: Int? = null,
 )
 
 /**
@@ -448,6 +457,10 @@ class GroupChatMessageNotFoundException(val index: Int) :
     RuntimeException("There is no message $index in this group chat"), Refusal {
     override val arguments get() = mapOf("index" to index)
 }
+
+/** A reply in a direct conversation: threads are a channel's, and a direct conversation is read as one line of talk. */
+class DirectChatNoThreadsException :
+    RuntimeException("A direct conversation has no threads; write in the conversation itself")
 
 /** A reaction is one emoji - a picture, not a word - and short. */
 class GroupChatReactionInvalidException :
