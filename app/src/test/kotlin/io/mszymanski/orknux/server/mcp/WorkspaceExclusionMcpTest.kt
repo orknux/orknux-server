@@ -73,6 +73,16 @@ class WorkspaceExclusionMcpTest(
         assertThat(refused.path("error").path("message").stringValue()).isEqualTo("There is no workspace $removedFrom that you can see")
         val called = rpc(removedFrom, "tools/call", """{"name":"orknux_workflows","arguments":{}}""")
         assertThat(called.has("result")).isFalse()
+        // The task tools too (#16): they trust the scope the door makes, so the door is what keeps a task out of reach.
+        listOf(
+            """{"name":"orknux_task","arguments":{"task":1}}""",
+            """{"name":"orknux_stop_task","arguments":{"task":1}}""",
+            """{"name":"orknux_answer_task_request","arguments":{"task":1,"decision":"approve"}}""",
+        ).forEach { call ->
+            val refusedTool = rpc(removedFrom, "tools/call", call)
+            assertThat(refusedTool.has("result")).describedAs(call).isFalse()
+            assertThat(refusedTool.path("error").path("message").stringValue()).isEqualTo("There is no workspace $removedFrom that you can see")
+        }
 
         assertThat(tools(keeps).path("result").path("tools").size()).isPositive()
     }
