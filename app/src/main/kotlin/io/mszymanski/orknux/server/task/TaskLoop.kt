@@ -32,7 +32,8 @@ sealed interface TaskTurn {
     data object Working : TaskTurn
 
     /** Stopped for a person. Ask again after this, and not before. */
-    data class Parked(val after: Duration) : TaskTurn
+    /** [retry]: parked over a model that could not be reached, to be tried again [after]; otherwise waiting for a person. */
+    data class Parked(val after: Duration, val retry: Boolean = false) : TaskTurn
 
     /**
      * Held, and not for a person: its agent or its model is switched off. The
@@ -506,7 +507,7 @@ class TaskLoop(
                         "(${task.modelRetries} of ${tuning[Tunable.TASK_MODEL_RETRIES]}).",
                 )
                 log.info("Task {} could not reach its model, try {}: {}", taskId, task.modelRetries, answer.reason)
-                TaskTurn.Parked(wait)
+                TaskTurn.Parked(wait, retry = true)
             }
 
             /*

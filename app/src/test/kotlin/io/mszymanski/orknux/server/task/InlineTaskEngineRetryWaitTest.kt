@@ -31,7 +31,7 @@ class InlineTaskEngineRetryWaitTest {
         )
         `when`(loop.advance(anyLong())).thenAnswer {
             turns.incrementAndGet()
-            TaskTurn.Parked(Duration.ofSeconds(1))
+            TaskTurn.Parked(Duration.ofSeconds(1), retry = true)
         }
         engine.start()
     }
@@ -61,7 +61,7 @@ class InlineTaskEngineRetryWaitTest {
                 engine.recover(TASK)
                 swept.countDown()
             }
-            TaskTurn.Parked(Duration.ofSeconds(1))
+            TaskTurn.Parked(Duration.ofSeconds(1), retry = true)
         }.`when`(loop).advance(anyLong())
         turns.set(0)
         engine.begin(TASK)

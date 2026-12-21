@@ -303,12 +303,11 @@ class InlineTaskEngine(
                     is TaskTurn.Parked -> {
                         /*
                          * A task waiting for a person sleeps until its patience runs out, and an answer nudges
-                         * it sooner. One parked over a model it could not reach is still RUNNING and asked to be
-                         * tried again after the wait it gave: it is woken then. Issue #58 - its "trying again in
+                         * it sooner. One parked over a model it could not reach says so ([TaskTurn.Parked.retry])
+                         * and is woken after the wait it gave. Issue #58 - its "trying again in
                          * 30 s, 60 s, 120 s" all went out within a second, picked straight back up below.
                          */
-                        val retrying = tasks.findByIdOrNull(taskId)?.status == TaskStatus.RUNNING
-                        val after = if (retrying) turn.after else properties.patience
+                        val after = if (turn.retry) turn.after else properties.patience
                         val wake = pool.schedule({ submit(taskId) }, after.toMillis(), TimeUnit.MILLISECONDS)
                         wakes.put(taskId, wake)?.cancel(false)
                         parked = true

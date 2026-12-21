@@ -368,6 +368,11 @@ class SessionShedsTest(
                  workspaceId: $workspaceId, name: "Stub", endpoint: "$endpoint", secret: "sk-test"
                }) { id } }""",
         ).execute().path("createModelProvider.id").entity(Long::class.java).get()
+        // A provider that takes every tool: past an OpenAI-type provider's 128 since 1.7.1, the tools that start at
+        // Offer - the ratings among them - were left to be found, and this is about which tools a door lends.
+        graphQlTester.document(
+            """mutation { updateModelProvider(id: $providerId, input: { name: "Stub", endpoint: "$endpoint", maxTools: 500 }) { id } }""",
+        ).execute()
         return graphQlTester.document(
             """mutation { createModel(input: { providerId: $providerId, name: "Stub", modelId: "stub", kind: CHAT }) { id } }""",
         ).execute().path("createModel.id").entity(Long::class.java).get()

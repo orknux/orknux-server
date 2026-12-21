@@ -882,7 +882,8 @@ class AgentNodeRunnerTest(
         val held = mapper.readTree(first.content).path("tools").mapNotNull { it.stringValue() }
         assertThat(held).contains("finish_answer", "skill_load", "skill_list", "note_to_self", "current_time")
         assertThat(held).describedAs("sorted, so the same setup is the same text").isEqualTo(held.sorted())
-        // No ceiling on this agent, so nothing is found rather than carried.
+        // No ceiling on this agent, and a provider that takes every tool (the surface is past an OpenAI-type
+        // provider's 128 since 1.7.1), so nothing is found rather than carried.
         assertThat(mapper.readTree(first.content).path("findable")).isEmpty()
 
         // The same agent, the same setup, another turn: nothing more is logged.
@@ -1482,6 +1483,10 @@ class AgentNodeRunnerTest(
                  workspaceId: $workspaceId, name: "Stub", endpoint: "$endpoint", secret: "sk-test"
                }) { id } }""",
         ).execute().path("createModelProvider.id").entity(Long::class.java).get()
+        // A provider that takes every tool: the surface is past an OpenAI-type provider's 128 since 1.7.1.
+        graphQlTester.document(
+            """mutation { updateModelProvider(id: $providerId, input: { name: "Stub", endpoint: "$endpoint", maxTools: 500 }) { id } }""",
+        ).execute()
 
         return graphQlTester.document(
             """mutation { createModel(input: { providerId: $providerId, name: "Stub", modelId: "stub", kind: CHAT })

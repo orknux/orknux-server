@@ -55,16 +55,20 @@ class InlineTaskEngineWakeTest {
 
     @Test
     fun `a task parked again and again keeps one wake, and none once it is over`() {
-        repeat(3) {
+        // Waited on the turn being asked for, not on the row read when a worker lets go: a parked task's row is
+        // no longer read then, since it is never picked straight back up (#58).
+        repeat(3) { at ->
             turns.put(TaskTurn.Parked(Duration.ofDays(7)))
             engine.nudge(TASK)
-            awaitTurn()
+            org.mockito.Mockito.verify(loop, org.mockito.Mockito.timeout(10_000).times(at + 1)).advance(TASK)
+            Thread.sleep(150)
         }
         assertThat(engine.queued()).describedAs("wakes after three parks").isEqualTo(1)
 
         turns.put(TaskTurn.Over)
         engine.nudge(TASK)
-        awaitTurn()
+        org.mockito.Mockito.verify(loop, org.mockito.Mockito.timeout(10_000).times(4)).advance(TASK)
+        Thread.sleep(150)
         assertThat(engine.queued()).describedAs("wakes once the task is over").isZero()
     }
 
