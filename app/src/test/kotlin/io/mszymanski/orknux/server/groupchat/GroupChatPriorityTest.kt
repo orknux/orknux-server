@@ -117,7 +117,9 @@ class GroupChatPriorityTest(
         hold("You are Open,")
         val endpoint = serve { body ->
             when {
-                body.contains("Should Open reply") -> "YES"
+                // The second message is put to Open too, once its turn is over, and is Named's: a yes to that as well was
+                // a second answer, which this test passed only by looking before it landed.
+                body.contains("Should Open reply") -> if (body.contains("are you there?")) "NO" else "YES"
                 body.contains("You are Open,") -> "Open adds this."
                 body.contains("You are Named,") -> "Named answers."
                 else -> "?"
@@ -137,6 +139,8 @@ class GroupChatPriorityTest(
 
         release("You are Open,")
         // The open lane finished after the named one: its answer lands when it is done.
+        awaitAgentLines(id, "Named answers.", "Open adds this.")
+        Thread.sleep(500)
         awaitAgentLines(id, "Named answers.", "Open adds this.")
     }
 
