@@ -180,6 +180,18 @@ class TaskLoopTest(
             .path("task.expectedFinishAt").hasValue()
         assertThat(publish("""{"percent":36,"remaining":10,"note":"Adjusted"}""")).contains("published")
         assertThat(requireNotNull(tasks.findByIdOrNull(taskId)).progressPercent).isEqualTo(36)
+        // A real setback (e.g. 80% -> 45%) is accepted with a note explaining why, and refused without one (#70).
+        assertThat(publish("""{"percent":80,"remaining":5}""")).contains("published")
+        assertThat(publish("""{"percent":45,"remaining":15}""")).contains("backwards").contains("note")
+        assertThat(requireNotNull(tasks.findByIdOrNull(taskId)).progressPercent).isEqualTo(80)
+        assertThat(publish("""{"percent":45,"remaining":15,"note":"Box session lost on restart"}""")).contains("published")
+        val setback = requireNotNull(tasks.findByIdOrNull(taskId))
+        assertThat(setback.progressPercent).isEqualTo(45)
+        assertThat(setback.progressNote).isEqualTo("Box session lost on restart")
+        graphQlTester.document("""query(${'$'}id: ID!) { task(id: ${'$'}id) { progressPercent progressNote } }""")
+            .variable("id", taskId).execute()
+            .path("task.progressPercent").entity(Int::class.java).isEqualTo(45)
+            .path("task.progressNote").entity(String::class.java).isEqualTo("Box session lost on restart")
         val stopped = requireNotNull(tasks.findByIdOrNull(taskId))
         stopped.status = TaskStatus.STOPPED
         tasks.save(stopped)

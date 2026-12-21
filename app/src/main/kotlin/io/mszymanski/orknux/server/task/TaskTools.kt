@@ -411,10 +411,6 @@ class TaskTools(
             val percent = integer("percent")
                 ?: return refuse("Pass percent as a whole number from 0 to 100.")
             if (percent !in 0..100) return refuse("Percent must be between 0 and 100.")
-            val previous = task.progressPercent
-            if (previous != null && percent < previous - 5) {
-                return refuse("Progress cannot go backwards by more than 5 percentage points (it was $previous%).")
-            }
             val minutes = integer("remaining")
                 ?: return refuse("Pass remaining as a non-negative whole number of minutes.")
             if (minutes < 0) return refuse("Remaining must be a non-negative number of minutes.")
@@ -425,6 +421,13 @@ class TaskTools(
             val note = if (noteNode.isTextual) noteNode.stringValue().trim().takeIf { it.isNotEmpty() } else null
             if (note != null && (note.length > 200 || note.contains('\n') || note.contains('\r'))) {
                 return refuse("The note must be one short line of at most 200 characters.")
+            }
+            val previous = task.progressPercent
+            if (previous != null && percent < previous - 5 && note == null) {
+                return refuse(
+                    "Progress cannot go backwards by more than 5 percentage points (it was $previous%) " +
+                        "without a short note explaining why.",
+                )
             }
             val now = java.time.OffsetDateTime.now()
             val finish = now.plusMinutes(minutes.toLong())
@@ -509,7 +512,7 @@ class TaskTools(
                 parameters = listOf(
                     ToolParameterSpec("percent", "Whole percentage of the work done, from 0 to 100.", required = true, schema = mapOf("type" to "integer")),
                     ToolParameterSpec("remaining", "Estimated whole minutes left, zero or more.", required = true, schema = mapOf("type" to "integer")),
-                    ToolParameterSpec("note", "Optional short line on what was just done (at most 200 characters)."),
+                    ToolParameterSpec("note", "Short line on what was just done (at most 200 characters); required when progress drops by more than 5 percentage points."),
                 ),
             ),
             ToolSpec(
