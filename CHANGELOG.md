@@ -92,7 +92,7 @@ have failed.
 
 ### 🐛 Fixed
 
-- **Stopping a turn stops its `code_run`.** A script an agent ran kept running after its workflow step timed out or its chat turn was stopped - up to five minutes, unbounded in statements - and held the session: the next message waited behind it, its step PENDING with no session, until the session was deleted. A stop now closes the script at once, a stopped turn starts no new one, and a step waiting its turn behind another can itself be stopped.
+- **Stopping a turn stops its `code_run`.** A script an agent ran kept running after its workflow step timed out or its chat turn was stopped - up to five minutes, unbounded in statements - and held the session: the next message waited behind it, its step PENDING with no session, until the session was deleted. A stop now closes the script at once, a stopped turn starts no new one, and a step waiting its turn behind another can itself be stopped. A step's timeout ends a script only where its node has one; otherwise Admin → Settings → `code.run.seconds` (300 by default) is the limit. Deleting the session does not stop a turn that is running.
 - A channel you have scrolled up in stays where you are reading when a message arrives; it used to jump to the bottom on every message, from anybody.
 - The project board leaves two full columns beside the issue panel when it opens, keeps the panel inside the project's card, and its header sticks flush to the top.
 - The box's git push goes through the installation's proxy rules like every other outbound call.
