@@ -980,6 +980,7 @@ class IssueTools(
         val id = issue.id ?: return emptyList()
         return addresses?.findByIssueIdOrderByAddedAtAscIdAsc(id).orEmpty().map {
             mapOf("url" to it.url, "title" to it.title, "added_by" to it.addedBy)
+        }
     }
 
     /** What the tracker calls whoever acted in a line: a person by the name on their card, an agent as it is named. */
