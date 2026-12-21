@@ -179,6 +179,13 @@ class IssueNewsItem(
 
     @Column(nullable = false)
     val at: OffsetDateTime = OffsetDateTime.now(),
+
+    /**
+     * Opened by whoever it is for, on its own. V784. How far they have read is one mark for everything up to it, and
+     * opening the newest of ten is not reading the nine before it.
+     */
+    @Column(nullable = false)
+    var opened: Boolean = false,
 )
 
 interface IssueNewsRepository : JpaRepository<IssueNewsItem, Long> {
@@ -194,7 +201,7 @@ interface IssueNewsRepository : JpaRepository<IssueNewsItem, Long> {
     @Query(
         "select n from IssueNewsItem n where n.workspaceId = :workspaceId " +
             "and n.audienceKind = :kind and lower(n.audienceName) = lower(:name) " +
-            "and n.id > :after order by n.id asc",
+            "and n.id > :after and n.opened = false order by n.id asc",
     )
     fun since(
         @Param("workspaceId") workspaceId: Long,

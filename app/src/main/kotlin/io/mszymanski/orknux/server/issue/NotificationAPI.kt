@@ -6,6 +6,7 @@ import org.springframework.graphql.data.method.annotation.Argument
 import org.springframework.graphql.data.method.annotation.MutationMapping
 import org.springframework.graphql.data.method.annotation.QueryMapping
 import org.springframework.security.core.context.SecurityContextHolder
+import org.springframework.data.repository.findByIdOrNull
 import org.springframework.stereotype.Controller
 import org.springframework.transaction.annotation.Transactional
 
@@ -25,6 +26,7 @@ import org.springframework.transaction.annotation.Transactional
 @Controller
 class NotificationAPI(
     private val desk: IssueNewsDesk,
+    private val news: IssueNewsRepository,
     private val workspaces: WorkspaceRepository,
     private val access: WorkspaceAccess,
 ) {
@@ -53,7 +55,7 @@ class NotificationAPI(
         return mine
             .flatMap { workspaceId ->
                 val (told, readTo) = desk.history(workspaceId, NewsReader(AssigneeKind.USER, me))
-                told.map { it to ((it.id ?: 0) > readTo) }
+                told.map { it to ((it.id ?: 0) > readTo && !it.opened) }
             }
             .sortedByDescending { it.first.id ?: 0 }
             .take((limit ?: MANY).coerceIn(1, MANY))
@@ -87,7 +89,19 @@ class NotificationAPI(
         return workspaces.findAll()
             .filter { access.canSee(it) }
             .mapNotNull { it.id }
-            .sumOf { desk.unread(it, reader, MANY).size }
+            // All of them, and not the panel's fifty: those are the oldest, and the rest came back unread (alice #1176).
+            .sumOf { desk.unread(it, reader, Int.MAX_VALUE).size }
+    }
+
+    /** Says one of them has been opened, and leaves the rest waiting; false for one that is not the caller's. */
+    @MutationMapping
+    @Transactional
+    fun readMyNotification(@Argument id: Long): Boolean {
+        val me = whoever() ?: return false
+        val item = news.findByIdOrNull(id) ?: return false
+        if (item.audienceKind != AssigneeKind.USER || !item.audienceName.equals(me, ignoreCase = true)) return false
+        item.opened = true
+        return true
     }
 
     private fun whoever(): String? = SecurityContextHolder.getContext().authentication?.name

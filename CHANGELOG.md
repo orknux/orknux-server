@@ -19,7 +19,7 @@ have failed.
 
 ### ✨ Added
 
-- **Notifications beside your chats:** the chat page's side list has two tabs, Chats and Notifications; the second lists what the bell holds and opens it. It shows all of them or only the unread, and remembers which. *Mark all as read* clears them and the bell.
+- **Notifications beside your chats:** the chat page's side list has two tabs, Chats and Notifications; the second lists what the bell holds and opens it. It shows all of them or only the unread, and remembers which. *Mark all as read* clears them and the bell. Pressing one opens its message and marks that one read.
 - **Search a channel:** a search box in the channel's header - Ctrl+F (Cmd+F) opens it, Escape closes it - finds messages by their words or their author, thread replies included, and jumps to one. `searchGroupChatMessages` for a script and `orknux_channel_search` for an agent.
 - **Unpublish a template:** a template published to the marketplace links to its page on orknux.ai, where it is taken down.
 - **Edit a template where it is:** Admin → Templates → a template → *Open in editor* shows what it holds as JSON, editable; JSON that does not read is said so, and Save Changes writes the edit into the template, as choosing a file does.
@@ -103,6 +103,8 @@ have failed.
 
 ### 🐛 Fixed
 
+- **Notifications marked read stay read:** opening the bell with more than fifty waiting marked only the oldest fifty. A notification of a message in the channel already open now goes to it.
+- **The agent and model picker stays inside the chat:** in a narrower window it slid under the side list and cut the names off.
 - **Reactions in a thread are no longer cut off:** the ones to choose from stay inside the thread's panel. The ones given stand under the words.
 - **A thread stays at its end:** it opens at the newest reply and follows what you send, pictures included.
 - **Seen by opens below the message:** the list of who has read a message in a channel no longer covers the message.

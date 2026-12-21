@@ -84,6 +84,37 @@ class NotificationAPITest(
     }
 
     @Test
+    fun `saying they have been seen clears every one of them, however many are waiting`() {
+        val id = file(supportId, "The reply is late")
+        repeat(60) { desk.commented(issues.findById(id).get(), "bob", "Comment $it") }
+        assertThat(count()).isEqualTo(60)
+
+        graphQlTester.document("mutation { readMyNotifications }").execute().path("readMyNotifications").entity(Int::class.java).isEqualTo(60)
+        assertThat(count()).isZero()
+        assertThat(graphQlTester.document("{ myNotifications { unread } }").execute().path("myNotifications[*].unread").entityList(Boolean::class.java).get())
+            .hasSize(50).doesNotContain(true)
+    }
+
+    @Test
+    fun `opening one leaves the rest waiting, and nobody opens somebody else's`() {
+        val id = file(supportId, "The reply is late")
+        repeat(3) { desk.commented(issues.findById(id).get(), "bob", "Comment $it") }
+        desk.note(supportId, "bob", "for carol", "/chat", NewsReader(AssigneeKind.USER, "carol"))
+        fun open(which: Long) = graphQlTester.document("mutation { readMyNotification(id: $which) }").execute()
+            .path("readMyNotification").entity(Boolean::class.java).get()
+
+        val mine = news.latest(supportId, AssigneeKind.USER, "alice")
+        assertThat(open(requireNotNull(mine.first().id))).isTrue()
+        assertThat(count()).isEqualTo(2)
+        assertThat(graphQlTester.document("{ myNotifications { unread } }").execute().path("myNotifications[*].unread").entityList(Boolean::class.java).get())
+            .containsExactly(false, true, true)
+
+        val hers = requireNotNull(news.latest(supportId, AssigneeKind.USER, "carol").single().id)
+        assertThat(open(hers)).isFalse()
+        assertThat(news.findById(hers).get().opened).isFalse()
+    }
+
+    @Test
     fun `asking does not clear it, and saying so does`() {
         val id = file(supportId, "The reply is late")
         desk.commented(issues.findById(id).get(), "bob", "Looking now")

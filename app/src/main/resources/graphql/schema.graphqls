@@ -1654,6 +1654,8 @@ type Mutation {
     attachToChat(chatId: ID!, attachmentIds: [ID!]!): [ChatAttachment!]!
     "Says the notifications waiting have been seen, and answers how many that was."
     readMyNotifications: Int!
+    "Says one of the caller's notifications has been opened, leaving the rest as they are; false for one that is not theirs."
+    readMyNotification(id: ID!): Boolean!
 
     """
     Adds a kind of thing this workspace files. Whoever administers it may.
