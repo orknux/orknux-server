@@ -270,6 +270,8 @@ class InlineTaskEngine(
     private fun work(taskId: Long, pool: ScheduledThreadPoolExecutor) {
         // Held with its status still RUNNING; see the last look below.
         var paused = false
+        // Parked: waiting for a person, or for a model that could not be reached; see the last look below.
+        var parked = false
         var threw = false
         try {
             // Only while this pool is the current one: a turn that outlives a stop and start in place
@@ -294,8 +296,17 @@ class InlineTaskEngine(
                         return
                     }
                     is TaskTurn.Parked -> {
-                        val wake = pool.schedule({ submit(taskId) }, properties.patience.toSeconds(), TimeUnit.SECONDS)
+                        /*
+                         * A task waiting for a person sleeps until its patience runs out, and an answer nudges
+                         * it sooner. One parked over a model it could not reach is still RUNNING and asked to be
+                         * tried again after the wait it gave: it is woken then. Issue #58 - its "trying again in
+                         * 30 s, 60 s, 120 s" all went out within a second, picked straight back up below.
+                         */
+                        val retrying = tasks.findByIdOrNull(taskId)?.status == TaskStatus.RUNNING
+                        val after = if (retrying) turn.after else properties.patience
+                        val wake = pool.schedule({ submit(taskId) }, after.toMillis(), TimeUnit.MILLISECONDS)
                         wakes.put(taskId, wake)?.cancel(false)
+                        parked = true
                         return
                     }
                     /*
@@ -334,7 +345,8 @@ class InlineTaskEngine(
              * that has just answered may have been too early to see. Issue #40.
              */
             val heard = nudged.remove(taskId)
-            if (running && pool === workers && paused) {
+            // A parked task waits for its wake or a nudge, never a pick-up at once: that was the retry not waiting.
+            if (running && pool === workers && (paused || parked)) {
                 if (heard) submit(taskId)
             } else if (running && pool === workers && tasks.findByIdOrNull(taskId)?.status == TaskStatus.RUNNING) {
                 if (threw) {

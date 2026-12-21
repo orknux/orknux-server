@@ -36,7 +36,9 @@ class TaskPausesTest {
     @Suppress("UNCHECKED_CAST")
     private val engines = mock(ObjectProvider::class.java) as ObjectProvider<TaskEngine>
 
-    private val pauses = TaskPauses(tasks, agents, models, sessions, engines)
+    private val hangups = TaskHangups()
+
+    private val pauses = TaskPauses(tasks, agents, models, sessions, engines, hangups)
 
     private val agent = Agent(id = AGENT, workspaceId = 1, name = "Worker", type = AgentType.LLM, modelId = MODEL)
     private val model = LlmModel(id = MODEL, providerId = 1, name = "Stub", modelId = "stub")
@@ -61,6 +63,20 @@ class TaskPausesTest {
             70L,
             "The task is paused: Worker was switched off by alice. It carries on when Worker is switched on again.",
         )
+    }
+
+    /**
+     * Off cuts the turn in flight, as Stop does: a busy task's turn is dozens of rounds, and a pause read only
+     * at the top of the next one let it work on for minutes under "Paused". Issue #40.
+     */
+    @Test
+    fun `switching an agent off cuts the turn its tasks are taking`() {
+        val inFlight = hangups.open(7L)
+        agent.enabled = false
+
+        pauses.agentSwitched(agent, enabled = false, by = "alice")
+
+        assertThat(inFlight.hungUp).isTrue()
     }
 
     @Test

@@ -244,7 +244,7 @@ class Bulkheads(
         fun turns(n: Int) = if (n == 1) "1 agent turn is" else "$n agent turns are"
         fun tasks(n: Int) = if (n == 1) "1 task is" else "$n tasks are"
         return "waiting for a free place - " + when {
-            tasksCap > 0 && tasksRunning >= tasksCap -> "${tasks(tasksRunning)} running, the most that tasks may at once ($tasksCap)"
+            tasksCap > 0 && tasksRunning >= tasksCap -> "${tasks(tasksRunning)} running, the most tasks may run at once ($tasksCap)"
             asked.turnsEnabled && running >= asked.turnsAtOnce.coerceAtLeast(1) -> "${turns(running)} running"
             asked.turnsEnabled && peopleWaiting > 0 -> "people are waiting for a place and go first"
             else -> "tasks that were waiting before it go first"

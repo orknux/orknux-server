@@ -418,6 +418,19 @@ class TaskLoop(
             record(task, Duration.ofNanos(System.nanoTime() - begun).minus(boxSlots.takeWaited(taskId)).coerceAtLeast(Duration.ZERO))
         }
 
+        /*
+         * Switched off while the turn was running: switching off pulls the turn's hang-up, as Stop does, so a
+         * busy task stops where it stands instead of working on under a "Paused" it only honoured at its next
+         * turn - a long turn is dozens of rounds. Held, and the turn given back. Issue #40.
+         */
+        if (hangup.hungUp && !task.status.over) {
+            pauses.holding(task)?.let {
+                task.turnsSpent = (task.turnsSpent - 1).coerceAtLeast(0)
+                tasks.save(task)
+                return TaskTurn.Paused(pauses.pollFor(task))
+            }
+        }
+
         // Stopped while the turn was running: the row already says so, and a torn
         // round must not be written down as the model failing over it.
         if (hangup.hungUp || task.status.over) return TaskTurn.Over

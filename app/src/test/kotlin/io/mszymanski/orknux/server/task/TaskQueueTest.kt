@@ -227,7 +227,7 @@ class TaskQueueTest(
         val release = holdTask()
         assertThat(loop.advance(taskId)).isInstanceOf(TaskTurn.Queued::class.java)
         assertThat(views.of(requireNotNull(tasks.findByIdOrNull(taskId))).queuedBecause)
-            .isEqualTo("waiting for a free place - 1 task is running, the most that tasks may at once (1)")
+            .isEqualTo("waiting for a free place - 1 task is running, the most tasks may run at once (1)")
         // A chat has the room that is left.
         assertThat(bulkheads.turn({ "refused" }) { "ran" }).isEqualTo("ran")
 

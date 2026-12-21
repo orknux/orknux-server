@@ -64,6 +64,7 @@ class TaskPauses(
     private val sessions: LlmSessionRecorder,
     /** A provider: the engine reaches the whole agent conversation, and the doors that call this are on the far side of it. */
     private val engine: ObjectProvider<TaskEngine>,
+    private val hangups: TaskHangups,
 ) {
 
     /**
@@ -162,6 +163,8 @@ class TaskPauses(
                 )
             }
             if (enabled && still == null) engine.getObject().nudge(requireNotNull(task.id))
+            // Off: the turn in flight is cut where it stands, as Stop cuts it, and the loop holds the task (#40).
+            if (!enabled) hangups.hangUp(requireNotNull(task.id))
         }
         return held
     }
@@ -182,6 +185,7 @@ class TaskPauses(
                 )
             }
             if (enabled && still == null) engine.getObject().nudge(requireNotNull(task.id))
+            if (!enabled) hangups.hangUp(requireNotNull(task.id))
         }
         return held
     }
