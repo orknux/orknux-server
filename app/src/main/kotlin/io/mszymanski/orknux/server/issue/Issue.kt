@@ -336,6 +336,10 @@ interface IssueRepository : JpaRepository<Issue, Long>, JpaSpecificationExecutor
 
     /** What removing a status has to ask, and what the refusal reports. */
     fun countByWorkspaceIdAndStatus(workspaceId: Long, status: String): Long
+
+    /** The ids of every issue holding [status], in any workspace: what the merge watch looks through (#54). */
+    @Query("select i.id from Issue i where i.status = :status order by i.id")
+    fun idsWithStatus(status: String): List<Long>
 }
 
 /**
