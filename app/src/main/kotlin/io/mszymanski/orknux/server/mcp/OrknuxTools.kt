@@ -285,6 +285,8 @@ class OrknuxTools(
     /** The Tasks page's own start, for its access check and audit entry. Lazy: it is a controller, and tasks run agents. */
     @param:Lazy private val taskApi: io.mszymanski.orknux.server.task.TaskAPI,
     private val issues: io.mszymanski.orknux.server.issue.IssueRepository,
+    /** Which task an issue already has going, so starting one for it twice answers with the first. */
+    private val taskRows: io.mszymanski.orknux.server.task.TaskRepository,
     /** The Research page's own start and read, for their checks and audit entry. Lazy: it is a controller, and a research runs workflows. */
     @param:Lazy private val researchApi: ResearchAPI,
     transactionManager: org.springframework.transaction.PlatformTransactionManager,
@@ -1050,7 +1052,9 @@ class OrknuxTools(
                     name = "orknux_start_task",
                     description =
                         "Starts a task: one of this workspace's agents set to work on a brief, on its own, until it " +
-                            "says it is done. It really works - whatever its tools do, they do. Returns the task's id and link.",
+                            "says it is done. It really works - whatever its tools do, they do. Returns the task's id and link. " +
+                            "With an issue that already has a task running it starts nothing and answers with that task " +
+                            "(alreadyRunning: true) - acknowledge it with its link instead of a second copy.",
                     parameters = listOf(
                         ToolParameterSpec("agent", "The agent to do it: its name, or its id.", required = true),
                         ToolParameterSpec("prompt", "What the agent is asked to do, in full; it sees nothing else of this conversation.", required = true),
@@ -2566,6 +2570,27 @@ class OrknuxTools(
             val number = asked.toIntOrNull() ?: return refuse("An issue is named by its number, such as 12")
             issues.findByWorkspaceIdAndNumber(scope.workspaceId, number)?.id
                 ?: return refuse("There is no issue #$number here")
+        }
+
+        /*
+         * One task at a time for an issue, as the issue's own button keeps it (IssueTaskStarter.runningOn): asked again
+         * - by another agent in a channel, a second window, a turn that did not see the first - this answers with the
+         * task that is running, its id and link, and starts nothing. Said so, so the caller acknowledges that one.
+         */
+        issueId?.let { id ->
+            taskRows.findByIssueIdOrderByCreatedAtDescIdDesc(id).firstOrNull { !it.status.over }?.let { running ->
+                return mapper.writeValueAsString(
+                    mapOf(
+                        "alreadyRunning" to true,
+                        "started" to null,
+                        "task" to running.id,
+                        "title" to running.title,
+                        "status" to running.status.name,
+                        "url" to taskLink(scope.workspaceId, running.id),
+                        "note" to "This issue already has a task working on it, so no second one was started. Say so and link this one.",
+                    ),
+                )
+            }
         }
 
         val started = access.actingIn(scope.workspaceId, scope.actor) {

@@ -220,6 +220,15 @@ enum class Tunable(
         "How many times agents in a group chat may answer each other",
         "In a group chat an agent named with @ by another agent answers it. After a person's message, this is how many such answers may follow before the agents are left to wait for a person again. Zero lets an agent answer only people.",
     ),
+    /*
+     * An agent asked for work in a channel should say so before it does it. Most do, through chat_say; this is the
+     * floor under the ones that do not, since the page otherwise shows only "is working" for as long as the turn lasts.
+     */
+    GROUP_CHAT_ACK_SECONDS(
+        "group.chat.ack.seconds", 8, 0, null, TuningSection.AGENTS, TuningUnit.SECONDS,
+        "How long an agent works in a group chat before it is said to be on it",
+        "A turn that has posted nothing in the channel this long after it started gets a one-line acknowledgement from the server, as a reply to the message it is answering, naming the task where the agent started one. Zero leaves it to the agent.",
+    ),
     GROUP_CHAT_CONTEXT_MESSAGES(
         "group.chat.context.messages", 60, 2, null, TuningSection.AGENTS, TuningUnit.ITEMS,
         "How much of a group chat an agent reads",

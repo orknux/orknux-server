@@ -625,9 +625,9 @@ class GroupChats(
         return groups.save(group)
     }
 
-    /** What an agent answered, put on the end of the thread - in [inThread]'s thread where it was asked in one. */
-    fun sayAsAgent(groupId: Long, agent: Agent, text: String, inThread: Int? = null): GroupSaid =
-        append(groupId, text.trim(), userId = null, agentId = agent.id, name = agent.name, inThread = inThread)
+    /** What an agent answered, put on the end of the thread - quoting [replyTo] and inside [inThread] where set. */
+    fun sayAsAgent(groupId: Long, agent: Agent, text: String, replyTo: Int? = null, inThread: Int? = null): GroupSaid =
+        append(groupId, text.trim(), userId = null, agentId = agent.id, name = agent.name, replyTo = replyTo, inThread = inThread)
 
     /**
      * The message that opened the thread [index] belongs to: [index] itself where it is a message of the channel,

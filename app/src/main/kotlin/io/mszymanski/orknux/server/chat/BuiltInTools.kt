@@ -380,6 +380,12 @@ class BuiltInTools(
              * it. See GroupChatReactTools.
              */
             io.mszymanski.orknux.server.groupchat.GroupChatReactTools.REACT,
+            /*
+             * Saying something in a group chat while the turn goes on: the one-line "on it" for work that will not
+             * be done in this turn, and progress. Offered only in a group agent's own session. At Offer
+             * (STARTS_OFFERED), so no migration marks it. See GroupChatSayTools.
+             */
+            io.mszymanski.orknux.server.groupchat.GroupChatSayTools.SAY,
         )
 
         private val GRANTED_SET = GRANTED.toSet()
@@ -490,6 +496,7 @@ class BuiltInTools(
             ConnectionOffers.OFFER,
             // Only a group chat's agents are offered it; found there rather than carried by every agent everywhere.
             io.mszymanski.orknux.server.groupchat.GroupChatReactTools.REACT,
+            io.mszymanski.orknux.server.groupchat.GroupChatSayTools.SAY,
         )
 
         /** The box tools, which follow Offer and Always like the orknux_* tools while the agent holds a box label. */
