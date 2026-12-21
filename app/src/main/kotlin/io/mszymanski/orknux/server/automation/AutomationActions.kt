@@ -2,11 +2,20 @@ package io.mszymanski.orknux.server.automation
 
 import io.mszymanski.orknux.connector.connection.ConnectionCredentials
 import io.mszymanski.orknux.connector.connection.WorkspaceConnectionRepository
+import io.mszymanski.orknux.server.action.ActionNodeRunner
+import io.mszymanski.orknux.server.action.ActionSubtype
+import io.mszymanski.orknux.server.action.ActionType
+import io.mszymanski.orknux.server.action.WorkflowAction
+import io.mszymanski.orknux.server.action.WorkflowActionRepository
 import io.mszymanski.orknux.server.chat.ConnectionRequests
 import io.mszymanski.orknux.server.embedded.HttpCapability
 import io.mszymanski.orknux.server.trigger.TriggerRunner
 import io.mszymanski.orknux.server.workflow.Placeholders
 import io.mszymanski.orknux.server.workflow.WorkspaceWorkflowRepository
+import io.mszymanski.orknux.workflow.execution.ExecutionStep
+import io.mszymanski.orknux.workflow.execution.NodeKind
+import io.mszymanski.orknux.workflow.execution.StepStatus
+import org.springframework.context.annotation.Lazy
 import org.springframework.data.repository.findByIdOrNull
 import org.springframework.stereotype.Service
 import tools.jackson.databind.ObjectMapper
@@ -24,6 +33,9 @@ data class PlannedAction(
     val summary: String,
     val workflowId: Long? = null,
     val workflowName: String? = null,
+    val actionId: Long? = null,
+    val actionName: String? = null,
+    /** The workflow's input, or what the action's parameters are given. */
     val input: String? = null,
     val method: String? = null,
     val url: String? = null,
@@ -45,9 +57,10 @@ data class ActionResult(
 )
 
 /**
- * Doing a rule's actions: running a workflow, and sending an HTTP request.
+ * Doing a rule's actions: running a workflow, running a workspace action, and sending an HTTP request.
  *
- * Neither is a second way of doing what exists. A workflow is started by
+ * None is a second way of doing what exists. An action is run by [ActionNodeRunner], as a workflow's node runs it,
+ * on a step made for the occasion. A workflow is started by
  * [TriggerRunner.startFor] - the road every trigger starts runs by, with its
  * switch, its published-only rule and its audit line. A request goes out through
  * [HttpCapability], so the installation's proxy rules, its host list and the
@@ -65,6 +78,9 @@ class AutomationActions(
     private val assignments: WorkspaceWorkflowRepository,
     private val context: AutomationContext,
     private val mapper: ObjectMapper,
+    private val catalogue: WorkflowActionRepository,
+    /** Lazily: what an action may call reaches the tools, and the tools reach the automations. */
+    @param:Lazy private val runner: ActionNodeRunner,
 ) {
 
     /** Every action of [rule] worked out for [input]; nothing is sent or started. */
@@ -76,6 +92,7 @@ class AutomationActions(
     private fun plan(rule: IssueAutomation, action: IssueAutomationAction, input: ObjectNode, values: Map<String, String>, withCredentials: Boolean): PlannedAction =
         when (action.kind) {
             AutomationActionKind.RUN_WORKFLOW -> planWorkflow(rule, action, input, values)
+            AutomationActionKind.RUN_ACTION -> planAction(rule, action, values)
             AutomationActionKind.SEND_HTTP -> planHttp(rule, action, values, withCredentials)
         }
 
@@ -97,6 +114,55 @@ class AutomationActions(
             input = mapper.writeValueAsString(handed),
             problem = if (held == null) "Workflow #$id is not in this workspace any more" else null,
         )
+    }
+
+    /**
+     * The action by its id, only where it is still this workspace's: the runner reads one by id alone, and a rule
+     * must never reach another workspace's.
+     */
+    private fun planAction(rule: IssueAutomation, action: IssueAutomationAction, values: Map<String, String>): PlannedAction {
+        val held = action.actionId?.let { catalogue.findByIdOrNull(it) }?.takeIf { it.workspaceId == rule.workspaceId }
+        val given = linkedMapOf<String, String>()
+        action.inputMapping?.let { raw ->
+            runCatching { mapper.readTree(raw) }.getOrNull()?.takeIf { it.isObject }?.properties()?.forEach { (name, value) ->
+                given[name] = fill(value.asString(), values, json = false)
+            }
+        }
+        return PlannedAction(
+            kind = action.kind,
+            summary = "Run action ${held?.name ?: "#${action.actionId}"}",
+            actionId = held?.id,
+            actionName = held?.name,
+            input = mapper.writeValueAsString(given),
+            problem = if (held == null) "Action #${action.actionId} is not in this workspace any more" else whyNot(held),
+        )
+    }
+
+    /**
+     * Runs the action as a workflow's node would, on a step that belongs to no run. What the rule gives its
+     * parameters is already filled in and is the step's input, and each parameter refers to its value there: written
+     * into the step instead, an issue's title holding `{{` would be read as a placeholder a second time.
+     */
+    private fun runAction(planned: PlannedAction): ActionResult {
+        val name = requireNotNull(planned.actionName)
+        val given = mapper.readTree(requireNotNull(planned.input)).properties()
+            .associate { (key, _) -> key to mapOf("expression" to key, "reference" to true) }
+        val step = ExecutionStep(
+            executionId = ActionNodeRunner.NO_RUN,
+            nodeKey = "automation",
+            kind = NodeKind.ACTION,
+            name = name,
+            x = 0.0,
+            y = 0.0,
+            order = 0,
+            actionId = planned.actionId,
+            mappings = mapper.writeValueAsString(given),
+        )
+        val result = runner.run(step, planned.input, planned.input)
+        return when (result.status) {
+            StepStatus.COMPLETED -> ActionResult(planned.kind, true, "Ran $name")
+            else -> ActionResult(planned.kind, false, "$name did not run: ${result.output ?: result.status.name.lowercase()}")
+        }
     }
 
     private fun planHttp(rule: IssueAutomation, action: IssueAutomationAction, values: Map<String, String>, withCredentials: Boolean): PlannedAction {
@@ -156,6 +222,11 @@ class AutomationActions(
             } catch (failure: Exception) {
                 ActionResult(planned.kind, false, "Could not start the workflow: ${failure.message ?: failure::class.simpleName}")
             }
+            AutomationActionKind.RUN_ACTION -> try {
+                runAction(planned)
+            } catch (failure: Exception) {
+                ActionResult(planned.kind, false, "${planned.actionName}: ${failure.message ?: failure::class.simpleName}")
+            }
             AutomationActionKind.SEND_HTTP -> try {
                 val answer = mapper.readTree(http.request(requireNotNull(planned.url), requireNotNull(planned.method), planned.body, planned.headers))
                 val error = answer.path("error").takeIf { it.isTextual }?.stringValue()
@@ -186,4 +257,13 @@ class AutomationActions(
     private fun looksJson(body: String): Boolean = body.trimStart().let { it.startsWith("{") || it.startsWith("[") }
 
     private fun escaped(value: String): String = mapper.writeValueAsString(value).let { it.substring(1, it.length - 1) }
+
+    companion object {
+        /** Why [action] cannot be run by a rule, or null where it can: one that waits holds a run, and one that speaks leaves its sound with one. */
+        fun whyNot(action: WorkflowAction): String? = when {
+            action.type == ActionType.WAIT -> "${action.name} waits, and there is no run for it to hold. Put it in a workflow and run that"
+            action.subtype == ActionSubtype.SPEAK -> "${action.name} leaves its sound with a run, and a rule has none. Put it in a workflow and run that"
+            else -> null
+        }
+    }
 }

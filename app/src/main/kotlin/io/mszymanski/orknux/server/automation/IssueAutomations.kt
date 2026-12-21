@@ -1,6 +1,9 @@
 package io.mszymanski.orknux.server.automation
 
 import io.mszymanski.orknux.connector.connection.WorkspaceConnectionRepository
+import io.mszymanski.orknux.server.action.ActionParameters
+import io.mszymanski.orknux.server.action.WorkflowAction
+import io.mszymanski.orknux.server.action.WorkflowActionRepository
 import io.mszymanski.orknux.server.graphql.Refusal
 import io.mszymanski.orknux.server.issue.IssueProject
 import io.mszymanski.orknux.server.issue.IssueProjects
@@ -30,6 +33,8 @@ data class TriggerInput(
 data class ActionInput(
     val kind: String,
     val workflow: String? = null,
+    /** run_action: a workspace action, by name or id; [inputMapping] is then what its parameters are given. */
+    val action: String? = null,
     val inputMapping: Map<String, String>? = null,
     val connection: String? = null,
     val method: String? = null,
@@ -50,6 +55,9 @@ data class ActionInput(
  */
 @Service
 class IssueAutomations(
+    /** The workspace's own actions, and what each takes: what run_action names. */
+    private val actions: WorkflowActionRepository,
+    private val parameters: ActionParameters,
     private val rules: IssueAutomationRepository,
     private val firings: IssueAutomationFiringRepository,
     private val projects: IssueProjects,
@@ -222,7 +230,7 @@ class IssueAutomations(
 
     private fun action(project: IssueProject, at: Int, input: ActionInput): IssueAutomationAction {
         val kind = AutomationActionKind.parse(input.kind)
-            ?: throw AutomationInvalidException("Action ${at + 1}: there is no action \"${input.kind}\"; use run_workflow or send_http")
+            ?: throw AutomationInvalidException("Action ${at + 1}: there is no action \"${input.kind}\"; use run_workflow, run_action or send_http")
         return when (kind) {
             AutomationActionKind.RUN_WORKFLOW -> {
                 val asked = input.workflow?.trim()?.takeIf { it.isNotEmpty() }
@@ -234,6 +242,26 @@ class IssueAutomations(
                     kind = kind,
                     workflowId = workflow,
                     inputMapping = input.inputMapping?.takeIf { it.isNotEmpty() }?.let { mapper.writeValueAsString(it) },
+                )
+            }
+            AutomationActionKind.RUN_ACTION -> {
+                val asked = input.action?.trim()?.takeIf { it.isNotEmpty() }
+                    ?: throw AutomationInvalidException("Action ${at + 1}: which action? Give its name or id")
+                val action = actionNamed(project.workspaceId, at, asked)
+                AutomationActions.whyNot(action)?.let { throw AutomationInvalidException("Action ${at + 1}: $it") }
+                val given = input.inputMapping.orEmpty().filterValues { it.isNotBlank() }
+                val takes = parameters.inputsOf(action).map { it.name }
+                given.keys.firstOrNull { it !in takes }?.let {
+                    throw AutomationInvalidException(
+                        "Action ${at + 1}: ${action.name} takes no \"$it\"; it takes ${takes.ifEmpty { listOf("nothing") }.joinToString(", ")}",
+                    )
+                }
+                given.values.forEach { checkTemplate(at, it) }
+                IssueAutomationAction(
+                    position = at,
+                    kind = kind,
+                    actionId = action.id,
+                    inputMapping = given.takeIf { it.isNotEmpty() }?.let { mapper.writeValueAsString(it) },
                 )
             }
             AutomationActionKind.SEND_HTTP -> {
@@ -276,6 +304,16 @@ class IssueAutomations(
             matches.isEmpty() -> throw AutomationInvalidException("There is no workflow called $asked in this workspace")
             matches.size > 1 -> throw AutomationInvalidException("More than one workflow is called $asked; use its id")
             else -> requireNotNull(matches.single().workflow.id)
+        }
+    }
+
+    private fun actionNamed(workspaceId: Long, at: Int, asked: String): WorkflowAction {
+        val held = actions.findByWorkspaceIdAndWorkflowIdIsNull(workspaceId, PageRequest.of(0, 1000)).content
+        val matches = held.filter { it.name.equals(asked, true) }.ifEmpty { held.filter { it.id?.toString() == asked } }
+        return when {
+            matches.isEmpty() -> throw AutomationInvalidException("Action ${at + 1}: there is no action called $asked in this workspace")
+            matches.size > 1 -> throw AutomationInvalidException("Action ${at + 1}: more than one action is called $asked; use its id")
+            else -> matches.single()
         }
     }
 

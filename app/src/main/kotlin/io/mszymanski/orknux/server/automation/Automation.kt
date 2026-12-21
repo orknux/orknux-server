@@ -79,6 +79,9 @@ enum class ActorKind { PERSON, AGENT, SYSTEM }
 
 enum class AutomationActionKind {
     RUN_WORKFLOW,
+
+    /** Runs one of the workspace's own actions, by itself, with the rule filling in what it takes. */
+    RUN_ACTION,
     SEND_HTTP,
     ;
 
@@ -184,9 +187,14 @@ class IssueAutomationAction(
     @Column(name = "workflow_id")
     var workflowId: Long? = null,
 
+    /** RUN_ACTION: the workspace action to run. No key, as [workflowId] has none: gone, the firing says so. */
+    @Column(name = "action_id")
+    var actionId: Long? = null,
+
     /**
      * RUN_WORKFLOW: extra input, a JSON object whose string values are templates
      * (`{"summary": "{{issue.title}}"}`), put beside `issue` and `event`.
+     * RUN_ACTION: what each of the action's parameters is given, in the same shape.
      */
     @Column(name = "input_mapping", columnDefinition = "text")
     var inputMapping: String? = null,

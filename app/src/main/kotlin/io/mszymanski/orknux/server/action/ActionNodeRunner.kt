@@ -638,8 +638,13 @@ class ActionNodeRunner(
             }
             else -> throw ActionFailedException("${step.name} runs $name, which Orknux does not have", permanent = true)
         }
-        runLog.write(step.executionId, step.nodeKey, LogLevel.INFO, "${step.name}: $answer")
+        tell(step, LogLevel.INFO, "${step.name}: $answer")
         return StepResult(StepStatus.COMPLETED, handedOn(step, declared, mapper.writeValueAsString(answer), input))
+    }
+
+    /** A line in the run's log, where there is a run: a step a project automation runs by itself has none ([NO_RUN]). */
+    private fun tell(step: ExecutionStep, level: LogLevel, words: String) {
+        if (step.executionId != NO_RUN) runLog.write(step.executionId, step.nodeKey, level, words)
     }
 
     /**
@@ -664,9 +669,9 @@ class ActionNodeRunner(
             val level = line.substringBefore(' ')
             val words = line.substringAfter(' ', line).trim().ifEmpty { return@forEach }
             when (level) {
-                "error" -> runLog.write(step.executionId, step.nodeKey, LogLevel.ERROR, words)
-                "warn" -> runLog.write(step.executionId, step.nodeKey, LogLevel.INFO, "Warning: $words")
-                else -> runLog.write(step.executionId, step.nodeKey, LogLevel.INFO, words)
+                "error" -> tell(step, LogLevel.ERROR, words)
+                "warn" -> tell(step, LogLevel.INFO, "Warning: $words")
+                else -> tell(step, LogLevel.INFO, words)
             }
         }
     }
@@ -819,7 +824,10 @@ class ActionNodeRunner(
         }
     }
 
-    private companion object {
+    companion object {
+        /** The run of a step that belongs to none: one a project automation runs by itself. */
+        const val NO_RUN = 0L
+
         /** The research functions a restart may run again; see [asksAgainAfterRestart]. */
         val RESEARCH_RESUMABLE = listOf(
             io.mszymanski.orknux.server.research.ResearchCapability.PLAN,

@@ -219,6 +219,51 @@ class IssueAutomationTest(
         assertThat(audit.findAll().map { it.message }).anyMatch { it.startsWith("Workflow Release notes run started by automation:run it") }
     }
 
+    /** One of the workspace's actions: an HTTP request, which takes a url and a body, in the workspace [of]. */
+    private fun action(name: String, of: Long = workspaceId, path: String = "/action"): Long = graphQlTester.document(
+        """mutation { createAction(input: { workspaceId: $of, name: "$name", type: EXECUTE, subtype: HTTP_REQUEST, method: "POST",
+             url: "$base$path" }) { id inputParams { name } } }""",
+    ).execute().path("createAction.id").entity(Long::class.java).get()
+
+    /** alice, #37: "then... choose action from list". The runner is the workflow's own, so what it sends is what a node sends. */
+    @Test
+    fun `run action runs a workspace action by itself, with the rule's words in its parameters`() {
+        val id = action("Tell the team")
+        val made = rule("tell", "issue_created", mapOf("kind" to "run_action", "action" to "Tell the team", "input_mapping" to mapOf("body" to "New: {{issue.title}}")))
+        assertThat(made.has("error")).describedAs(made.toString()).isFalse()
+
+        // A title that looks like a placeholder is a title: filled in once, and handed over as it is.
+        open("Ship {{event.by}} \"today\"")
+
+        assertThat(received("/action").map { it.body }).containsExactly("New: Ship {{event.by}} \"today\"")
+        val firing = historyOf("tell").single()
+        assertThat(firing.path("outcome").asString()).describedAs(firing.toString()).isEqualTo("ok")
+        assertThat(firing.path("detail").asString()).contains("Ran Tell the team")
+        assertThat(rules.findAll().single { it.name == "tell" }.actions.single().actionId).isEqualTo(id)
+    }
+
+    @Test
+    fun `run action refuses what a rule cannot run, and never reaches another workspace's action`() {
+        fun refused(action: Map<String, Any?>) = rule("no-${System.nanoTime()}", "issue_created", action).path("error").asString("")
+        action("Tell the team")
+        assertThat(refused(mapOf("kind" to "run_action"))).contains("which action?")
+        assertThat(refused(mapOf("kind" to "run_action", "action" to "Nobody"))).contains("no action called Nobody")
+        assertThat(refused(mapOf("kind" to "run_action", "action" to "Tell the team", "input_mapping" to mapOf("subject" to "x")))).contains("takes no \"subject\"").contains("url, body")
+        graphQlTester.document("""mutation { createAction(input: { workspaceId: $workspaceId, name: "Hold on", type: WAIT, subtype: TIME, durationSeconds: 5 }) { id } }""").execute().errors().verify()
+        assertThat(refused(mapOf("kind" to "run_action", "action" to "Hold on"))).contains("waits")
+
+        val elsewhere = requireNotNull(workspaces.save(Workspace(name = "Elsewhere-${System.nanoTime()}")).id)
+        val theirs = action("Theirs", of = elsewhere, path = "/theirs")
+        assertThat(refused(mapOf("kind" to "run_action", "action" to theirs.toString()))).contains("no action called")
+
+        // And one that reached the rule some other way - its row changed under it - is still not run.
+        rule("moved", "issue_created", mapOf("kind" to "run_action", "action" to "Tell the team"))
+        rules.findAll().single { it.name == "moved" }.let { it.actions.single().actionId = theirs; rules.save(it) }
+        open("Anything")
+        assertThat(received("/theirs")).isEmpty()
+        assertThat(historyOf("moved").single().path("detail").asString()).contains("not in this workspace any more")
+    }
+
     @Test
     fun `a workflow that is switched off is a failed firing, not a lost event`() {
         workflow("Quiet")

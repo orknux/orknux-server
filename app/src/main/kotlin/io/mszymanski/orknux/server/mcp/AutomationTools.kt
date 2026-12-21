@@ -134,6 +134,7 @@ class AutomationTools(
         ToolParameterSpec(
             "actions",
             "A JSON array, in order. Each is {\"kind\":\"run_workflow\",\"workflow\":\"name or id\",\"input_mapping\":{\"extra\":\"{{issue.title}}\"}} or " +
+                "{\"kind\":\"run_action\",\"action\":\"name or id\",\"input_mapping\":{\"message\":\"{{issue.title}}\"}}, whose input_mapping gives the action's own parameters, or " +
                 "{\"kind\":\"send_http\",\"connection\":\"name or id\",\"method\":\"POST\",\"path\":\"/hooks/release\",\"headers\":{\"x-event\":\"{{event.kind}}\"},\"body\":\"{\\\"text\\\":\\\"{{issue.title}}\\\"}\"}. " +
                 "A credential is never typed into a rule: send_http goes through a workspace connection, or takes a `url` for a call with none.",
             required = nameRequired,
@@ -290,6 +291,7 @@ class AutomationTools(
             ActionInput(
                 kind = item.path("kind").asString(""),
                 workflow = scalar(item, "workflow"),
+                action = scalar(item, "action"),
                 inputMapping = strings(item, "input_mapping") ?: strings(item, "inputMapping"),
                 connection = scalar(item, "connection"),
                 method = scalar(item, "method"),
@@ -358,7 +360,7 @@ class AutomationTools(
         private const val TRIGGERS = "Triggers: issue_created; status_changed (from and to are a status, or any); comment_added (by person, agent or any)."
         private val CONDITIONS = "Conditions use the board's query language, plus `actor` - who did it: a name, or person, agent or system. " +
             "Fields: ${AutomationConditions.FIELDS.joinToString(", ")}."
-        private val ACTIONS = "Actions: run_workflow starts a workflow with {issue, event} as its input; send_http calls a URL through a connection. " +
+        private val ACTIONS = "Actions: run_workflow starts a workflow with {issue, event} as its input; run_action runs one of the workspace's actions by itself; send_http calls a URL through a connection. " +
             "Templates may use {{${AutomationContext.FIELDS.take(3).joinToString("}}, {{")}}} and the other issue.* and event.* fields."
     }
 }

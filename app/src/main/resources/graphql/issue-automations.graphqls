@@ -54,11 +54,14 @@ type IssueAutomationTrigger {
 }
 
 type IssueAutomationAction {
-    "run_workflow or send_http."
+    "run_workflow, run_action or send_http."
     kind: String!
     workflowId: ID
     workflowName: String
-    "A JSON object of extra input, whose string values are templates."
+    "run_action: the workspace action it runs."
+    actionId: ID
+    actionName: String
+    "run_workflow: a JSON object of extra input; run_action: what the action's parameters are given. String values are templates."
     inputMapping: String
     connectionId: ID
     connectionName: String
@@ -100,7 +103,8 @@ type IssueAutomationPlanned {
     kind: String!
     summary: String!
     workflowName: String
-    "The JSON the workflow would be handed."
+    actionName: String
+    "The JSON the workflow would be handed, or what the action's parameters would be given."
     input: String
     method: String
     url: String
@@ -158,7 +162,9 @@ input IssueAutomationActionInput {
     kind: String!
     "run_workflow: a workflow by name or id."
     workflow: String
-    "run_workflow: a JSON object of extra input; string values are templates."
+    "run_action: a workspace action by name or id - one that performs something, not one that waits or speaks."
+    action: String
+    "run_workflow: a JSON object of extra input; run_action: a value for each parameter the action takes. String values are templates."
     inputMapping: String
     "send_http: a workspace connection by name or id; its credential is used, never typed here."
     connection: String
