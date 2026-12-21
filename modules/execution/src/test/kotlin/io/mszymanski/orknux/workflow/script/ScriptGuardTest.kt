@@ -1,11 +1,14 @@
 package io.mszymanski.orknux.workflow.script
 
 import org.assertj.core.api.Assertions.assertThat
+import org.graalvm.polyglot.Context
+import org.graalvm.polyglot.HostAccess
 import org.junit.jupiter.api.Test
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.atomic.AtomicLong
 import java.util.concurrent.atomic.AtomicReference
 
 /**
@@ -387,6 +390,78 @@ class ScriptGuardTest {
             stillAnswering(relaxed)
         } finally {
             executor.shutdownNow()
+        }
+    }
+
+    @Test
+    fun `an uninterruptible host call in one script does not stall another script's timeout`() {
+        val guard = ScriptGuard(
+            name = "watchdog-stall-test",
+            bounds = Bounds(
+                timeoutMillis = 250,
+                heapPressurePercent = 100,
+                suspectAfterBytes = 64L * 1024 * 1024,
+                concurrency = 2,
+                queueMillis = 500,
+            ),
+        )
+        val entered = CountDownLatch(1)
+        val script1EndedAt = AtomicLong(0L)
+        val script2EndedAt = AtomicLong(0L)
+        val script2Stopped = AtomicReference<Overrun?>(null)
+        val pool = Executors.newFixedThreadPool(2)
+        try {
+            val f1 = pool.submit {
+                val stopped = AtomicReference<Overrun?>(null)
+                runCatching {
+                    guard.bounded(
+                        stopped = stopped,
+                        newContext = { Context.newBuilder("js").allowHostAccess(HostAccess.ALL).build() },
+                        timeoutMillis = 200,
+                    ) { ctx ->
+                        ctx.getBindings("js").putMember(
+                            "busyWait",
+                            Runnable {
+                                entered.countDown()
+                                val until = System.nanoTime() + 1_500_000_000L
+                                while (System.nanoTime() < until) {
+                                    // Busy-wait ignoring Thread.interrupt() so polyglot.close(true) blocks until return.
+                                }
+                            },
+                        )
+                        ctx.eval("js", "busyWait.run();")
+                    }
+                }
+                script1EndedAt.set(System.nanoTime())
+            }
+
+            assertThat(entered.await(5, TimeUnit.SECONDS)).isTrue()
+            Thread.sleep(250) // Ensure script1's timeout fired and its close(true) is already blocked.
+
+            val script2StartedAt = System.nanoTime()
+            val f2 = pool.submit {
+                runCatching {
+                    guard.bounded(
+                        stopped = script2Stopped,
+                        newContext = { Context.newBuilder("js").build() },
+                        timeoutMillis = 250,
+                    ) { ctx ->
+                        ctx.eval("js", "while (true) {}")
+                    }
+                }
+                script2EndedAt.set(System.nanoTime())
+            }
+
+            f2.get(5, TimeUnit.SECONDS)
+            f1.get(5, TimeUnit.SECONDS)
+
+            val script2TookMs = (script2EndedAt.get() - script2StartedAt) / 1_000_000
+            assertThat(script2Stopped.get()).isEqualTo(Overrun.TIME)
+            assertThat(script2TookMs).describedAs("script2 should time out on schedule, not wait for script1").isLessThan(1_000)
+            assertThat(script2EndedAt.get()).describedAs("script2 must finish before script1's uninterruptible host call returns")
+                .isLessThan(script1EndedAt.get())
+        } finally {
+            pool.shutdownNow()
         }
     }
 }

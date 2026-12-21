@@ -8,6 +8,7 @@ import java.lang.management.MemoryType
 import java.util.concurrent.Executors
 import java.util.concurrent.Semaphore
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicReference
 
 /**
@@ -110,7 +111,7 @@ internal class ScriptBusyException(message: String) : RuntimeException(message)
  * are readable for any thread, by id — and would cost a hand-off on every call
  * plus a second place a run can be orphaned.
  */
-internal class ScriptGuard(name: String, private val bounds: Bounds) {
+internal class ScriptGuard(private val name: String, private val bounds: Bounds) {
 
     private val permits = Semaphore(bounds.concurrency)
 
@@ -147,8 +148,15 @@ internal class ScriptGuard(name: String, private val bounds: Bounds) {
                  * readings are counters the JVM already keeps, so a sample is a
                  * field read and this costs nothing to do often.
                  */
+                val closing = AtomicBoolean(false)
                 val sampler = watchdog.scheduleAtFixedRate(
-                    { if (watch.overrun()) runCatching { polyglot.close(true) } },
+                    {
+                        if (watch.overrun() && closing.compareAndSet(false, true)) {
+                            // Offload close(true): an uninterruptible host call blocks close(true) and would otherwise
+                            // stall this single watchdog thread for every other running script (#636).
+                            Thread.ofVirtual().name("$name-close").start { runCatching { polyglot.close(true) } }
+                        }
+                    },
                     SAMPLE_MILLIS,
                     SAMPLE_MILLIS,
                     TimeUnit.MILLISECONDS,
