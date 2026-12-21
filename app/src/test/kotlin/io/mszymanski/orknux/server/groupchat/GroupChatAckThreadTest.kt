@@ -199,8 +199,12 @@ class GroupChatAckThreadTest(
             .contains("only in a group chat")
     }
 
+    /**
+     * What a model says beside a tool call stays in "is working": posted to the channel, a long task filled it with a
+     * line per step (alice, rc.16: "stop spamming here"). The channel gets the acknowledgement and the answer.
+     */
     @Test
-    fun `intermediate text beside a tool call appears live in the channel without thinking, tool calls or duplicate final reply`() {
+    fun `text beside a tool call stays in the working view, and the channel gets the acknowledgement and the answer`() {
         tuning.set(Tunable.GROUP_CHAT_ACK_SECONDS, 1, "alice")
         val release = CountDownLatch(1)
         val endpoint = serve { body ->
@@ -217,21 +221,17 @@ class GroupChatAckThreadTest(
         val id = create("Room", people = listOf("bob"), agents = listOf(helper to "MENTIONED"))
         say(id, "@Helper check the logs")
 
+        // Nothing said by the agent itself, so the server's acknowledgement goes out - and the step's text does not.
         await().pollInSameThread().atMost(Duration.ofSeconds(15)).untilAsserted {
-            val now = thread(id)
-            assertThat(now.map { it["content"] }).containsExactly("@Helper check the logs", "Checking the logs first.")
-            assertThat((now[1]["quote"] as Map<*, *>)["index"]).isEqualTo(0)
+            assertThat(thread(id).map { it["content"].toString() }).hasSize(2).last().asString().startsWith("On it")
         }
         assertThat(working(id)).isNotEmpty()
-        // Wait past ack seconds to verify the generic "On it" ack was suppressed because the agent already spoke.
-        Thread.sleep(1_300)
-        assertThat(thread(id)).hasSize(2)
 
         release.countDown()
         await().pollInSameThread().atMost(Duration.ofSeconds(15)).untilAsserted { assertThat(thread(id)).hasSize(3) }
         val all = thread(id).map { it["content"].toString() }
-        assertThat(all).containsExactly("@Helper check the logs", "Checking the logs first.", "All clear.")
-        assertThat(all.joinToString("\n")).doesNotContain("private reasoning step", "chat_say")
+        assertThat(all.last()).isEqualTo("All clear.")
+        assertThat(all.joinToString("\n")).doesNotContain("Checking the logs first.", "private reasoning step", "chat_say")
     }
 
     @Autowired lateinit var answering: GroupChatAgents

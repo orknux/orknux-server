@@ -866,20 +866,13 @@ class GroupChatAgents(
 
         override fun thinking(text: String) = post("thinking", mapOf("text" to text))
         override fun thought(text: String, millis: Long) = post("thought", mapOf("text" to text, "millis" to millis))
-        override fun said(text: String) {
-            post("said", mapOf("text" to text))
-            // Post intermediate agent text (not thinking or tool calls) live to the channel (#705, #76).
-            val trimmed = text.trim()
-            if (trimmed.isEmpty() || passes(trimmed)) return
-            synchronized(working) {
-                if (working.finished || working.hangup.hungUp) return
-                working.posted = true
-            }
-            runCatching {
-                val posted = chats.sayAsAgent(groupId, agent, trimmed, replyTo = working.asked, inThread = working.under)
-                hub.post(groupId, "message", GroupChatMessageView.of(posted))
-            }.onFailure { log.warn("Could not post intermediate line for agent {} in group chat {}", agent.id, groupId, it) }
-        }
+        /*
+         * What the model says beside a tool call stays in "is working", as a frame. It was posted to the channel as a
+         * message of its own for a while (#705), and an agent working through a long task filled the channel with a
+         * line per step (alice, rc.16: "stop spamming here"). What an agent wants said while it works, it says with
+         * chat_say; its answer is posted when the turn ends.
+         */
+        override fun said(text: String) = post("said", mapOf("text" to text))
 
         override fun waiting(why: String, seconds: Long, attempt: Int, of: Int) =
             post("waiting", mapOf("why" to why, "seconds" to seconds, "attempt" to attempt, "of" to of))

@@ -290,8 +290,11 @@ class GroupChatGroupMentionTest(
 
         val said = thread(id)[1]
         assertThat((said["reached"] as List<*>).map { (it as Map<*, *>)["name"] }).containsExactlyInAnyOrder("Alice Admin", "Bob Builder")
-        assertThat(news.latest(workspaceId, AssigneeKind.USER, "bob").filter { it.says!!.contains("@all") }).hasSize(1)
-        assertThat(news.latest(workspaceId, AssigneeKind.USER, "alice").filter { it.says!!.contains("@all") }).hasSize(1)
+        // Told just after the line is posted, on the turn's thread: looked for until it is there.
+        await().pollInSameThread().atMost(Duration.ofSeconds(10)).untilAsserted {
+            assertThat(news.latest(workspaceId, AssigneeKind.USER, "bob").filter { it.says!!.contains("@all") }).hasSize(1)
+            assertThat(news.latest(workspaceId, AssigneeKind.USER, "alice").filter { it.says!!.contains("@all") }).hasSize(1)
+        }
     }
 
     @Test
