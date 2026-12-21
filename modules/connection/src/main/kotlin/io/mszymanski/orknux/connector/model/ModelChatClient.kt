@@ -482,7 +482,7 @@ class ModelChatClient(
         val limits = throttled(modelId)
         spoken(modelId)?.let { shape ->
             val model = asCalled(shape.model, null, reasoningEffort)
-            return through(modelId, shape, limits) {
+            return through(modelId, shape, limits, hangup) {
                 openAi.stream(shape.provider, model, wire(shape.provider, turns), tools, onThinking, hangup, onCalling, onReading, onChunk)
             }
         }
@@ -695,7 +695,8 @@ class ModelChatClient(
             // Nothing came back at all: a socket that closed, a name that did
             // not resolve, the request timeout running out on a model still
             // thinking. None of it is the provider's answer to this request, so
-            // none of it is settled.
+            // none of it is settled. Except the reader hanging up, whose close is not the provider's.
+            if (hangup?.hungUp == true) return ChatCompletion.Failed(HUNG_UP, permanent = false)
             log.warn("Calling {} failed", ready.request.uri(), failure)
             ChatCompletion.Failed(unreachable(ready.request, failure), permanent = false, unreachable = true)
         }
@@ -963,7 +964,7 @@ class ModelChatClient(
         if (hangup?.hungUp == true) return ChatCompletion.Failed(HUNG_UP, permanent = false)
         spoken(modelId)?.let { shape ->
             val model = asCalled(shape.model, brief, reasoningEffort, shape.provider)
-            return through(modelId, shape, limits) {
+            return through(modelId, shape, limits, hangup) {
                 openAi.complete(shape.provider, model, wire(shape.provider, turns), tools, hangup)
             }
         }
@@ -1175,6 +1176,7 @@ class ModelChatClient(
         modelId: Long,
         shape: Spoken,
         limits: ModelThrottle.Limits?,
+        hangup: Hangup?,
         call: () -> OpenAiChat.Outcome,
     ): ChatCompletion {
         val endpoint = shape.provider.openAiBase()
@@ -1229,6 +1231,8 @@ class ModelChatClient(
                 // Nothing came back at all: a socket that closed, a name that
                 // did not resolve, a timeout on a model still thinking. None of
                 // it is the provider's answer, so none of it is settled.
+                // Except the reader hanging up: Stop closes the stream, and that close is not the provider's.
+                if (hangup?.hungUp == true) return ChatCompletion.Failed(HUNG_UP, permanent = false)
                 log.warn("Calling {} failed", endpoint, failure)
                 return ChatCompletion.Failed(Unreachable.describe(endpoint, failure), permanent = false, unreachable = true)
             }
