@@ -277,7 +277,7 @@ class ChannelMcpTools(
             REMOVE_MEMBER -> removeMember(requireNotNull(group), args)
             CREATE -> create(scope, args)
             CHANNELS -> list(scope)
-            WAIT -> if ((args.has("after") && args.get("after").isNumber) || args.has("wait_seconds")) wait(scope, args) else waitFor(requireNotNull(group), args)
+            WAIT -> wait(scope, args)
             else -> refuse("There is no tool called $name")
         }
     }

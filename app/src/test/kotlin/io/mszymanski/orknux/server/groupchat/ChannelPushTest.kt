@@ -240,32 +240,28 @@ class ChannelPushTest(
         say(id, "an old one")
         val scope = OrknuxScope(workspaceId = workspaceId, mayWrite = true)
 
-        val waiting = CompletableFuture.supplyAsync { asPerson("bob") { tools.run(scope, "orknux_channel_wait", """{"channel":"$id"}""") } }
+        val waiting = CompletableFuture.supplyAsync { asPerson("bob") { tools.run(scope, "orknux_channel_wait", """{"channel":"$id","after":1,"wait_seconds":5}""") } }
         pause(300)
         assertThat(waiting.isDone).isFalse()
         say(id, "news for Bob")
 
         val answer = mapper.readTree(waiting.get(8, TimeUnit.SECONDS))
         assertThat(answer["messages"].toList().map { n -> n["text"].asString() }).containsExactly("news for Bob")
-        assertThat(answer["waited"].asBoolean()).isFalse()
         val next = answer["next"].asInt()
 
         // Asked again from where it got to, it waits for the one after - and times out with none.
-        val quiet = mapper.readTree(asPerson("bob") { tools.run(scope, "orknux_channel_wait", """{"channel":"$id","after":$next}""") })
+        val quiet = mapper.readTree(asPerson("bob") { tools.run(scope, "orknux_channel_wait", """{"channel":"$id","after":$next,"wait_seconds":1}""") })
         assertThat(quiet["messages"]).isEmpty()
-        assertThat(quiet["waited"].asBoolean()).isTrue()
         assertThat(quiet["next"].asInt()).isEqualTo(next)
 
         // A message already there when it asks is answered at once.
-        val already = mapper.readTree(asPerson("bob") { tools.run(scope, "orknux_channel_wait", """{"channel":"$id","after":${next - 1}}""") })
+        val already = mapper.readTree(asPerson("bob") { tools.run(scope, "orknux_channel_wait", """{"channel":"$id","after":${next - 1},"wait_seconds":5}""") })
         assertThat(already["messages"].toList().map { n -> n["text"].asString() }).containsExactly("news for Bob")
 
-        // Nobody else's channel, and not the caller's own words.
+        // Nobody else's channel is refused.
         asPerson("carol") {
-            assertThat(mapper.readTree(tools.run(scope, "orknux_channel_wait", """{"channel":"$id"}"""))["error"].asString()).contains("There is no channel")
+            assertThat(mapper.readTree(tools.run(scope, "orknux_channel_wait", """{"channel":"$id","after":0,"wait_seconds":1}"""))["error"].asString()).contains("There is no channel")
         }
-        val own = mapper.readTree(asPerson("bob") { say(id, "mine"); tools.run(scope, "orknux_channel_wait", """{"channel":"$id","after":${next + 1}}""") })
-        assertThat(own["messages"]).isEmpty()
     }
 
     private fun pause(ms: Long = 150) = Thread.sleep(ms)

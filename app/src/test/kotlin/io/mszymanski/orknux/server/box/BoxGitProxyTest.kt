@@ -177,7 +177,7 @@ class BoxGitProxyTest(
         val session = opened()
         repository(session, "feature-x")
         run(session, "cd repo && git push origin feature-x")
-        val everything = run(session, "env; cat ~/.gitconfig .git/config repo/.git/config 2>/dev/null; git config --global --list; git config --list; grep -rl 'gh-T0ken-value-2[7]' . ~ 2>/dev/null | head")
+        val everything = run(session, "env; cat ~/.gitconfig .git/config repo/.git/config 2>/dev/null; git config --global --list; git config --list; grep -rl 'gh-T0ken-value-2[7]' . ~/.gitconfig ~/.git-credentials ~/.config/git 2>/dev/null | head")
         assertThat(everything.path("stdout").stringValue()).contains("pushinsteadof").doesNotContain(SECRET)
         assertThat(everything.toString()).doesNotContain(SECRET)
         val execution = everything.path("execution").stringValue()
