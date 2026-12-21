@@ -508,7 +508,7 @@ class GroupChatAgents(
                 val said = chats.sayAsAgent(groupId, agent, text)
                 hub.post(groupId, "message", GroupChatMessageView.of(said))
                 // An agent that writes @all or @online notifies the people it reaches, as a person's does.
-                chats.group(groupId)?.let { chats.notifyGroupMention(it, said) }
+                chats.group(groupId)?.let { chats.notifyGroupMention(it, said); chats.notifyMentioned(it, said) }
                 heard(groupId, said)
             }
             is ChatCompletion.Failed ->

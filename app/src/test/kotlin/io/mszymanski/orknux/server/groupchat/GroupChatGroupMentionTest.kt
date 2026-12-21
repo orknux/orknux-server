@@ -129,6 +129,27 @@ class GroupChatGroupMentionTest(
         assertThat(news.latest(workspaceId, AssigneeKind.USER, "dave")).isEmpty()
     }
 
+    /**
+     * Named with @, a person is told, as @all and a quote-reply tell theirs - and only once when the same
+     * message also says @all. Cross-testing 1.7.1 found the amber highlight on the page and nothing on the bell.
+     */
+    @Test
+    fun `a person named with at is told once, and nobody else is`() {
+        val id = create("Planning", people = listOf("bob", "carol"), agents = emptyList())
+
+        say(id, "@bob can you look at the build?")
+
+        val told = news.latest(workspaceId, AssigneeKind.USER, "bob")
+        assertThat(told).hasSize(1)
+        assertThat(told.single().says).contains("mentioned you", "Planning", "look at the build")
+        assertThat(told.single().link).isEqualTo("/chat/group/$id?message=0")
+        assertThat(news.latest(workspaceId, AssigneeKind.USER, "carol")).isEmpty()
+        assertThat(news.latest(workspaceId, AssigneeKind.USER, "alice")).isEmpty()
+
+        say(id, "@all and @carol especially")
+        assertThat(news.latest(workspaceId, AssigneeKind.USER, "carol")).describedAs("@all and @carol in one message").hasSize(1)
+    }
+
     @Test
     fun `at online reaches only the people online now and the agents that are enabled`() {
         val awake = agent("Awake", model(serve { """{"role":"assistant","content":"hi"}""" }))

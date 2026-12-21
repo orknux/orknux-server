@@ -491,6 +491,33 @@ class GroupChats(
     }
 
     /**
+     * Tells each person [said] names with @, as @all and a quote-reply already tell theirs: their bell, and the
+     * mail or the phone where they chose those. A person was told of a quote and of @all but not of being
+     * named, the one a mention exists for (cross-testing 1.7.1). Never the author, nobody outside the channel,
+     * and not twice: one reached by the message's @all or @online, or whose message it quotes, is told there.
+     */
+    fun notifyMentioned(group: GroupChat, said: GroupSaid) {
+        val people = membersOf(requireNotNull(group.id)).mapNotNull { it.userId }
+        if (people.isEmpty()) return
+        val toldElsewhere = buildSet {
+            if (said.groupMention != null) said.reached.mapNotNull { it.username }.forEach { add(it.lowercase()) }
+            said.quote?.takeUnless { it.deleted }?.userId?.let { add(it.lowercase()) }
+        }
+        mentioned(said.content, people)
+            .map { people[it] }
+            .filterNot { it.equals(said.userId, ignoreCase = true) || it.lowercase() in toldElsewhere }
+            .forEach { to ->
+                desk.note(
+                    workspaceId = group.workspaceId,
+                    actor = said.authorName,
+                    says = "${said.authorName} mentioned you in ${if (group.direct) "your conversation" else group.title}: ${said.content.take(NOTIFIED_LENGTH)}",
+                    link = "/chat/group/${group.id}?message=${said.index}",
+                    to = io.mszymanski.orknux.server.issue.NewsReader(io.mszymanski.orknux.server.issue.AssigneeKind.USER, to),
+                )
+            }
+    }
+
+    /**
      * Tells the person whose message [said] quotes, as a mention tells the person it names: their bell,
      * and the mail or the phone where they chose those. Not the one who wrote it - nobody is told of their
      * own reply - and not somebody no longer in the channel, who could not open it. An agent that was

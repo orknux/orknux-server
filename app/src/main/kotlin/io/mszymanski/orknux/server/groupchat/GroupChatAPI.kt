@@ -352,6 +352,7 @@ class GroupChatAPI(
         chats.notifyQuoted(group, said)
         // @all and @online: each person reached is told as a direct mention tells them; agents only where the channel says.
         chats.notifyGroupMention(group, said)
+        chats.notifyMentioned(group, said)
         answering.heard(id, said)
         return view
     }
