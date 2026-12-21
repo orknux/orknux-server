@@ -61,10 +61,13 @@ class IssueTaskOutcome(
         issue.lastModifiedBy = author
         val saved = issues.saveAndFlush(issue)
 
-        audit.record(
+        // A task ends on its own thread, with nobody signed in: the agent is who moved it. `record` wants a
+        // signed-in user and threw here, which undid the whole move - the issue stayed In progress (#50).
+        audit.recordAutomated(
             saved.workspaceId,
             WorkspaceAuditCategory.WORKSPACE,
             "Issue #${saved.number} ${statuses.auditedAs(saved.workspaceId, saved.status, IssueStatuses.IN_PROGRESS)}",
+            author,
         )
         history.statusChanged(saved, IssueStatuses.IN_PROGRESS, saved.status, author)
         newsDesk.statusChanged(saved, author)

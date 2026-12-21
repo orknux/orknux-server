@@ -90,6 +90,27 @@ class IssueTaskOutcomeTest(
             .containsExactly(IssueStatuses.REVIEW)
     }
 
+    /**
+     * A task ends on a thread of its own, with nobody signed in - and the audit line asked for a signed-in user,
+     * threw, and undid the move: on a snapshot server every issue whose task delivered stayed In progress. The
+     * rest of this class runs signed in as alice, which is how it never saw it.
+     */
+    @Test
+    fun `an issue moves when its task ends with nobody signed in`() {
+        val issue = filed(status = IssueStatuses.IN_PROGRESS)
+        val task = finished(issue, TaskStatus.DONE)
+
+        val signedIn = org.springframework.security.core.context.SecurityContextHolder.getContext()
+        org.springframework.security.core.context.SecurityContextHolder.clearContext()
+        try {
+            outcomes.settle(task, TaskDelivery.PullRequests(listOf("https://github.com/orknux/orknux-server/pull/78")))
+        } finally {
+            org.springframework.security.core.context.SecurityContextHolder.setContext(signedIn)
+        }
+
+        assertThat(reloaded(issue).status).isEqualTo(IssueStatuses.REVIEW)
+    }
+
     /** A hand-over also goes to review, saying where it was handed. */
     @Test
     fun `a hand-over moves the issue to review and says where`() {
