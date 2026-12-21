@@ -97,6 +97,25 @@ class GroupChatAPI(
         }
     }
 
+    /** Messages in a group chat whose text or author name matches [query] (case-insensitive), newest first. */
+    @QueryMapping
+    fun searchGroupChatMessages(@Argument id: Long, @Argument query: String, @Argument limit: Int?): List<GroupChatMessageView> {
+        val group = chats.requireMember(id)
+        val needle = query.trim().lowercase()
+        if (needle.isEmpty()) return emptyList()
+        val cap = (limit ?: 50).coerceIn(1, 200)
+        val reacted = chats.reactions(group).groupBy { it.messageIndex }
+        val thread = chats.thread(group)
+        val replies = thread.mapNotNull { it.parentIndex }.groupingBy { it }.eachCount()
+        return thread
+            .filter { it.content.lowercase().contains(needle) || it.authorName.lowercase().contains(needle) }
+            .takeLast(cap)
+            .reversed()
+            .map {
+                GroupChatMessageView.of(it, reacted[it.index].orEmpty().map(GroupChatReactionView::of), replies[it.index] ?: 0)
+            }
+    }
+
     /**
      * Puts an emoji on a message, or takes the caller's own back with
      * [on] false; the message's reactions as they now are. A member's, as

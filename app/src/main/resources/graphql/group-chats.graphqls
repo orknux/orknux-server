@@ -15,6 +15,9 @@ extend type Query {
     "Everything said in a group chat, in order, with who said each."
     groupChatMessages(id: ID!): [GroupChatMessage!]!
 
+    "Messages in a group chat matching query (case-insensitive substring on message text or author name), newest first."
+    searchGroupChatMessages(id: ID!, query: String!, limit: Int): [GroupChatMessage!]!
+
     "What happened in a group chat - who was added, removed or left, what it was renamed to - in order, each placed among the messages by its index."
     groupChatNotices(id: ID!): [GroupChatNotice!]!
 

@@ -346,9 +346,25 @@ class ChannelMcpToolsTest(
     }
 
     @Test
+    fun `search finds matching messages by text or author without moving the read receipt`() {
+        val id = create()
+        call(ChannelMcpTools.SEND, mapOf("channel" to id, "message" to "Deploying Release 1.7.1 today"))
+        call(ChannelMcpTools.SEND, mapOf("channel" to id, "message" to "Nothing to see here"))
+        val hit = call(ChannelMcpTools.SEARCH, mapOf("channel" to id, "query" to "release 1.7.1"))
+        assertThat(hit.path("count").asInt()).isEqualTo(1)
+        assertThat(hit.path("messages")[0].path("text").stringValue()).contains("Release 1.7.1")
+
+        val byAuthor = call(ChannelMcpTools.SEARCH, mapOf("channel" to id, "query" to "alice"))
+        assertThat(byAuthor.path("count").asInt()).isEqualTo(2)
+
+        val empty = call(ChannelMcpTools.SEARCH, mapOf("channel" to id, "query" to "no-such-phrase"))
+        assertThat(empty.path("count").asInt()).isEqualTo(0)
+        assertThat(empty.path("messages")).isEmpty()
+    }
+
     fun `a reading scope leaves the writing tools out and refuses them, and Channels switched off refuses all of them`() {
         val id = create()
-        val reads = listOf(ChannelMcpTools.CHANNELS, ChannelMcpTools.READ, ChannelMcpTools.WAIT)
+        val reads = listOf(ChannelMcpTools.CHANNELS, ChannelMcpTools.READ, ChannelMcpTools.SEARCH, ChannelMcpTools.WAIT)
         val writes = listOf(ChannelMcpTools.SEND, ChannelMcpTools.REACT, ChannelMcpTools.MARK_READ, ChannelMcpTools.CREATE,
             ChannelMcpTools.ADD_MEMBER, ChannelMcpTools.REMOVE_MEMBER)
         assertThat(tools.specs(scope(false)).map { it.name }).containsAll(reads).doesNotContainAnyElementsOf(writes)

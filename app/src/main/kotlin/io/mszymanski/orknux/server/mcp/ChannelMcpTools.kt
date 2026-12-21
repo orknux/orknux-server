@@ -106,6 +106,19 @@ class ChannelMcpTools(
                 readOnly = true,
             ),
         )
+        add(
+            ToolSpec(
+                name = SEARCH,
+                description = "Searches a channel's messages (including thread replies) by case-insensitive substring match " +
+                    "on message text or author name, newest first. Does not mark the channel read.",
+                parameters = listOf(
+                    ToolParameterSpec("channel", "The channel's id, or its name.", required = true),
+                    ToolParameterSpec("query", "The text to search for.", required = true),
+                    ToolParameterSpec("limit", "At most this many matches, $SOME by default and $MOST at most.", required = false),
+                ),
+                readOnly = true,
+            ),
+        )
         if (scope.mayWrite) {
             add(
                 ToolSpec(
@@ -270,6 +283,7 @@ class ChannelMcpTools(
             else channel(scope, args) ?: return refuse("There is no channel ${text(args, "channel") ?: ""} you are in, in this workspace".replace("  ", " "))
         return when (name) {
             READ -> read(requireNotNull(group), args)
+            SEARCH -> search(requireNotNull(group), args)
             SEND -> send(scope, requireNotNull(group), args)
             REACT -> react(requireNotNull(group), args)
             MARK_READ -> markRead(requireNotNull(group))
@@ -321,6 +335,21 @@ class ChannelMcpTools(
                 // opening the channel on the page is, so "Seen by" now shows the caller there for everybody.
                 "unreadBefore" to everything.count { it.index > stood },
                 "read" to chats.reads(group).filter { it.username == me },
+            ),
+        )
+    }
+
+    private fun search(group: GroupChat, args: JsonNode): String {
+        val id = requireNotNull(group.id)
+        val query = text(args, "query")?.trim() ?: return refuse("query is required")
+        val limit = (number(args, "limit") ?: SOME.toLong()).coerceIn(1, MOST.toLong()).toInt()
+        val matches = api.searchGroupChatMessages(id, query, limit)
+        return json(
+            mapOf(
+                "channel" to mapOf("id" to id, "name" to group.title, "url" to link("/chat/group/$id")),
+                "query" to query,
+                "messages" to matches.map { message(id, it) },
+                "count" to matches.size,
             ),
         )
     }
@@ -727,6 +756,7 @@ class ChannelMcpTools(
 
     companion object {
         const val READ = "orknux_channel_read"
+        const val SEARCH = "orknux_channel_search"
         const val SEND = "orknux_channel_send"
         const val CHANNELS = "orknux_channels"
         const val WAIT = "orknux_channel_wait"
@@ -738,7 +768,7 @@ class ChannelMcpTools(
 
         /** Which calls change a channel, and so need a conversation that may write. */
         val WRITES = setOf(SEND, REACT, MARK_READ, CREATE, ADD_MEMBER, REMOVE_MEMBER)
-        val NAMES = setOf(READ, SEND, CHANNELS, WAIT) + WRITES
+        val NAMES = setOf(READ, SEARCH, SEND, CHANNELS, WAIT) + WRITES
 
         /** How long a wait sits by default, and at most. Longer than a chat's wait: an agent in a channel
          * may be queued behind another's turn. */
