@@ -43,7 +43,9 @@ class InlineTaskEngineRetryRaceTest {
         `when`(loop.advance(7L)).thenAnswer {
             when (turns.incrementAndGet()) {
                 1 -> error("first turn failed")
-                2 -> TaskTurn.Parked(Duration.ofDays(1))
+                // Counted here: a parked task's row is no longer read when its worker lets go (#58), which is
+                // where this test used to hear that the newer turn had parked.
+                2 -> { parked.countDown(); TaskTurn.Parked(Duration.ofDays(1)) }
                 else -> { early.countDown(); TaskTurn.Over }
             }
         }
