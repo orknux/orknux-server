@@ -137,6 +137,43 @@ class TaskAPITest(
     }
 
     /**
+     * Handed the same issue twice - by another agent in a channel, a second window, a turn that did not see the
+     * first - orknux_start_task starts one task and answers the second time with the one that is running, so the
+     * caller can acknowledge it by its link rather than begin a second copy. An ended task does not count.
+     */
+    @Test
+    fun `a second start for an issue that has a task running answers with that task`() {
+        val agentName = agents.findById(agentId).orElseThrow().name
+        val issueId = requireNotNull(
+            issues.save(
+                io.mszymanski.orknux.server.issue.Issue(
+                    workspaceId = workspaceId, number = 20, title = "Rebase it", description = "Rebase.", reporter = "alice",
+                ),
+            ).id,
+        )
+        val scope = io.mszymanski.orknux.server.mcp.OrknuxScope(workspaceId = workspaceId, mayWrite = true)
+        val start = """{ "agent": "$agentName", "prompt": "Rebase #20", "issue": "20" }"""
+
+        // Held as running directly: a started one would be picked up by a worker and may end before this looks.
+        val running = tasks.save(
+            Task(
+                workspaceId = workspaceId, title = "#20 Rebase it", prompt = "Rebase", agentId = agentId,
+                status = TaskStatus.RUNNING, createdBy = "alice", issueId = issueId, turnsAllowed = 10, secondsAllowed = 600,
+            ),
+        )
+
+        val again = orknuxTools.run(scope, "orknux_start_task", start)
+        assertThat(tasks.findAll().filter { it.issueId == issueId }).hasSize(1)
+        assertThat(again).contains(""""alreadyRunning":true""").contains(""""task":${running.id}""").contains("/workspace/$workspaceId/tasks/${running.id}")
+        assertThat(again).doesNotContain(""""started":${running.id}""")
+
+        // Once it is over, asking again is a new task: the guard is for what is running, not for the issue for good.
+        tasks.save(running.also { it.status = TaskStatus.DONE })
+        orknuxTools.run(scope, "orknux_start_task", start)
+        assertThat(tasks.findAll().filter { it.issueId == issueId }).hasSize(2)
+    }
+
+    /**
      * A prompt with nothing in it, and no agent at all.
      *
      * The second used to mean a bare model - an agent with no tools, no skills,

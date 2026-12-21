@@ -46,6 +46,7 @@ class OfferedToolsFoundTest(
             io.mszymanski.orknux.server.workflow.StepPictureTools.DRAWING,
             io.mszymanski.orknux.server.workflow.StepPictureTools.LINKING,
             io.mszymanski.orknux.server.groupchat.GroupChatReactTools.SPEC,
+            io.mszymanski.orknux.server.groupchat.GroupChatSayTools.SPEC,
         )
     }
 

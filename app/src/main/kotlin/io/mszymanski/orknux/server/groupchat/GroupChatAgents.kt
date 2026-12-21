@@ -118,6 +118,23 @@ class GroupChatAgents(
     class Working(val agentId: Long, val name: String, val sessionId: Long?, val hangup: Hangup = Hangup()) {
         /** What the round has done so far, in the order it was told: what a click on "is working" shows. */
         val frames: MutableList<Map<String, Any?>> = java.util.Collections.synchronizedList(mutableListOf())
+
+        /**
+         * The message this turn answers, by its place in the channel: where what the agent says along the way - its
+         * acknowledgement, its progress, its answer - is quoted, so they read as one thread on it. Null for a turn
+         * with no message to answer, a woken one.
+         */
+        @Volatile var asked: Int? = null
+
+        /** Whether the turn has said anything in the channel yet, through chat_say or the server's own acknowledgement. */
+        @Volatile var posted = false
+
+        /** Whether the turn is over, so nothing is posted on its behalf any more. Guarded by the turn itself. */
+        @Volatile var finished = false
+
+
+        /** The page of the task this turn started or found running, once it has. */
+        @Volatile var task: String? = null
     }
 
     /**
@@ -156,6 +173,11 @@ class GroupChatAgents(
     }
 
     private val rounds = ConcurrentHashMap<Long, Round>()
+
+    /** What waits out [Tunable.GROUP_CHAT_ACK_SECONDS] for each turn; one thread is plenty for a line each. */
+    private val acknowledger = java.util.concurrent.Executors.newSingleThreadScheduledExecutor { task ->
+        Thread(task, "group-chat-acknowledger").also { it.isDaemon = true }
+    }
 
     /**
      * What shuffles the agents nobody named into the order they judge a
@@ -222,7 +244,8 @@ class GroupChatAgents(
          * Answering an agent's message by quoting it is naming it, as a mention is: the quote is who it is
          * for. The agent that wrote a line is not woken by it, as for @ (it is filtered out below).
          */
-        val quoted = said.quote?.takeUnless { it.deleted }?.agentId
+        // Only a person's reply names the agent it quotes: an agent answers *in the thread* of what it was asked by quoting it, and that is not naming its asker back.
+        val quoted = if (said.userId != null) said.quote?.takeUnless { it.deleted }?.agentId else null
         /*
          * @all and @online are for notifying people. They name the agents they reached only where the channel
          * says so ("@all and @online also ask the agents here to answer"); otherwise they wake no agent, and a
@@ -478,9 +501,11 @@ class GroupChatAgents(
         chats.saveMember(member)
 
         val working = Working(agentId, agent.name, session)
+        working.asked = askedOf(thread, agentId, ask)
         val round = round(groupId)
         synchronized(round) { round.working[lane] = working }
         hub.post(groupId, "working", workingView(working))
+        val acknowledging = scheduleAcknowledgement(groupId, agent, working, ask)
         val watch = HubWatch(groupId, working)
         val start = ChatSendStart(
             modelId = modelId,
@@ -492,6 +517,12 @@ class GroupChatAgents(
         val answered = try {
             Prompting.by(prompter) { conversation.ask(start, watch, null, working.hangup) }
         } finally {
+            /*
+             * Over, whatever way: nothing is posted for this turn from here but its own answer, and the page is told
+             * it is idle - on completion, failure and Stop alike, so the "is working" row cannot outlive the turn.
+             */
+            acknowledging?.cancel(false)
+            synchronized(working) { working.finished = true }
             hub.post(groupId, "idle", mapOf("agentId" to agentId.toString()))
         }
         if (working.hangup.hungUp) {
@@ -505,10 +536,17 @@ class GroupChatAgents(
                     hub.post(groupId, "passed", mapOf("agentId" to agentId.toString(), "name" to agent.name))
                     return
                 }
-                val said = chats.sayAsAgent(groupId, agent, text)
+                // In the thread of the message it answers, with what it said along the way: one place to read it all.
+                val said = chats.sayAsAgent(groupId, agent, text, working.asked)
                 hub.post(groupId, "message", GroupChatMessageView.of(said))
                 // An agent that writes @all or @online notifies the people it reaches, as a person's does.
-                chats.group(groupId)?.let { chats.notifyGroupMention(it, said) }
+                chats.group(groupId)?.let {
+                    // The person whose message it answers is told, as for any reply to them - unless an @all or
+                    // @online in the same message already told them: nobody is told twice.
+                    val quotedUser = said.quote?.userId
+                    if (quotedUser == null || said.reached.none { who -> who.username.equals(quotedUser, ignoreCase = true) }) chats.notifyQuoted(it, said)
+                    chats.notifyGroupMention(it, said)
+                }
                 heard(groupId, said)
             }
             is ChatCompletion.Failed ->
@@ -516,6 +554,58 @@ class GroupChatAgents(
             is ChatCompletion.CalledTools ->
                 hub.post(groupId, "failed", mapOf("agentId" to agentId.toString(), "reason" to "The model asked for a tool that could not be run"))
         }
+    }
+
+    /**
+     * The message [agentId]'s turn is answering, by its place: the latest one somebody else wrote. Null for a turn
+     * that was woken by something of its own and not named - there is nobody's message to answer.
+     */
+    private fun askedOf(thread: List<GroupSaid>, agentId: Long, ask: Ask): Int? =
+        if (ask.woken && !ask.named) null else thread.lastOrNull { it.agentId != agentId }?.index
+
+    /** The turn [agentId] is working in [groupId] now, if it is. */
+    fun turnOf(groupId: Long, agentId: Long): Working? = rounds[groupId]?.let { round ->
+        synchronized(round) { round.working.values.firstOrNull { it.agentId == agentId } }
+    }
+
+    /**
+     * Says [text] in [groupId] for [agent] while its turn goes on, as a reply to the message the turn is
+     * answering: its acknowledgement, a piece of progress, a blocker. Null where the turn is over, so a late
+     * call cannot post after the answer. What it names with @ is heard as any message of an agent is.
+     */
+    fun say(groupId: Long, agent: Agent, text: String): GroupSaid? {
+        val turn = turnOf(groupId, requireNotNull(agent.id)) ?: return null
+        val said = synchronized(turn) {
+            if (turn.finished) return null
+            turn.posted = true
+            chats.sayAsAgent(groupId, agent, text, turn.asked).also { hub.post(groupId, "message", GroupChatMessageView.of(it)) }
+        }
+        chats.group(groupId)?.let { chats.notifyGroupMention(it, said) }
+        heard(groupId, said)
+        return said
+    }
+
+    /**
+     * The floor under an agent that does not acknowledge a job itself: when a turn that was asked something has
+     * said nothing in the channel for [Tunable.GROUP_CHAT_ACK_SECONDS], the server says one line for it, in the
+     * thread of the message it is answering, with the task's link where the turn has started one. Until then the
+     * page showed only "is working" - for as long as the turn lasted. Cancelled when the turn ends.
+     */
+    private fun scheduleAcknowledgement(groupId: Long, agent: Agent, working: Working, ask: Ask): java.util.concurrent.ScheduledFuture<*>? {
+        val seconds = tuning[Tunable.GROUP_CHAT_ACK_SECONDS]
+        if (seconds <= 0 || !ask.named || working.asked == null) return null
+        return acknowledger.schedule({
+            runCatching {
+                synchronized(working) {
+                    if (working.finished || working.posted || working.hangup.hungUp) return@runCatching
+                    working.posted = true
+                    val line = "On it - I am working on this and will report back in this thread." +
+                        (working.task?.let { " The work is [a task]($it)." } ?: "")
+                    val said = chats.sayAsAgent(groupId, agent, line, working.asked)
+                    hub.post(groupId, "message", GroupChatMessageView.of(said))
+                }
+            }.onFailure { log.warn("Could not acknowledge for agent {} in group chat {}", agent.id, groupId, it) }
+        }, seconds.toLong(), java.util.concurrent.TimeUnit.SECONDS)
     }
 
     /** Whether something unread and due is waiting in [agentId]'s session in [group]. */
@@ -708,8 +798,16 @@ class GroupChatAgents(
             "Answer only what is yours to answer, and keep it short: several people are reading. " +
             (if (reacting) "When all you would say is an acknowledgement - ok, thanks, done, noted, agreed, on it - react to the message with " +
                 "${GroupChatReactTools.REACT} instead (👍, ✅, 🙏, 👀) and then answer $PASS, rather than writing it as a message. " else "") +
+            (if (says(agent)) "When you are asked for work that will not be finished in this turn - something to look into, build, rebase, run as a task - " +
+                "first call ${GroupChatSayTools.SAY} with one line: that you are on it, and whether you do it yourself here or in a task, with the task's link. " +
+                "Then work, and say a real piece of progress or a blocker the same way. Your final answer is posted by itself, in the same thread: " +
+                "do not repeat it with ${GroupChatSayTools.SAY}. " +
+                "If a task already runs for what you are asked - the issue, the link - say so and give its link rather than starting a second one. " else "") +
             "When you have nothing to add, answer with exactly $PASS and nothing else - it is not shown to anybody."
     }
+
+    /** Whether [agent] may speak mid-turn, so is told when to: its grant, as its tool array has it, fixed for the session. */
+    private fun says(agent: Agent): Boolean = BuiltInTools.granted(agent, GroupChatSayTools.SAY)
 
     /** Whether [agent] may react to messages, so is shown their numbers and told when to: its grant, as its tool array has it. */
     private fun reacts(agent: Agent): Boolean = BuiltInTools.granted(agent, GroupChatReactTools.REACT)
@@ -729,8 +827,12 @@ class GroupChatAgents(
         override fun waiting(why: String, seconds: Long, attempt: Int, of: Int) =
             post("waiting", mapOf("why" to why, "seconds" to seconds, "attempt" to attempt, "of" to of))
         override fun called(at: Int, tool: String, arguments: String) = post("call", mapOf("at" to at, "tool" to tool, "arguments" to arguments))
-        override fun returned(at: Int, result: String, failed: Boolean) =
-            post("called", mapOf("at" to at, "result" to result, "failed" to failed, "link" to links.of(result).takeIf { !failed }))
+        override fun returned(at: Int, result: String, failed: Boolean) {
+            val link = links.of(result).takeIf { !failed }
+            // The task the turn started - or found already running - is what an acknowledgement links.
+            if (link != null && TASK_PAGE.matches(link.url)) working.task = link.url
+            post("called", mapOf("at" to at, "result" to result, "failed" to failed, "link" to link))
+        }
     }
 
     /**
@@ -747,6 +849,8 @@ class GroupChatAgents(
 
     companion object {
         private val log = LoggerFactory.getLogger(GroupChatAgents::class.java)
+
+        private val TASK_PAGE = Regex("^/workspace/\\d+/tasks/\\d+")
 
         /** What a group agent's session is namespaced under, so the sessions list says what each is. */
         const val SESSION_PREFIX = "group"

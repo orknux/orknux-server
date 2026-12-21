@@ -92,6 +92,8 @@ class AgentTools(
     private val ungrantedSkills: UngrantedSkills,
     /** Reacting to a group chat's message with an emoji, in a group agent's own session; see [io.mszymanski.orknux.server.groupchat.GroupChatReactTools]. */
     private val groupReactions: io.mszymanski.orknux.server.groupchat.GroupChatReactTools,
+    /** Saying something in a group chat before the turn ends; see [io.mszymanski.orknux.server.groupchat.GroupChatSayTools]. */
+    private val groupSays: io.mszymanski.orknux.server.groupchat.GroupChatSayTools,
 ) {
 
     /**
@@ -248,6 +250,7 @@ class AgentTools(
         if (connectionOffers.offered(agent)) add(ConnectionOffers.SPEC)
         // Only in a group agent's own session: nowhere else has anybody to show an emoji to.
         if (groupReactions.offered(agent, session)) add(io.mszymanski.orknux.server.groupchat.GroupChatReactTools.SPEC)
+        if (groupSays.offered(agent, session)) add(io.mszymanski.orknux.server.groupchat.GroupChatSayTools.SPEC)
 
         /*
          * And the ids of the connections it was granted, however many: one
@@ -570,6 +573,8 @@ class AgentTools(
         } else if (groupReactions.handles(call.name)) {
             // Which group chat is the session's, read by the tool itself; anywhere else it says it cannot.
             groupReactions.run(agent, call.arguments, sessionId)
+        } else if (groupSays.handles(call.name)) {
+            groupSays.run(agent, call.arguments, sessionId)
         } else if (grantRequests.handles(call.name)) {
             // The switch is read fresh by the tool itself, as the box tools read their grant.
             grantRequests.run(agent, call.name, call.arguments, sessionId)

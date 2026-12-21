@@ -520,9 +520,13 @@ class GroupChats(
         return append(groupId, message, userId = username, agentId = null, name = nameOf(username), replyTo = replyTo, attachmentIds = attachmentIds)
     }
 
-    /** What an agent answered, put on the end of the thread. */
-    fun sayAsAgent(groupId: Long, agent: Agent, text: String): GroupSaid =
-        append(groupId, text.trim(), userId = null, agentId = agent.id, name = agent.name)
+    /**
+     * What an agent answered, put on the end of the thread - as a reply quoting [replyTo], the message it was
+     * asked, where it has one: that is the agent's thread on it, which an acknowledgement, its progress and its
+     * answer share.
+     */
+    fun sayAsAgent(groupId: Long, agent: Agent, text: String, replyTo: Int? = null): GroupSaid =
+        append(groupId, text.trim(), userId = null, agentId = agent.id, name = agent.name, replyTo = replyTo)
 
 
     private fun append(
