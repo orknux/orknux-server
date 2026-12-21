@@ -226,6 +226,35 @@ class GroupChatGroupMentionTest(
     }
 
     @Test
+    fun `a reply to an agent's message wakes it unless the channel says only a mention does`() {
+        val endpoint = serve { """{"role":"assistant","content":"Yes."}""" }
+        val worker = agent("Worker", model(endpoint))
+        val id = create("Room", people = listOf("bob"), agents = listOf(worker to "MENTIONED"))
+        fun wakes() = graphQlTester.document("""{ groupChat(id: $id) { repliesWakeAgents } }""").execute()
+            .path("groupChat.repliesWakeAgents").entity(Boolean::class.java).get()
+        fun reply(text: String, to: Int) = graphQlTester
+            .document("""mutation { sendGroupChatMessage(id: $id, text: "$text", replyTo: $to) { index } }""").execute()
+            .path("sendGroupChatMessage.index").hasValue()
+        fun answers() = thread(id).count { it["agentId"] != null }
+
+        assertThat(wakes()).isTrue()
+        say(id, "@Worker are you there?")
+        await().pollInSameThread().atMost(Duration.ofSeconds(20)).untilAsserted { assertThat(answers()).isEqualTo(1) }
+        reply("good", to = 1)
+        await().pollInSameThread().atMost(Duration.ofSeconds(20)).untilAsserted { assertThat(answers()).isEqualTo(2) }
+
+        graphQlTester.document("""mutation { setGroupChatRepliesWakeAgents(id: $id, on: false) { repliesWakeAgents } }""").execute()
+            .path("setGroupChatRepliesWakeAgents.repliesWakeAgents").entity(Boolean::class.java).isEqualTo(false)
+        reply("noted", to = 1)
+        // Nothing to wait for: give a turn that was wrongly started the time it needs, then look.
+        Thread.sleep(1500)
+        assertThat(answers()).isEqualTo(2)
+        // An @ in the reply is a mention, and still does.
+        reply("@Worker and now?", to = 1)
+        await().pollInSameThread().atMost(Duration.ofSeconds(20)).untilAsserted { assertThat(answers()).isEqualTo(3) }
+    }
+
+    @Test
     fun `at online with the setting on asks only the agents that are enabled`() {
         val asked = CopyOnWriteArrayList<String>()
         val endpoint = serve { body ->

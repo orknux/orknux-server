@@ -69,6 +69,13 @@ class GroupChat(
     var groupMentionsAskAgents: Boolean = false,
 
     /**
+     * Whether a person's reply to an agent's message asks that agent to answer, with no @. V783. On, as it was before
+     * it could be chosen. Off: only a mention does, for a channel where members reply to remark and not to ask.
+     */
+    @Column(name = "replies_wake_agents", nullable = false)
+    var repliesWakeAgents: Boolean = true,
+
+    /**
      * Whether this channel is where the tracker talks: a claim, a filing and a
      * status change in the workspace each post one short line here. V779.
      */

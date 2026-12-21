@@ -484,6 +484,12 @@ class GroupChats(
         return groups.save(group)
     }
 
+    /** Sets whether a person's reply to an agent's message in [group] asks it to answer. */
+    fun setRepliesWakeAgents(group: GroupChat, on: Boolean): GroupChat {
+        group.repliesWakeAgents = on
+        return groups.save(group)
+    }
+
     /**
      * Tells each person [said]'s group mention reached, as a mention tells the person it names: their bell, and the
      * mail or the phone where they chose those. Never the author. An agent reached gets no bell; whether it

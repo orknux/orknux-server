@@ -252,10 +252,11 @@ class GroupChatAgents(
         val named = agentMembers.map { member -> agents.findByIdOrNull(requireNotNull(member.agentId)) }
         /*
          * Answering an agent's message by quoting it is naming it, as a mention is: the quote is who it is
-         * for. The agent that wrote a line is not woken by it, as for @ (it is filtered out below).
+         * for. The agent that wrote a line is not woken by it, as for @ (it is filtered out below). A channel may
+         * say otherwise (alice, rc.27): then only @ names an agent, and a reply is a message like any other.
          */
         // Only a person's reply names the agent it quotes: an agent answers *in the thread* of what it was asked by quoting it, and that is not naming its asker back.
-        val quoted = if (said.userId != null) said.quote?.takeUnless { it.deleted }?.agentId else null
+        val quoted = if (said.userId != null && channel.repliesWakeAgents) said.quote?.takeUnless { it.deleted }?.agentId else null
         /*
          * @all and @online are for notifying people. They name the agents they reached only where the channel
          * says so ("@all and @online also ask the agents here to answer"); otherwise they wake no agent, and a

@@ -47,6 +47,9 @@ extend type Mutation {
     "Sets whether @all and @online in a channel also ask its agents to answer. Off by default: the two are for notifying people. Any member may change it."
     setGroupChatGroupMentionsAskAgents(id: ID!, on: Boolean!): GroupChat!
 
+    "Sets whether a person's reply to an agent's message in a channel asks that agent to answer. On by default; off, only an @mention does. Any member may change it."
+    setGroupChatRepliesWakeAgents(id: ID!, on: Boolean!): GroupChat!
+
     "Deletes a group chat and everything said in it: for whoever started it, or a workspace administrator."
     deleteGroupChat(id: ID!): Boolean!
 
@@ -106,6 +109,8 @@ type GroupChat {
     direct: Boolean!
     "Whether @all and @online also ask the channel's agents to answer; off unless the channel says so."
     groupMentionsAskAgents: Boolean!
+    "Whether a person's reply to an agent's message asks that agent to answer; on unless the channel says otherwise."
+    repliesWakeAgents: Boolean!
     "What @all and @online reach in this channel now, for the caller, who is never counted: people and agents each. Empty for a direct conversation."
     groupMentions: [GroupChatGroupMention!]!
     "Whether the tracker posts a line here for a claim, a filing and a status change. Issue #47."

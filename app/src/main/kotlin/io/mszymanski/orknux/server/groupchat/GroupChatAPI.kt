@@ -259,6 +259,23 @@ class GroupChatAPI(
         return describe(group)
     }
 
+    /** Whether a reply to an agent's message asks it to answer, or only an @mention does. On by default; any member may change it. */
+    @MutationMapping
+    @Transactional
+    fun setGroupChatRepliesWakeAgents(@Argument id: Long, @Argument on: Boolean): GroupChatView {
+        val group = chats.requireMember(id)
+        if (group.direct) throw DirectChatPeopleFixedException()
+        if (group.repliesWakeAgents != on) {
+            chats.setRepliesWakeAgents(group, on)
+            audit.record(
+                group.workspaceId, WorkspaceAuditCategory.CHAT,
+                "A reply to an agent in group chat ${group.title} now ${if (on) "asks it to answer" else "wakes nobody without an @mention"}",
+            )
+            hub.post(id, "members", mapOf<String, Any>())
+        }
+        return describe(group)
+    }
+
     @MutationMapping
     @Transactional
     fun deleteGroupChat(@Argument id: Long): Boolean {
@@ -446,6 +463,7 @@ class GroupChatAPI(
             mayDelete = mayDelete(group),
             direct = group.direct,
             groupMentionsAskAgents = group.groupMentionsAskAgents,
+            repliesWakeAgents = group.repliesWakeAgents,
             groupMentions = if (group.direct) emptyList() else GroupMention.entries.map { mention ->
                 val reach = chats.reachOf(group, mention, me, null)
                 GroupChatGroupMentionView(mention, reach.count { it.username != null }, reach.count { it.agentId != null })
@@ -480,6 +498,8 @@ data class GroupChatView(
     val direct: Boolean = false,
     /** Whether @all and @online also ask the agents of the channel to answer. */
     val groupMentionsAskAgents: Boolean = false,
+    /** Whether a reply to an agent's message asks it to answer, as an @mention does. */
+    val repliesWakeAgents: Boolean = true,
     /** What @all and @online reach for the caller now; empty for a direct conversation, which has no group. */
     val groupMentions: List<GroupChatGroupMentionView> = emptyList(),
     /** Whether the tracker posts its lines here. */
