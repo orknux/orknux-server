@@ -19,6 +19,7 @@ have failed.
 
 ### ✨ Added
 
+- **A board exports and imports as itself:** Export → Board (JSON) writes its name, query, project and columns, and Import on the board page makes it again from that file - beside the issue export (CSV/Excel), which carries the issues.
 
 - **An issue in Review closes itself when its pull requests merge:** an issue in Review whose GitHub pull requests have all merged moves to Closed, with a comment naming them ("Merged: orknux-server #24, orknux-ui #16"), through the same trail a person's change leaves - the audit log, the issue's history and the notification. The pull requests are the ones a task's delivery wrote into the thread, any github.com pull request address in a later comment, and the issue's Links; each is read through the GitHub plugin's connection - the issue's agent's, then the workspace's - every 10 minutes (Admin → Settings → Agents → How often an issue in Review is checked for merged pull requests, `ORKNUX_TUNING_ISSUE_MERGE_WATCH_MINUTES`), and at once when a webhook trigger receives GitHub's `pull_request` event with action `closed`. One still open leaves the issue alone; one closed without merging leaves it in Review and says so once in the thread; one that cannot be read (no connection, a refusal, a repository the token cannot see) is left alone with no comment. Only GitHub, and an issue a person has moved out of Review is never touched.
 
@@ -92,6 +93,9 @@ have failed.
 
 ### 🐛 Fixed
 
+- Reply in thread on one's own channel message sits below it at its right edge, and a message that already has a thread shows no such button - its replies link opens it.
+- Enter saves an issue's title being edited, Escape puts it back, and Shift+Enter does not submit.
+- An issue or comment an agent writes over MCP in a channel is attributed to the agent, not to whoever last woke the channel's agents.
 - **An agent answers under the message it was asked in, as a thread.** Its acknowledgement, what it says along the way and its answer go in the thread of that message, and it reads that thread - not as a quote beside it in the channel, which read as a thread and was not one. A direct conversation, which has no threads, is unchanged.
 - An agent's acknowledgement says "in this thread" only where it is in one.
 - In a channel: Reply in thread on one's own message sits beside the time, clear of the read receipts; reactions sit a little below other people's messages; thread replies have the reaction button too.
