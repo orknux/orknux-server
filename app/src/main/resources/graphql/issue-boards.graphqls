@@ -18,6 +18,13 @@ extend type Query {
     Whoever may see the board may export it. At most 100,000 issues.
     """
     issueBoardExport(id: ID!, columns: [String!]): IssueBoardExport!
+    """
+    A board's own definition as JSON, so it can be kept or restored: its name,
+    query, project (key and name), the workspace's columns (statuses in order),
+    and the card order (issue numbers with their rank keys). Whoever may see the
+    board may export its definition.
+    """
+    issueBoardDefinition(id: ID!): String!
     "Whether a query reads, and how many issues it finds - checked as it is typed. With projectId it is confined to that project, as a board's is."
     checkIssueQuery(workspaceId: ID!, query: String!, projectId: ID): IssueQueryCheck!
 }
@@ -28,6 +35,13 @@ extend type Mutation {
     "projectId moves the board to another project; absent leaves it where it is."
     updateIssueBoard(id: ID!, name: String!, query: String!, projectId: ID): IssueBoard!
     deleteIssueBoard(id: ID!): Boolean!
+    """
+    Makes a board from a definition JSON written by issueBoardDefinition. Missing
+    columns (statuses) are restored in the workspace (requiring workspace admin
+    when any must be created); if the board's name is already taken, " (imported)"
+    is appended. Card order is restored for any issue number found in the workspace.
+    """
+    importIssueBoard(workspaceId: ID!, projectId: ID, json: String!): IssueBoard!
     """
     A card put at a place on a board: before or after another card of the column it goes to, or at that
     column's end when neither is named. In another column than its own (status) it changes the issue's

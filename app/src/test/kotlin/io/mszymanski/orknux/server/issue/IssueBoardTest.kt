@@ -205,8 +205,74 @@ class IssueBoardTest(
                 .errors().satisfy { assertThat(it.single().message).isEqualTo("No board with id $id") }
             graphQlTester.document("""{ issueBoardExport(id: $id) { rows workbook } }""").execute()
                 .errors().satisfy { assertThat(it.single().message).isEqualTo("No board with id $id") }
+            graphQlTester.document("""{ issueBoardDefinition(id: $id) }""").execute()
+                .errors().satisfy { assertThat(it.single().message).isEqualTo("No board with id $id") }
         } finally {
             SecurityContextHolder.getContext().authentication = admin
+        }
+    }
+
+    @Test
+    fun `a board definition exports as JSON and restores name, query, custom status and card order`() {
+        val statusId = graphQlTester.document(
+            """mutation { addIssueStatus(workspaceId: $workspaceId, key: "NEEDS_INFO", label: "Needs info", color: "#8b5cf6") { id } }""",
+        ).execute().errors().verify().path("addIssueStatus.id").entity(Long::class.java).get()
+
+        val boardId = graphQlTester.document(
+            """mutation { createIssueBoard(workspaceId: $workspaceId, name: "Triage", query: "status in (Open, NEEDS_INFO) ORDER BY number ASC") { id } }""",
+        ).execute().errors().verify().path("createIssueBoard.id").entity(Long::class.java).get()
+
+        // Put issue #4 before issue #1 on the board so the board keeps explicit ranks.
+        val openIssues = graphQlTester.document(
+            """{ issueBoard(id: $boardId) { columns { status issues { id number } } } }""",
+        ).execute().errors().verify()
+        val firstId = openIssues.path("issueBoard.columns[?(@.status == 'OPEN')].issues[0].id").entityList(Long::class.java).get().single()
+        val secondId = openIssues.path("issueBoard.columns[?(@.status == 'OPEN')].issues[1].id").entityList(Long::class.java).get().single()
+        val secondNumber = openIssues.path("issueBoard.columns[?(@.status == 'OPEN')].issues[1].number").entityList(Int::class.java).get().single()
+        graphQlTester.document(
+            """mutation { moveIssueOnBoard(boardId: $boardId, issueId: $secondId, beforeIssueId: $firstId) { board { id } } }""",
+        ).execute().errors().verify()
+
+        val json = graphQlTester.document("""{ issueBoardDefinition(id: $boardId) }""")
+            .execute().errors().verify().path("issueBoardDefinition").entity(String::class.java).get()
+        assertThat(json).contains(""""format" : "orknux.board"""")
+            .contains(""""version" : 1""")
+            .contains(""""name" : "Triage"""")
+            .contains(""""NEEDS_INFO"""")
+            .contains(""""issueNumber" : $secondNumber""")
+
+        // Importing while "Triage" still exists creates a second board with " (imported)" appended.
+        val copy = graphQlTester.document(
+            """mutation(${'$'}json: String!) { importIssueBoard(workspaceId: $workspaceId, json: ${'$'}json) { id name query } }""",
+        ).variable("json", json).execute().errors().verify()
+        assertThat(copy.path("importIssueBoard.name").entity(String::class.java).get()).isEqualTo("Triage (imported)")
+
+        // Delete both boards and the custom status, then restore from the exported JSON.
+        val copyId = copy.path("importIssueBoard.id").entity(Long::class.java).get()
+        graphQlTester.document("""mutation { deleteIssueBoard(id: $boardId) }""").execute().errors().verify()
+        graphQlTester.document("""mutation { deleteIssueBoard(id: $copyId) }""").execute().errors().verify()
+        graphQlTester.document("""mutation { removeIssueStatus(id: $statusId) }""").execute().errors().verify()
+
+        val restored = graphQlTester.document(
+            """mutation(${'$'}json: String!) { importIssueBoard(workspaceId: $workspaceId, json: ${'$'}json) { id name query project { key } } }""",
+        ).variable("json", json).execute().errors().verify()
+        val restoredId = restored.path("importIssueBoard.id").entity(Long::class.java).get()
+        assertThat(restored.path("importIssueBoard.name").entity(String::class.java).get()).isEqualTo("Triage")
+        assertThat(restored.path("importIssueBoard.query").entity(String::class.java).get())
+            .isEqualTo("status in (Open, NEEDS_INFO) ORDER BY number ASC")
+
+        val drawn = graphQlTester.document(
+            """{ issueBoard(id: $restoredId) { columns { status label issues { number } } } }""",
+        ).execute().errors().verify()
+        assertThat(drawn.path("issueBoard.columns[*].status").entityList(String::class.java).get()).contains("NEEDS_INFO")
+        assertThat(drawn.path("issueBoard.columns[?(@.status == 'OPEN')].issues[0].number").entityList(Int::class.java).get())
+            .containsExactly(secondNumber)
+
+        // Invalid JSON, wrong format and wrong version are refused.
+        for (bad in listOf("{not json", """{"format":"other","version":1,"name":"X"}""", """{"format":"orknux.board","version":9,"name":"X"}""")) {
+            graphQlTester.document(
+                """mutation(${'$'}json: String!) { importIssueBoard(workspaceId: $workspaceId, json: ${'$'}json) { id } }""",
+            ).variable("json", bad).execute().errors().satisfy { assertThat(it).isNotEmpty() }
         }
     }
 }

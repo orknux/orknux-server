@@ -20,6 +20,8 @@ import org.springframework.graphql.data.method.annotation.QueryMapping
 import org.springframework.security.core.context.SecurityContextHolder
 import org.springframework.stereotype.Controller
 import org.springframework.transaction.annotation.Transactional
+import tools.jackson.databind.JsonNode
+import tools.jackson.databind.ObjectMapper
 import java.time.OffsetDateTime
 import java.time.temporal.ChronoUnit
 
@@ -35,6 +37,7 @@ class IssueBoardAPI(
     private val issues: IssueRepository,
     private val types: IssueTypeRepository,
     private val statuses: IssueStatusCatalogue,
+    private val statusRepository: IssueStatusRepository,
     private val users: AppUserRepository,
     private val agents: AgentRepository,
     private val models: ModelService,
@@ -45,6 +48,7 @@ class IssueBoardAPI(
     private val audit: WorkspaceAuditRecorder,
     private val ranks: IssueBoardRankRepository,
     private val issueAPI: IssueAPI,
+    private val mapper: ObjectMapper,
     /** For building a query's filter once without running it, so a word that names nothing is refused before anything is read. */
     private val entities: jakarta.persistence.EntityManager,
 ) {
@@ -186,6 +190,207 @@ class IssueBoardAPI(
         }
         audit.record(board.workspaceId, WorkspaceAuditCategory.WORKSPACE, "Board ${board.name} exported: ${rows.size} ${if (rows.size == 1) "issue" else "issues"}")
         return IssueBoardExport(board.name, columns ?: EXPORT_COLUMNS, rows)
+    }
+
+    /**
+     * A board's own definition as JSON: name, query, project reference, the
+     * workspace's columns (statuses in order), and the card order mapped to
+     * issue numbers so the board can be restored or moved elsewhere.
+     */
+    @QueryMapping
+    @Transactional
+    fun issueBoardDefinition(@Argument id: Long): String {
+        val board = boards.findByIdOrNull(id)?.takeIf { access.canSee(it.workspaceId) } ?: throw IssueBoardNotFoundException(id)
+        val project = board.projectId?.let { projects.inWorkspace(board.workspaceId, it) }
+        val columns = statuses.ensure(board.workspaceId).sortedWith(compareBy({ it.position }, { it.id ?: 0L }))
+        val heldRanks = ranks.findByBoardId(requireNotNull(board.id))
+        val numberById = if (heldRanks.isEmpty()) {
+            emptyMap()
+        } else {
+            issues.findAllById(heldRanks.map { it.issueId })
+                .filter { it.workspaceId == board.workspaceId }
+                .associate { requireNotNull(it.id) to it.number }
+        }
+        val rankEntries = heldRanks
+            .mapNotNull { row -> numberById[row.issueId]?.let { number -> number to row.rankKey } }
+            .sortedWith(compareBy({ it.second }, { it.first }))
+            .map { (number, rankKey) -> linkedMapOf("issueNumber" to number, "rankKey" to rankKey) }
+
+        val definition = linkedMapOf<String, Any?>(
+            "format" to BOARD_DEFINITION_FORMAT,
+            "version" to BOARD_DEFINITION_VERSION,
+            "exportedAt" to OffsetDateTime.now().truncatedTo(ChronoUnit.SECONDS).toString(),
+            "name" to board.name,
+            "query" to board.query,
+            "project" to project?.let { linkedMapOf("key" to it.key, "name" to it.name) },
+            "columns" to columns.map {
+                linkedMapOf<String, Any?>(
+                    "key" to it.key,
+                    "label" to it.label,
+                    "color" to it.color,
+                    "closed" to it.closed,
+                    "position" to it.position,
+                    "initial" to it.initial,
+                )
+            },
+            "ranks" to rankEntries,
+        )
+        audit.record(board.workspaceId, WorkspaceAuditCategory.WORKSPACE, "Board ${board.name} definition exported")
+        return mapper.writerWithDefaultPrettyPrinter().writeValueAsString(definition)
+    }
+
+    /**
+     * Restores a board from a definition JSON written by [issueBoardDefinition].
+     * Missing statuses in the columns list are added at the end of the workspace's
+     * status list (non-initial; requiring workspace admin only when a status must
+     * be created), and matching issue ranks are restored by issue number.
+     */
+    @MutationMapping
+    @Transactional
+    fun importIssueBoard(@Argument workspaceId: Long, @Argument projectId: Long?, @Argument json: String): IssueBoardView {
+        val workspace = access.requireVisible(workspaceId)
+        if (json.length > DEFINITION_MAX_CHARS) {
+            throw IssueBoardDefinitionInvalidException("The board definition is too large (max ${DEFINITION_MAX_CHARS / 1_000_000} MB)")
+        }
+        val root: JsonNode = try {
+            mapper.readTree(json)
+        } catch (_: Exception) {
+            throw IssueBoardDefinitionInvalidException("The board definition is not valid JSON")
+        }
+        if (root == null || !root.isObject) {
+            throw IssueBoardDefinitionInvalidException("The board definition must be a JSON object")
+        }
+        val format = root.path("format").takeIf { it.isString }?.asString()
+        if (format != BOARD_DEFINITION_FORMAT) {
+            throw IssueBoardDefinitionInvalidException("Expected format \"$BOARD_DEFINITION_FORMAT\"")
+        }
+        val version = root.path("version").takeIf { it.isIntegralNumber }?.asInt(-1) ?: -1
+        if (version != BOARD_DEFINITION_VERSION) {
+            throw IssueBoardDefinitionInvalidException("Unsupported board definition version $version (expected $BOARD_DEFINITION_VERSION)")
+        }
+        val baseName = root.path("name").takeIf { it.isString }?.asString()?.trim().orEmpty()
+            .ifEmpty { throw IssueBoardDefinitionInvalidException("The board definition needs a name") }
+            .take(NAME_MOST)
+        val queryNode = root.path("query")
+        val query = when {
+            queryNode.isMissingNode || queryNode.isNull -> ""
+            queryNode.isString -> queryNode.asString().trim()
+            else -> throw IssueBoardDefinitionInvalidException("The board definition query must be a string")
+        }
+
+        val projectNode = root.path("project")
+        val projectKey = projectNode.takeIf { it.isObject }?.path("key")?.takeIf { it.isString }?.asString()?.trim().orEmpty()
+        val project = when {
+            projectId != null -> projects.inWorkspace(workspaceId, projectId) ?: throw IssueProjectNotFoundException(projectId)
+            projectKey.isNotEmpty() -> projects.find(workspaceId, projectKey) ?: projects.default(workspaceId, workspace.name)
+            else -> projects.default(workspaceId, workspace.name)
+        }
+
+        val columnsNode = root.path("columns")
+        if (!columnsNode.isMissingNode && !columnsNode.isNull && !columnsNode.isArray) {
+            throw IssueBoardDefinitionInvalidException("The board definition columns must be an array")
+        }
+        val restoredStatuses = restoreMissingStatuses(workspaceId, columnsNode)
+
+        compiled(workspaceId, project.id, query)
+
+        val named = uniqueBoardName(workspaceId, baseName)
+        val saved = boards.save(
+            IssueBoard(
+                workspaceId = workspaceId,
+                name = named,
+                query = query,
+                projectId = project.id,
+                createdBy = me() ?: "system",
+            ),
+        )
+        val boardId = requireNotNull(saved.id)
+
+        val ranksNode = root.path("ranks")
+        if (!ranksNode.isMissingNode && !ranksNode.isNull && !ranksNode.isArray) {
+            throw IssueBoardDefinitionInvalidException("The board definition ranks must be an array")
+        }
+        var restoredRanks = 0
+        val seenIssues = mutableSetOf<Long>()
+        if (ranksNode.isArray) {
+            for (entry in ranksNode.values()) {
+                if (!entry.isObject) continue
+                val number = entry.path("issueNumber").takeIf { it.isIntegralNumber }?.asInt(0) ?: 0
+                val rankKey = entry.path("rankKey").takeIf { it.isString }?.asString().orEmpty()
+                if (number <= 0 || !RANK_KEY.matches(rankKey) || rankKey.endsWith('0')) continue
+                val issue = issues.findByWorkspaceIdAndNumber(workspaceId, number) ?: continue
+                val issueId = requireNotNull(issue.id)
+                if (!seenIssues.add(issueId)) continue
+                ranks.save(IssueBoardRank(boardId = boardId, issueId = issueId, rankKey = rankKey))
+                restoredRanks += 1
+            }
+        }
+
+        val extras = buildList {
+            if (restoredStatuses > 0) add("$restoredStatuses ${if (restoredStatuses == 1) "status" else "statuses"}")
+            if (restoredRanks > 0) add("$restoredRanks ${if (restoredRanks == 1) "card rank" else "card ranks"}")
+        }
+        val suffix = if (extras.isEmpty()) "" else " (restored ${extras.joinToString(", ")})"
+        audit.record(workspaceId, WorkspaceAuditCategory.WORKSPACE, "Board $named imported to project ${project.key}$suffix")
+        return view(saved)
+    }
+
+    private fun restoreMissingStatuses(workspaceId: Long, columnsNode: JsonNode): Int {
+        if (!columnsNode.isArray) return 0
+        val held = statuses.ensure(workspaceId)
+        val knownKeys = held.map { it.key.uppercase() }.toMutableSet()
+        val toAdd = mutableListOf<Triple<String, String, Pair<String?, Boolean>>>()
+        for (node in columnsNode.values()) {
+            if (!node.isObject) throw IssueBoardDefinitionInvalidException("Each column in the board definition must be an object")
+            val rawKey = node.path("key").takeIf { it.isString }?.asString()?.trim()?.uppercase().orEmpty()
+            if (rawKey.isEmpty() || rawKey.length > IssueStatuses.KEY_LENGTH || !IssueStatuses.KEY.matches(rawKey)) {
+                throw IssueStatusKeyInvalidException(rawKey)
+            }
+            if (rawKey in knownKeys) continue
+            val label = node.path("label").takeIf { it.isString }?.asString()?.trim().orEmpty()
+                .takeIf { it.isNotEmpty() && it.length <= IssueStatuses.LABEL_LENGTH }
+                ?: throw IssueStatusLabelInvalidException()
+            val colorNode = node.path("color")
+            val color = when {
+                colorNode.isMissingNode || colorNode.isNull -> null
+                colorNode.isString -> colorNode.asString().trim().ifEmpty { null }
+                else -> throw IssueStatusColorInvalidException(colorNode.toString())
+            }
+            if (color != null && (color.length > IssueStatuses.COLOR_LENGTH || !IssueStatuses.COLOR.matches(color))) {
+                throw IssueStatusColorInvalidException(color)
+            }
+            val closed = node.path("closed").takeIf { it.isBoolean }?.asBoolean(false) ?: false
+            knownKeys.add(rawKey)
+            toAdd.add(Triple(rawKey, label, color to closed))
+        }
+        if (toAdd.isEmpty()) return 0
+        access.requireAdministers(workspaceId)
+        var nextPosition = (held.maxOfOrNull { it.position } ?: -1) + 1
+        for ((key, label, style) in toAdd) {
+            statusRepository.save(
+                IssueStatusDefinition(
+                    workspaceId = workspaceId,
+                    key = key,
+                    label = label,
+                    color = style.first,
+                    position = nextPosition++,
+                    initial = false,
+                    closed = style.second,
+                ),
+            )
+        }
+        return toAdd.size
+    }
+
+    private fun uniqueBoardName(workspaceId: Long, baseName: String): String {
+        if (boards.findByWorkspaceIdAndNameIgnoreCase(workspaceId, baseName) == null) return baseName
+        var n = 1
+        while (true) {
+            val suffix = if (n == 1) " (imported)" else " (imported $n)"
+            val candidate = "${baseName.take(NAME_MOST - suffix.length).trimEnd()}$suffix"
+            if (boards.findByWorkspaceIdAndNameIgnoreCase(workspaceId, candidate) == null) return candidate
+            n += 1
+        }
     }
 
     @MutationMapping
@@ -330,6 +535,10 @@ class IssueBoardAPI(
 
     private companion object {
         const val NAME_MOST = 120
+        const val BOARD_DEFINITION_FORMAT = "orknux.board"
+        const val BOARD_DEFINITION_VERSION = 1
+        const val DEFINITION_MAX_CHARS = 5_000_000
+        val RANK_KEY = Regex("[0-9A-Za-z]{1,255}")
 
         /** A board draws this many cards at most; past it, it says so and the query should narrow. */
         const val MOST_CARDS = 500
@@ -380,6 +589,8 @@ class IssueBoardNotFoundException(val id: Long) : RuntimeException("No board wit
 }
 
 class IssueBoardNameInvalidException : RuntimeException("A board needs a name")
+
+class IssueBoardDefinitionInvalidException(said: String) : RuntimeException(said)
 
 class IssueBoardPositionInvalidException(said: String) : RuntimeException(said)
 
