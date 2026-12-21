@@ -98,6 +98,12 @@ class IssueTools(
     private val issueBin: io.mszymanski.orknux.server.issue.IssueBin? = null,
     /** The issue's Links - the pull request, the dashboard - which `add_links` adds to as the page's "Add a link" does. */
     private val addresses: io.mszymanski.orknux.server.issue.IssueLinkRepository? = null,
+    /** Claiming an issue without a collision; see [claim]. */
+    private val claims: io.mszymanski.orknux.server.issue.IssueClaims,
+    /** What looks like an issue about to be filed; see [open]. */
+    private val similar: io.mszymanski.orknux.server.issue.IssueSimilarity,
+    /** The channels linked to the tracker, where a filing and a status change leave a line. */
+    private val tracker: io.mszymanski.orknux.server.groupchat.TrackerLines,
 ) {
 
     /**
@@ -455,6 +461,35 @@ class IssueTools(
             return refuse(refused.message.orEmpty())
         }
 
+        /*
+         * Looked for before anything is written: two sessions filed the same thing in the same minute (#44, #45),
+         * and the second one is better told than obeyed. Said back as the issues themselves, so the caller can
+         * claim or comment on one of them - or file anyway, which is a decision it makes knowingly.
+         */
+        val filedAnyway = runCatching { mapper.readTree(arguments).path("file_anyway") }.getOrNull()
+            ?.let { it.isBoolean && it.asBoolean() || it.isString && it.stringValue().equals("true", ignoreCase = true) } == true
+        if (!filedAnyway) {
+            val like = similar.like(scope.workspaceId, title, text(arguments, "description"))
+            if (like.isNotEmpty()) {
+                return mapper.writeValueAsString(
+                    mapOf(
+                        "filed" to false,
+                        "similar" to like.map {
+                            mapOf(
+                                "number" to it.number,
+                                "title" to it.title,
+                                "status" to it.status,
+                                "assignee" to nameOf(it),
+                                "url" to issueLink(scope.workspaceId, it.number),
+                            )
+                        },
+                        "note" to "Nothing was filed: these open issues look like it. If one of them is the same thing, comment on it or " +
+                            "claim it with orknux_claim_issue; if this is really a different one, call orknux_open_issue again with file_anyway: true.",
+                    ),
+                )
+            }
+        }
+
         val named = text(arguments, "observers")
             ?.split(',')
             ?.map { it.trim() }
@@ -509,6 +544,7 @@ class IssueTools(
         // it still gets said.
         newsDesk.opened(made, currentUser(scope))
         automations.created(made, currentUser(scope))
+        tracker.say(scope.workspaceId, "${currentUser(scope).let(::personName)} filed #${made.number} ${made.title.take(120)}")
         /*
          * The labels an issue is filed with are recorded like any other.
          *
@@ -674,6 +710,7 @@ class IssueTools(
         if (moved) {
             newsDesk.statusChanged(held, currentUser(scope))
             automations.statusChanged(held, was, wanted, currentUser(scope))
+            tracker.say(scope.workspaceId, "${personName(currentUser(scope))} moved #${held.number} to ${statuses.labelOf(scope.workspaceId, wanted)}")
             audited(scope, scope.workspaceId, "Issue #${held.number} ${statuses.auditedAs(scope.workspaceId, wanted, was)}")
         }
         // Written here as well as in the controller, because this is the other
@@ -943,6 +980,49 @@ class IssueTools(
         val id = issue.id ?: return emptyList()
         return addresses?.findByIssueIdOrderByAddedAtAscIdAsc(id).orEmpty().map {
             mapOf("url" to it.url, "title" to it.title, "added_by" to it.addedBy)
+    }
+
+    /** What the tracker calls whoever acted in a line: a person by the name on their card, an agent as it is named. */
+    private fun personName(actor: String): String = users.findByUsername(actor)?.displayName?.takeIf { it.isNotBlank() } ?: actor
+
+    /**
+     * Taking an issue for yourself, so that two cannot (#47): assigned to the caller only where it is still
+     * nobody's - or already theirs - decided by the database in one statement. Otherwise it answers who holds
+     * it and since when, and changes nothing.
+     *
+     * The caller is whoever asks: a person signed in, by their account, or an agent working a task, by the
+     * agent of that name in this workspace. Neither - an unnamed caller - cannot hold an issue and is told so.
+     */
+    fun claim(scope: OrknuxScope, arguments: String): String {
+        if (!scope.mayWrite) return refuse("This conversation may read issues, but not change them")
+        val held = issueIn(scope, arguments) ?: return refuse("Which issue? Give its number.")
+        val me = currentUser(scope)
+        val person = SecurityContextHolder.getContext().authentication?.name?.let { users.findByUsername(it) }
+        val assignee = person?.let { Assignee(AssigneeKind.USER, requireNotNull(it.id).toString()) }
+            ?: agents.findNamed(scope.workspaceId, me)?.let { Assignee(AssigneeKind.AGENT, requireNotNull(it.id).toString()) }
+            ?: return refuse("$me is neither a person nor an agent of this workspace, so cannot hold an issue")
+        val name = person?.displayName?.takeIf { it.isNotBlank() } ?: me
+        return when (val taken = claims.claim(requireNotNull(held.id), assignee, name, me)) {
+            is io.mszymanski.orknux.server.issue.IssueClaim.Yours -> mapper.writeValueAsString(
+                mapOf(
+                    "claimed" to true,
+                    "issue" to taken.issue.number,
+                    "title" to taken.issue.title,
+                    "assignee" to name,
+                    "alreadyYours" to taken.already,
+                    "url" to issueLink(scope.workspaceId, taken.issue.number),
+                ),
+            )
+            is io.mszymanski.orknux.server.issue.IssueClaim.Held -> mapper.writeValueAsString(
+                mapOf(
+                    "claimed" to false,
+                    "issue" to taken.issue.number,
+                    "heldBy" to taken.by,
+                    "since" to taken.since.toString(),
+                    "note" to "#${taken.issue.number} is already held by ${taken.by} (since ${taken.since}). Pick another issue, or ask them.",
+                    "url" to issueLink(scope.workspaceId, taken.issue.number),
+                ),
+            )
         }
     }
 

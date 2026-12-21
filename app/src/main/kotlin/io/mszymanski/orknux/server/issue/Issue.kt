@@ -216,6 +216,26 @@ interface IssueRepository : JpaRepository<Issue, Long>, JpaSpecificationExecutor
     fun findByWorkspaceIdAndNumber(workspaceId: Long, number: Int): Issue?
 
     /**
+     * Gives the issue to [kind]/[who] only where nobody holds it or they do: one statement, so the database decides
+     * which of two callers at once wins. The number of rows changed is the answer - 1 it is theirs, 0 somebody else has it.
+     */
+    @org.springframework.data.jpa.repository.Modifying(clearAutomatically = true, flushAutomatically = true)
+    @org.springframework.transaction.annotation.Transactional
+    @Query(
+        """
+        update Issue i set i.assignee.kind = :kind, i.assignee.id = :who, i.lastModifiedBy = :actor, i.lastModifiedAt = :at
+        where i.id = :id and (
+          i.assignee.id is null or i.assignee.kind is null or (i.assignee.kind = :kind and i.assignee.id = :who)
+        )
+        """,
+    )
+    fun claimFor(id: Long, kind: AssigneeKind, who: String, actor: String, at: OffsetDateTime): Int
+
+    /** What was filed in a workspace since [since], newest first; the page says how many to look at. */
+    @Query("select i from Issue i where i.workspaceId = :workspaceId and i.createdAt >= :since order by i.number desc")
+    fun createdSince(workspaceId: Long, since: OffsetDateTime, page: Pageable): List<Issue>
+
+    /**
      * The issue a comment is on. A comment knows its issue only through the
      * join column, so this is the one way from a comment id to its thread that
      * does not read every issue and every comment to find it. Issue #616.

@@ -96,6 +96,12 @@ type Query {
     neither is the issue itself.
     """
     issuesToLink(id: ID!, search: String): [IssueRef!]!
+
+    """
+    Open issues of the last few days that look like one about to be filed with this title and text - for the
+    form's "these look similar" list. Empty for a title of fewer than two meaningful words. Issue #47.
+    """
+    similarIssues(workspaceId: ID!, title: String!, description: String): [IssueRef!]!
     """
     The workspaces, by name.
 
@@ -1705,6 +1711,11 @@ type Mutation {
     "Takes a preset out of the menu. No node holds one - a node stores the numbers it filled in."
     removeImageSizePreset(id: ID!): Boolean!
     createIssue(input: IssueInput!): Issue!
+    """
+    Takes the issue for the caller, atomically: it is theirs only where nobody holds it or they already do.
+    Otherwise nothing changes and the answer says who has it and since when. Issue #47.
+    """
+    claimIssue(id: ID!): IssueClaim!
     updateIssue(id: ID!, input: IssueInput!): Issue!
     deleteIssue(id: ID!): Boolean!
     """
@@ -11153,6 +11164,19 @@ type Issue {
     createdAt: String!
     lastModifiedAt: String!
     lastModifiedBy: String!
+}
+
+"What asking to claim an issue came to. Issue #47."
+type IssueClaim {
+    "True where the issue is the caller's now."
+    claimed: Boolean!
+    "True where it already was, so nothing changed."
+    alreadyYours: Boolean!
+    "Who holds it, where somebody else does."
+    heldBy: String
+    "ISO-8601 offset date-time: since when they hold it."
+    since: String
+    issue: Issue!
 }
 
 type IssuePage {

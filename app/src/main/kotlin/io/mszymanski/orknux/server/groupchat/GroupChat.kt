@@ -62,11 +62,18 @@ class GroupChat(
     val directPair: String? = null,
 
     /**
-     * Whether @all and @online also ask the agents they reach to answer. V767. Off: the two are for
+     * Whether @all and @online also ask the agents they reach to answer. V775. Off: the two are for
      * notifying people, and a message to everybody does not start every agent working.
      */
     @Column(name = "group_mentions_ask_agents", nullable = false)
     var groupMentionsAskAgents: Boolean = false,
+
+    /**
+     * Whether this channel is where the tracker talks: a claim, a filing and a
+     * status change in the workspace each post one short line here. V779.
+     */
+    @Column(name = "tracker_linked", nullable = false)
+    var trackerLinked: Boolean = false,
 ) {
     /** Whether this is a direct conversation between two people rather than a channel. */
     val direct: Boolean get() = directPair != null
@@ -417,6 +424,10 @@ interface GroupChatRepository : JpaRepository<GroupChat, Long> {
     fun directOf(workspaceId: Long, userId: String): List<GroupChat>
 
     fun findByWorkspaceIdAndDirectPair(workspaceId: Long, directPair: String): GroupChat?
+
+    /** The channels of a workspace that the tracker posts its lines to. */
+    @Query("select g from GroupChat g where g.workspaceId = :workspaceId and g.trackerLinked = true and g.directPair is null")
+    fun trackerLinkedIn(workspaceId: Long): List<GroupChat>
 }
 
 interface GroupChatMemberRepository : JpaRepository<GroupChatMember, Long> {
@@ -424,6 +435,9 @@ interface GroupChatMemberRepository : JpaRepository<GroupChatMember, Long> {
     fun findByGroupChatIdAndUserId(groupChatId: Long, userId: String): GroupChatMember?
     fun findByGroupChatIdAndAgentId(groupChatId: Long, agentId: Long): GroupChatMember?
     fun findByGroupChatIdInAndUserId(groupChatIds: Collection<Long>, userId: String): List<GroupChatMember>
+
+    /** Every channel or conversation [userId] is in, whatever its workspace. */
+    fun findByUserId(userId: String): List<GroupChatMember>
 }
 
 interface GroupChatNoticeRepository : JpaRepository<GroupChatNotice, Long> {
@@ -433,6 +447,50 @@ interface GroupChatNoticeRepository : JpaRepository<GroupChatNotice, Long> {
 interface GroupChatLineRepository : JpaRepository<GroupChatLine, Long> {
     fun findByGroupChatIdOrderByMessageIndexAsc(groupChatId: Long): List<GroupChatLine>
     fun findByGroupChatIdAndMessageIndex(groupChatId: Long, messageIndex: Int): GroupChatLine?
+
+    /** The place of the newest message, or null where nothing was said. */
+    @Query("select max(l.messageIndex) from GroupChatLine l where l.groupChatId = :groupChatId")
+    fun lastIndex(groupChatId: Long): Int?
+
+    /** What was said after [after], oldest first. */
+    fun findByGroupChatIdAndMessageIndexGreaterThanOrderByMessageIndexAsc(groupChatId: Long, after: Int): List<GroupChatLine>
+
+    /** Whether anybody but [user] - an agent, a tracker line or another person - said something after [after]. */
+    @Query("select count(l) > 0 from GroupChatLine l where l.groupChatId = :groupChatId and l.messageIndex > :after and (l.userId is null or l.userId <> :user)")
+    fun saidByOthersAfter(groupChatId: Long, after: Int, user: String): Boolean
+}
+
+/**
+ * How far a member's client has been handed a channel: the place of the last
+ * message delivered to [client] (`claude`, `desktop`) of [userId]. V767.
+ * What is newer is still to deliver, which is how a client that was away is
+ * given what it missed once, and nothing twice.
+ */
+@Entity
+@Table(name = "group_chat_delivery")
+class GroupChatDelivery(
+    @Id
+    @GeneratedValue(strategy = GenerationType.IDENTITY)
+    val id: Long? = null,
+
+    @Column(name = "group_chat_id", nullable = false)
+    val groupChatId: Long,
+
+    @Column(name = "user_id", nullable = false, length = 120)
+    val userId: String,
+
+    @Column(nullable = false, length = 16)
+    val client: String,
+
+    @Column(nullable = false)
+    var delivered: Int,
+
+    @Column(name = "updated_at", nullable = false)
+    var updatedAt: OffsetDateTime = OffsetDateTime.now(),
+)
+
+interface GroupChatDeliveryRepository : JpaRepository<GroupChatDelivery, Long> {
+    fun findByGroupChatIdAndUserIdAndClient(groupChatId: Long, userId: String, client: String): GroupChatDelivery?
 }
 
 interface GroupChatReactionRepository : JpaRepository<GroupChatReaction, Long> {

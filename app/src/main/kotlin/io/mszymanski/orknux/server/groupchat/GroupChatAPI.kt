@@ -367,6 +367,16 @@ class GroupChatAPI(
 
     @MutationMapping
     @Transactional
+    fun linkGroupChatToTracker(@Argument id: Long, @Argument linked: Boolean): GroupChatView {
+        val group = chats.requireMember(id)
+        if (group.direct) throw DirectChatPeopleFixedException()
+        chats.linkToTracker(group, linked)
+        audit.record(group.workspaceId, WorkspaceAuditCategory.CHAT, "Group chat ${group.title} ${if (linked) "linked to" else "unlinked from"} the tracker")
+        return describe(group)
+    }
+
+    @MutationMapping
+    @Transactional
     fun markGroupChatRead(@Argument id: Long): GroupChatView {
         val group = chats.requireMember(id)
         chats.markRead(group, chats.currentUser())
@@ -421,6 +431,7 @@ class GroupChatAPI(
                 val reach = chats.reachOf(group, mention, me, null)
                 GroupChatGroupMentionView(mention, reach.count { it.username != null }, reach.count { it.agentId != null })
             },
+            trackerLinked = group.trackerLinked,
         )
     }
 
@@ -452,6 +463,8 @@ data class GroupChatView(
     val groupMentionsAskAgents: Boolean = false,
     /** What @all and @online reach for the caller now; empty for a direct conversation, which has no group. */
     val groupMentions: List<GroupChatGroupMentionView> = emptyList(),
+    /** Whether the tracker posts its lines here. */
+    val trackerLinked: Boolean = false,
 )
 
 data class GroupChatMemberView(

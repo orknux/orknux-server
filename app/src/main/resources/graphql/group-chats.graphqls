@@ -29,6 +29,9 @@ extend type Query {
 }
 
 extend type Mutation {
+    "Links the channel to the tracker, or takes the link away: a claim, a filing and a status change in the workspace post one short line to it. Members only. Issue #47."
+    linkGroupChatToTracker(id: ID!, linked: Boolean!): GroupChat!
+
     "Starts a group chat with the caller in it, and whoever else is named."
     createGroupChat(input: CreateGroupChatInput!): GroupChat!
 
@@ -102,6 +105,8 @@ type GroupChat {
     groupMentionsAskAgents: Boolean!
     "What @all and @online reach in this channel now, for the caller, who is never counted: people and agents each. Empty for a direct conversation."
     groupMentions: [GroupChatGroupMention!]!
+    "Whether the tracker posts a line here for a claim, a filing and a status change. Issue #47."
+    trackerLinked: Boolean!
 }
 
 "The two group mentions of a channel."
