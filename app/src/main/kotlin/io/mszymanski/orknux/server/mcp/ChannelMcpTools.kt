@@ -9,14 +9,25 @@ import io.mszymanski.orknux.server.llm.LlmSessionStore
 import io.mszymanski.orknux.server.llm.TemporaryFiles
 import io.mszymanski.orknux.server.groupchat.GroupChatAPI
 import io.mszymanski.orknux.server.groupchat.GroupChatMessageView
+import io.mszymanski.orknux.server.agent.AgentRepository
+import io.mszymanski.orknux.server.groupchat.CreateGroupChatInput
+import io.mszymanski.orknux.server.groupchat.GroupChatAgentInput
+import io.mszymanski.orknux.server.groupchat.GroupChatAgents
+import io.mszymanski.orknux.server.groupchat.GroupChatEvent
+import io.mszymanski.orknux.server.groupchat.GroupChatHub
+import io.mszymanski.orknux.server.groupchat.GroupChatNoticeView
+import io.mszymanski.orknux.server.groupchat.GroupChatReplies
+import io.mszymanski.orknux.server.groupchat.GroupChatView
 import io.mszymanski.orknux.server.groupchat.GroupChats
 import io.mszymanski.orknux.server.security.InstallationAddress
 import io.mszymanski.orknux.server.security.WebProperties
 import io.mszymanski.orknux.server.security.WorkspaceAccess
 import org.springframework.context.annotation.Lazy
+import org.springframework.data.domain.Sort
 import org.springframework.stereotype.Service
 import tools.jackson.databind.JsonNode
 import tools.jackson.databind.ObjectMapper
+import java.util.concurrent.TimeUnit
 
 /**
  * A channel over Orknux's one tool surface: reading it, and saying something in it - optionally as a reply
@@ -30,7 +41,17 @@ import tools.jackson.databind.ObjectMapper
  *
  * A message is addressed by its `id`: its place in the channel, from nought, which is how the page and
  * `reply_to` name one. Reading shows each message's quoted message inline - id, author and a snippet, or
- * that it was deleted - in the same answer, never through a tool of its own.
+ * that it was deleted - in the same answer, never through a tool of its own. The same `id` is the
+ * cursor: `after` is a message id, and an answer's `next` is the id to ask with next, in the read, the
+ * wait and the reaction alike.
+ *
+ * Beside those two, the rest of what the Chat page does to a channel: [CHANNELS] lists the caller's own,
+ * [WAIT] sits on one for what arrives next - which is how the agents in it are waited for, since they
+ * answer on their own when its rules call them - [REACT] puts an emoji on a message or takes the caller's
+ * own back, and [MARK_READ] spends the unread where the caller does not want the messages; [CREATE],
+ * [ADD_MEMBER] and [REMOVE_MEMBER] make a channel and move its members. Each is the page's own service
+ * again, over a channel only ever one the caller is in: one of another workspace, or one they were never
+ * added to, is as absent here as it is on their page, because the service is what asks.
  */
 @Service
 class ChannelMcpTools(
@@ -49,9 +70,15 @@ class ChannelMcpTools(
     /** Woken as a message is put in a channel, for [WAIT]. */
     private val bell: io.mszymanski.orknux.server.groupchat.ChannelBell,
     private val tuning: io.mszymanski.orknux.server.tuning.Tuning,
+    /** Who is answering in a channel now, so an answer can say where to look next. */
+    @param:Lazy private val answering: GroupChatAgents,
+    /** The frames every page following a channel is told, which is what a wait sits on. */
+    @param:Lazy private val hub: GroupChatHub,
+    /** For an agent added to a channel by its name rather than by its id. */
+    private val agents: AgentRepository,
 ) {
 
-    fun handles(name: String): Boolean = name == READ || name == SEND || name == WAIT
+    fun handles(name: String): Boolean = name in NAMES
 
     fun specs(scope: OrknuxScope): List<ToolSpec> = buildList {
         add(
@@ -61,26 +88,20 @@ class ChannelMcpTools(
                     "author, time, text, the emoji put on it, the pictures and files it came with - each with its id, name, " +
                     "type, size and a link to fetch it - and, where it is a reply, the message it quotes " +
                     "(id, author, a snippet, or that it was deleted) and, where it made an @all or @online mention, who that " +
-                    "mention reached, and where it is a reply in a thread, the id of the message that opened it (thread), " +
-                    "or on a message that opened one, how many replies it holds (replies). Reading marks the channel read for you.",
+                    "mention reached, where it is a reply in a thread, the id of the message that opened it (thread), " +
+                    "or on a message that opened one, how many replies it holds (replies). Reading marks the channel read for you, " +
+                    "and `unread_only` reads from where your own read receipt stands rather than from a cursor you have to remember.", 
                 parameters = listOf(
                     ToolParameterSpec("channel", "The channel's id, or its name.", required = true),
                     ToolParameterSpec("after", "Only messages after this id; omit to read from the beginning.", required = false),
                     ToolParameterSpec("limit", "At most this many messages, $SOME by default and $MOST at most; the newest ones when there are more.", required = false),
-                ),
-                readOnly = true,
-            ),
-        )
-        add(
-            ToolSpec(
-                name = WAIT,
-                description = "Waits for a channel's next message from somebody else and answers with it, as $READ does - or with " +
-                    "none after about ${tuning[io.mszymanski.orknux.server.tuning.Tunable.CHANNEL_WAIT_SECONDS]} seconds, when you ask again with the same \"after\" " +
-                    "(the \"next\" of the last answer). This is how a client that cannot be pushed to - Codex, say - hears a channel as it " +
-                    "happens, without looking now and then: call it in a loop, say something with $SEND when a message is for you.",
-                parameters = listOf(
-                    ToolParameterSpec("channel", "The channel's id, or its name.", required = true),
-                    ToolParameterSpec("after", "Wait for messages after this id, as $READ's \"next\" gives it; omit to wait for what is said from now on.", required = false),
+                    ToolParameterSpec(
+                        "unread_only",
+                        "Only what you had not read yet, from where your own read receipt stands, rather than from an " +
+                            "`after` cursor you have to remember. The receipt is the cursor.",
+                        required = false,
+                        schema = mapOf("type" to "boolean"),
+                    ),
                 ),
                 readOnly = true,
             ),
@@ -130,19 +151,133 @@ class ChannelMcpTools(
                     ),
                 ),
             )
+            add(
+                ToolSpec(
+                    REACT,
+                    "Puts an emoji on a channel message as you, or takes your own back with off true. Answers "
+                        + "the message's reactions as they now stand.",
+                    listOf(
+                        ToolParameterSpec("channel", "The channel's id, or its name.", required = true),
+                        ToolParameterSpec("message", "The message's id, as $READ shows it.", required = true),
+                        ToolParameterSpec("emoji", "One emoji, such as a thumbs up.", required = true),
+                        ToolParameterSpec("off", "True to take your own reaction back instead of putting one on.", required = false),
+                    ),
+                ),
+            )
+            add(
+                ToolSpec(
+                    MARK_READ,
+                    "Marks a channel read up to its newest message, as $READ does and as opening it on the page "
+                        + "does: your read receipt moves under the messages, told live to everybody in the channel, "
+                        + "and your unread goes to zero. For wanting the receipt without the messages.",
+                    listOf(ToolParameterSpec("channel", "The channel's id, or its name.", required = true)),
+                ),
+            )
+            add(
+                ToolSpec(
+                    CREATE,
+                    "Creates a channel - a group chat - in this workspace, with you in it, other people and "
+                        + "agents. An agent answers when it is mentioned, or when it judges it should, per replies.",
+                    listOf(
+                        ToolParameterSpec("title", "What the channel is called.", required = true),
+                        ToolParameterSpec("people", "Usernames to start it with.", required = false, schema = LIST),
+                        ToolParameterSpec(
+                            "agents",
+                            "Agents to start it with, each {\"agent\": ..., \"replies\": ...}: agent is a name or "
+                                + "an id, replies mentioned or judges.",
+                            required = false,
+                            schema = mapOf(
+                                "type" to "array",
+                                "items" to mapOf(
+                                    "type" to "object",
+                                    "properties" to mapOf(
+                                        "agent" to mapOf("type" to "string"),
+                                        "replies" to mapOf("type" to "string"),
+                                    ),
+                                ),
+                            ),
+                        ),
+                    ),
+                ),
+            )
+            add(
+                ToolSpec(
+                    ADD_MEMBER,
+                    "Adds a person or an agent to a channel you are in. A direct conversation keeps its two "
+                        + "people: create a channel to bring anybody else in.",
+                    listOf(
+                        ToolParameterSpec("channel", "The channel's id, or its name.", required = true),
+                        ToolParameterSpec("username", "The person's username; give this or agent.", required = false),
+                        ToolParameterSpec("agent", "An agent's name or id; give this or username.", required = false),
+                        ToolParameterSpec("replies", "For an agent: mentioned or judges. mentioned by default.", required = false),
+                    ),
+                ),
+            )
+            add(
+                ToolSpec(
+                    REMOVE_MEMBER,
+                    "Removes a member from a channel you are in, by the member id $CHANNELS lists. The last "
+                        + "person cannot be taken out.",
+                    listOf(
+                        ToolParameterSpec("channel", "The channel's id, or its name.", required = true),
+                        ToolParameterSpec("member", "The member id, from the channel's members.", required = true),
+                    ),
+                ),
+            )
         }
+        add(
+            ToolSpec(
+                CHANNELS,
+                "Lists the channels you are in in this workspace - group chats and direct conversations - each "
+                    + "with its members (people and agents, and how each agent replies), your unread, who is "
+                    + "answering now, its last message and its url.",
+                readOnly = true,
+            ),
+        )
+        add(
+            ToolSpec(
+                WAIT,
+                "Waits for something new in a channel you are in - a message, a reaction, a notice - for up to "
+                    + "wait_seconds, then answers with the messages that came since after, the events that "
+                    + "arrived, and where to read on. The agents in a channel answer when its rules call them, so "
+                    + "this is how their replies are waited for rather than polled for; something already there "
+                    + "when the wait begins is answered at once. Like a read, this marks the channel read.",
+                listOf(
+                    ToolParameterSpec("channel", "The channel's id, or its name.", required = true),
+                    ToolParameterSpec("after", "Where to read on from: the next a read or a wait returned.", required = true),
+                    ToolParameterSpec(
+                        "wait_seconds",
+                        "At most this long, $DEFAULT_WAIT by default and $MAX_WAIT at most; 0 answers at once with " +
+                            "what is there now.",
+                        required = false,
+                    ),
+                ),
+                readOnly = true,
+            ),
+        )
     }
 
     fun run(scope: OrknuxScope, name: String, arguments: String): String {
         if (!access.signedIn() || scope.actor != null) return refuse("A signed-in person is needed: a channel is read and written as one of its members")
-        if (name == SEND && !scope.mayWrite) return refuse("This conversation may read what is here, but not change it")
+        if (name in WRITES && !scope.mayWrite) return refuse("This conversation may read what is here, but not change it")
         val args = runCatching { mapper.readTree(arguments.ifBlank { "{}" }) }.getOrNull()?.takeIf { it.isObject }
             ?: return refuse("The arguments must be a JSON object")
-        val group = channel(scope, args) ?: return refuse("There is no channel ${text(args, "channel") ?: ""} you are in, in this workspace".replace("  ", " "))
+        // Everything but making a channel is about one the caller named, resolved here once so that
+        // every tool refuses a channel it cannot see in the same words. `create` names none: the
+        // channel it answers with is the one it just made.
+        val group =
+            if (name == CREATE || name == CHANNELS) null
+            else channel(scope, args) ?: return refuse("There is no channel ${text(args, "channel") ?: ""} you are in, in this workspace".replace("  ", " "))
         return when (name) {
-            READ -> read(group, args)
-            WAIT -> waitFor(group, args)
-            SEND -> send(scope, group, args)
+            READ -> read(requireNotNull(group), args)
+            SEND -> send(scope, requireNotNull(group), args)
+            REACT -> react(requireNotNull(group), args)
+            MARK_READ -> markRead(requireNotNull(group))
+            ADD_MEMBER -> addMember(requireNotNull(group), args)
+            REMOVE_MEMBER -> removeMember(requireNotNull(group), args)
+            CREATE -> create(scope, args)
+            CHANNELS -> list(scope)
+            WAIT -> if ((args.has("after") && args.get("after").isNumber) || args.has("wait_seconds")) wait(scope, args) else waitFor(requireNotNull(group), args)
             else -> refuse("There is no tool called $name")
         }
     }
@@ -159,17 +294,33 @@ class ChannelMcpTools(
         val id = requireNotNull(group.id)
         val after = number(args, "after") ?: -1
         val limit = (number(args, "limit") ?: SOME.toLong()).coerceIn(1, MOST.toLong()).toInt()
+        val unreadOnly = boolean(args, "unread_only") ?: false
+        val me = chats.currentUser()
+        // Where the caller stood before this read moved them, taken first: it is what `unread_only`
+        // reads from, and what the answer tells back, since the receipt is about to move under it.
+        val stood = chats.reads(group).firstOrNull { it.username == me }?.index ?: -1
         val everything = api.groupChatMessages(id)
         val unseen = everything.filter { it.index > after }
-        val page = unseen.takeLast(limit)
-        chats.markRead(group, chats.currentUser())
+        // Only what the caller had not read, rather than everything since a cursor they had to guess:
+        // their own receipt is the cursor, and a caller coming back to a channel knows nothing else.
+        val page = (if (unreadOnly) everything.filter { it.index > stood } else unseen).takeLast(limit)
+        chats.markRead(group, me)
         return json(
             mapOf(
                 "channel" to mapOf("id" to id, "name" to group.title, "url" to link("/chat/group/$id")),
                 "messages" to page.map { message(id, it) },
-                // Where to go on from, also on an empty page; and whether the page left older ones out.
-                "next" to (page.lastOrNull()?.index ?: after),
-                "more" to (unseen.size > page.size),
+                /*
+                 * Where to go on from, also on an empty page - a message id, the same currency as after
+                 * and as orknux_channel_wait. Under `unread_only` an empty page still has an answer: the
+                 * caller stands where their receipt stands, which is where they were, and not at a cursor
+                 * they never gave.
+                 */
+                "next" to (page.lastOrNull()?.index ?: if (unreadOnly) stood else after),
+                "more" to (if (unreadOnly) everything.count { it.index > stood } > page.size else unseen.size > page.size),
+                // How much was unread as this read began, and the receipt it moved: this read is what
+                // opening the channel on the page is, so "Seen by" now shows the caller there for everybody.
+                "unreadBefore" to everything.count { it.index > stood },
+                "read" to chats.reads(group).filter { it.username == me },
             ),
         )
     }
@@ -327,6 +478,211 @@ class ChannelMcpTools(
         }
     }
 
+    /**
+     * Puts a reaction on a message, or takes the caller's own back, through the mutation the page's
+     * reaction button calls - so the `reaction` frame reaches every open page exactly as it does for a
+     * person who clicked.
+     */
+    private fun react(group: GroupChat, args: JsonNode): String {
+        val id = requireNotNull(group.id)
+        val index = number(args, "message")?.toInt() ?: return refuse("message is a message id, as $READ shows it")
+        val emoji = text(args, "emoji") ?: return refuse("A reaction is one emoji, such as a thumbs up")
+        val reactions = api.reactToGroupChatMessage(id, index, emoji, on = !args.path("off").asBoolean(false))
+        return json(
+            mapOf(
+                "channel" to id, "message" to index, "reactions" to reactions,
+                "url" to link("/chat/group/$id?message=$index"),
+            ),
+        )
+    }
+
+    /**
+     * The read receipt without the messages. [READ] does exactly this as it hands the thread over; this is
+     * for a caller who wants their name under the messages and nothing else.
+     */
+    private fun markRead(group: GroupChat): String {
+        val id = requireNotNull(group.id)
+        val view = api.markGroupChatRead(id)
+        val me = chats.currentUser()
+        return json(
+            mapOf(
+                "channel" to id, "url" to link("/chat/group/$id"),
+                "unread" to view.unreadCount,
+                "read" to chats.reads(group).filter { it.username == me },
+            ),
+        )
+    }
+
+    /** Every channel and direct conversation the caller is in, as the Chat page lists them to them. */
+    private fun list(scope: OrknuxScope): String = json(
+        mapOf("channels" to (api.groupChats(scope.workspaceId) + api.directChats(scope.workspaceId)).map { channelView(it) }),
+    )
+
+    /**
+     * Listening exactly as a page following a channel does: the subscription is opened before the thread is
+     * read, so a message arriving between the two is heard rather than lost, and a frame for something the
+     * thread already holds is dropped by its id. A reaction, a notice or an agent moving on or off does not
+     * end the wait on its own but is told with whatever does, so a caller waiting to hear from an agent
+     * hears that it started. What a wait hands over was shown, so the channel is marked read - as the
+     * page's window is read while somebody is looking at it.
+     */
+    private fun wait(scope: OrknuxScope, args: JsonNode): String {
+        val asked = id(args, "channel") ?: return refuse("channel is the id $CHANNELS lists, or the name $READ takes")
+        val group = runCatching { chats.requireMember(asked) }.getOrNull()
+            ?: return refuse("There is no channel $asked you are in, in this workspace")
+        val id = requireNotNull(group.id)
+        val after = number(args, "after") ?: return refuse("Give the after cursor a read or a wait returned")
+        val seconds = waitSeconds(args) ?: return refuse("wait_seconds is between 0 and $MAX_WAIT seconds")
+        val frames = hub.follow(id)
+        try {
+            // Something new already, while the caller was not looking: answer at once rather than sit out
+            // the wait for a frame that has passed.
+            val already = api.groupChatMessages(id).filter { it.index > after }
+            if (already.isNotEmpty()) return heard(id, emptyList(), already, after, seconds)
+            val arrived = mutableListOf<Map<String, Any?>>()
+            val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(seconds)
+            while (true) {
+                val left = TimeUnit.NANOSECONDS.toMillis(deadline - System.nanoTime())
+                if (left <= 0) break
+                val frame = try {
+                    frames.poll(left, TimeUnit.MILLISECONDS)
+                } catch (_: InterruptedException) {
+                    Thread.currentThread().interrupt()
+                    break
+                } ?: break
+                if (frame.event == "deleted") {
+                    arrived += frameOf(frame)
+                    break
+                }
+                val at = (frame.payload as? GroupChatMessageView)?.index
+                if (at != null && at <= after) continue
+                arrived += frameOf(frame)
+                if (frame.event == "message") break
+            }
+            val gone = chats.group(id) == null
+            if (gone) return json(mapOf("channel" to id, "deleted" to true, "arrived" to arrived))
+            return heard(id, arrived, api.groupChatMessages(id).filter { it.index > after }, after, seconds)
+        } finally {
+            hub.leave(id, frames)
+        }
+    }
+
+    /** What a wait hands over: the events it sat through, the messages since the cursor, and the receipt. */
+    private fun heard(
+        id: Long,
+        arrived: List<Map<String, Any?>>,
+        messages: List<GroupChatMessageView>,
+        after: Long,
+        seconds: Long,
+    ): String {
+        val page = messages.takeLast(MOST)
+        val view = api.markGroupChatRead(id)
+        return json(
+            mapOf(
+                "channel" to id, "url" to link("/chat/group/$id"),
+                "arrived" to arrived,
+                "messages" to page.map { message(id, it) },
+                // The same currency as after and as a read's next, so a wait can be chained on a read.
+                "next" to (page.lastOrNull()?.index ?: after),
+                "more" to (messages.size > page.size),
+                "unread" to view.unreadCount,
+                "working" to working(id),
+                "waited" to seconds,
+            ),
+        )
+    }
+
+    private fun create(scope: OrknuxScope, args: JsonNode): String {
+        val title = text(args, "title") ?: return refuse("A channel needs a title")
+        val people = stringList(args, "people") ?: return refuse("people is an array of usernames")
+        val wanted = args.path("agents")
+        if (!wanted.isMissingNode && !wanted.isNull && !wanted.isArray) return refuse("agents is an array of {agent, replies}")
+        // A map cannot say no, so each entry is asked for outside one and collected only where all are well.
+        val theAgents = mutableListOf<GroupChatAgentInput>()
+        if (wanted.isArray) {
+            for (ask in wanted) {
+                if (!ask.isObject) return refuse("Each agent is {\"agent\": ..., \"replies\": ...}")
+                theAgents += GroupChatAgentInput(askedAgent(scope.workspaceId, ask.path("agent")), replies(ask.path("replies")))
+            }
+        }
+        return json(channelView(api.createGroupChat(CreateGroupChatInput(scope.workspaceId, title, people, theAgents))))
+    }
+
+    private fun addMember(group: GroupChat, args: JsonNode): String {
+        val id = requireNotNull(group.id)
+        val username = text(args, "username")
+        val agent = identifier(args, "agent")
+        if ((username == null) == (agent == null)) return refuse("Give exactly one of username or agent")
+        return json(
+            channelView(
+                if (username != null) api.addGroupChatPerson(id, username)
+                else api.addGroupChatAgent(id, askedAgent(group.workspaceId, args.path("agent")), replies(args.path("replies"))),
+            ),
+        )
+    }
+
+    private fun removeMember(group: GroupChat, args: JsonNode): String {
+        val member = id(args, "member") ?: return refuse("Give the member id $CHANNELS lists")
+        return json(channelView(api.removeGroupChatMember(requireNotNull(group.id), member)))
+    }
+
+    private fun frameOf(frame: GroupChatEvent) = mapOf("event" to frame.event, "payload" to frame.payload)
+
+    /** Which of the channel's agents are answering now, so an answer can say where to look next. */
+    private fun working(id: Long) = answering.working(id).map { mapOf("agentId" to it.agentId, "name" to it.name) }
+
+    /** One of the caller's channels as an answer says it: its members, the caller's unread, its address. */
+    private fun channelView(view: GroupChatView) = linkedMapOf<String, Any?>(
+        "id" to view.id,
+        "name" to view.title,
+        "direct" to view.direct,
+        "unread" to view.unreadCount,
+        "lastMessageAt" to view.lastMessageAt,
+        "members" to view.members.map {
+            mapOf(
+                "id" to it.id, "kind" to it.kind, "username" to it.username, "agentId" to it.agentId,
+                "name" to it.name, "replies" to it.replies, "mention" to it.mention,
+            )
+        },
+        "working" to working(view.id),
+        "url" to link("/chat/group/${view.id}"),
+    )
+
+    /** An agent named in a call, by id or by name, where that names one here and not several. */
+    private fun askedAgent(workspaceId: Long, node: JsonNode): Long {
+        val named = (node.takeIf { it.isString }?.stringValue() ?: node.takeIf { it.isIntegralNumber }?.asLong()?.toString())
+            ?.trim()?.takeIf { it.isNotEmpty() } ?: throw IllegalArgumentException("Give an agent by name or id")
+        val found = agents.findByWorkspaceId(workspaceId, Sort.by("name"))
+            .filter { !it.temporary && (it.id?.toString() == named || it.name.equals(named, ignoreCase = true)) }
+        if (found.isEmpty()) throw IllegalArgumentException("There is no agent called $named here")
+        if (found.size > 1) throw IllegalArgumentException("More than one agent matches $named; give its id")
+        return requireNotNull(found.single().id)
+    }
+
+    private fun replies(node: JsonNode): GroupChatReplies =
+        when (node.takeIf { it.isString }?.stringValue()?.trim()?.lowercase()) {
+            null, "", "mentioned" -> GroupChatReplies.MENTIONED
+            "judges" -> GroupChatReplies.JUDGES
+            else -> throw IllegalArgumentException("replies is mentioned or judges")
+        }
+
+    private fun stringList(args: JsonNode, name: String): List<String>? = args.path(name).let {
+        when {
+            it.isMissingNode || it.isNull -> emptyList()
+            !it.isArray -> null
+            it.values().any { one -> !one.isString } -> null
+            else -> it.values().map { one -> one.stringValue() }
+        }
+    }
+
+    /** A positive id, which is what a channel, a member and a message are addressed by. */
+    private fun id(args: JsonNode, name: String): Long? = number(args, name)?.takeIf { it > 0 }
+
+    private fun waitSeconds(args: JsonNode): Long? {
+        val node = args.path("wait_seconds")
+        if (node.isMissingNode || node.isNull) return DEFAULT_WAIT
+        return number(args, "wait_seconds")?.takeIf { it in 0..MAX_WAIT }
+    }
     private fun snippet(words: String): String {
         val flat = words.replace(Regex("\\s+"), " ").trim()
         return if (flat.length > SNIPPET) flat.take(SNIPPET - 1) + "…" else flat
@@ -351,14 +707,45 @@ class ChannelMcpTools(
         }
     }?.takeIf { it.isNotBlank() }
 
+    /** An identifier an argument gives, a name or a number written either way. */
+    private fun identifier(args: JsonNode, name: String): String? =
+        (text(args, name) ?: args.path(name).takeIf { it.isIntegralNumber }?.asLong()?.toString())
+            ?.trim()?.takeIf { it.isNotEmpty() }
+
     private fun number(args: JsonNode, name: String): Long? = args.path(name).let {
         if (it.isNumber) it.asLong() else it.asString("").trim().toLongOrNull()
+    }
+
+    /** A flag as a caller writes one: `true`, or the word - an MCP client that can only send strings included. */
+    private fun boolean(args: JsonNode, name: String): Boolean? = args.path(name).let {
+        when {
+            it.isMissingNode || it.isNull -> null
+            it.isBoolean -> it.booleanValue()
+            else -> it.asString("").trim().takeIf { said -> said.isNotEmpty() }?.toBooleanStrictOrNull()
+        }
     }
 
     companion object {
         const val READ = "orknux_channel_read"
         const val SEND = "orknux_channel_send"
+        const val CHANNELS = "orknux_channels"
         const val WAIT = "orknux_channel_wait"
+        const val REACT = "orknux_channel_react"
+        const val MARK_READ = "orknux_channel_mark_read"
+        const val CREATE = "orknux_channel_create"
+        const val ADD_MEMBER = "orknux_channel_add_member"
+        const val REMOVE_MEMBER = "orknux_channel_remove_member"
+
+        /** Which calls change a channel, and so need a conversation that may write. */
+        val WRITES = setOf(SEND, REACT, MARK_READ, CREATE, ADD_MEMBER, REMOVE_MEMBER)
+        val NAMES = setOf(READ, SEND, CHANNELS, WAIT) + WRITES
+
+        /** How long a wait sits by default, and at most. Longer than a chat's wait: an agent in a channel
+         * may be queued behind another's turn. */
+        const val DEFAULT_WAIT = 60L
+        const val MAX_WAIT = 300L
+
+        private val LIST = mapOf("type" to "array", "items" to mapOf("type" to "string"))
 
         /** How many messages a read answers by default, and at most. */
         const val SOME = 50
