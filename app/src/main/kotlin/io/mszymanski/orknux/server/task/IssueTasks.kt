@@ -163,6 +163,7 @@ class IssueTaskStarter(
     private val service: TaskService,
     private val history: IssueHistoryRecorder,
     private val newsDesk: IssueNewsDesk,
+    private val automations: io.mszymanski.orknux.server.automation.AutomationEvents,
     private val audit: WorkspaceAuditRecorder,
     /** Whether the issue counts as done here, and what picking it up is called. */
     private val statuses: IssueStatusCatalogue,
@@ -308,6 +309,7 @@ class IssueTaskStarter(
             val saved = issues.saveAndFlush(issue)
             val posted = saved.comments.maxByOrNull { requireNotNull(it.id) }
             newsDesk.commented(saved, agent, requireNotNull(posted).content, commentId = posted.id, unmentioned = by)
+            automations.commented(saved, posted.content, agent)
         }.onFailure { log.warn("Could not say on issue #{} that a task had started", issue.number, it) }
     }
 
@@ -346,6 +348,7 @@ class IssueTaskStarter(
         )
         history.statusChanged(saved, was, saved.status, by)
         newsDesk.statusChanged(saved, by)
+        automations.statusChanged(saved, was, saved.status, by)
     }
 
     private companion object {

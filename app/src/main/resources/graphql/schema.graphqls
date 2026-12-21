@@ -43,6 +43,8 @@ type Query {
         case - never against the title or the description. Combines with search.
         """
         labels: [String!],
+        "Only the issues in these projects, by id; absent is every project of the workspace."
+        projectIds: [ID!],
         page: Int,
         size: Int,
         "Newest first when absent."
@@ -11124,6 +11126,8 @@ type Issue {
     workspaceId: ID!
     "Its number in this workspace: what \"#3\" means."
     number: Int!
+    "The project it belongs to; its key is drawn beside the number, ORK #3. Every issue has one."
+    project: IssueProjectRef
     title: String!
     description: String
     "The key of one of the workspace's statuses; issueStatuses says what it is called and whether it counts as closed."
@@ -11211,6 +11215,8 @@ enum IssueEventKind {
     one describes a change some other table still holds.
     """
     COMMENT_REMOVED
+    "It was moved to another project; both sides are the project keys at the time."
+    PROJECT
 }
 
 type IssueEvent {
@@ -11264,6 +11270,12 @@ input IssueInput {
     """
     assigneeKind: AssigneeKind
     assigneeId: ID
+    """
+    The project. On creation, absent files it in the last project used (the only
+    one, where a workspace has one); afterwards, absent leaves it where it is and
+    an id moves it - the number stays. An archived project is not filed into.
+    """
+    projectId: ID
 }
 
 "One tool the MCP endpoint can offer."

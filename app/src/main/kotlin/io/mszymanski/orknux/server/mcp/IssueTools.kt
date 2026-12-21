@@ -76,6 +76,8 @@ class IssueTools(
     private val users: AppUserRepository,
     private val agents: AgentRepository,
     private val newsDesk: IssueNewsDesk,
+    /** What happened to an issue, for the project's automation rules. */
+    private val automations: io.mszymanski.orknux.server.automation.AutomationEvents,
     private val history: IssueHistoryRecorder,
     private val audit: WorkspaceAuditRecorder,
     private val observers: IssueObserverRepository,
@@ -86,6 +88,9 @@ class IssueTools(
     private val mapper: ObjectMapper,
     /** What this workspace's statuses are, and which one a model meant. */
     private val statuses: IssueStatusCatalogue,
+    /** Which project an issue is in; the same rules as the page's. */
+    private val projects: io.mszymanski.orknux.server.issue.IssueProjects,
+    private val workspaces: io.mszymanski.orknux.server.workspace.WorkspaceRepository,
     /** What a deleted issue was carrying, so the bytes go with the rows. Issue #478. */
     private val attachments: io.mszymanski.orknux.server.issue.IssueAttachmentRepository,
     private val store: io.mszymanski.orknux.server.attachment.AttachmentStore,
@@ -220,6 +225,13 @@ class IssueTools(
                 OfType(requireNotNull(found.id))
             }
         } ?: AnyType
+        val inProject = text(arguments, "project")?.let { asked ->
+            try {
+                listOf(requireNotNull(projects.match(scope.workspaceId, asked).id))
+            } catch (unknown: io.mszymanski.orknux.server.issue.IssueProjectUnknownException) {
+                return refuse(unknown.message.orEmpty())
+            }
+        }
         val search = text(arguments, "search").orEmpty()
         /*
          * Every one of them, not any: "p1, slack" asks for the urgent Slack
@@ -240,15 +252,18 @@ class IssueTools(
                 labels = wantedLabels,
                 assignedTo = assignee?.let { assignedTo(scope, it) },
                 type = type,
+                projects = inProject,
             ),
             newestFirst,
         )
         val found = page.content
 
+        val keys = projects.of(scope.workspaceId).associate { it.id to it.key }
         val answer = mutableMapOf<String, Any?>(
             "issues" to found.map {
                 mapOf(
                     "number" to it.number,
+                    "project" to keys[it.projectId],
                     "title" to it.title,
                     "status" to it.status,
                     "type" to it.type?.name,
@@ -355,6 +370,7 @@ class IssueTools(
         return mapper.writeValueAsString(
             mapOf(
                 "number" to held.number,
+                "project" to held.projectId?.let { projects.inWorkspace(scope.workspaceId, it)?.key },
                 "title" to held.title,
                 "description" to held.description,
                 "status" to held.status,
@@ -428,6 +444,17 @@ class IssueTools(
             typeNamed(scope, it) ?: return refuse(unknownType(scope, it))
         }
 
+        val project = try {
+            text(arguments, "project")?.let { asked -> projects.match(scope.workspaceId, asked).also { if (it.archived) throw io.mszymanski.orknux.server.issue.IssueProjectArchivedException(it.key) } }
+                ?: projects.forFiling(scope.workspaceId, workspaces.findById(scope.workspaceId).map { it.name }.orElse("Workspace"))
+        } catch (refused: io.mszymanski.orknux.server.issue.IssueProjectUnknownException) {
+            return refuse(refused.message.orEmpty())
+        } catch (refused: io.mszymanski.orknux.server.issue.IssueProjectArchivedException) {
+            return refuse(refused.message.orEmpty())
+        } catch (refused: io.mszymanski.orknux.server.issue.IssueProjectNoneOpenException) {
+            return refuse(refused.message.orEmpty())
+        }
+
         val named = text(arguments, "observers")
             ?.split(',')
             ?.map { it.trim() }
@@ -453,6 +480,7 @@ class IssueTools(
                 description = text(arguments, "description")?.trim(),
                 status = statuses.initialOf(scope.workspaceId),
                 type = type,
+                projectId = project.id,
                 reporter = currentUser(scope),
                 labels = labels,
                 lastModifiedBy = currentUser(scope),
@@ -480,6 +508,7 @@ class IssueTools(
         // for somebody added to an issue that was already there, and that is where
         // it still gets said.
         newsDesk.opened(made, currentUser(scope))
+        automations.created(made, currentUser(scope))
         /*
          * The labels an issue is filed with are recorded like any other.
          *
@@ -495,6 +524,7 @@ class IssueTools(
         return mapper.writeValueAsString(
             mapOf(
                 "issue" to made.number,
+                "project" to project.key,
                 "title" to made.title,
                 // Said back plainly, so a report that reached nobody reads as
                 // one that reached nobody rather than as a success.
@@ -612,6 +642,7 @@ class IssueTools(
         val saved = issues.saveAndFlush(held)
         val posted = saved.comments.maxByOrNull { requireNotNull(it.id) }
         newsDesk.commented(saved, currentUser(scope), said.trim(), commentId = posted?.id)
+        automations.commented(saved, said.trim(), currentUser(scope))
         return mapper.writeValueAsString(
             mapOf("said" to true, "issue" to held.number, "url" to issueLink(scope.workspaceId, held.number)),
         )
@@ -642,6 +673,7 @@ class IssueTools(
         issues.save(held)
         if (moved) {
             newsDesk.statusChanged(held, currentUser(scope))
+            automations.statusChanged(held, was, wanted, currentUser(scope))
             audited(scope, scope.workspaceId, "Issue #${held.number} ${statuses.auditedAs(scope.workspaceId, wanted, was)}")
         }
         // Written here as well as in the controller, because this is the other
@@ -764,6 +796,19 @@ class IssueTools(
         val heldBy = nameOf(held)
         val was = held.assignee?.let { it.kind to it.id }
 
+        // Into another project: keeps its number, changes the key it is drawn with.
+        val projectWas = held.projectId?.let { projects.inWorkspace(scope.workspaceId, it) }
+        val movedTo = text(arguments, "project")?.let { asked ->
+            try {
+                projects.match(scope.workspaceId, asked).also { if (it.archived && it.id != held.projectId) throw io.mszymanski.orknux.server.issue.IssueProjectArchivedException(it.key) }
+            } catch (refused: io.mszymanski.orknux.server.issue.IssueProjectUnknownException) {
+                return refuse(refused.message.orEmpty())
+            } catch (refused: io.mszymanski.orknux.server.issue.IssueProjectArchivedException) {
+                return refuse(refused.message.orEmpty())
+            }
+        }
+
+        movedTo?.let { held.projectId = it.id }
         handing?.let { held.assignee = handedTo }
         typing?.let { held.type = typedAs }
         text(arguments, "title")?.let { held.title = it.trim() }
@@ -800,6 +845,10 @@ class IssueTools(
         // a history whose gaps line up with the work nobody watched is worse
         // than none.
         history.typeChanged(held, typeWas, held.type?.name, currentUser(scope))
+        if (movedTo != null && movedTo.id != projectWas?.id) {
+            history.projectChanged(held, projectWas?.key, movedTo.key, currentUser(scope))
+            audited(scope, scope.workspaceId, "Issue #${held.number} moved to project ${movedTo.key}")
+        }
 
         /*
          * And only if it actually moved.
@@ -826,6 +875,7 @@ class IssueTools(
                 "issue" to held.number,
                 "title" to held.title,
                 "type" to held.type?.name,
+                "project" to held.projectId?.let { projects.inWorkspace(scope.workspaceId, it)?.key },
                 "labels" to held.labels.sorted(),
                 "assignee" to nameOf(held),
                 "url" to issueLink(scope.workspaceId, held.number),

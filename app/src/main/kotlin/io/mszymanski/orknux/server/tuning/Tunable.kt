@@ -1076,6 +1076,16 @@ enum class Tunable(
         "How many events a trigger remembers",
         "The oldest is forgotten first once this many are held.",
     ),
+    AUTOMATION_CHAIN_MOST(
+        "automation.chain.most", 3, 1, null, TuningSection.WORKFLOWS, TuningUnit.TIMES,
+        "How many automations may fire one after another",
+        "A change made by an automation's own run can fire other rules, never the same one again; past this many in a chain nothing more fires and the history says so.",
+    ),
+    AUTOMATION_SAME_ISSUE_PER_MINUTE(
+        "automation.same.issue.per.minute", 10, 1, null, TuningSection.WORKFLOWS, TuningUnit.TIMES,
+        "How often one rule may fire for one issue in a minute",
+        "A run on another thread cannot be marked as the rule's own, so a rule that keeps firing for the same issue is stopped here and the history says so.",
+    ),
     NODE_REPEATS_MOST(
         ExecutionKnob.NODE_REPEATS_MOST, TuningSection.WORKFLOWS, TuningUnit.TIMES,
         "The most times one node may repeat in a run",

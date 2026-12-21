@@ -22,7 +22,8 @@ import java.time.temporal.TemporalAdjusters
  *     status in (Open, "In progress") AND assignee = currentUser()
  *       AND labels = p1 AND updated >= -7d ORDER BY updated DESC
  *
- * Fields: `status`, `type`, `labels` (or `label`), `assignee`, `reporter`,
+ * Fields: `status`, `type`, `project` (by key, name or id: `project = ORK`,
+ * `project in (ORK, WEB)`), `labels` (or `label`), `assignee`, `reporter`,
  * `text` (title, description and labels), `title`, `description`, `number`
  * (or `key`, `id`), `created`, `updated`, `commented`. Operators: `=`, `!=`,
  * `~` and `!~` (contains), `in (...)`, `not in (...)`, `is EMPTY`, `is not
@@ -47,6 +48,9 @@ class IssueQuery private constructor(val where: Node?, val order: List<Pair<Stri
     data class Not(val inner: Node) : Node
     data class Clause(val field: String, val op: String, val values: List<Value>, val at: Int) : Node
 
+    /** A condition already decided, which an automation makes of a clause about its event (`actor = ...`). */
+    data class Const(val holds: Boolean) : Node
+
     sealed interface Value
     data class Text(val text: String) : Value
     data class Call(val name: String) : Value
@@ -55,6 +59,13 @@ class IssueQuery private constructor(val where: Node?, val order: List<Pair<Stri
     /** Who is asking, and how names become the things they name, for one workspace. */
     interface Scope {
         val workspaceId: Long
+
+        /**
+         * The project the query is confined to without saying so, or null for
+         * the whole workspace. A board lives in one project and shows that
+         * project's issues: `project = ORK` is implied there, not typed.
+         */
+        val projectId: Long? get() = null
         val zone: ZoneId
         val now: OffsetDateTime
 
@@ -63,6 +74,9 @@ class IssueQuery private constructor(val where: Node?, val order: List<Pair<Stri
 
         /** The type id a word names, or null. */
         fun type(word: String): Long?
+
+        /** The project id a word names - its key, its name or its id - or null. */
+        fun project(word: String): Long? = null
 
         /** Who a name is, as the kind and id an assignee is stored as; empty where it matches nobody. */
         fun people(name: String): List<Pair<AssigneeKind, String>>
@@ -74,7 +88,9 @@ class IssueQuery private constructor(val where: Node?, val order: List<Pair<Stri
     /** The filter and the order this query asks for, in [scope]. */
     fun compile(scope: Scope): Pair<Specification<Issue>, Sort> {
         val spec = Specification<Issue> { root, query, builder ->
-            val inWorkspace = builder.equal(root.get<Long>("workspaceId"), scope.workspaceId)
+            val inWorkspace = scope.projectId?.let { project ->
+                builder.and(builder.equal(root.get<Long>("workspaceId"), scope.workspaceId), builder.equal(root.get<Long>("projectId"), project))
+            } ?: builder.equal(root.get<Long>("workspaceId"), scope.workspaceId)
             if (where == null) inWorkspace else builder.and(inWorkspace, predicate(where, scope, root, query!!, builder))
         }
         val sort = if (order.isEmpty()) {
@@ -90,7 +106,11 @@ class IssueQuery private constructor(val where: Node?, val order: List<Pair<Stri
         is Or -> builder.or(predicate(node.left, scope, root, query, builder), predicate(node.right, scope, root, query, builder))
         is Not -> builder.not(predicate(node.inner, scope, root, query, builder))
         is Clause -> clause(node, scope, root, query, builder)
+        is Const -> if (node.holds) builder.conjunction() else builder.disjunction()
     }
+
+    /** The same query with its conditions replaced; an automation decides the clauses about its event before compiling. */
+    fun withWhere(replaced: Node?): IssueQuery = IssueQuery(replaced, order)
 
     private fun clause(clause: Clause, scope: Scope, root: Root<Issue>, query: CriteriaQuery<*>, builder: CriteriaBuilder): Predicate {
         val op = clause.op
@@ -125,6 +145,13 @@ class IssueQuery private constructor(val where: Node?, val order: List<Pair<Stri
                 else -> equality { word ->
                     val id = scope.type(word) ?: refuse("There is no type \"$word\" here")
                     builder.equal(root.get<IssueType>("type").get<Long>("id"), id)
+                }
+            }
+            "project" -> {
+                if (emptiness) refuse("Every issue has a project")
+                equality { word ->
+                    val id = scope.project(word) ?: refuse("There is no project \"$word\" here")
+                    builder.equal(root.get<Long>("projectId"), id)
                 }
             }
             "labels" -> when {
@@ -229,7 +256,9 @@ class IssueQuery private constructor(val where: Node?, val order: List<Pair<Stri
                     else -> refuse("${clause.field} takes <, <=, >, >= or =, not $op")
                 }
             }
-            else -> refuse("There is no field \"${clause.field}\"; try status, type, labels, assignee, reporter, text, number, created or updated")
+            // Who acted belongs to an automation rule's event; a board has no event to ask.
+            "actor" -> refuse("actor is only for an automation's conditions: a board has no event, so nobody acted")
+            else -> refuse("There is no field \"${clause.field}\"; try status, type, project, labels, assignee, reporter, text, number, created or updated")
         }
     }
 
@@ -297,8 +326,8 @@ class IssueQuery private constructor(val where: Node?, val order: List<Pair<Stri
 
     companion object {
         private val RELATIVE = Regex("([+-]?)(\\d+)([mhdwMHDW])")
-        private val ALIASES = mapOf("label" to "labels", "key" to "number", "id" to "number", "issue" to "number", "resolution" to "status")
-        private val FIELDS = setOf("status", "type", "labels", "assignee", "reporter", "text", "title", "description", "number", "created", "updated", "commented")
+        private val ALIASES = mapOf("label" to "labels", "priority" to "labels", "by" to "actor", "who" to "actor", "key" to "number", "id" to "number", "issue" to "number", "resolution" to "status")
+        private val FIELDS = setOf("status", "type", "project", "labels", "assignee", "reporter", "text", "title", "description", "number", "created", "updated", "commented", "actor")
 
         /** Parses [text]; blank is every issue, newest first. */
         fun parse(text: String): IssueQuery = Parser(text).query()
@@ -360,7 +389,7 @@ class IssueQuery private constructor(val where: Node?, val order: List<Pair<Stri
                 val field = next() ?: fail("Expected a field, like status or assignee")
                 if (field.quoted) fail("Expected a field, like status or assignee, not \"${field.text}\"")
                 val name = field.text.lowercase().let { ALIASES[it] ?: it }
-                if (name !in FIELDS) fail("There is no field \"${field.text}\"; try status, type, labels, assignee, reporter, text, number, created or updated", field.at)
+                if (name !in FIELDS) fail("There is no field \"${field.text}\"; try status, type, project, labels, assignee, reporter, text, number, created or updated", field.at)
                 val op = operator()
                 // Where the value starts: what a word naming nothing is reported at.
                 val valueAt = peek()?.let { if (it.text == "(") tokens.getOrNull(at + 1)?.at ?: it.at else it.at } ?: text.length

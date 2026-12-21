@@ -97,6 +97,13 @@ enum class IssueEventKind {
      */
     COMMENT_REMOVED,
 
+    /**
+     * It was moved to another project. Both sides are the project's key at the
+     * time - `ORK`, `WEB` - for the reason a type is written as its name: a record
+     * of what happened stays true after the project has been rekeyed.
+     */
+    PROJECT,
+
 }
 
 /**
@@ -247,6 +254,12 @@ class IssueHistoryRecorder(private val events: IssueEventRepository) {
     fun typeChanged(issue: Issue, was: String?, became: String?, actor: String) {
         if (was == became) return
         write(issue, IssueEventKind.TYPE, actor, was, became)
+    }
+
+    /** It moved from one project to another; both sides are keys. The number did not change. */
+    fun projectChanged(issue: Issue, was: String?, became: String?, actor: String) {
+        if (was == became) return
+        write(issue, IssueEventKind.PROJECT, actor, was, became)
     }
 
     /**
