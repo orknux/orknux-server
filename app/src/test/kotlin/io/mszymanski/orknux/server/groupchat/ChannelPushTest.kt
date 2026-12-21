@@ -237,10 +237,10 @@ class ChannelPushTest(
     @Test
     fun `orknux_channel_wait answers with the next message from somebody else`() {
         val id = create("Agents", people = listOf("bob"))
-        say(id, "an old one")
+        val first = say(id, "an old one")
         val scope = OrknuxScope(workspaceId = workspaceId, mayWrite = true)
 
-        val waiting = CompletableFuture.supplyAsync { asPerson("bob") { tools.run(scope, "orknux_channel_wait", """{"channel":"$id","after":1,"wait_seconds":5}""") } }
+        val waiting = CompletableFuture.supplyAsync { asPerson("bob") { tools.run(scope, "orknux_channel_wait", """{"channel":"$id","after":$first,"wait_seconds":5}""") } }
         pause(300)
         assertThat(waiting.isDone).isFalse()
         say(id, "news for Bob")
@@ -273,10 +273,9 @@ class ChannelPushTest(
         ).execute().path("createGroupChat.id").entity(Long::class.java).get()
     }
 
-    private fun say(id: Long, text: String) {
+    private fun say(id: Long, text: String): Int =
         graphQlTester.document("""mutation { sendGroupChatMessage(id: $id, text: "$text") { index } }""").execute()
-            .path("sendGroupChatMessage.index").hasValue()
-    }
+            .path("sendGroupChatMessage.index").entity(Int::class.java).get()
 
     private fun <T> asPerson(name: String, block: () -> T): T {
         val before = SecurityContextHolder.getContext()
