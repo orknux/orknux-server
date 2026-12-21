@@ -100,6 +100,8 @@ class NotificationAPI(
         val me = whoever() ?: return false
         val item = news.findByIdOrNull(id) ?: return false
         if (item.audienceKind != AssigneeKind.USER || !item.audienceName.equals(me, ignoreCase = true)) return false
+        // As reading them all does: only in a workspace the caller still sees.
+        if (workspaces.findByIdOrNull(item.workspaceId)?.let { access.canSee(it) } != true) return false
         item.opened = true
         return true
     }
