@@ -101,7 +101,6 @@ have failed.
 
 ### 🐛 Fixed
 
-- **"On it" only for a job:** the line Orknux posts for an agent that takes a while to answer in a channel follows an @mention, and no longer a plain reply to one of its messages.
 - **Attach files in a thread:** the thread's box takes pictures and files - picked with +, pasted or dropped - as the channel's does.
 - **The microphone works in Orknux Client** on a server reached over plain http, as one on a local network usually is. The app starts itself again once after the first connection to such a server. A page of the server may record sound, notify and use the clipboard; the camera is refused.
 - Orknux Client's window says "Orknux Client" and the server it is on, not "Orknux".

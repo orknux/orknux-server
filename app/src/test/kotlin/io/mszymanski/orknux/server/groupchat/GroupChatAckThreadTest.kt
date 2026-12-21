@@ -51,7 +51,6 @@ class GroupChatAckThreadTest(
     @Autowired val users: AppUserRepository,
     @Autowired val audit: WorkspaceAuditRepository,
     @Autowired val hub: GroupChatHub,
-    @Autowired val chats: GroupChats,
     @Autowired val tools: io.mszymanski.orknux.server.chat.AgentTools,
     @Autowired val sayTools: GroupChatSayTools,
     @Autowired val tuning: Tunables,
@@ -171,23 +170,6 @@ class GroupChatAckThreadTest(
         assertThat(thread(id)[4]["content"]).isEqualTo("Done.")
         Thread.sleep(1_500)
         assertThat(thread(id)).hasSize(5)
-    }
-
-    @Test
-    fun `an agent replied to without an @ answers, and the server says no On it for it`() {
-        tuning.set(Tunable.GROUP_CHAT_ACK_SECONDS, 1, "alice")
-        val slow = serve {
-            Thread.sleep(3_000)
-            """{"role":"assistant","content":"Noted."}"""
-        }
-        val worker = agent("Worker", model(slow))
-        val id = create("Room", people = listOf("bob"), agents = listOf(worker to "MENTIONED"))
-        val first = chats.sayAsAgent(id, agents.findById(worker).orElseThrow(), "The build is red.", replyTo = null, inThread = null)
-        graphQlTester.document("""mutation { sendGroupChatMessage(id: $id, text: "That is an old build.", replyTo: ${first.index}) { index } }""").execute()
-            .path("sendGroupChatMessage.index").hasValue()
-
-        await().pollInSameThread().atMost(Duration.ofSeconds(15)).untilAsserted { assertThat(thread(id)).hasSize(3) }
-        assertThat(thread(id).map { it["content"] }).containsExactly("The build is red.", "That is an old build.", "Noted.")
     }
 
     @Test
