@@ -492,6 +492,9 @@ class GroupChatAgents(
         val answered = try {
             Prompting.by(prompter) { conversation.ask(start, watch, null, working.hangup) }
         } finally {
+            // Off the list before the idle goes out (#61): a page that connected in between was told the agent
+            // was working, and - having joined after the idle - never heard it stop, so Stop had nothing to stop.
+            synchronized(round) { round.working.remove(lane, working) }
             hub.post(groupId, "idle", mapOf("agentId" to agentId.toString()))
         }
         if (working.hangup.hungUp) {

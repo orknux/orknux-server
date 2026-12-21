@@ -342,6 +342,55 @@ class GroupChatPriorityTest(
         }
     }
 
+    /**
+     * "Is working" ends with the turn on every ending (#61): "idle" was posted before the agent left the
+     * channel's working list, so a page that connected in between was told the agent was working - and,
+     * having joined after the idle, never heard it stop. Stop then had nothing to stop. By the time the
+     * idle is out, the list no longer holds the agent: an answer, a pass and a Stop alike.
+     */
+    @Test
+    fun `an agent is off the working list before its idle goes out, however its turn ends`() {
+        hold("You are Stopped,")
+        val endpoint = serve { body ->
+            when {
+                body.contains("You are Answers,") -> "Answers: here it is."
+                body.contains("You are Passes,") -> GroupChatAgents.PASS
+                body.contains("You are Stopped,") -> "Stopped: never lands."
+                else -> "?"
+            }
+        }
+        val modelId = model(endpoint)
+        val answers = agent("Answers", modelId)
+        val passes = agent("Passes", modelId)
+        val stopped = agent("Stopped", modelId)
+        val id = create("Room", agents = listOf(answers to "MENTIONED", passes to "MENTIONED", stopped to "MENTIONED"))
+        val frames = hub.follow(id)
+        // What the working list held at the moment each idle was taken off the stream.
+        val atIdle = mutableListOf<Pair<String, List<String>>>()
+        fun drain(until: Int) {
+            val deadline = System.nanoTime() + Duration.ofSeconds(15).toNanos()
+            while (atIdle.size < until && System.nanoTime() < deadline) {
+                val frame = frames.poll(50, TimeUnit.MILLISECONDS) ?: continue
+                if (frame.event != "idle") continue
+                // Read before anything else: this is the instant a page connecting now would be told about.
+                val now = answering.working(id).map { it.agentId.toString() }
+                atIdle += (frame.payload as Map<*, *>)["agentId"].toString() to now
+            }
+        }
+
+        say(id, "@Answers @Passes @Stopped status?")
+        drain(2)
+        awaitAsked("You are Stopped,")
+        assertThat(stopAgent(id, stopped)).isTrue()
+        drain(3)
+        release("You are Stopped,")
+
+        assertThat(atIdle.map { it.first }).containsExactly(answers.toString(), passes.toString(), stopped.toString())
+        atIdle.forEach { (agentId, working) -> assertThat(working).describedAs("working when $agentId's idle went out").doesNotContain(agentId) }
+        awaitWorking(id)
+        hub.leave(id, frames)
+    }
+
     private fun awaitWorking(id: Long, vararg names: String) {
         await().atMost(Duration.ofSeconds(10)).untilAsserted {
             assertThat(answering.working(id).map { it.name + (if (it.hangup.hungUp) " (hung up)" else "") }).containsExactly(*names)

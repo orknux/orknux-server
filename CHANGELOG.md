@@ -64,6 +64,7 @@ have failed.
 
 ### 🐛 Fixed
 
+- An agent working in a channel has a labelled Stop beside it - it used to be only in a right-click menu nobody found - and the "is working" line no longer outlives the turn for a page opened just as the agent finished.
 - An issue lists the tasks it started on its own page whether or not an agent still holds it; it used to show them only once the issue was closed or handed to a person.
 - The task list's columns line up on every row; a row that could be deleted pushed its columns out of line with the header.
 - Beside an open issue the board keeps its title and its surface reaches the bottom of its tallest column.
