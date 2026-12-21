@@ -74,8 +74,9 @@ class MarketplaceInstallTest(
 
     @Test
     fun `a template preview requests the selected release and preserves its file`() {
-        graphQlTester.document("{ marketTemplates { slug tags versions { version notes } } }").execute()
+        graphQlTester.document("{ marketTemplates { slug url tags versions { version notes } } }").execute()
             .path("marketTemplates[0].slug").entity(String::class.java).isEqualTo("reports")
+            .path("marketTemplates[0].url").entity(String::class.java).isEqualTo("http://${where()}/templates/reports")
             .path("marketTemplates[0].versions[1].notes").entity(String::class.java).isEqualTo("First")
         graphQlTester.document("""{ marketTemplate(slug: "reports", version: "1") { version envelope } }""")
             .execute().path("marketTemplate.version").entity(String::class.java).isEqualTo("1")

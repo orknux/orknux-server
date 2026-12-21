@@ -34,6 +34,7 @@ data class MarketTemplate(
     val tags: List<String>,
     val version: String,
     val published: String,
+    val url: String,
     val versions: List<MarketTemplateVersion>,
     val envelope: String?,
 )
@@ -98,4 +99,9 @@ class TemplateMarketAPI(
 }
 
 data class TemplateSubmission(val id: String, val confirmUrl: String, val expires: String)
-data class TemplateSubmissionStatus(val status: String, val error: String?)
+data class TemplateSubmissionStatus(
+    val status: String,
+    val error: String?,
+    val slug: String? = null,
+    val url: String? = null,
+)

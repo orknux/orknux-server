@@ -4,7 +4,7 @@ extend type Mutation {
 }
 
 type TemplateSubmission { id: String!, confirmUrl: String!, expires: String! }
-type TemplateSubmissionStatus { status: String!, error: String }
+type TemplateSubmissionStatus { status: String!, error: String, slug: String, url: String }
 
 input MarketTemplateInput {
     slug: String!
@@ -32,6 +32,7 @@ type MarketTemplate {
     tags: [String!]!
     version: String!
     published: String!
+    url: String!
     versions: [MarketTemplateVersion!]!
     # Present on the detail query only.
     envelope: String

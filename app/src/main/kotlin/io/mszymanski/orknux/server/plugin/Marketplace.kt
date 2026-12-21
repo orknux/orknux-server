@@ -482,7 +482,18 @@ class Marketplace(
         if (status !in setOf("PENDING", "PUBLISHED", "CANCELLED", "REFUSED")) {
             throw MarketplaceUnreachableException("unknown template submission status")
         }
-        return TemplateSubmissionStatus(status, row.path("error").stringValue(null))
+        val slug = row.path("slug").stringValue(null)?.trim()?.takeIf { it.isNotEmpty() }
+        return TemplateSubmissionStatus(
+            status = status,
+            error = row.path("error").stringValue(null),
+            slug = slug,
+            url = slug?.let(::templateUrl),
+        )
+    }
+
+    private fun templateUrl(slug: String): String {
+        val encoded = java.net.URLEncoder.encode(slug, java.nio.charset.StandardCharsets.UTF_8).replace("+", "%20")
+        return URI.create(endpoint).resolve("/templates/$encoded").toString()
     }
 
     private fun submissionRequest(suffix: String): HttpRequest.Builder {
@@ -551,8 +562,9 @@ class Marketplace(
     private fun readTemplate(row: tools.jackson.databind.JsonNode, envelope: String?): MarketTemplate {
         fun tools.jackson.databind.JsonNode.requiredText(field: String) = path(field).stringValue(null)
             ?: throw MarketplaceUnreachableException("missing template field $field")
+        val slug = row.requiredText("slug")
         return MarketTemplate(
-            slug = row.requiredText("slug"),
+            slug = slug,
             name = row.requiredText("name"),
             summary = row.requiredText("summary"),
             description = row.requiredText("description"),
@@ -561,6 +573,7 @@ class Marketplace(
             tags = row.path("tags").values().map { it.asString() },
             version = row.requiredText("version"),
             published = row.requiredText("published"),
+            url = templateUrl(slug),
             versions = row.path("versions").values().map {
                 MarketTemplateVersion(it.requiredText("version"), it.requiredText("published"), it.requiredText("notes"))
             },
