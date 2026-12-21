@@ -77,6 +77,8 @@ class WebhookAPI(
     private val externals: VariableArguments,
     private val timeouts: ScriptTimeouts,
     private val mapper: ObjectMapper,
+    /** Told of GitHub's pull request events, to close an issue whose pull requests merged (#54). */
+    private val mergeWatch: io.mszymanski.orknux.server.issue.IssueMergeWatch,
 ) {
 
     @PostMapping("/**")
@@ -175,6 +177,10 @@ class WebhookAPI(
          * asked with — see [WebhookDelivery] — since one is checking a signature
          * and the other is written into a row people read.
          */
+        // A pull request closed on GitHub: the issues that name it are looked at. Only a name is taken from the body.
+        runCatching { mergeWatch.heardOf(headers, sent) }
+            .onFailure { log.warn("Webhook of trigger {}: the merge watch could not be told", trigger.id, it) }
+
         val started = runner.fire(trigger, sent, WebhookDelivery(path, headers))
         return ResponseEntity.accepted().body(mapOf("started" to started))
     }

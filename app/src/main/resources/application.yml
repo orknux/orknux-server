@@ -1211,6 +1211,8 @@ orknux:
     plugin.download.mb: ${ORKNUX_TUNING_PLUGIN_DOWNLOAD_MB:5}
     plugin.upload.mb: ${ORKNUX_TUNING_PLUGIN_UPLOAD_MB:10}
     # Waited out by the tool runner, outside the sandbox and its wall clock.
+    # How often an issue in Review is checked for merged pull requests (#54).
+    issue.merge.watch.minutes: ${ORKNUX_TUNING_ISSUE_MERGE_WATCH_MINUTES:10}
     task.progress.step: ${ORKNUX_TUNING_TASK_PROGRESS_STEP:25}
     # A turn that threw unexpectedly is tried again after this pause, not at once (#58).
     task.failure.retry.seconds: ${ORKNUX_TUNING_TASK_FAILURE_RETRY_SECONDS:30}
