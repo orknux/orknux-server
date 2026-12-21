@@ -406,7 +406,8 @@ class OpenAiChat(
             said = whole.toString(),
             calls = gathered.values.mapNotNull { it.asCall() },
             thought = thinking.toString(),
-            thoughtMillis = if (!sawThought) 0L else (thoughtTo - started) / 1_000_000,
+            // At least a millisecond: reasoning that came in one frame still took time, and 0 draws as "no reasoning".
+            thoughtMillis = if (!sawThought) 0L else maxOf(1L, (thoughtTo - started) / 1_000_000),
             inputTokens = input,
             outputTokens = output,
             cachedInputTokens = cached,

@@ -3,6 +3,7 @@ package io.mszymanski.orknux.server.box
 import io.mszymanski.orknux.connector.connection.AuthType
 import io.mszymanski.orknux.connector.connection.ConnectionCredentials
 import io.mszymanski.orknux.connector.connection.WorkspaceConnectionRepository
+import io.mszymanski.orknux.connector.proxy.ProxyRouter
 import io.mszymanski.orknux.server.agent.Agent
 import io.mszymanski.orknux.server.agent.AgentRepository
 import io.mszymanski.orknux.server.chat.ConnectionTools
@@ -77,12 +78,22 @@ class BoxGitProxy(
     private val boxes: Boxes,
     private val address: InstallationAddress,
     private val audit: WorkspaceAuditRecorder,
+    router: ProxyRouter,
     /**
      * Where the git host is actually reached, instead of `https://github.com` -
      * a mirror, or the stub a test stands up. Empty, the connection's own host.
      */
     @param:Value("\${orknux.box-git.upstream:}") private val upstreamOverride: String,
 ) {
+
+    /**
+     * Built from the router like every other outbound client, so an administrator's proxy rules reach
+     * the git host too; redirects are still never followed - a push goes where it was addressed or nowhere.
+     */
+    private val client: HttpClient = router.builder()
+        .followRedirects(HttpClient.Redirect.NEVER)
+        .connectTimeout(Duration.ofSeconds(15))
+        .build()
 
     /** What a session opened for an agent is given for pushing: the environment, and what the row remembers. */
     class Provision(val env: Map<String, String>, val nonceHash: String, val connectionId: Long)
@@ -253,11 +264,6 @@ class BoxGitProxy(
         private const val MOST_AUDITED = 20
         private val log = LoggerFactory.getLogger(BoxGitProxy::class.java)
         private val random = SecureRandom()
-        private val client: HttpClient = HttpClient.newBuilder()
-            .followRedirects(HttpClient.Redirect.NEVER)
-            .connectTimeout(Duration.ofSeconds(15))
-            .build()
-
         /** `owner/repo[.git]/info/refs` or `/git-receive-pack`: the only two things a push asks for. */
         private val TARGET = Regex("([A-Za-z0-9][A-Za-z0-9._-]*)/([A-Za-z0-9_.-]+?)(?:\\.git)?/(info/refs|git-receive-pack)")
 
