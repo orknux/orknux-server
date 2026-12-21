@@ -364,25 +364,24 @@ class GroupChatPriorityTest(
         val passes = agent("Passes", modelId)
         val stopped = agent("Stopped", modelId)
         val id = create("Room", agents = listOf(answers to "MENTIONED", passes to "MENTIONED", stopped to "MENTIONED"))
-        val frames = hub.follow(id)
-        // What the working list held at the moment each idle was taken off the stream.
-        val atIdle = mutableListOf<Pair<String, List<String>>>()
-        fun drain(until: Int) {
-            val deadline = System.nanoTime() + Duration.ofSeconds(15).toNanos()
-            while (atIdle.size < until && System.nanoTime() < deadline) {
-                val frame = frames.poll(50, TimeUnit.MILLISECONDS) ?: continue
-                if (frame.event != "idle") continue
-                // Read before anything else: this is the instant a page connecting now would be told about.
-                val now = answering.working(id).map { it.agentId.toString() }
-                atIdle += (frame.payload as Map<*, *>)["agentId"].toString() to now
-            }
-        }
+        // What the working list held at the instant each idle was said: the queue hears it on the agent's own
+        // thread, inside the hub's post, so the check is the ordering itself and not a race against it.
+        val atIdle = CopyOnWriteArrayList<Pair<String, List<String>>>()
+        val frames = hub.follow(
+            id,
+            object : java.util.concurrent.LinkedBlockingQueue<GroupChatEvent>() {
+                override fun offer(e: GroupChatEvent): Boolean {
+                    if (e.event == "idle") atIdle += (e.payload as Map<*, *>)["agentId"].toString() to answering.working(id).map { it.agentId.toString() }
+                    return super.offer(e)
+                }
+            },
+        )
 
         say(id, "@Answers @Passes @Stopped status?")
-        drain(2)
+        await().atMost(Duration.ofSeconds(15)).until { atIdle.size >= 2 }
         awaitAsked("You are Stopped,")
         assertThat(stopAgent(id, stopped)).isTrue()
-        drain(3)
+        await().atMost(Duration.ofSeconds(15)).until { atIdle.size >= 3 }
         release("You are Stopped,")
 
         assertThat(atIdle.map { it.first }).containsExactly(answers.toString(), passes.toString(), stopped.toString())

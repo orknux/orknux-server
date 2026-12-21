@@ -30,8 +30,14 @@ class GroupChatHub(private val tuning: Tuning = Tuning.DEFAULTS) {
     private val followers = ConcurrentHashMap<Long, MutableSet<LinkedBlockingQueue<GroupChatEvent>>>()
 
     /** A queue that hears everything said in [groupId] from now on, until [leave]. */
-    fun follow(groupId: Long): LinkedBlockingQueue<GroupChatEvent> =
-        LinkedBlockingQueue<GroupChatEvent>(tuning[Tunable.GROUP_CHAT_FOLLOW_WAITING]).also { followers.computeIfAbsent(groupId) { ConcurrentHashMap.newKeySet() }.add(it) }
+    fun follow(groupId: Long): LinkedBlockingQueue<GroupChatEvent> = follow(groupId, LinkedBlockingQueue(tuning[Tunable.GROUP_CHAT_FOLLOW_WAITING]))
+
+    /**
+     * Follows with a queue of the caller's own: a test's queue hears each event on the thread that said it, at
+     * the instant it is said, which is how an ordering between saying and doing is checked without a race.
+     */
+    internal fun <Q : LinkedBlockingQueue<GroupChatEvent>> follow(groupId: Long, queue: Q): Q =
+        queue.also { followers.computeIfAbsent(groupId) { ConcurrentHashMap.newKeySet() }.add(it) }
 
     fun leave(groupId: Long, queue: LinkedBlockingQueue<GroupChatEvent>) {
         followers[groupId]?.remove(queue)
