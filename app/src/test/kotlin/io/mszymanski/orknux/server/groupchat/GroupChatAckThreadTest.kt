@@ -199,6 +199,41 @@ class GroupChatAckThreadTest(
             .contains("only in a group chat")
     }
 
+    @Test
+    fun `intermediate text beside a tool call appears live in the channel without thinking, tool calls or duplicate final reply`() {
+        tuning.set(Tunable.GROUP_CHAT_ACK_SECONDS, 1, "alice")
+        val release = CountDownLatch(1)
+        val endpoint = serve { body ->
+            when {
+                !body.contains("tool_call_id") ->
+                    """{"role":"assistant","content":"Checking the logs first.","reasoning_content":"private reasoning step","tool_calls":[{"id":"call_1","type":"function","function":{"name":"chat_say","arguments":"{\"message\":\"\"}"}}]}"""
+                else -> {
+                    release.await(20, TimeUnit.SECONDS)
+                    """{"role":"assistant","content":"All clear."}"""
+                }
+            }
+        }
+        val helper = agent("Helper", model(endpoint))
+        val id = create("Room", people = listOf("bob"), agents = listOf(helper to "MENTIONED"))
+        say(id, "@Helper check the logs")
+
+        await().pollInSameThread().atMost(Duration.ofSeconds(15)).untilAsserted {
+            val now = thread(id)
+            assertThat(now.map { it["content"] }).containsExactly("@Helper check the logs", "Checking the logs first.")
+            assertThat((now[1]["quote"] as Map<*, *>)["index"]).isEqualTo(0)
+        }
+        assertThat(working(id)).isNotEmpty()
+        // Wait past ack seconds to verify the generic "On it" ack was suppressed because the agent already spoke.
+        Thread.sleep(1_300)
+        assertThat(thread(id)).hasSize(2)
+
+        release.countDown()
+        await().pollInSameThread().atMost(Duration.ofSeconds(15)).untilAsserted { assertThat(thread(id)).hasSize(3) }
+        val all = thread(id).map { it["content"].toString() }
+        assertThat(all).containsExactly("@Helper check the logs", "Checking the logs first.", "All clear.")
+        assertThat(all.joinToString("\n")).doesNotContain("private reasoning step", "chat_say")
+    }
+
     @Autowired lateinit var answering: GroupChatAgents
 
     private fun working(id: Long): List<Any> = answering.working(id)

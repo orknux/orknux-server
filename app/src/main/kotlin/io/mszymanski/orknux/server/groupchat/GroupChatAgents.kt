@@ -508,7 +508,7 @@ class GroupChatAgents(
         synchronized(round) { round.working[lane] = working }
         hub.post(groupId, "working", workingView(working))
         val acknowledging = scheduleAcknowledgement(groupId, agent, working, ask)
-        val watch = HubWatch(groupId, working)
+        val watch = HubWatch(groupId, agent, working, ask)
         val start = ChatSendStart(
             modelId = modelId,
             conversationId = group.conversationId,
@@ -619,7 +619,8 @@ class GroupChatAgents(
                 synchronized(working) {
                     if (working.finished || working.posted || working.hangup.hungUp) return@runCatching
                     working.posted = true
-                    val line = "On it - I am working on this and will report back in this thread." +
+                    val where = if (ask.thread != null) "in this thread" else "here"
+                    val line = "On it - I am working on this and will report back $where." +
                         (working.task?.let { " The work is [a task]($it)." } ?: "")
                     val said = chats.sayAsAgent(groupId, agent, line, replyTo = working.asked, inThread = ask.thread)
                     hub.post(groupId, "message", GroupChatMessageView.of(said))
@@ -841,7 +842,12 @@ class GroupChatAgents(
     private fun reacts(agent: Agent): Boolean = BuiltInTools.granted(agent, GroupChatReactTools.REACT)
 
     /** The turn's round, told to every page following the group chat as `work` frames under the agent's id. */
-    private inner class HubWatch(private val groupId: Long, private val working: Working) : RoundWatch {
+    private inner class HubWatch(
+        private val groupId: Long,
+        private val agent: Agent,
+        private val working: Working,
+        private val ask: Ask,
+    ) : RoundWatch {
         private fun post(event: String, payload: Map<String, Any?>) {
             val frame = mapOf("agentId" to working.agentId.toString(), "n" to working.frames.size, "event" to event, "payload" to payload)
             working.frames += frame
@@ -850,7 +856,20 @@ class GroupChatAgents(
 
         override fun thinking(text: String) = post("thinking", mapOf("text" to text))
         override fun thought(text: String, millis: Long) = post("thought", mapOf("text" to text, "millis" to millis))
-        override fun said(text: String) = post("said", mapOf("text" to text))
+        override fun said(text: String) {
+            post("said", mapOf("text" to text))
+            // Post intermediate agent text (not thinking or tool calls) live to the channel (#705, #76).
+            val trimmed = text.trim()
+            if (trimmed.isEmpty() || passes(trimmed)) return
+            synchronized(working) {
+                if (working.finished || working.hangup.hungUp) return
+                working.posted = true
+            }
+            runCatching {
+                val posted = chats.sayAsAgent(groupId, agent, trimmed, replyTo = working.asked, inThread = ask.thread)
+                hub.post(groupId, "message", GroupChatMessageView.of(posted))
+            }.onFailure { log.warn("Could not post intermediate line for agent {} in group chat {}", agent.id, groupId, it) }
+        }
 
         override fun waiting(why: String, seconds: Long, attempt: Int, of: Int) =
             post("waiting", mapOf("why" to why, "seconds" to seconds, "attempt" to attempt, "of" to of))
