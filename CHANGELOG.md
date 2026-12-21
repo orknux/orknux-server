@@ -19,6 +19,8 @@ have failed.
 
 ### ✨ Added
 
+- **Search a channel:** a search box in the channel's header - Ctrl+F (Cmd+F) opens it, Escape closes it - finds messages by their words or their author, thread replies included, and jumps to one. `searchGroupChatMessages` for a script and `orknux_channel_search` for an agent.
+- **Unpublish a template:** a template published to the marketplace links to its page on orknux.ai, where it is taken down.
 - **Edit a template where it is:** Admin → Templates → a template → *Open in editor* shows what it holds as JSON, editable; JSON that does not read is said so, and Save Changes writes the edit into the template, as choosing a file does.
 - **What changed on an issue reads among its comments:** a status moved, a label added, the issue handed on, appear as one line each between the comments they happened between - on the issue's page and in a board's issue panel. The History tab keeps the full record.
 - **A board exports and imports as itself:** the board's Export menu has *Board definition (.json)* beside CSV and Excel - its name, query, project, columns and card order - and *Import board*, beside + New board, makes it again from that file, in the project open (statuses it names that the workspace lacks are added, by an administrator). `issueBoardDefinition` and `importIssueBoard` for a script.
@@ -95,6 +97,11 @@ have failed.
 
 ### 🐛 Fixed
 
+- A project's page has Issues, Automation and Settings; its boards are opened from Boards in the Issues menu. + New board and Import board are set apart from the boards beside them, and + New issue sits at the top right of a project's Issues.
+- Drop-down lists draw their chosen value at the size of the fields beside them.
+- A reply in a thread has its reaction button below it, as a message of the channel does.
+- A task's progress may go down where its note says why; it used to keep a higher number than the work had reached.
+- A script stopped while another was blocked no longer waits behind it: stopping one is not held up by the others.
 - A board picked from the Issues menu opens as the board alone, at `.../issues/boards?board=N`; a project's Issues, Automation and Settings are opened from the project. A board made or imported is listed under Boards at once.
 - A project automation rule's next step is chosen from one "Then…" list, and any step can be taken out, the last one too - a rule with none is refused on Save in words.
 - The template and certificate pages no longer leave an empty band above their Danger Zone.
