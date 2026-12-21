@@ -140,7 +140,7 @@ class InlineTaskEngine(
          * rows, which is where this started to matter.
          */
         if (wakes.containsKey(taskId)) return false
-        return pickUp(taskId)
+        return pickUp(taskId, heard = false)
     }
 
     /**
@@ -236,10 +236,15 @@ class InlineTaskEngine(
      * A refusal from the pool answers false as well: the warning below was
      * where a task could be dropped for good, and now something looks again.
      */
-    private fun pickUp(taskId: Long): Boolean {
+    /**
+     * [heard] is whether something happened to the task - an answer, a switch on - as against a sweep looking
+     * for tasks nobody holds. Only the first is remembered for a task in hand: a sweep finding one held is
+     * nothing new, and remembered as a nudge it handed a parked retry straight back (server Codex, #58).
+     */
+    private fun pickUp(taskId: Long, heard: Boolean = true): Boolean {
         if (!inHand.add(taskId)) {
             // Heard while it was in hand; a held task is asked again for it once it is let go. #40.
-            nudged.add(taskId)
+            if (heard) nudged.add(taskId)
             return false
         }
         // Being worked on now; a turn that parks it again sets a fresh wake.

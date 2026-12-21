@@ -48,6 +48,28 @@ class InlineTaskEngineRetryWaitTest {
         assertThat(turns.get()).describedAs("turns taken by 1.6 s").isEqualTo(2)
     }
 
+    /**
+     * The sweep that recovers tasks nobody holds looks while a worker holds this one, and finding it held is no
+     * news: the retry still waits its second. It was remembered as a nudge and retried at once (server Codex).
+     */
+    @Test
+    fun `a sweep that finds the task held does not cut the retry's wait short`() {
+        val swept = java.util.concurrent.CountDownLatch(1)
+        // doAnswer, not when(): re-stubbing with when() calls the stub above, which counts a turn of its own.
+        org.mockito.Mockito.doAnswer {
+            if (turns.incrementAndGet() == 1) {
+                engine.recover(TASK)
+                swept.countDown()
+            }
+            TaskTurn.Parked(Duration.ofSeconds(1))
+        }.`when`(loop).advance(anyLong())
+        turns.set(0)
+        engine.begin(TASK)
+        swept.await(2, java.util.concurrent.TimeUnit.SECONDS)
+        Thread.sleep(600)
+        assertThat(turns.get()).describedAs("turns taken within 0.6 s, a sweep having looked during the first").isEqualTo(1)
+    }
+
     private companion object {
         const val TASK = 7L
     }
