@@ -823,6 +823,46 @@ it makes every stored credential unreadable; the Doctor page under Admin is wher
 to find out whether the key is set, the right length, and able to read what is
 already there.
 
+### GitHub as an App
+
+**An HTTP connection can sign in as a GitHub App (#79)** - auth type *GitHub App*
+on a connection whose address is GitHub's API (`https://api.github.com`, or an
+Enterprise Server's `https://host/api/v3`). What it stores is not a token but what
+makes one: the App's id (`clientId`), the installation it acts as
+(`installationId`), and the App's private key, PEM, as the connection's secret -
+encrypted like every credential, or read from a workspace secret. For each use the
+server signs an RS256 JWT with the key (`iss` the App, issued a minute back, nine
+minutes long - Nimbus JOSE, the library Spring Security is built on), exchanges it
+at `POST /app/installations/{id}/access_tokens` through the proxy rules, and sends
+the installation token it gets as `Authorization: Bearer`. A token lasts an hour
+and reaches only the repositories the installation was given; it is kept in memory
+until five minutes before it expires and minted again after, and never stored. A
+refusal is said and not retried: a `401` means GitHub did not accept the JWT (the
+key is not the App's, or the App is gone), a `404` that the installation is not the
+App's or was uninstalled. *Test* mints a token and names the account the
+installation is on.
+
+Everything that sends a request through a connection gets the token: agents' HTTP
+tools, automations, a plugin's connection (which is handed it as a bearer token),
+and **a box's `git push`** - the box git proxy adds the installation token on the
+server as it adds a stored one, so neither the token nor the key enters the box. An
+MCP server cannot sign in as an App.
+
+Creating the App, on GitHub under *Settings -> Developer settings -> GitHub Apps ->
+New GitHub App* (or the organisation's): no callback or webhook is needed for this.
+Repository permissions **Contents: Read and write**, **Pull requests: Read and
+write**, **Metadata: Read-only** (GitHub adds it), and more only for what agents are
+meant to do - Issues, Checks, Actions. Generate a private key at the foot of the
+App's page (a `.pem` download, pasted whole), install the App on the account and
+choose its repositories; the installation id is the number at the end of the
+installation's *Configure* address. Unlike a personal access token, this belongs to
+nobody's account and outlives nobody's job, and what it sees is what the
+installation was given.
+
+`orknux.github-app.api-url` (empty) sends the App endpoints somewhere other than
+the connection's own address; it exists for the suite's stub and is not an
+operator setting.
+
 ### Microsoft Teams
 
 **Teams is a plugin, not a connection type.** The `teams` plugin in the

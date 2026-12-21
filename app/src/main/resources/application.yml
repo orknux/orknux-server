@@ -276,6 +276,12 @@ orknux:
     # app id and client secret. Microsoft's own unless an operator puts a gateway
     # in front of it - or a test a stand-in.
     login-url: ${ORKNUX_TEAMS_LOGIN_URL:https://login.microsoftonline.com}
+  github-app:
+    # Where a GitHub App connection's token is minted, instead of the connection's
+    # own address. Empty - the connection's - always, outside the suite's stub; no
+    # ORKNUX_ variable on purpose, since the connection's address is how an
+    # operator points one at GitHub Enterprise Server. Issue #79.
+    api-url:
   search:
     # Where a workspace's web search is sent: Tavily's and Brave's public APIs,
     # unless an operator puts a gateway in front of them - or a test a stand-in.

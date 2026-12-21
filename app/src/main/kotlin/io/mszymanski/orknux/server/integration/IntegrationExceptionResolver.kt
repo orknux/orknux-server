@@ -11,6 +11,7 @@ import io.mszymanski.orknux.connector.connection.ConnectionNotConfiguredExceptio
 import io.mszymanski.orknux.connector.connection.ConnectionUrlInvalidException
 import io.mszymanski.orknux.connector.connection.ConnectionMethodInvalidException
 import io.mszymanski.orknux.connector.connection.McpServerAddressInvalidException
+import io.mszymanski.orknux.connector.connection.McpServerAuthInvalidException
 import io.mszymanski.orknux.connector.connection.McpServerNameInvalidException
 import io.mszymanski.orknux.connector.connection.McpServerNameTakenException
 import io.mszymanski.orknux.connector.proxy.CertificateInvalidException
@@ -46,6 +47,7 @@ class IntegrationExceptionResolver : DataFetcherExceptionResolverAdapter() {
             is McpServerNameTakenException,
             is McpServerNameInvalidException,
             is McpServerAddressInvalidException,
+            is McpServerAuthInvalidException,
             is ProxyRuleNameTakenException,
             is ProxyRuleNameInvalidException,
             is ProxyRulePatternInvalidException,

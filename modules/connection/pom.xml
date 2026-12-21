@@ -59,6 +59,19 @@
             <artifactId>spring-web</artifactId>
         </dependency>
         <!--
+            Signing a GitHub App's JWT (issue #79): RS256 over the App's private
+            key, exchanged for an installation token. Nimbus is what Spring
+            Security's own JOSE support is built on, so the app already carries
+            it; declared here because this module signs with it, at the version
+            Spring Security's oauth2-jose brings - Spring Boot's BOM does not
+            manage it, so the root pom pins the same one.
+        -->
+        <dependency>
+            <groupId>com.nimbusds</groupId>
+            <artifactId>nimbus-jose-jwt</artifactId>
+            <version>${nimbus-jose-jwt.version}</version>
+        </dependency>
+        <!--
             Which replica runs what must run once (#597): the timers, the Slack
             sockets. ShedLock's JDBC provider rather than a lock written here,
             because a lease is a protocol with corners - two writers racing for

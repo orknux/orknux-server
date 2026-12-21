@@ -99,6 +99,8 @@ data class ConnectionTarget(
         val credential = when {
             secret.isNullOrBlank() -> null
             authType == AuthType.BEARER_TOKEN -> "Authorization" to "Bearer $secret"
+            // An App's secret here is already the installation token ConnectionCredentials minted, never the key.
+            authType == AuthType.GITHUB_APP -> "Authorization" to "Bearer $secret"
             authType == AuthType.API_KEY -> "Authorization" to secret
             authType == AuthType.BASIC -> "Authorization" to "Basic " + basicCredential(secret)
             else -> null

@@ -19,6 +19,8 @@ have failed.
 
 ### ✨ Added
 
+- **A connection that signs in as a GitHub App (#79):** an HTTP connection's auth type may be *GitHub App* - the App ID, the Installation ID and the App's private key (PEM, encrypted, or a workspace secret) - and every request through it carries a one-hour installation access token the server mints and refreshes itself, scoped to the repositories the App is installed on, instead of a personal access token that sees everything its owner does. Agents' HTTP tools, automations, plugins and a box's `git push` through the box git proxy all use it; the token and the key never enter a box. *Test* mints a token and names the account it reached; a key GitHub refuses is said in words and not retried. How to create the App and which permissions to give it: docs/reference.md, *GitHub as an App*.
+
 - **What changed on an issue reads among its comments:** a status moved, a label added, the issue handed on, appear as one line each between the comments they happened between - on the issue's page and in a board's issue panel. The History tab keeps the full record.
 - **A board exports and imports as itself:** the board's Export menu has *Board definition (.json)* beside CSV and Excel - its name, query, project, columns and card order - and *Import board*, beside + New board, makes it again from that file, in the project open (statuses it names that the workspace lacks are added, by an administrator). `issueBoardDefinition` and `importIssueBoard` for a script.
 

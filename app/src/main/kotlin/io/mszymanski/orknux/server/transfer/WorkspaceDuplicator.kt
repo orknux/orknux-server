@@ -1181,6 +1181,7 @@ class WorkspaceDuplicator(
                     mailFolder = held.mailFolder,
                     clientId = held.clientId,
                     tenantId = held.tenantId,
+                    installationId = held.installationId,
                     // A header reading a variable is copied unpointed, and pointed at the copy's variable below.
                     headers = held.headers.map {
                         io.mszymanski.orknux.connector.connection.HttpHeader(it.name, it.value, variableId = null)

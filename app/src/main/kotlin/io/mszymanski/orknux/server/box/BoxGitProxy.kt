@@ -2,6 +2,7 @@ package io.mszymanski.orknux.server.box
 
 import io.mszymanski.orknux.connector.connection.AuthType
 import io.mszymanski.orknux.connector.connection.ConnectionCredentials
+import io.mszymanski.orknux.connector.connection.GithubAppException
 import io.mszymanski.orknux.connector.connection.WorkspaceConnectionRepository
 import io.mszymanski.orknux.connector.proxy.ProxyRouter
 import io.mszymanski.orknux.server.agent.Agent
@@ -63,8 +64,11 @@ import java.util.zip.GZIPInputStream
  * they go straight to the host as they always did, and a server the box cannot
  * reach breaks nothing but pushing.
  *
- * Only a connection the agent is granted is used, only one with a bearer token,
- * and only on `api.github.com`'s own git host. A session is shared within its
+ * Only a connection the agent is granted is used, only one with a bearer token
+ * or one that signs in as a GitHub App, and only on `api.github.com`'s own git
+ * host. An App's token is an installation access token minted for the push
+ * (#79): it lasts an hour, reaches only the repositories the App was installed
+ * on, and - like a stored token - is added here and never enters the box. A session is shared within its
  * conversation, so a subagent working in the session pushes with the grant of
  * the agent that opened it - as it works in that agent's box on its grant.
  */
@@ -104,7 +108,7 @@ class BoxGitProxy(
         val base = address.base().ifEmpty { return null }
         val picked = grants.granted(agent).firstNotNullOfOrNull { view ->
             val host = gitHostOf(view.effectiveUrl) ?: return@firstNotNullOfOrNull null
-            if (view.authType != AuthType.BEARER_TOKEN || tokenOf(view.id) == null) return@firstNotNullOfOrNull null
+            if (view.authType !in PUSHING_AUTH || !canPushWith(view.id)) return@firstNotNullOfOrNull null
             view to host
         } ?: return null
         val (view, host) = picked
@@ -135,7 +139,7 @@ class BoxGitProxy(
         val view = grants.granted(agent).firstOrNull { it.id == connectionId }
             ?: throw Denied(403, "${agent.name} no longer holds the connection this session pushes with")
         val host = gitHostOf(view.effectiveUrl) ?: throw Denied(403, "The connection no longer names a git host")
-        if (view.authType != AuthType.BEARER_TOKEN) throw Denied(403, "The connection no longer uses a bearer token")
+        if (view.authType !in PUSHING_AUTH) throw Denied(403, "The connection no longer uses a bearer token or a GitHub App")
         val token = tokenOf(connectionId) ?: throw Denied(403, "The connection holds no token")
         // The session's sandbox may have been stopped by its box (expiry, idle) without anybody closing it here.
         val live = runCatching {
@@ -145,8 +149,32 @@ class BoxGitProxy(
         return Resolved(session, agent, token, host)
     }
 
-    private fun tokenOf(connectionId: Long): String? =
-        rows.findByIdOrNull(connectionId)?.let { credentials.secretOf(it).credential }?.takeIf { it.isNotBlank() }
+    /**
+     * The token a push is sent with, read now: the stored one, or for a GitHub
+     * App an installation token minted or reused until near its expiry. An App
+     * GitHub refuses is a push refused in GitHub's words, not retried.
+     */
+    private fun tokenOf(connectionId: Long): String? {
+        val row = rows.findByIdOrNull(connectionId) ?: return null
+        return try {
+            credentials.bearerTokenOf(row)
+        } catch (refused: GithubAppException) {
+            throw Denied(403, refused.message ?: "GitHub gave the App no token")
+        }
+    }
+
+    /**
+     * Whether a session may be set up to push with this connection: a stored
+     * token is there, or an App has all it needs to mint one. Nothing is minted
+     * for a session that may never push; the first push does that.
+     */
+    private fun canPushWith(connectionId: Long): Boolean {
+        val row = rows.findByIdOrNull(connectionId) ?: return false
+        return when (row.authType) {
+            AuthType.GITHUB_APP -> row.configured
+            else -> !credentials.secretOf(row).credential.isNullOrBlank()
+        }
+    }
 
     /** Answers one request a box's git made to `/api/box-git/{nonce}/...`. */
     fun serve(nonce: String, request: HttpServletRequest, response: HttpServletResponse) {
@@ -256,6 +284,9 @@ class BoxGitProxy(
     companion object {
         /** Where a box's git is sent; open to the network and proven by the nonce in the path - see [BoxGitAPI]. */
         const val PATH = "/api/box-git"
+
+        /** How a connection may sign the pushes it carries: a stored bearer token, or a GitHub App's installation token. */
+        private val PUSHING_AUTH = setOf(AuthType.BEARER_TOKEN, AuthType.GITHUB_APP)
 
         private const val NONCE_BYTES = 32
         private const val HEAD_BYTES = 65536

@@ -118,7 +118,7 @@ class McpServerService(
                 workspaceId = input.workspaceId,
                 name = input.name.trim().ifEmpty { "draft" },
                 address = address,
-                authType = input.authType ?: AuthType.NONE,
+                authType = mcpAuth(input.authType) ?: AuthType.NONE,
                 secret = if (variable == null) own else null,
                 secretVariableId = variable,
                 headers = references.boundHeaders(input.workspaceId, input.headers.orEmpty()),
@@ -153,7 +153,7 @@ class McpServerService(
                 workspaceId = stored.workspaceId,
                 name = input.name.trim().ifEmpty { stored.name },
                 address = address,
-                authType = input.authType ?: stored.authType,
+                authType = mcpAuth(input.authType) ?: stored.authType,
                 secret = secret,
                 secretVariableId = secretVariable,
                 headers = input.headers?.let { references.boundHeaders(stored.workspaceId, it) } ?: stored.headers.toMutableList(),
@@ -178,7 +178,7 @@ class McpServerService(
                 name = name,
                 address = address,
                 description = input.description.described(),
-                authType = input.authType ?: AuthType.NONE,
+                authType = mcpAuth(input.authType) ?: AuthType.NONE,
                 secret = if (variable == null) own else null,
                 secretVariableId = variable,
                 headers = references.boundHeaders(input.workspaceId, input.headers.orEmpty()),
@@ -234,7 +234,7 @@ class McpServerService(
         server.name = name
         server.address = address
         input.description?.let { server.description = it.described() }
-        input.authType?.let { server.authType = it }
+        mcpAuth(input.authType)?.let { server.authType = it }
 
         // A value given keeps a copy and drops any reference; a variable given
         // reads it and drops any copy; nothing given leaves the field alone,
@@ -388,6 +388,20 @@ data class McpServerView(
 }
 
 class McpServerNotFoundException(id: Long) : RuntimeException("No MCP server with id $id")
+
+/**
+ * [given], or a refusal where it is a way an MCP server cannot sign in. A GitHub
+ * App mints a GitHub token, which is a connection's business (#79); an MCP
+ * server takes a token it is given, so the choice is refused rather than saved
+ * and silently sent as nothing.
+ */
+internal fun mcpAuth(given: AuthType?): AuthType? {
+    if (given == AuthType.GITHUB_APP) throw McpServerAuthInvalidException()
+    return given
+}
+
+class McpServerAuthInvalidException :
+    RuntimeException("An MCP server signs in with an API key, a bearer token or Basic; a GitHub App is a connection's way of signing in")
 
 class McpServerNameTakenException(name: String) :
     RuntimeException("An MCP server named \"$name\" already exists in this workspace")

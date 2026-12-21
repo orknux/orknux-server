@@ -1,5 +1,6 @@
 package io.mszymanski.orknux.server.plugin
 
+import io.mszymanski.orknux.connector.connection.AuthType
 import io.mszymanski.orknux.connector.connection.ConnectionCredentials
 import io.mszymanski.orknux.connector.connection.ConnectionType
 import io.mszymanski.orknux.connector.connection.WorkspaceConnection
@@ -420,7 +421,9 @@ class PluginParameters(
     private fun reach(handle: ObjectNode, row: WorkspaceConnection) {
         val target = credentials.target(row)
         handle.put("url", target.url)
-        handle.put("authType", target.authType.name)
+        // A GitHub App's secret here is the installation token minted for it, never its key (#79):
+        // to the plugin it is a bearer token, and said as one so a plugin written for those uses it.
+        handle.put("authType", (if (target.authType == AuthType.GITHUB_APP) AuthType.BEARER_TOKEN else target.authType).name)
         target.secret?.let { handle.put("secret", it) }
         val headers = handle.putObject("headers")
         target.requestHeaders().forEach { (name, value) -> headers.put(name, value) }

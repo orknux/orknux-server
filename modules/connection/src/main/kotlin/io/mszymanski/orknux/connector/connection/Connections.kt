@@ -186,6 +186,22 @@ enum class AuthType {
     API_KEY,
     BEARER_TOKEN,
     BASIC,
+
+    /**
+     * A GitHub App, acting as itself on the repositories it is installed on.
+     * Issue #79.
+     *
+     * The credential is not a token but what makes one: the App's id in
+     * [WorkspaceConnection.clientId], the installation's id in
+     * [WorkspaceConnection.installationId], and the App's private key (PEM) in
+     * [WorkspaceConnection.secret] like every credential - encrypted, or read
+     * from a workspace secret. Each request is sent with an installation access
+     * token minted from those by [GithubAppTokens], which lives an hour and
+     * reaches only what the installation was given; nothing a static header
+     * could hold, which is why this is an auth type and not a PAT pasted into
+     * [BEARER_TOKEN].
+     */
+    GITHUB_APP,
 }
 
 /**
@@ -506,6 +522,14 @@ class WorkspaceConnection(
     @Column(name = "tenant_id", length = 64)
     var tenantId: String? = null,
 
+    /**
+     * Which installation of a [AuthType.GITHUB_APP] connection's App it acts
+     * as: the number at the end of the installation's settings address. Not a
+     * secret. Null on any other kind.
+     */
+    @Column(name = "installation_id", length = 32)
+    var installationId: String? = null,
+
     @ElementCollection(fetch = FetchType.EAGER)
     @CollectionTable(
         name = "workspace_connection_header",
@@ -593,7 +617,12 @@ class WorkspaceConnection(
             // A bot is its app id, its directory and its secret: a token is asked for with all three.
             ConnectionType.TEAMS -> !clientId.isNullOrBlank() && !tenantId.isNullOrBlank() && credentialSet
 
-            else -> authType == AuthType.NONE || credentialSet
+            // An App needs all three: its id, the installation, and the key a token is minted with.
+            else -> if (authType == AuthType.GITHUB_APP) {
+                !clientId.isNullOrBlank() && !installationId.isNullOrBlank() && credentialSet
+            } else {
+                authType == AuthType.NONE || credentialSet
+            }
         }
 
     /**

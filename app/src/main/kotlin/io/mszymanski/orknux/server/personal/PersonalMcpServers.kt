@@ -243,7 +243,7 @@ class PersonalMcpServerAPI(
         access.requireAdmin()
         val name = checkedName(input.name)
         approved.findByNameIgnoreCase(name)?.let { throw PersonalMcpServerRefusedException("An approved MCP server is already called $name") }
-        val made = approved.save(ApprovedMcpServer(name = name, address = checkedAddress(input.address), description = input.description?.trim()?.ifEmpty { null }?.take(1000), authType = input.authType, createdBy = me()))
+        val made = approved.save(ApprovedMcpServer(name = name, address = checkedAddress(input.address), description = input.description?.trim()?.ifEmpty { null }?.take(1000), authType = mcpAuthOf(input.authType), createdBy = me()))
         audit.record(null, WorkspaceAuditCategory.INTEGRATION, "MCP server $name approved for people's own use")
         return view(made)
     }
@@ -258,7 +258,7 @@ class PersonalMcpServerAPI(
         held.name = name
         held.address = checkedAddress(input.address)
         held.description = input.description?.trim()?.ifEmpty { null }?.take(1000)
-        held.authType = input.authType
+        held.authType = mcpAuthOf(input.authType)
         // What people added from it follows: an approved server's address and auth kind are the list's to say.
         personal.findAll().filter { it.approvedId == id }.forEach { one ->
             one.address = held.address
@@ -325,7 +325,7 @@ class PersonalMcpServerAPI(
                 approvedId = from?.id,
                 name = name,
                 address = from?.address ?: checkedAddress(input.address.orEmpty()),
-                authType = from?.authType ?: (input.authType ?: AuthType.NONE),
+                authType = from?.authType ?: mcpAuthOf(input.authType ?: AuthType.NONE),
                 secret = input.secret?.takeIf { it.isNotEmpty() },
                 enabled = input.enabled ?: true,
             ),
@@ -347,7 +347,7 @@ class PersonalMcpServerAPI(
         // An approved server's address and auth kind are the list's; one added by address is its own.
         if (held.approvedId == null) {
             input.address?.let { held.address = checkedAddress(it) }
-            input.authType?.let { held.authType = it }
+            input.authType?.let { held.authType = mcpAuthOf(it) }
         }
         when {
             !input.secret.isNullOrEmpty() -> held.secret = input.secret
@@ -421,6 +421,12 @@ class PersonalMcpServerAPI(
 }
 
 /** Why a personal MCP server, or an approved one, could not be saved - in words a screen shows as they are. */
+/** A GitHub App mints a token for a connection (#79); an MCP server is sent the one it is given, so the choice is refused in words. */
+private fun mcpAuthOf(given: AuthType): AuthType {
+    if (given == AuthType.GITHUB_APP) throw PersonalMcpServerRefusedException("An MCP server signs in with an API key, a bearer token or Basic, not as a GitHub App")
+    return given
+}
+
 class PersonalMcpServerRefusedException(val why: String) : RuntimeException(why), Refusal {
     override val arguments get() = mapOf("why" to why)
 }

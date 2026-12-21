@@ -12,6 +12,7 @@ import io.mszymanski.orknux.server.chat.AgentTools
 import io.mszymanski.orknux.server.llm.LlmSessionEventRepository
 import io.mszymanski.orknux.server.llm.LlmSessionRecorder
 import io.mszymanski.orknux.server.security.InstallationAddress
+import io.mszymanski.orknux.server.integration.StubGithubApi
 import io.mszymanski.orknux.server.workspace.Workspace
 import io.mszymanski.orknux.server.workspace.WorkspaceAuditRepository
 import io.mszymanski.orknux.server.workspace.WorkspaceRepository
@@ -144,8 +145,8 @@ class BoxGitProxyTest(
         assertThat(ran.path("exitCode").asInt()).describedAs(ran.toString()).isZero()
     }
 
-    private fun nonceOf(session: Long): String {
-        val key = run(session, "printenv GIT_CONFIG_KEY_0").path("stdout").stringValue().trim()
+    private fun nonceOf(session: Long, who: Agent = agent): String {
+        val key = run(session, "printenv GIT_CONFIG_KEY_0", who).path("stdout").stringValue().trim()
         return key.substringAfter("/api/box-git/").substringBefore("/")
     }
 
@@ -257,6 +258,72 @@ class BoxGitProxyTest(
     }
 
     @Test
+    fun `an agent holding a GitHub App connection pushes with a minted installation token, which stays out of the box`() {
+        val appConnection = graphQlTester.document(
+            """mutation(${'$'}input: CreateWorkspaceConnectionInput!) { createWorkspaceConnection(input: ${'$'}input) { id } }""",
+        ).variable(
+            "input",
+            mapOf(
+                "workspaceId" to workspaceId, "name" to "GitHub App", "type" to "HTTP", "url" to "https://api.github.com",
+                "authType" to "GITHUB_APP", "clientId" to StubGithubApi.APP_ID, "installationId" to StubGithubApi.INSTALLATION,
+                "secret" to github.privateKeyPem(),
+            ),
+        ).execute().path("createWorkspaceConnection.id").entity(Long::class.java).get()
+        val appAgent = agents.save(
+            Agent(workspaceId = workspaceId, name = "App pusher", type = AgentType.LLM).apply {
+                boxLabels = listOf("local")
+                connections = mutableListOf(appConnection)
+            },
+        )
+        val mintedBefore = github.minted.get()
+        val session = opened(appAgent)
+        // Nothing is minted for a session that may never push.
+        assertThat(github.minted.get()).isEqualTo(mintedBefore)
+        repository(session, "feature-app")
+        val pushed = run(session, "cd repo && git push origin feature-app 2>&1", appAgent)
+        assertThat(pushed.path("exitCode").asInt()).describedAs(pushed.toString()).isZero()
+
+        // The host saw an installation token the server minted - one mint for the whole push - and never the key.
+        assertThat(github.minted.get() - mintedBefore).isEqualTo(1)
+        val token = "${StubGithubApi.TOKEN_PREFIX}${github.minted.get()}"
+        val expected = "Basic " + Base64.getEncoder().encodeToString("x-access-token:$token".toByteArray())
+        assertThat(upstream.map { it.authorization }.toSet()).containsExactly(expected)
+        assertThat(upstream.last().body).contains("refs/heads/feature-app")
+
+        // Neither the token nor the key is anywhere the box can read.
+        val everything = run(session, "env; cat repo/.git/config ~/.gitconfig 2>/dev/null; git config --list", appAgent)
+        assertThat(everything.toString()).doesNotContain(token).doesNotContain("PRIVATE KEY")
+        assertThat(lines.findAll().map { it.content.orEmpty() + it.result.orEmpty() }).noneMatch { it.contains(token) }
+        assertThat(audit.findAll().map { it.message }).anyMatch { it == "Box session $session pushed to owner/repo branch feature-app" }
+    }
+
+    @Test
+    fun `an App GitHub no longer accepts refuses the push in words`() {
+        val other = java.security.KeyPairGenerator.getInstance("RSA").apply { initialize(2048) }.generateKeyPair()
+        val appConnection = graphQlTester.document(
+            """mutation(${'$'}input: CreateWorkspaceConnectionInput!) { createWorkspaceConnection(input: ${'$'}input) { id } }""",
+        ).variable(
+            "input",
+            mapOf(
+                "workspaceId" to workspaceId, "name" to "Wrong App", "type" to "HTTP", "url" to "https://api.github.com",
+                "authType" to "GITHUB_APP", "clientId" to StubGithubApi.APP_ID, "installationId" to StubGithubApi.INSTALLATION,
+                "secret" to github.privateKeyPem(other),
+            ),
+        ).execute().path("createWorkspaceConnection.id").entity(Long::class.java).get()
+        val appAgent = agents.save(
+            Agent(workspaceId = workspaceId, name = "Refused", type = AgentType.LLM).apply {
+                boxLabels = listOf("local")
+                connections = mutableListOf(appConnection)
+            },
+        )
+        val session = opened(appAgent)
+        val refused = proxy(nonceOf(session, appAgent).also { assertThat(it).isNotBlank() }, "owner/repo.git/info/refs?service=git-receive-pack")
+        assertThat(refused.statusCode()).isEqualTo(403)
+        assertThat(refused.body()).contains("did not accept the App's JWT (401)")
+        assertThat(upstream).isEmpty()
+    }
+
+    @Test
     fun `only an https github api address names a git host`() {
         assertThat(BoxGitProxy.gitHostOf("https://api.github.com")).isEqualTo("github.com")
         assertThat(BoxGitProxy.gitHostOf("https://api.github.com/v3")).isEqualTo("github.com")
@@ -269,6 +336,9 @@ class BoxGitProxyTest(
 
     companion object {
         const val SECRET = "gh-T0ken-value-27"
+
+        /** Where api.github.com's App endpoints are, for the App connection's token. */
+        val github = StubGithubApi()
 
         /** What the stub standing where github.com does was asked, in order. */
         val upstream = CopyOnWriteArrayList<Seen>()
@@ -299,10 +369,14 @@ class BoxGitProxyTest(
         @DynamicPropertySource
         fun upstream(registry: DynamicPropertyRegistry) {
             registry.add("orknux.box-git.upstream") { "http://127.0.0.1:${stub.address.port}" }
+            registry.add("orknux.github-app.api-url") { github.url }
         }
 
         @JvmStatic
         @AfterAll
-        fun stop() = stub.stop(0)
+        fun stop() {
+            stub.stop(0)
+            github.stop()
+        }
     }
 }

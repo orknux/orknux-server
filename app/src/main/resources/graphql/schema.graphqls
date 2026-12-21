@@ -5663,6 +5663,14 @@ enum AuthType {
     API_KEY
     BEARER_TOKEN
     BASIC
+    """
+    A GitHub App, acting as itself on the repositories it is installed on: clientId
+    is the App's id, installationId the installation it acts as, and the secret
+    the App's private key (PEM) - its own copy or a workspace variable secret. Each
+    request carries an installation access token minted from those, which lasts an
+    hour and reaches only what the installation was given. HTTP connections only.
+    """
+    GITHUB_APP
 }
 
 "An extra HTTP header sent with every request."
@@ -5895,10 +5903,12 @@ type WorkspaceConnection {
     smtpSecurity: MailSecurity!
     "The folder an IMAP connection reads, INBOX where none was chosen; null on any other kind."
     mailFolder: String
-    "A REDDIT connection's app's client id, or a TEAMS bot's app id; not a secret. Null on any other kind."
+    "A REDDIT connection's app's client id, a TEAMS bot's app id, or a GITHUB_APP connection's App id; not a secret. Null on any other kind."
     clientId: String
     "A TEAMS bot's directory (tenant id). Null on any other kind."
     tenantId: String
+    "Which installation of its App a GITHUB_APP connection acts as. Null on any other."
+    installationId: String
     "What the last check found; CONNECTED only once the service has answered."
     status: ConnectionStatus!
     "What the last check reported."
@@ -6163,10 +6173,12 @@ input CreateWorkspaceConnectionInput {
     smtpSecurity: MailSecurity
     "The folder an IMAP connection reads; null or empty reads INBOX."
     mailFolder: String
-    "A REDDIT connection's app's client id, or a TEAMS bot's app id; its secret is secret or secretVariableId."
+    "A REDDIT connection's app's client id, a TEAMS bot's app id, or a GITHUB_APP connection's App id; its secret is secret or secretVariableId."
     clientId: String
     "A TEAMS bot's directory (tenant id)."
     tenantId: String
+    "A GITHUB_APP connection's installation id; its App id is clientId and its private key the secret."
+    installationId: String
     headers: [HttpHeaderInput!]
     "Whether a new agent starts with it granted. Null is no on create, and leaves it alone on update."
     grantNewAgents: Boolean
@@ -6228,10 +6240,12 @@ input UpdateWorkspaceConnectionInput {
     smtpSecurity: MailSecurity
     "The folder an IMAP connection reads. Null leaves it as it is; empty goes back to INBOX."
     mailFolder: String
-    "A REDDIT connection's app's client id, or a TEAMS bot's app id. Null leaves it as it is; empty takes it off."
+    "A REDDIT connection's app's client id, a TEAMS bot's app id, or a GITHUB_APP connection's App id. Null leaves it as it is; empty takes it off."
     clientId: String
     "A TEAMS bot's directory. Null leaves it as it is; empty takes it off."
     tenantId: String
+    "A GITHUB_APP connection's installation id. Null leaves it as it is; empty takes it off."
+    installationId: String
     headers: [HttpHeaderInput!]
     "Whether a new agent starts with it granted. Null is no on create, and leaves it alone on update."
     grantNewAgents: Boolean

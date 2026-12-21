@@ -256,6 +256,8 @@ internal val CONNECTION_FIELDS: List<FileField<WorkspaceConnection, *>> = listOf
     FileField("mailFolder", { it.mailFolder }, { c, v -> c.mailFolder = v }, TEXT_OR_NULL),
     // A Reddit app's client id is not a secret - Reddit prints it under the app's name - so carried; its secret is not.
     FileField("clientId", { it.clientId }, { c, v -> c.clientId = v }, TEXT_OR_NULL),
+    // A GitHub App connection's installation, beside its App id: neither is a secret, and its private key is not carried.
+    FileField("installationId", { it.installationId }, { c, v -> c.installationId = v }, TEXT_OR_NULL),
     // Public, so carried like the address; its private key is a credential and is not.
     FileField("clientCertificate", { it.clientCertificate }, { c, v -> c.clientCertificate = v }, TEXT_OR_NULL),
     FileField("headers", { it.headers }, { c, v -> c.headers = v }, HEADERS),
