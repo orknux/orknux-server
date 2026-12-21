@@ -94,6 +94,7 @@ have failed.
 
 ### 🐛 Fixed
 
+- A board picked from the Issues menu opens as the board alone, at `.../issues/boards?board=N`; a project's Issues, Automation and Settings are opened from the project. A board made or imported is listed under Boards at once.
 - A project automation rule's next step is chosen from one "Then…" list, and any step can be taken out, the last one too - a rule with none is refused on Save in words.
 - The template and certificate pages no longer leave an empty band above their Danger Zone.
 - Under one's own channel message, Reply and Reply in thread appear on hover at its right edge, without adding space under it; a message that already has a thread shows no Reply in thread - its replies link opens it. A reply in a thread keeps room under its reactions.
