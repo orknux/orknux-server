@@ -19,6 +19,7 @@ have failed.
 
 ### ✨ Added
 
+- **Notifications beside your chats:** the chat page's side list has two tabs, Chats and Notifications; the second lists what the bell holds and opens it.
 - **Search a channel:** a search box in the channel's header - Ctrl+F (Cmd+F) opens it, Escape closes it - finds messages by their words or their author, thread replies included, and jumps to one. `searchGroupChatMessages` for a script and `orknux_channel_search` for an agent.
 - **Unpublish a template:** a template published to the marketplace links to its page on orknux.ai, where it is taken down.
 - **Edit a template where it is:** Admin → Templates → a template → *Open in editor* shows what it holds as JSON, editable; JSON that does not read is said so, and Save Changes writes the edit into the template, as choosing a file does.
@@ -97,6 +98,8 @@ have failed.
 
 ### 🐛 Fixed
 
+- **The microphone works in Orknux Client** on a server reached over plain http, as one on a local network usually is. The app starts itself again once after the first connection to such a server. A page of the server may record sound, notify and use the clipboard; the camera is refused.
+- Orknux Client's window says "Orknux Client" and the server it is on, not "Orknux".
 - A project's page has Issues, Automation and Settings; its boards are opened, and made with + New board, from Boards in the Issues menu. + New board and Import board are set apart from the boards beside them, and + New issue sits at the top right of a project's Issues.
 - Drop-down lists draw their chosen value at the size of the fields beside them.
 - A reply in a thread has its reaction button below it, as a message of the channel does.

@@ -11,6 +11,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 
 const { readSettings, writeConnection, prepare } = require('./data');
+const { plainOrigin, needsRestart, permitted } = require('./permissions');
 const { PROBE_MILLIS, addressesOf, isPlainText, judged } = require('./connect');
 const { keepSignedIn } = require('./cookies');
 const { Log } = require('./logs');
@@ -101,23 +102,14 @@ let activeDrag = null;
 if (process.platform === 'win32') app.setAppUserModelId(appUserModelId(isClient));
 
 /*
- * Chromium restricts navigator.mediaDevices / getUserMedia to secure contexts.
- * When Orknux Client connects to a LAN server over plain http://, treat that
- * configured origin as secure before the app is ready so microphone recording works.
+ * The plain-http server this app is connected to, named as secure so that its pages have a microphone
+ * (permissions.js). Read here because Chromium takes the switch only before the app is ready; a server chosen later
+ * is what start() starts again for.
  */
-if (isClient) {
-  const bootSettings = readSettings(data);
-  if (bootSettings.server) {
-    try {
-      const origin = new URL(bootSettings.server).origin;
-      if (origin.startsWith('http://')) {
-        app.commandLine.appendSwitch('unsafely-treat-insecure-origin-as-secure', origin);
-      }
-    } catch {
-      // Malformed saved URL; connection() will ask again.
-    }
-  }
-}
+const trusted = isClient ? plainOrigin(readSettings(data).server) : null;
+if (trusted !== null) app.commandLine.appendSwitch('unsafely-treat-insecure-origin-as-secure', trusted);
+/** Said on the command line by a start that is that second one, so there is never a third. */
+const STARTED_AGAIN = '--orknux-started-again';
 
 /** The tray's Mute notifications, kept beside the data so a restart keeps quiet too. */
 const mutedFile = path.join(data, '.notifications-muted');
@@ -208,24 +200,10 @@ function show(chosen) {
 
 async function start() {
   Menu.setApplicationMenu(null);
-  const allowedOrigin = (url) => {
-    if (!url) return false;
-    return classify(url, port()).kind === 'ours';
-  };
-  const allowedPermissions = new Set(['media', 'notifications', 'clipboard-read', 'clipboard-sanitized-write', 'fullscreen']);
-  session.defaultSession.setPermissionCheckHandler((wc, permission, requestingOrigin) => {
-    if (!allowedPermissions.has(permission)) return false;
-    const url = requestingOrigin || wc?.getURL() || '';
-    return allowedOrigin(url);
-  });
-  session.defaultSession.setPermissionRequestHandler((wc, permission, callback, details) => {
-    if (!allowedPermissions.has(permission)) {
-      callback(false);
-      return;
-    }
-    const url = details?.requestingUrl || wc?.getURL() || '';
-    callback(allowedOrigin(url));
-  });
+  session.defaultSession.setPermissionCheckHandler((wc, permission, origin, details) =>
+    permitted(permission, origin || wc?.getURL(), ourPort(), [details?.mediaType]));
+  session.defaultSession.setPermissionRequestHandler((wc, permission, answer, details) =>
+    answer(permitted(permission, details?.requestingUrl || wc?.getURL(), ourPort(), details?.mediaTypes)));
   fs.mkdirSync(data, { recursive: true });
   log = new Log(path.join(data, 'logs'));
   log.note(`Orknux desktop ${app.getVersion()} starting; data at ${data}; jar updates ${selfUpdate ? 'on' : 'off'}, package updates ${packageUpdates ? 'on' : 'off'}`);
@@ -235,6 +213,14 @@ async function start() {
   const settings = readSettings(data);
   if (isClient) {
     remote = await connection(settings);
+    if (needsRestart(remote, trusted, process.argv.includes(STARTED_AGAIN))) {
+      // The address that answered, which is not always the one typed: the next start has to name this one.
+      writeConnection(data, 'client', remote);
+      log.note(`starting again so that ${remote} has a microphone`);
+      app.relaunch({ args: process.argv.slice(1).concat(STARTED_AGAIN) });
+      quit();
+      return;
+    }
     home = remote;
     title = `${APP_NAME} — ${new URL(remote).host}`;
     keepSignedIn(session.defaultSession, remote);
