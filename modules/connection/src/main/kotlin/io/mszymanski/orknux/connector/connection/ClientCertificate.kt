@@ -121,6 +121,33 @@ data class ClientCertificate(
 
         private fun failure(reason: String): Result<ClientCertificate> = Result.failure(IllegalArgumentException(reason))
 
+        /**
+         * An RSA private key on its own, as pasted - the `.pem` GitHub hands out
+         * for an App, which is PKCS#1 (`BEGIN RSA PRIVATE KEY`), or the same key
+         * converted to PKCS#8. Read by the same rules as a certificate's key,
+         * line breaks lost in a one-line box included; or why it cannot be, as
+         * a sentence. Issue #79.
+         */
+        fun rsaPrivateKey(pem: String): Result<java.security.interfaces.RSAPrivateKey> {
+            val blocks = BLOCK.findAll(pem).map { it.groupValues[1] to it.groupValues[2] }.filter { it.first.endsWith("PRIVATE KEY") }.toList()
+            fun refused(why: String) = Result.failure<java.security.interfaces.RSAPrivateKey>(IllegalArgumentException(why))
+            if (blocks.isEmpty()) return refused("it is not a PEM private key; paste the whole .pem file GitHub gave, BEGIN RSA PRIVATE KEY to its END line")
+            if (blocks.size > 1) return refused("there is more than one private key; paste only the App's")
+            val (kind, body) = blocks.single()
+            if (kind == "ENCRYPTED PRIVATE KEY" || "Proc-Type: 4,ENCRYPTED" in body) {
+                return refused("the private key is protected by a passphrase; GitHub's is not - paste the .pem as downloaded")
+            }
+            val der = decoded(body) ?: return refused("the private key is not readable PEM")
+            val pkcs8 = when (kind) {
+                "PRIVATE KEY" -> der
+                "RSA PRIVATE KEY" -> wrapped(RSA_ALGORITHM, der)
+                else -> return refused("$kind is not an RSA key; a GitHub App's key is RSA")
+            }
+            val key = privateKey("RSA", pkcs8) as? java.security.interfaces.RSAPrivateKey
+                ?: return refused("the private key is not an RSA key; a GitHub App's key is RSA")
+            return Result.success(key)
+        }
+
         /** PKCS#8 under a passphrase - PBES2 as openssl writes it today, or an older PBE scheme - opened, or null on a wrong one. */
         private fun openedPkcs8(der: ByteArray, password: String): ByteArray? = runCatching {
             val info = javax.crypto.EncryptedPrivateKeyInfo(der)

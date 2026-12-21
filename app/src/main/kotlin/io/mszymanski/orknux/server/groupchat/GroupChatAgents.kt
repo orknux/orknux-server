@@ -150,9 +150,11 @@ class GroupChatAgents(
      * whether to, and a [woken] one answers although the thread's last line is
      * its own - what it is answering is in its session's inbox, not the thread.
      * [thread] is the message whose thread it was asked in, or null for the
-     * channel itself: it reads that thread and answers there.
+     * channel itself: it reads that thread and answers there. [replied] is one named only by
+     * a reply quoting it, with no @: it answers, and nothing is posted meanwhile for it - "On it" under
+     * a remark asks who gave it a job (alice, rc.26).
      */
-    private data class Ask(val named: Boolean, val woken: Boolean = false, val thread: Int? = null)
+    private data class Ask(val named: Boolean, val woken: Boolean = false, val thread: Int? = null, val replied: Boolean = false)
 
     /**
      * Which line an agent waits in: [NAMED] for one named with @, [OPEN] for
@@ -264,9 +266,9 @@ class GroupChatAgents(
         val groupAsked = said.groupMention != null && channel.groupMentionsAskAgents
         val reachedAgents = if (groupAsked) said.reached.mapNotNull { it.agentId }.toSet() else emptySet()
         val groupNotForAgents = said.groupMention != null && !channel.groupMentionsAskAgents
-        val mentioned = GroupChats.mentioned(said.content, named.map { it?.name.orEmpty() }) +
-            agentMembers.indices.filter { quoted != null && agentMembers[it].agentId == quoted } +
+        val addressed = GroupChats.mentioned(said.content, named.map { it?.name.orEmpty() }) +
             agentMembers.indices.filter { agentMembers[it].agentId in reachedAgents }
+        val mentioned = addressed + agentMembers.indices.filter { quoted != null && agentMembers[it].agentId == quoted }
         val fromPerson = said.userId != null
         synchronized(round) {
             val before = round.queue.keys.toList()
@@ -281,7 +283,10 @@ class GroupChatAgents(
                 when {
                     at in mentioned && fromPerson -> {
                         round.stopped -= agentId
-                        round.queue[agentId] = Ask(named = true, woken = round.queue[agentId]?.woken == true, thread = said.parentIndex)
+                        // A reply after an @ still waiting does not take the job's acknowledgement away.
+                        val waiting = round.queue[agentId]
+                        val replied = at !in addressed && !(waiting?.named == true && !waiting.replied)
+                        round.queue[agentId] = Ask(named = true, woken = waiting?.woken == true, thread = said.parentIndex, replied = replied)
                     }
                     at in mentioned -> {
                         // An agent naming an agent spends the allowance; at nought it is not woken.
@@ -331,7 +336,7 @@ class GroupChatAgents(
         val round = round(groupId)
         synchronized(round) {
             val fresh = agentId !in round.queue
-            round.queue[agentId] = Ask(named = round.queue[agentId]?.named == true, woken = true, thread = round.queue[agentId]?.thread)
+            round.queue[agentId] = Ask(named = round.queue[agentId]?.named == true, woken = true, thread = round.queue[agentId]?.thread, replied = round.queue[agentId]?.replied == true)
             if (fresh) tellQueue(groupId, round)
             startIdle(groupId, round)
         }
@@ -616,14 +621,14 @@ class GroupChatAgents(
     }
 
     /**
-     * The floor under an agent that does not acknowledge a job itself: when a turn that was asked something has
+     * The floor under an agent that does not acknowledge a job itself: when a turn that was asked something with @ has
      * said nothing in the channel for [Tunable.GROUP_CHAT_ACK_SECONDS], the server says one line for it, in the
      * thread of the message it is answering, with the task's link where the turn has started one. Until then the
      * page showed only "is working" - for as long as the turn lasted. Cancelled when the turn ends.
      */
     private fun scheduleAcknowledgement(groupId: Long, agent: Agent, working: Working, ask: Ask): java.util.concurrent.ScheduledFuture<*>? {
         val seconds = tuning[Tunable.GROUP_CHAT_ACK_SECONDS]
-        if (seconds <= 0 || !ask.named || working.asked == null) return null
+        if (seconds <= 0 || !ask.named || ask.replied || working.asked == null) return null
         return acknowledger.schedule({
             runCatching {
                 synchronized(working) {

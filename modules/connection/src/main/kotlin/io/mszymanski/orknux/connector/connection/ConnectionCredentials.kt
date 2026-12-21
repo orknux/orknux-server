@@ -22,7 +22,14 @@ import org.springframework.stereotype.Component
  * `.credential`.
  */
 @Component
-class ConnectionCredentials(private val references: SecretReferences) {
+class ConnectionCredentials(
+    private val references: SecretReferences,
+    /**
+     * Mints a GitHub App connection's installation token; null only where a
+     * test builds this by hand for connections that are never an App.
+     */
+    private val githubApps: GithubAppTokens? = null,
+) {
 
     /** The bot token, API credential or mail password this connection holds. */
     fun secretOf(connection: WorkspaceConnection): HeldCredential =
@@ -62,9 +69,56 @@ class ConnectionCredentials(private val references: SecretReferences) {
     fun target(connection: WorkspaceConnection): ConnectionTarget = ConnectionTarget(
         url = connection.effectiveUrl,
         authType = connection.authType,
-        secret = secretOf(connection).credential,
+        secret = if (connection.authType == AuthType.GITHUB_APP) installationTokenOrNull(connection) else secretOf(connection).credential,
         headers = headersOf(connection),
     )
+
+    /**
+     * The bearer token a request through this connection is sent with: the
+     * stored one for [AuthType.BEARER_TOKEN], a minted installation token for
+     * [AuthType.GITHUB_APP], and null for anything else or where there is none.
+     * Throws [GithubAppException] when an App's token cannot be had, so a
+     * caller that can say why does.
+     */
+    fun bearerTokenOf(connection: WorkspaceConnection): String? = when (connection.authType) {
+        AuthType.BEARER_TOKEN -> secretOf(connection).credential?.takeIf { it.isNotBlank() }
+        AuthType.GITHUB_APP -> installationToken(connection).value
+        else -> null
+    }
+
+    /**
+     * A [AuthType.GITHUB_APP] connection as the token minter reads it - its key
+     * read now like every credential - or null while it is not one.
+     */
+    fun githubApp(connection: WorkspaceConnection): GithubApp? {
+        if (connection.authType != AuthType.GITHUB_APP) return null
+        return GithubApp(
+            connectionId = connection.id,
+            apiUrl = connection.effectiveUrl,
+            appId = connection.clientId?.trim().orEmpty(),
+            installationId = connection.installationId?.trim().orEmpty(),
+            privateKey = secretOf(connection),
+        )
+    }
+
+    /** The installation token an App connection acts with now; [GithubAppException] says why there is none. */
+    fun installationToken(connection: WorkspaceConnection): GithubAppToken {
+        val app = githubApp(connection) ?: throw GithubAppException("${connection.name} is not a GitHub App connection")
+        val tokens = githubApps ?: throw GithubAppException("GitHub App tokens are not available here")
+        return tokens.token(app)
+    }
+
+    /**
+     * The same, as [target] wants it: a token that cannot be minted is left out
+     * like any credential that cannot be produced, and the far end's 401 then
+     * says so. Logged, since that 401 does not say why.
+     */
+    private fun installationTokenOrNull(connection: WorkspaceConnection): String? = try {
+        installationToken(connection).value
+    } catch (refused: GithubAppException) {
+        log.warn("Connection {} (workspace {}) has no GitHub App token: {}", connection.name, connection.workspaceId, refused.message)
+        null
+    }
 
     /**
      * A connection's headers with each reference read now, so a rotated value
@@ -159,6 +213,8 @@ class ConnectionCredentials(private val references: SecretReferences) {
         return TeamsAppCredentials(clientId, tenantId, secretOf(connection))
     }
 }
+
+private val log = org.slf4j.LoggerFactory.getLogger(ConnectionCredentials::class.java)
 
 /** A Reddit app's client id, and its secret as it was read. */
 data class RedditAppCredentials(val clientId: String, val secret: HeldCredential)

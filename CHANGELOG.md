@@ -23,6 +23,9 @@ have failed.
 - **Search a channel:** a search box in the channel's header - Ctrl+F (Cmd+F) opens it, Escape closes it - finds messages by their words or their author, thread replies included, and jumps to one. `searchGroupChatMessages` for a script and `orknux_channel_search` for an agent.
 - **Unpublish a template:** a template published to the marketplace links to its page on orknux.ai, where it is taken down.
 - **Edit a template where it is:** Admin → Templates → a template → *Open in editor* shows what it holds as JSON, editable; JSON that does not read is said so, and Save Changes writes the edit into the template, as choosing a file does.
+- **Run an action from an automation:** a project's automation step can be one of the workspace's own actions, chosen by name from *And then…*, with a field for each thing the action takes. `orknux_*` tools can write such a rule too.
+- **A connection that signs in as a GitHub App (#79):** an HTTP connection's auth type may be *GitHub App* - the App ID, the Installation ID and the App's private key (PEM, encrypted, or a workspace secret) - and every request through it carries a one-hour installation access token the server mints and refreshes itself, scoped to the repositories the App is installed on, instead of a personal access token that sees everything its owner does. Agents' HTTP tools, automations, plugins and a box's `git push` through the box git proxy all use it; the token and the key never enter a box. *Test* mints a token and names the account it reached; a key GitHub refuses is said in words and not retried. How to create the App and which permissions to give it: docs/reference.md, *GitHub as an App*.
+
 - **What changed on an issue reads among its comments:** a status moved, a label added, the issue handed on, appear as one line each between the comments they happened between - on the issue's page and in a board's issue panel. The History tab keeps the full record.
 - **A board exports and imports as itself:** the board's Export menu has *Board definition (.json)* beside CSV and Excel - its name, query, project, columns and card order - and *Import board*, beside + New board, makes it again from that file, in the project open (statuses it names that the workspace lacks are added, by an administrator). `issueBoardDefinition` and `importIssueBoard` for a script.
 
@@ -98,6 +101,8 @@ have failed.
 
 ### 🐛 Fixed
 
+- **"On it" only for a job:** the line Orknux posts for an agent that takes a while to answer in a channel follows an @mention, and no longer a plain reply to one of its messages.
+- **Attach files in a thread:** the thread's box takes pictures and files - picked with +, pasted or dropped - as the channel's does.
 - **The microphone works in Orknux Client** on a server reached over plain http, as one on a local network usually is. The app starts itself again once after the first connection to such a server. A page of the server may record sound, notify and use the clipboard; the camera is refused.
 - Orknux Client's window says "Orknux Client" and the server it is on, not "Orknux".
 - A project's page has Issues, Automation and Settings; its boards are opened, and made with + New board, from Boards in the Issues menu. + New board and Import board are set apart from the boards beside them, and + New issue sits at the top right of a project's Issues.

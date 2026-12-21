@@ -32,6 +32,8 @@ class WorkspaceConnectionService(
     /** Reddit, asked for a token with a Reddit connection's app, for Test. */
     private val reddit: RedditApi,
     private val teams: TeamsBot,
+    /** A GitHub App's token minter, for its Test. Issue #79. */
+    private val githubApps: GithubAppTokens,
     /** An SMS gateway's Test: a bind and an unbind. */
     private val sms: SmppMessages,
     private val events: ApplicationEventPublisher,
@@ -143,8 +145,9 @@ class WorkspaceConnectionService(
                 smtpFrom = input.smtpFrom?.trim()?.ifEmpty { null },
                 smtpSecurity = input.smtpSecurity ?: defaultSecurity(input.type),
                 mailFolder = folderGiven(input.type, input.mailFolder),
-                clientId = clientIdGiven(input.type, input.clientId),
+                clientId = clientIdGiven(input.type, input.clientId, input.authType),
                 tenantId = tenantIdGiven(input.type, input.tenantId),
+                installationId = installationIdGiven(input.type, input.installationId, input.authType),
                 headers = referencedHeaders(input.workspaceId, input.headers.orEmpty()),
                 pluginFields = if (pluginType == null) mutableListOf() else input.pluginFields.orEmpty().toConnectionFields(),
             ),
@@ -190,6 +193,7 @@ class WorkspaceConnectionService(
                 mailFolder = held.mailFolder,
                 clientId = held.clientId,
                 tenantId = held.tenantId,
+                installationId = held.installationId,
                 headers = held.headers.map { HttpHeader(it.name, it.value, it.variableId) }.toMutableList(),
                 pluginFields = held.pluginFields.map { ConnectionField(it.name, it.value) }.toMutableList(),
             ).also {
@@ -222,6 +226,8 @@ class WorkspaceConnectionService(
         applyUpdate(connection, input)
         // Whatever the last probe found described the old configuration.
         connection.forgetLastCheck()
+        // And a token minted with the old App, installation or key is not this connection's any more.
+        githubApps.forget(id)
 
         events.publishEvent(WorkspaceConnectionSaved(id))
         return view(connection)
@@ -272,6 +278,7 @@ class WorkspaceConnectionService(
             input.description?.let { connection.description = it.described() }
         }
 
+        val signedInAsApp = connection.authType == AuthType.GITHUB_APP
         input.authType?.let { connection.authType = it }
         input.urlOverride?.let { connection.urlOverride = typedUrl(connection.type, it).ifEmpty { null } }
         input.grantNewAgents?.let { connection.grantNewAgents = it }
@@ -388,8 +395,9 @@ class WorkspaceConnectionService(
         // Null leaves it as it is; an empty one goes back to the inbox.
         input.mailFolder?.let { connection.mailFolder = folderGiven(connection.type, it) }
         // Null leaves it as it is; an empty one takes it off.
-        input.clientId?.let { connection.clientId = clientIdGiven(connection.type, it) }
+        input.clientId?.let { connection.clientId = clientIdGiven(connection.type, it, connection.authType) }
         input.tenantId?.let { connection.tenantId = tenantIdGiven(connection.type, it) }
+        input.installationId?.let { connection.installationId = installationIdGiven(connection.type, it, connection.authType) }
         input.headers?.let { connection.headers = referencedHeaders(connection.workspaceId, it) }
         input.pluginFields?.let { connection.pluginFields = if (connection.pluginType == null) mutableListOf() else it.toConnectionFields() }
         // Last, so that neither a URL in the input nor a type changed by this
@@ -403,6 +411,14 @@ class WorkspaceConnectionService(
         if (connection.type == ConnectionType.REDDIT) {
             connection.url = REDDIT_API_URL
             connection.authType = AuthType.NONE
+        }
+        // An installation belongs to an App: a connection that no longer signs in as one keeps no installation id.
+        if (connection.authType != AuthType.GITHUB_APP) connection.installationId = null
+        // Nor its credential: a private key left behind would be sent to the far end as the bearer token, and a
+        // token left behind is no key. One given in this same call is the new way's own, and stays.
+        if (signedInAsApp != (connection.authType == AuthType.GITHUB_APP) && secretVariable == null && ownSecret == null) {
+            connection.secret = null
+            connection.secretVariableId = null
         }
     }
 
@@ -435,6 +451,7 @@ class WorkspaceConnectionService(
             connection.smtpPort = null
             connection.clientId = null
             connection.tenantId = null
+            connection.installationId = null
             connection.urlOverride = null
             connection.headers = mutableListOf()
             connection.forgetLastCheck()
@@ -507,8 +524,9 @@ class WorkspaceConnectionService(
             smtpFrom = input.smtpFrom?.trim()?.ifEmpty { null },
             smtpSecurity = input.smtpSecurity ?: defaultSecurity(input.type),
             mailFolder = folderGiven(input.type, input.mailFolder),
-            clientId = clientIdGiven(input.type, input.clientId),
+            clientId = clientIdGiven(input.type, input.clientId, input.authType),
             tenantId = tenantIdGiven(input.type, input.tenantId),
+            installationId = installationIdGiven(input.type, input.installationId, input.authType),
             headers = referencedHeaders(input.workspaceId, input.headers.orEmpty()),
             pluginFields = if (pluginType == null) mutableListOf() else input.pluginFields.orEmpty().toConnectionFields(),
         )
@@ -536,6 +554,9 @@ class WorkspaceConnectionService(
         } else if (connection.type == ConnectionType.TEAMS) {
             // Asks the bot's tenant for a token: the app id, the tenant and the secret have to agree.
             teams.check(connection)
+        } else if (connection.authType == AuthType.GITHUB_APP) {
+            // Mints an installation token and says which account the installation is on. Issue #79.
+            githubApps.check(requireNotNull(credentials.githubApp(connection)))
         } else {
             connection.pluginType?.let { pluginChecks.ifAvailable?.check(connection, asTyped) }
                 ?: probe.check(credentials.target(connection), connection.type)
@@ -664,8 +685,14 @@ internal fun fixedUrl(type: ConnectionType): String? = when (type) {
 }
 
 /** An app's client id as it is kept: only on REDDIT and TEAMS, trimmed, and nothing rather than blank. */
-private fun clientIdGiven(type: ConnectionType, clientId: String?): String? =
-    clientId?.trim()?.takeIf { (type == ConnectionType.REDDIT || type == ConnectionType.TEAMS) && it.isNotEmpty() }?.take(200)
+private fun clientIdGiven(type: ConnectionType, clientId: String?, authType: AuthType? = null): String? =
+    clientId?.trim()?.takeIf {
+        (type == ConnectionType.REDDIT || type == ConnectionType.TEAMS || (type == ConnectionType.HTTP && authType == AuthType.GITHUB_APP)) && it.isNotEmpty()
+    }?.take(200)
+
+/** A GitHub App connection's installation id; kept only on an HTTP connection signing in as an App. Issue #79. */
+private fun installationIdGiven(type: ConnectionType, installationId: String?, authType: AuthType?): String? =
+    installationId?.trim()?.takeIf { type == ConnectionType.HTTP && authType == AuthType.GITHUB_APP && it.isNotEmpty() }?.take(32)
 
 /** A Teams bot's tenant as it is kept: only on TEAMS, trimmed, and nothing rather than blank. */
 private fun tenantIdGiven(type: ConnectionType, tenantId: String?): String? =
@@ -742,6 +769,8 @@ data class CreateWorkspaceConnectionInput(
     val clientId: String? = null,
     /** A Teams bot's directory. */
     val tenantId: String? = null,
+    /** A GitHub App connection's installation id; its App id arrives as [clientId] and its private key as [secret]. */
+    val installationId: String? = null,
     val headers: List<HttpHeaderInput>? = null,
     /** Whether new agents start with it granted; null is no. */
     val grantNewAgents: Boolean? = null,
@@ -813,6 +842,8 @@ data class UpdateWorkspaceConnectionInput(
     val clientId: String? = null,
     /** A Teams bot's directory. Null leaves it as it is; empty takes it off. */
     val tenantId: String? = null,
+    /** A GitHub App connection's installation id. Null leaves it as it is; empty takes it off. */
+    val installationId: String? = null,
     val headers: List<HttpHeaderInput>? = null,
     /** Null leaves them as they are; a list replaces them all. */
     val pluginFields: List<ConnectionFieldInput>? = null,
@@ -926,6 +957,8 @@ data class WorkspaceConnectionView(
     val clientId: String?,
     /** A Teams bot's directory; null on any other type. */
     val tenantId: String? = null,
+    /** A GitHub App connection's installation id; null on any other. */
+    val installationId: String? = null,
     val status: ConnectionStatus,
     /** What the last probe reported, for the settings screen. */
     val lastCheckMessage: String?,
@@ -1005,6 +1038,7 @@ data class WorkspaceConnectionView(
         mailFolder = if (connection.type == ConnectionType.IMAP) connection.mailFolder ?: INBOX else null,
         clientId = connection.clientId,
         tenantId = connection.tenantId,
+        installationId = connection.installationId,
         status = connection.status,
         lastCheckMessage = connection.lastCheckMessage,
         lastCheckedAt = connection.lastCheckedAt?.format(DateTimeFormatter.ISO_OFFSET_DATE_TIME),
