@@ -97,7 +97,7 @@ have failed.
 
 ### 🐛 Fixed
 
-- A project's page has Issues, Automation and Settings; its boards are opened from Boards in the Issues menu. + New board and Import board are set apart from the boards beside them, and + New issue sits at the top right of a project's Issues.
+- A project's page has Issues, Automation and Settings; its boards are opened, and made with + New board, from Boards in the Issues menu. + New board and Import board are set apart from the boards beside them, and + New issue sits at the top right of a project's Issues.
 - Drop-down lists draw their chosen value at the size of the fields beside them.
 - A reply in a thread has its reaction button below it, as a message of the channel does.
 - A task's progress may go down where its note says why; it used to keep a higher number than the work had reached.
