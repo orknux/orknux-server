@@ -19,7 +19,7 @@ have failed.
 
 ### ✨ Added
 
-- **Notifications beside your chats:** the chat page's side list has two tabs, Chats and Notifications; the second lists what the bell holds and opens it.
+- **Notifications beside your chats:** the chat page's side list has two tabs, Chats and Notifications; the second lists what the bell holds and opens it. It shows all of them or only the unread, and remembers which.
 - **Search a channel:** a search box in the channel's header - Ctrl+F (Cmd+F) opens it, Escape closes it - finds messages by their words or their author, thread replies included, and jumps to one. `searchGroupChatMessages` for a script and `orknux_channel_search` for an agent.
 - **Unpublish a template:** a template published to the marketplace links to its page on orknux.ai, where it is taken down.
 - **Edit a template where it is:** Admin → Templates → a template → *Open in editor* shows what it holds as JSON, editable; JSON that does not read is said so, and Save Changes writes the edit into the template, as choosing a file does.
@@ -102,6 +102,7 @@ have failed.
 
 ### 🐛 Fixed
 
+- **Seen by opens below the message:** the list of who has read a message in a channel no longer covers the message.
 - **Attach files in a thread:** the thread's box takes pictures and files - picked with +, pasted or dropped - as the channel's does.
 - **The microphone works in Orknux Client** on a server reached over plain http, as one on a local network usually is. The app starts itself again once after the first connection to such a server. A page of the server may record sound, notify and use the clipboard; the camera is refused.
 - Orknux Client's window says "Orknux Client" and the server it is on, not "Orknux".
