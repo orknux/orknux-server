@@ -801,6 +801,8 @@ function createWindow(url, { bounds = null, initialTab = null } = {}) {
     webPreferences: { ...PAGE_PREFERENCES, preload: path.join(__dirname, 'tabs-preload.js') },
   });
   if (state.maximized) created.maximize();
+  // tabs.html has a static <title>Orknux</title>; keep the window title set for this app (e.g. "Orknux Client — host").
+  created.on('page-title-updated', (event) => event.preventDefault());
   windowState.track(created, data);
   const tabs = new Tabs(created, {
     webPreferences: PAGE_PREFERENCES,
