@@ -161,6 +161,8 @@ have failed.
 - **A channel opened with nothing focused:** the cursor goes to its message box, as a chat's does.
 - **The Preferences page drew its title as a third column** on a wide window; it is above the menu again.
 - **A session's Export dialog could lose its scratchpads**, and what was ticked, when a background refresh of the list failed.
+- **A session's Export dialog opened before its scratchpads had loaded** ticks them when they arrive. They came unticked, and Download stayed disabled.
+- **A long host name no longer pushes the MCP call history out of its card.**
 - **"Waiting for …" in a chat now moves**, so a wait reads as something happening.
 - **A board's sideways scrollbar sat under its tallest column:** the row of columns fills the board's panel, so the scrollbar is at the panel's bottom.
 - **Installing a library from the registry left no audit entry:** Admin -> Libraries' install now writes one ("Library slugs installed from the registry as slugs@1.2.3").
