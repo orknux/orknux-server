@@ -17,6 +17,9 @@ have failed.
 
 ## Unreleased
 
+### 🔧 Changed
+- **A merged pull request no longer closes its issue:** an issue in Review whose pull requests have all merged gets one comment naming them ("Merged: orknux-server #24") and stays in Review. Closed is for whoever tests the change; an issue reopened after a merge is no longer closed again ten minutes later. Nothing to do on upgrade; issues it already closed stay closed.
+
 ### 🐛 Fixed
 
 - **Security updates in the server:** jsoup 1.23.2 (memory exhaustion through deeply nested XML; a cleaner that could let markup through), Guava 33.7.2 (memory exhaustion while deserializing), PlantUML 1.2026.0 (script in an interactive attribute of a GraphViz diagram). Nothing to do on upgrade.

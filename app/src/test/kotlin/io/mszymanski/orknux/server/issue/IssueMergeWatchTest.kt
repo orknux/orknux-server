@@ -24,7 +24,7 @@ import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.CopyOnWriteArrayList
 
 /**
- * An issue in Review closes itself when its pull requests merge (#54).
+ * An issue in Review says when its pull requests merge (#54), and is never moved by it.
  *
  * GitHub is stood in for by a server on loopback that answers
  * `/repos/{owner}/{repo}/pulls/{n}` from a table the test fills, and the workspace's
@@ -96,30 +96,46 @@ class IssueMergeWatchTest(
         connections.deleteAll(connections.findAll().filter { it.workspaceId == workspaceId })
     }
 
-    /** Every pull request merged: Closed, with a comment naming them, and the trail a person's change leaves. */
+    /**
+     * Every pull request merged: a comment naming them, and the issue stays in Review.
+     * Closed is the tester's to give, after they have seen the change work.
+     */
     @Test
-    fun `all merged closes the issue and names them`() {
+    fun `all merged names them and leaves the issue where it is`() {
         val issue = inReview("Its task delivered pull requests: https://github.com/orknux/orknux-server/pull/24, https://github.com/orknux/orknux-ui/pull/16.")
         merged("orknux/orknux-server/24")
         merged("orknux/orknux-ui/16")
 
-        assertThat(watch.check(requireNotNull(issue.id))).isEqualTo(IssueMergeWatch.Outcome.CLOSED)
+        assertThat(watch.check(requireNotNull(issue.id))).isEqualTo(IssueMergeWatch.Outcome.SAID_MERGED)
 
         val after = reloaded(issue)
-        assertThat(after.status).isEqualTo(IssueStatuses.CLOSED)
+        assertThat(after.status).isEqualTo(IssueStatuses.REVIEW)
         assertThat(after.comments.last().content).isEqualTo("Merged: orknux-server #24, orknux-ui #16")
-        assertThat(history.findByIssueIdOrderByAtAscIdAsc(requireNotNull(issue.id)).filter { it.kind == IssueEventKind.STATUS }.map { it.was to it.became })
-            .containsExactly(IssueStatuses.REVIEW to IssueStatuses.CLOSED)
-        assertThat(audit.findAll().map { it.message }).contains("Issue #${issue.number} closed")
+        assertThat(history.findByIssueIdOrderByAtAscIdAsc(requireNotNull(issue.id)).filter { it.kind == IssueEventKind.STATUS }).isEmpty()
         assertThat(news.findAll().filter { it.issueId == issue.id }.map { it.kind })
-            .contains(IssueNewsKind.STATUS, IssueNewsKind.COMMENT)
+            .contains(IssueNewsKind.COMMENT).doesNotContain(IssueNewsKind.STATUS)
         // Read through the connection's credential.
         assertThat(asked).allMatch { it.endsWith("Bearer ghp-test") }
     }
 
+    /** Said once: the next checks find the words already there, and an issue moved back to Review stays there. */
+    @Test
+    fun `merged is said once however often it is checked`() {
+        val issue = inReview("PR: https://github.com/orknux/orknux-server/pull/24")
+        merged("orknux/orknux-server/24")
+
+        assertThat(watch.check(requireNotNull(issue.id))).isEqualTo(IssueMergeWatch.Outcome.SAID_MERGED)
+        assertThat(watch.check(requireNotNull(issue.id))).isEqualTo(IssueMergeWatch.Outcome.LEFT)
+        assertThat(watch.sweep()).isEqualTo(0)
+
+        val after = reloaded(issue)
+        assertThat(after.status).isEqualTo(IssueStatuses.REVIEW)
+        assertThat(after.comments.map { it.content }.filter { it.startsWith("Merged") }).hasSize(1)
+    }
+
     /** The links on the issue count as well as the thread, and the sweep finds the issue by its status. */
     @Test
-    fun `a pull request on the issue's links is read too, and the sweep closes the issue`() {
+    fun `a pull request on the issue's links is read too, and the sweep says they merged`() {
         val issue = inReview("Its task delivered pull requests: https://github.com/orknux/orknux-server/pull/24.")
         links.save(IssueLink(issueId = requireNotNull(issue.id), url = "https://github.com/orknux/orknux-ui/pull/16", addedBy = "alice"))
         merged("orknux/orknux-server/24")
@@ -130,7 +146,7 @@ class IssueMergeWatchTest(
 
         merged("orknux/orknux-ui/16")
         assertThat(watch.sweep()).isEqualTo(1)
-        assertThat(reloaded(issue).status).isEqualTo(IssueStatuses.CLOSED)
+        assertThat(reloaded(issue).status).isEqualTo(IssueStatuses.REVIEW)
         assertThat(reloaded(issue).comments.last().content).isEqualTo("Merged: orknux-server #24, orknux-ui #16")
     }
 
@@ -236,8 +252,9 @@ class IssueMergeWatchTest(
 
         assertThat(watch.onPullRequest(PullRequestRef("orknux", "orknux-server", 24))).isEqualTo(1)
 
-        assertThat(reloaded(named).status).isEqualTo(IssueStatuses.CLOSED)
-        assertThat(reloaded(other).status).isEqualTo(IssueStatuses.REVIEW)
+        assertThat(reloaded(named).status).isEqualTo(IssueStatuses.REVIEW)
+        assertThat(reloaded(named).comments.last().content).startsWith("Merged:")
+        assertThat(reloaded(other).comments.map { it.content }).noneMatch { it.startsWith("Merged") }
         assertThat(asked).containsExactly("GET /repos/orknux/orknux-server/pulls/24 Bearer ghp-test")
     }
 
@@ -256,8 +273,9 @@ class IssueMergeWatchTest(
 
         watch.heardOf(mapOf("X-GitHub-Event" to "pull_request"), body)
         val until = System.currentTimeMillis() + 10_000
-        while (reloaded(issue).status != IssueStatuses.CLOSED && System.currentTimeMillis() < until) Thread.sleep(100)
-        assertThat(reloaded(issue).status).isEqualTo(IssueStatuses.CLOSED)
+        while (reloaded(issue).comments.none { it.content.startsWith("Merged:") } && System.currentTimeMillis() < until) Thread.sleep(100)
+        assertThat(reloaded(issue).comments.map { it.content }).anyMatch { it.startsWith("Merged:") }
+        assertThat(reloaded(issue).status).isEqualTo(IssueStatuses.REVIEW)
     }
 
     @Test
