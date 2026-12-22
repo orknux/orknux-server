@@ -817,32 +817,35 @@ class TaskLoop(
         val limit = tuning[Tunable.TASK_REPEAT_LIMIT]
         if (limit <= 0) return 0
 
-        val tail = sessionEvents.latest(
-            session,
-            PROGRESS_KINDS,
-            PageRequest.of(0, (limit.toLong() * 4L).coerceIn(1L, 200L).toInt()),
-        )
         var target: String? = null
         var streak = 0
-        for (event in tail) {
-            when (event.kind) {
-                LlmSessionEventKind.TOOL, LlmSessionEventKind.NOTE -> break
-                LlmSessionEventKind.USER -> if (event.actor != TASK) break
-                LlmSessionEventKind.AGENT -> {
-                    val normalized = normalizeRepeatText(event.content)
-                    if (target == null) {
-                        target = normalized
-                        streak = 1
-                    } else if (normalized == target) {
-                        streak += 1
-                    } else {
-                        break
+        var page = 0
+        while (true) {
+            val tail = sessionEvents.latest(session, PROGRESS_KINDS, PageRequest.of(page, REPEAT_SCAN_PAGE))
+            if (tail.isEmpty()) break
+            for (event in tail) {
+                when (event.kind) {
+                    LlmSessionEventKind.TOOL, LlmSessionEventKind.NOTE -> return 0
+                    LlmSessionEventKind.USER -> if (event.actor != TASK) return 0
+                    LlmSessionEventKind.AGENT -> {
+                        val normalized = normalizeRepeatText(event.content)
+                        if (target == null) {
+                            target = normalized
+                            streak = 1
+                        } else if (normalized == target) {
+                            streak += 1
+                        } else {
+                            return 0
+                        }
+                        if (streak >= limit) return streak
                     }
+                    else -> Unit
                 }
-                else -> Unit
             }
+            if (tail.size < REPEAT_SCAN_PAGE) break
+            page += 1
         }
-        return if (streak >= limit) streak else 0
+        return 0
     }
 
     private fun normalizeRepeatText(text: String?): String =
@@ -943,6 +946,9 @@ class TaskLoop(
             LlmSessionEventKind.NOTE,
             LlmSessionEventKind.USER,
         )
+
+        /** Page size when scanning backwards across turns for repeated answers. */
+        const val REPEAT_SCAN_PAGE = 50
 
         val WHITESPACE = Regex("\\s+")
 

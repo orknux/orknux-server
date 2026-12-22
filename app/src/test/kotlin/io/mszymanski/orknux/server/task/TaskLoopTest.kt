@@ -1185,6 +1185,33 @@ class TaskLoopTest(
         }
     }
 
+    /**
+     * Regression for PR #54 review (#1475): high repeat limits spanning multiple
+     * event pages (>200 events) must still paginate and pause at the configured limit.
+     */
+    @Test
+    fun `a high repeat limit paginates past 200 session events and pauses at the boundary`() {
+        tuning.set(Tunable.TASK_REPEAT_LIMIT, 101, "alice")
+        try {
+            val taskId = taskFor(serve { saying("Still waiting.") }, turns = 200)
+            val task = requireNotNull(tasks.findByIdOrNull(taskId))
+            val session = requireNotNull(task.sessionId)
+            repeat(100) {
+                recorder.agentSaid(session, "Worker", "Still waiting.")
+                recorder.userSaid(session, "task", "Carry on with the task. Call task_done when it is finished.")
+            }
+
+            val turn = loop.advance(taskId)
+            assertThat(turn).isInstanceOf(TaskTurn.Parked::class.java)
+            val paused = requireNotNull(tasks.findByIdOrNull(taskId))
+            assertThat(paused.status).isEqualTo(TaskStatus.WAITING)
+            val open = requests.findFirstByTaskIdAndDecisionIsNullOrderByAskedAtAscIdAsc(taskId)
+            assertThat(open?.asks).contains("101 turns")
+        } finally {
+            tuning.set(Tunable.TASK_REPEAT_LIMIT, null, "alice")
+        }
+    }
+
     @Test
     fun `advancing a task that is over does nothing`() {
         val taskId = taskFor(serve { finishing("Done.") })
