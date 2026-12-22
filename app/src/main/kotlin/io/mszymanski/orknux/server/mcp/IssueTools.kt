@@ -142,6 +142,43 @@ class IssueTools(
         if (node.isNumber) node.asLong() else node.stringValue()?.trim()?.toLongOrNull()
     }.getOrNull()
 
+    /**
+     * Reads a list-shaped parameter (`labels`, `add_labels`, `remove_labels`,
+     * `observers`), accepting comma-separated text, a JSON array of strings, or
+     * a JSON array encoded as text (#95). Returns null when the field is absent
+     * or JSON null; throws [IllegalArgumentException] on invalid value shapes so
+     * callers receive a clear refusal instead of silent ignoring.
+     */
+    private fun items(arguments: String, name: String): List<String>? {
+        val node = runCatching { mapper.readTree(arguments).path(name) }.getOrNull() ?: return null
+        if (node.isMissingNode || node.isNull) return null
+        if (node.isArray) {
+            return node.values().mapNotNull { entry ->
+                if (!entry.isString) {
+                    throw IllegalArgumentException("$name must be comma-separated text or a list of text items")
+                }
+                entry.stringValue().trim().takeIf { it.isNotEmpty() }
+            }
+        }
+        if (node.isString) {
+            val raw = node.stringValue().trim()
+            if (raw.isEmpty()) return null
+            if (raw.startsWith("[")) {
+                val parsed = runCatching { mapper.readTree(raw) }.getOrNull()
+                if (parsed != null && parsed.isArray) {
+                    return parsed.values().mapNotNull { entry ->
+                        if (!entry.isString) {
+                            throw IllegalArgumentException("$name must be comma-separated text or a list of text items")
+                        }
+                        entry.stringValue().trim().takeIf { it.isNotEmpty() }
+                    }
+                }
+            }
+            return raw.split(',').map { it.trim() }.filter { it.isNotEmpty() }
+        }
+        throw IllegalArgumentException("$name must be comma-separated text or a list of text items")
+    }
+
     companion object {
         /**
          * How many issues one answer carries at most.
@@ -243,11 +280,11 @@ class IssueTools(
          * Every one of them, not any: "p1, slack" asks for the urgent Slack
          * issues, not for everything urgent and everything about Slack.
          */
-        val wantedLabels = text(arguments, "labels")
-            ?.split(',')
-            ?.map { it.trim().lowercase() }
-            ?.filter { it.isNotEmpty() }
-            .orEmpty()
+        val wantedLabels = try {
+            items(arguments, "labels")?.map { it.lowercase() }.orEmpty()
+        } catch (bad: IllegalArgumentException) {
+            return refuse(bad.message.orEmpty())
+        }
         val newestFirst = PageRequest.of(0, MANY, Sort.by("number").descending())
 
         val page = issues.findAll(
@@ -432,12 +469,11 @@ class IssueTools(
         val title = text(arguments, "title")?.trim() ?: return refuse("What should the issue be called?")
         tooLong("title", title, TITLE)?.let { return refuse(it) }
 
-        val labels = text(arguments, "labels")
-            ?.split(',')
-            ?.map { it.trim() }
-            ?.filter { it.isNotEmpty() }
-            ?.toMutableSet()
-            ?: mutableSetOf()
+        val labels = try {
+            items(arguments, "labels")?.toMutableSet() ?: mutableSetOf()
+        } catch (bad: IllegalArgumentException) {
+            return refuse(bad.message.orEmpty())
+        }
         labelsTooLong(labels)?.let { return refuse(it) }
 
         /*
@@ -490,11 +526,11 @@ class IssueTools(
             }
         }
 
-        val named = text(arguments, "observers")
-            ?.split(',')
-            ?.map { it.trim() }
-            ?.filter { it.isNotEmpty() }
-            .orEmpty()
+        val named = try {
+            items(arguments, "observers").orEmpty()
+        } catch (bad: IllegalArgumentException) {
+            return refuse(bad.message.orEmpty())
+        }
         val found = named.map { it to observerNamed(scope, it) }
         val missing = found.filter { it.second == null }.map { it.first }
         /*
@@ -781,11 +817,23 @@ class IssueTools(
         text(arguments, "title")?.trim()?.let { given ->
             tooLong("title", given, TITLE)?.let { return refuse(it) }
         }
-        listOf("labels", "add_labels").forEach { field ->
-            text(arguments, field)?.let { given ->
-                labelsTooLong(given.split(',').map { it.trim() }.filter { it.isNotEmpty() })
-                    ?.let { return refuse(it) }
-            }
+        val replaceLabels = try {
+            items(arguments, "labels")
+        } catch (bad: IllegalArgumentException) {
+            return refuse(bad.message.orEmpty())
+        }
+        val addingLabels = try {
+            items(arguments, "add_labels")
+        } catch (bad: IllegalArgumentException) {
+            return refuse(bad.message.orEmpty())
+        }
+        val removingLabels = try {
+            items(arguments, "remove_labels")
+        } catch (bad: IllegalArgumentException) {
+            return refuse(bad.message.orEmpty())
+        }
+        listOfNotNull(replaceLabels, addingLabels).forEach { given ->
+            labelsTooLong(given)?.let { return refuse(it) }
         }
         /*
          * The links, cleaned by the same rule the page's "Add a link" uses and
@@ -852,8 +900,8 @@ class IssueTools(
         text(arguments, "description")?.let { given ->
             held.description = given.trim().takeIf { it.isNotEmpty() }
         }
-        text(arguments, "labels")?.let { given ->
-            held.labels = given.split(',').map { it.trim() }.filter { it.isNotEmpty() }.toMutableSet()
+        replaceLabels?.let { given ->
+            held.labels = given.toMutableSet()
         }
         /*
          * Adding one and taking one away, beside replacing them all.
@@ -863,13 +911,13 @@ class IssueTools(
          * somebody else's label can be lost, and it will be the one that
          * mattered.
          */
-        text(arguments, "add_labels")?.let { given ->
-            given.split(',').map { it.trim() }.filter { it.isNotEmpty() }.forEach { wanted ->
+        addingLabels?.let { given ->
+            given.forEach { wanted ->
                 if (held.labels.none { it.equals(wanted, ignoreCase = true) }) held.labels.add(wanted)
             }
         }
-        text(arguments, "remove_labels")?.let { given ->
-            given.split(',').map { it.trim() }.filter { it.isNotEmpty() }.forEach { unwanted ->
+        removingLabels?.let { given ->
+            given.forEach { unwanted ->
                 held.labels.removeIf { it.equals(unwanted, ignoreCase = true) }
             }
         }
