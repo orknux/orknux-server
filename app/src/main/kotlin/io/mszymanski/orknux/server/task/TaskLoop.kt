@@ -861,7 +861,7 @@ class TaskLoop(
         return TaskTurn.Over
     }
 
-    private companion object {
+    internal companion object {
         /** How long a task with no place waits before asking again, if no place frees and wakes it first. */
         val QUEUE_POLL: Duration = Duration.ofSeconds(10)
 

@@ -272,7 +272,7 @@ class TaskWorkflowImpl : TaskWorkflow {
                  * so a few in a row end it. Issue #28.
                  */
                 if (++lost > MAX_LOST_TURNS) throw failure
-                lostTo = if (failure.cause is io.temporal.failure.TimeoutFailure) RETRIED_TIMEOUT else RETRIED_FAILURE
+                lostTo = retriedAfter(failure.cause)
                 Workflow.sleep(Duration.ofSeconds(LOST_TURN_PAUSE_SECONDS))
                 continue
             }
@@ -293,6 +293,18 @@ class TaskWorkflowImpl : TaskWorkflow {
 
         /** [TaskPlan.retriedAfter]: the turn before failed, or its worker went. */
         const val RETRIED_FAILURE = "FAILURE"
+
+        /**
+         * Why the turn before was written off: its start-to-close time ran out,
+         * or anything else - a heartbeat missed because the worker went quiet
+         * is a lost worker, not a turn that took too long.
+         */
+        fun retriedAfter(cause: Throwable?): String =
+            if ((cause as? io.temporal.failure.TimeoutFailure)?.timeoutType == io.temporal.api.enums.v1.TimeoutType.TIMEOUT_TYPE_START_TO_CLOSE) {
+                RETRIED_TIMEOUT
+            } else {
+                RETRIED_FAILURE
+            }
 
         /** A turn's timeout where only a heartbeat was given; the installation's own default. */
         const val DEFAULT_TURN_SECONDS = 1800L

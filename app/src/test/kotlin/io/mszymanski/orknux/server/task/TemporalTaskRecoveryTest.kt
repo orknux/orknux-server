@@ -238,6 +238,21 @@ class TemporalTaskRecoveryTest {
         assertThat(taken.get()).isEqualTo(2)
     }
 
+    /** Only the turn's own time running out is a timeout; a missed heartbeat is a worker lost. ChatGPT's review of #129. */
+    @Test
+    fun `a missed heartbeat is not called a timeout`() {
+        fun timedOut(type: io.temporal.api.enums.v1.TimeoutType) = io.temporal.failure.TimeoutFailure("timed out", null, type)
+
+        assertThat(TaskWorkflowImpl.retriedAfter(timedOut(io.temporal.api.enums.v1.TimeoutType.TIMEOUT_TYPE_START_TO_CLOSE)))
+            .isEqualTo(TaskWorkflowImpl.RETRIED_TIMEOUT)
+        assertThat(TaskWorkflowImpl.retriedAfter(timedOut(io.temporal.api.enums.v1.TimeoutType.TIMEOUT_TYPE_HEARTBEAT)))
+            .isEqualTo(TaskWorkflowImpl.RETRIED_FAILURE)
+        assertThat(TaskWorkflowImpl.retriedAfter(timedOut(io.temporal.api.enums.v1.TimeoutType.TIMEOUT_TYPE_SCHEDULE_TO_CLOSE)))
+            .isEqualTo(TaskWorkflowImpl.RETRIED_FAILURE)
+        assertThat(TaskWorkflowImpl.retriedAfter(IllegalStateException("gone"))).isEqualTo(TaskWorkflowImpl.RETRIED_FAILURE)
+        assertThat(TaskWorkflowImpl.retriedAfter(null)).isEqualTo(TaskWorkflowImpl.RETRIED_FAILURE)
+    }
+
     /** A turn that failed rather than ran out of time is noted as that, not as a timeout. ChatGPT's review of #129. */
     @Test
     fun `a turn taken again after a failure says it failed, not that it timed out`() {
