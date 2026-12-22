@@ -75,7 +75,20 @@ class McpValidationAndCompactQueriesTest(
 
         val objectTitle = call("orknux_open_issue", """{"title": {"nested": "value"}}""")
         assertThat(objectTitle.path("error").stringValue()).contains("orknux_open_issue").contains("title")
+        assertThat(objectTitle.path("tool").stringValue()).isEqualTo("orknux_open_issue")
         assertThat(objectTitle.path("requestId").stringValue()).isNotBlank()
+        assertThat(issues.findAll()).isEmpty()
+
+        val boolTitle = call("orknux_open_issue", """{"title": false}""")
+        assertThat(boolTitle.path("error").stringValue()).contains("orknux_open_issue").contains("title")
+        assertThat(boolTitle.path("tool").stringValue()).isEqualTo("orknux_open_issue")
+        assertThat(boolTitle.path("requestId").stringValue()).isNotBlank()
+        assertThat(issues.findAll()).isEmpty()
+
+        val numTitle = call("orknux_open_issue", """{"title": 123}""")
+        assertThat(numTitle.path("error").stringValue()).contains("orknux_open_issue").contains("title")
+        assertThat(numTitle.path("tool").stringValue()).isEqualTo("orknux_open_issue")
+        assertThat(numTitle.path("requestId").stringValue()).isNotBlank()
         assertThat(issues.findAll()).isEmpty()
 
         val placeholder = call("orknux_open_issue", """{"title": "placeholder"}""")
@@ -128,7 +141,7 @@ class McpValidationAndCompactQueriesTest(
         assertThat(sinceCount.path("comments").size()).isEqualTo(2)
         assertThat(sinceCount.path("comments")[0].path("said").stringValue()).isEqualTo("Comment #4")
 
-        val sinceTime = call("orknux_issue", """{"issue": ${issue.number}, "comments_since": "${now.minusMinutes(2)}"}""")
+        val sinceTime = call("orknux_issue", """{"issue": ${issue.number}, "comments_since": "${now.minusMinutes(2).minusSeconds(30)}"}""")
         assertThat(sinceTime.path("comments").size()).isEqualTo(2)
 
         val summary = call("orknux_issue", """{"issue": ${issue.number}, "summary": true}""")

@@ -1239,16 +1239,23 @@ class OrknuxTools(
             for (param in spec.parameters.filter { it.required }) {
                 val node = parsed.get(param.name)
                 val schemaType = param.schema?.get("type") as? String
+                val desc = param.description.lowercase()
                 val allowsContainer = schemaType == "array" || schemaType == "object" || (param.schema != null && schemaType == null)
+                val allowsBoolean = schemaType == "boolean" || desc.contains("true or false")
+                val allowsNumber = schemaType == "integer" || schemaType == "number" ||
+                    desc.contains(" id") || desc.contains("id.") || desc.contains("id,") ||
+                    desc.contains("number") || desc.contains("index") || desc.contains("minutes") || desc.contains("seconds")
                 when {
                     node == null || node.isNull || (node.isString && node.stringValue().isBlank()) -> missing.add(param.name)
                     !allowsContainer && (node.isArray || node.isObject) -> invalidType.add(param.name)
+                    node.isBoolean && !allowsBoolean -> invalidType.add(param.name)
+                    node.isNumber && !allowsNumber -> invalidType.add(param.name)
                 }
             }
             if (missing.isNotEmpty() || invalidType.isNotEmpty()) {
                 val reason = buildList {
                     if (missing.isNotEmpty()) add("missing or empty required parameter(s): ${missing.joinToString(", ")}")
-                    if (invalidType.isNotEmpty()) add("invalid non-scalar value for required parameter(s): ${invalidType.joinToString(", ")}")
+                    if (invalidType.isNotEmpty()) add("invalid value type for required parameter(s): ${invalidType.joinToString(", ")}")
                 }.joinToString("; ")
                 log.warn(
                     "mcp_tool_dispatch requestedTool={} dispatchedTool=none validation={} missing={} invalidType={} requestId={}",
