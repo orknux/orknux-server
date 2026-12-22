@@ -331,7 +331,8 @@ class BoxGitProxy(
 
         /**
          * The ref updates a push opens with - pkt-lines `old new ref` up to the
-         * flush that ends them, before the pack - read from the first bytes of
+         * flush that ends them, before the pack, after the `shallow` lines a
+         * shallow clone sends first - read from the first bytes of
          * the body, which git may have gzipped. Null where they cannot be read
          * whole, which is refused: what cannot be read cannot be checked.
          */
@@ -346,7 +347,13 @@ class BoxGitProxy(
                 if (length < 4 || at + length > bytes.size) return null
                 val line = String(bytes, at + 4, length - 4, StandardCharsets.ISO_8859_1).substringBefore('\u0000').trim()
                 val parts = line.split(' ', limit = 3)
-                // `shallow`, a signed push certificate or anything else this does not know is not let through unread.
+                // A shallow clone opens its push with one `shallow <id>` per boundary commit, before any ref update. They
+                // name no ref and change none, so they are let through; one after a ref update is out of place and is not.
+                if (commands.isEmpty() && parts.size == 2 && parts[0] == "shallow" && OBJECT_NAME.matches(parts[1])) {
+                    at += length
+                    continue
+                }
+                // A signed push certificate or anything else this does not know is not let through unread.
                 if (parts.size != 3 || !OBJECT_NAME.matches(parts[0]) || !OBJECT_NAME.matches(parts[1])) return null
                 commands += Command(parts[0], parts[1], parts[2])
                 at += length

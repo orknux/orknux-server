@@ -15,6 +15,12 @@ released together, under one version, and a reader who has to hold two
 changelogs side by side to work out what a release contains is a reader we
 have failed.
 
+## Unreleased
+
+### 🐛 Fixed
+
+- An agent could not push from a box it had opened with a shallow clone (`git_depth`): git answered only "HTTP 403", and the agent went looking for other ways to upload its work.
+
 ## 1.8.0
 
 ### ✨ Added
