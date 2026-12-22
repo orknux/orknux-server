@@ -172,6 +172,70 @@ class TemporalTaskRecoveryTest {
         assertThat(firstHungUp.get()).describedAs("the turn past its timeout was hung up").isTrue()
         assertThat(most.get()).describedAs("turns of the task running at once").isEqualTo(1)
         assertThat(taken.get()).describedAs("the turn written off and the one after it").isEqualTo(2)
+        // The turn taken again says so in the task's log.
+        org.mockito.Mockito.verify(loop, org.mockito.Mockito.times(1)).retried(TASK)
+    }
+
+    /**
+     * The timeout can run out while a turn is still preparing its prompt,
+     * before its rounds listen for a hang-up. The activity holds the task from
+     * its first line, so the turn taken again still waits for it, and the late
+     * turn finds itself hung up as soon as its rounds begin. ChatGPT's review
+     * of #129.
+     */
+    @Test
+    fun `a turn still preparing when its time runs out is waited for too`() {
+        val hangups = TaskHangups { 30L }
+        val running = java.util.concurrent.atomic.AtomicInteger()
+        val most = java.util.concurrent.atomic.AtomicInteger()
+        val taken = java.util.concurrent.atomic.AtomicInteger()
+        val lateFoundHungUp = java.util.concurrent.atomic.AtomicBoolean()
+        val loop = org.mockito.Mockito.mock(TaskLoop::class.java)
+        org.mockito.Mockito.`when`(loop.advance(TASK)).thenAnswer {
+            val turn = taken.incrementAndGet()
+            most.accumulateAndGet(running.incrementAndGet(), ::maxOf)
+            try {
+                // Preparing: deaf to any hang-up, past the one-second timeout.
+                if (turn == 1) Thread.sleep(2_500)
+                val hangup = hangups.open(TASK)
+                try {
+                    if (turn == 1) {
+                        lateFoundHungUp.set(hangup.hungUp)
+                        TaskTurn.Working
+                    } else {
+                        TaskTurn.Over
+                    }
+                } finally {
+                    hangups.close(TASK, hangup)
+                }
+            } finally {
+                running.decrementAndGet()
+            }
+        }
+        val recovery = object : io.mszymanski.orknux.workflow.execution.StepRecovery {
+            override fun stepHeartbeatSeconds(): Long = 0
+            override fun stepTimeoutSeconds(): Long = 1
+            override fun restartAttempts(): Int = 1
+        }
+        val worker = environment.newWorker(QUEUE)
+        val engine = TemporalTaskEngine(
+            client = environment.workflowClient,
+            temporal = TemporalProperties(taskQueue = QUEUE),
+            properties = TaskProperties(),
+            activities = TaskActivitiesImpl(loop, recovery, hangups),
+            recovery = recovery,
+        )
+        engine.register(worker)
+        environment.start()
+
+        engine.begin(TASK)
+        environment.workflowClient
+            .newUntypedWorkflowStub(TemporalTaskEngine.temporalWorkflowId(TASK))
+            .getResult(Void::class.java)
+
+        assertThat(lateFoundHungUp.get()).describedAs("the late turn's rounds began hung up").isTrue()
+        assertThat(most.get()).describedAs("turns of the task running at once").isEqualTo(1)
+        assertThat(taken.get()).isEqualTo(2)
     }
 
     /** Fails the first turn the way a worker that died does, and ends on the second. */

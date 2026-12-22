@@ -56,6 +56,8 @@ data class TaskPlan @JsonCreator constructor(
      * for a task started before this. Issue #28.
      */
     @JsonProperty("heartbeatSeconds") val heartbeatSeconds: Long? = null,
+    /** Set on a turn taken again after the one before was written off - its timeout ran out, or its worker went. #129. */
+    @JsonProperty("retried") val retried: Boolean = false,
 )
 
 /** What one turn did, as the workflow needs to know it. */
@@ -115,15 +117,20 @@ class TaskActivitiesImpl(
     override fun advanceTask(plan: TaskPlan): TaskTurnReport {
         val context = runCatching { io.temporal.activity.Activity.getExecutionContext() }.getOrNull()
         val worker = Thread.currentThread()
-        val beating = context?.let { heartbeat(it, plan.taskId, worker) }
-        val deadline = context?.let { deadline(it, plan.taskId, worker) }
+        val writtenOff = java.util.concurrent.atomic.AtomicBoolean()
+        val beating = context?.let { heartbeat(it, plan.taskId, worker, writtenOff) }
+        val deadline = context?.let { deadline(it, plan.taskId, worker, writtenOff) }
+        // The task is this attempt's from here to the end: a turn Temporal wrote off is stopped and waited for first. #129.
+        val claim = hangups.claim(plan.taskId)
         try {
-            // A turn of this task Temporal wrote off may still be running: it stops before this one begins. #129.
-            hangups.handOver(plan.taskId)
+            // Written off itself while it waited: the attempt after it is already waiting, and what this one returned would be thrown away.
+            if (writtenOff.get()) throw TaskTurnWrittenOffException(plan.taskId)
+            if (plan.retried) loop.retried(plan.taskId)
             return turn(plan)
         } finally {
             beating?.cancel(false)
             deadline?.cancel(false)
+            hangups.release(plan.taskId, claim)
         }
     }
 
@@ -137,6 +144,7 @@ class TaskActivitiesImpl(
         context: io.temporal.activity.ActivityExecutionContext,
         taskId: Long,
         worker: Thread,
+        writtenOff: java.util.concurrent.atomic.AtomicBoolean,
     ): java.util.concurrent.ScheduledFuture<*>? {
         val timeout = context.info.heartbeatTimeout
         if (timeout == null || timeout.isZero || timeout.isNegative) return null
@@ -146,6 +154,7 @@ class TaskActivitiesImpl(
             try {
                 context.heartbeat(null)
             } catch (over: io.temporal.client.ActivityCompletionException) {
+                writtenOff.set(true)
                 hangups.hangUpOn(taskId, worker)
                 throw over
             }
@@ -160,10 +169,14 @@ class TaskActivitiesImpl(
         context: io.temporal.activity.ActivityExecutionContext,
         taskId: Long,
         worker: Thread,
+        writtenOff: java.util.concurrent.atomic.AtomicBoolean,
     ): java.util.concurrent.ScheduledFuture<*>? {
         val timeout = context.info.startToCloseTimeout
         if (timeout == null || timeout.isZero || timeout.isNegative) return null
-        return heart.schedule({ hangups.hangUpOn(taskId, worker) }, timeout.toMillis(), java.util.concurrent.TimeUnit.MILLISECONDS)
+        return heart.schedule({
+            writtenOff.set(true)
+            hangups.hangUpOn(taskId, worker)
+        }, timeout.toMillis(), java.util.concurrent.TimeUnit.MILLISECONDS)
     }
 
     private fun turn(plan: TaskPlan): TaskTurnReport {
@@ -247,7 +260,7 @@ class TaskWorkflowImpl : TaskWorkflow {
         var lost = 0
         while (true) {
             val turn = try {
-                turnActivities(timeout, heartbeat).advanceTask(plan)
+                turnActivities(timeout, heartbeat).advanceTask(if (lost > 0) plan.copy(retried = true) else plan)
             } catch (failure: ActivityFailure) {
                 /*
                  * The worker taking the turn died or went quiet - a restart is

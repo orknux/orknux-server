@@ -26,7 +26,7 @@ class TaskHangups(private val handoverSeconds: () -> Long) {
     private val running = ConcurrentHashMap<Long, Turn>()
 
     /** One turn: its hang-up, the thread taking it - which is what names a turn from outside - and whether it has ended. */
-    private class Turn(val taskId: Long, val hangup: Hangup, val thread: Thread) {
+    private class Turn(val taskId: Long, val hangup: Hangup, val thread: Thread, val claimed: Boolean = false) {
         val ended = java.util.concurrent.CountDownLatch(1)
     }
 
@@ -41,6 +41,8 @@ class TaskHangups(private val handoverSeconds: () -> Long) {
      * Issue #129.
      */
     fun open(taskId: Long): Hangup {
+        // Inside an activity that claimed the task: the claim's hang-up, so its deadline reaches the rounds too.
+        running[taskId]?.takeIf { it.claimed && it.thread === Thread.currentThread() }?.let { return it.hangup }
         val turn = Turn(taskId, Hangup(), Thread.currentThread())
         running.put(taskId, turn)?.let { older ->
             log.warn("Task {} began a turn while an earlier one was still running", taskId)
@@ -49,8 +51,44 @@ class TaskHangups(private val handoverSeconds: () -> Long) {
         return turn.hangup
     }
 
+    /**
+     * An activity takes [taskId] for the whole of its turn, preparing the
+     * prompt and counting the turn included: whatever turn of it is still
+     * running is hung up and waited for first (see [handOver]), and until
+     * [release] no other attempt finds the task free. Issue #129 - a turn
+     * registered only once its prompt was ready left a window in which a retry
+     * found nothing to wait for.
+     */
+    fun claim(taskId: Long): Hangup {
+        while (true) {
+            // Free and taken in one step, so two attempts that both waited cannot both begin.
+            synchronized(claiming) {
+                if (turnsOf(taskId).none { it.thread !== Thread.currentThread() }) {
+                    val turn = Turn(taskId, Hangup(), Thread.currentThread(), claimed = true)
+                    running.put(taskId, turn)?.let { older -> superseded[older.hangup] = older }
+                    return turn.hangup
+                }
+            }
+            handOver(taskId)
+        }
+    }
+
+    private val claiming = Any()
+
+    private fun turnsOf(taskId: Long): List<Turn> =
+        listOfNotNull(running[taskId]) + superseded.values.filter { it.taskId == taskId }
+
+    /** The activity's turn is over, however it ended: the task is free for the next. */
+    fun release(taskId: Long, hangup: Hangup) = end(taskId, hangup)
+
     /** The turn is over, however it ended. Only its own entry is removed. */
     fun close(taskId: Long, hangup: Hangup) {
+        // The rounds of a claimed turn are done; the claim lasts until its activity lets go.
+        if (running[taskId]?.let { it.claimed && it.hangup === hangup } == true) return
+        end(taskId, hangup)
+    }
+
+    private fun end(taskId: Long, hangup: Hangup) {
         var closed: Turn? = null
         running.computeIfPresent(taskId) { _, turn -> if (turn.hangup === hangup) null.also { closed = turn } else turn }
         closed?.ended?.countDown()
@@ -114,3 +152,7 @@ class TaskHangups(private val handoverSeconds: () -> Long) {
 class TaskTurnStillRunningException(taskId: Long, seconds: Long) : RuntimeException(
     "Task $taskId still has a turn running ${seconds}s after it was hung up; this one does not start beside it.",
 )
+
+/** An attempt Temporal wrote off while it waited for the task: it does not begin a turn nobody will read. #129. */
+class TaskTurnWrittenOffException(taskId: Long) : RuntimeException(
+    "Task $taskId: this attempt's time ran out while it waited for the turn before it; the attempt after it takes the turn.")

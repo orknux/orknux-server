@@ -237,6 +237,18 @@ class TaskLoop(
      * model reads. Writing it moves the log's last line past the start, which is
      * what makes it once. Issue #28.
      */
+    /**
+     * Says in the task's log that this turn is one taken again: the one before
+     * it ran past the step timeout, or its worker went, and was stopped first.
+     * Otherwise the log shows a turn starting over with nothing to say why - and
+     * the agent, reading it, works out for itself where it was. Issue #129.
+     */
+    fun retried(taskId: Long) {
+        val session = tasks.findByIdOrNull(taskId)?.sessionId ?: return
+        sessions.note(session, RETRIED)
+        log.info("Task {} takes a turn again after the last one was written off", taskId)
+    }
+
     private fun restarted(task: Task) {
         val up = shutdown.startedAt
         val session = task.sessionId ?: return
@@ -876,6 +888,9 @@ class TaskLoop(
         const val RECONSIDER = "You called task_done, but the message above arrived while you were working " +
             "and is the newest word on what is wanted. Take it into account, say what you are doing " +
             "differently, and call task_done again when that is finished."
+
+        /** Noted in a task's log when a turn is taken again after the last was written off; see [retried]. */
+        const val RETRIED = "The last turn ran past the step timeout and was stopped; this turn takes the task up again from the log above."
 
         /** Said to an agent whose task a restart interrupted; see [restarted]. */
         const val RESTARTED = "The server was restarted while you were working, so the turn you were on was lost " +
