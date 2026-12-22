@@ -244,6 +244,28 @@ class IssueNewsDesk(
     }
 
     /**
+     * Marks unread channel notifications for [username] in [groupId] for the exact [indices] actually seen in viewport (#85, #128).
+     * Notifications for unseen/off-screen messages, unopened threads, or other channels stay unread.
+     */
+    @Transactional
+    fun markChannelMessagesSeen(workspaceId: Long, username: String, groupId: Long, indices: Collection<Int>): Int {
+        if (indices.isEmpty()) return 0
+        val seenSet = indices.toSet()
+        val waiting = waiting(workspaceId, NewsReader(AssigneeKind.USER, username))
+        val prefix = "/chat/group/$groupId?message="
+        val matched = waiting.filter { item ->
+            val link = item.link ?: return@filter false
+            if (!link.startsWith(prefix)) return@filter false
+            val idx = link.removePrefix(prefix).substringBefore('&').toIntOrNull()
+            idx != null && idx in seenSet
+        }
+        if (matched.isEmpty()) return 0
+        matched.forEach { it.opened = true }
+        news.saveAll(matched)
+        return matched.size
+    }
+
+    /**
      * Marks unread channel notifications for [username] in [groupId] up to message [upToIndex] as opened (#85, #128).
      * Notifications for newer unseen messages or other channels stay unread.
      */

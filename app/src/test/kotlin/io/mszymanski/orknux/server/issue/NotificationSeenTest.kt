@@ -91,32 +91,66 @@ class NotificationSeenTest(
             .toLong()
 
     @Test
-    fun `marking a channel read clears its bell notifications up to the seen message while keeping other channels unread`() {
+    fun `readMyNotificationsFor clears only seen channel message indices while keeping unseen messages and other channels unread`() {
         val ch1Id = createRoom("room-1")
         val ch2Id = createRoom("room-2")
         val ch1 = groups.findById(ch1Id).orElseThrow()
         val ch2 = groups.findById(ch2Id).orElseThrow()
 
-        val m1 = chats.sayAsPerson(ch1Id, "bob", "hey @alice look here")
+        val m1 = chats.sayAsPerson(ch1Id, "bob", "hey @alice look at message 1")
         chats.notifyMentioned(ch1, m1)
-        val m2 = chats.sayAsPerson(ch2Id, "bob", "hey @alice in room 2")
-        chats.notifyMentioned(ch2, m2)
+        val m2 = chats.sayAsPerson(ch1Id, "bob", "hey @alice off-screen message 2")
+        chats.notifyMentioned(ch1, m2)
+        val mOther = chats.sayAsPerson(ch2Id, "bob", "hey @alice in room 2")
+        chats.notifyMentioned(ch2, mOther)
 
-        assertThat(bellCount()).isEqualTo(2)
+        assertThat(bellCount()).isEqualTo(3)
 
-        // Marking room-1 read clears room-1's notification, leaving room-2 unread
+        // markGroupChatRead alone must not blindly clear unseen channel notifications
         graphQlTester.document("mutation (\$id: ID!) { markGroupChatRead(id: \$id) { id } }")
             .variable("id", ch1Id.toString())
             .execute()
             .errors()
             .verify()
+        assertThat(bellCount()).isEqualTo(3)
 
-        assertThat(bellCount()).isEqualTo(1)
+        // Marking only m1 as seen clears m1, leaving m2 (same channel, unseen) and mOther (room 2) unread
+        val cleared1 = graphQlTester.document(
+            """
+            mutation (${'$'}w: ID!, ${'$'}g: ID!, ${'$'}idx: [Int!]) {
+                readMyNotificationsFor(workspaceId: ${'$'}w, groupChatId: ${'$'}g, messageIndices: ${'$'}idx)
+            }
+            """.trimIndent(),
+        )
+            .variable("w", workspaceId.toString())
+            .variable("g", ch1Id.toString())
+            .variable("idx", listOf(m1.index))
+            .execute()
+            .path("readMyNotificationsFor")
+            .entity(Int::class.java)
+            .get()
 
-        // Another mention in room-1 arrives later and shows up in the bell again
-        val m3 = chats.sayAsPerson(ch1Id, "bob", "another ping @alice")
-        chats.notifyMentioned(ch1, m3)
+        assertThat(cleared1).isEqualTo(1)
         assertThat(bellCount()).isEqualTo(2)
+
+        // Marking m2 as seen clears m2, leaving only room-2 unread
+        val cleared2 = graphQlTester.document(
+            """
+            mutation (${'$'}w: ID!, ${'$'}g: ID!, ${'$'}idx: [Int!]) {
+                readMyNotificationsFor(workspaceId: ${'$'}w, groupChatId: ${'$'}g, messageIndices: ${'$'}idx)
+            }
+            """.trimIndent(),
+        )
+            .variable("w", workspaceId.toString())
+            .variable("g", ch1Id.toString())
+            .variable("idx", listOf(m2.index))
+            .execute()
+            .path("readMyNotificationsFor")
+            .entity(Int::class.java)
+            .get()
+
+        assertThat(cleared2).isEqualTo(1)
+        assertThat(bellCount()).isEqualTo(1)
     }
 
     @Test

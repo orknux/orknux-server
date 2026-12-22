@@ -106,7 +106,7 @@ class NotificationAPI(
         return true
     }
 
-    /** Marks unread notifications for a viewed issue, task, or channel (up to message index) as read (#85, #128). */
+    /** Marks unread notifications for a viewed issue, task, or seen channel messages as read (#85, #128). */
     @MutationMapping
     @Transactional
     fun readMyNotificationsFor(
@@ -115,13 +115,20 @@ class NotificationAPI(
         @Argument taskId: Long?,
         @Argument groupChatId: Long?,
         @Argument upToIndex: Int?,
+        @Argument messageIndices: List<Int>?,
     ): Int {
         val me = whoever() ?: return 0
         if (workspaces.findByIdOrNull(workspaceId)?.let { access.canSee(it) } != true) return 0
         var cleared = 0
         if (issueNumber != null) cleared += desk.markIssueSeen(workspaceId, me, issueNumber)
         if (taskId != null) cleared += desk.markTaskSeen(workspaceId, me, taskId)
-        if (groupChatId != null) cleared += desk.markChannelSeen(workspaceId, me, groupChatId, upToIndex ?: Int.MAX_VALUE)
+        if (groupChatId != null) {
+            cleared += when {
+                messageIndices != null -> desk.markChannelMessagesSeen(workspaceId, me, groupChatId, messageIndices)
+                upToIndex != null -> desk.markChannelSeen(workspaceId, me, groupChatId, upToIndex)
+                else -> 0
+            }
+        }
         return cleared
     }
 
