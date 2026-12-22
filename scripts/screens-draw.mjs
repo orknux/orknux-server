@@ -510,7 +510,35 @@ function write(asked) {
  */
 const SCRIPTS = [];
 
-function completion(asked) {
+/**
+ * The request as a script reads it, and its call as the product takes it.
+ *
+ * An agent carries few of its tools and lists the rest in its instructions - "- task_done (load it first)" - to be
+ * called through `tool_run`, as a model does. The scripts know tools by their names and nothing of that, so an agent
+ * without the drawing tool in hand drew nothing and one without task_done never ended (#97). What is listed is shown
+ * to a script as offered, what it ran through `tool_run` as a call of the tool itself, and its answer goes out the
+ * way the request allows.
+ */
+function unwrapped(asked) {
+  const offered = (asked.tools ?? []).map((tool) => tool.function?.name ?? tool.name).filter(Boolean);
+  if (!offered.includes('tool_run')) return { asked, wrap: (call) => call };
+  const system = (asked.messages ?? []).filter((one) => one.role === 'system').map((one) => textOf(one.content ?? '')).join('\n');
+  const behind = [...system.matchAll(/^- (\w+) \(load it first\)/gm)].map((one) => one[1]).filter((name) => !offered.includes(name));
+  const messages = (asked.messages ?? []).map((message) => (message.tool_calls ?? []).some((call) => call.function?.name === 'tool_run')
+    ? { ...message, tool_calls: message.tool_calls.map((call) => {
+        if (call.function?.name !== 'tool_run') return call;
+        const given = parsed(call.function.arguments);
+        return { ...call, function: { name: given.name ?? 'tool_run', arguments: JSON.stringify(given.arguments ?? {}) } };
+      }) }
+    : message);
+  return {
+    asked: { ...asked, messages, tools: [...(asked.tools ?? []), ...behind.map((name) => ({ type: 'function', function: { name } }))] },
+    wrap: (call) => (behind.includes(call.name) ? { name: 'tool_run', arguments: { name: call.name, arguments: call.arguments } } : call),
+  };
+}
+
+function completion(received) {
+  const { asked, wrap } = unwrapped(received);
   let answer = null;
   for (const script of SCRIPTS) {
     // A group that only serves other paths (see `serve` below) has no chat to answer.
@@ -519,6 +547,7 @@ function completion(asked) {
     if (answer) break;
   }
   answer ??= write(asked);
+  if (answer.call) answer = { ...answer, call: wrap(answer.call) };
   const message = answer.call
     ? {
         role: 'assistant',

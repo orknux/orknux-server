@@ -266,6 +266,8 @@ function chat(asked, said) {
         title: 'Nightly billing export failed three nights running',
         description: 'The export has failed every night since Monday after a schema change on our side. Fix expected by 15:30 today.',
         type: 'bug',
+        // The demo's tracker holds one like it, and filing answers with that one unless told to go ahead.
+        file_anyway: true,
       };
       if (tools.includes('orknux_open_issue')) return { call: { name: 'orknux_open_issue', arguments: issue } };
       if (tools.includes('tool_run')) return { call: { name: 'tool_run', arguments: { name: 'orknux_open_issue', arguments: issue } } };
