@@ -597,6 +597,7 @@ allows, the variable is ignored and the default applies.
 | `ORKNUX_TUNING_TASK_FAILURE_RETRY_SECONDS` | How long a task whose turn failed unexpectedly waits before it is tried again, in seconds. | `30` |
 | `ORKNUX_TUNING_TASK_MODEL_RETRIES` | How many times a task tries its model again after it could not be reached, in times; 0 ends the task at the first. | `6` |
 | `ORKNUX_TUNING_TASK_MODEL_RETRY_LONGEST_SECONDS` | The longest a task waits before trying its model again, in seconds. | `300` |
+| `ORKNUX_TUNING_TASK_TURN_HANDOVER_SECONDS` | How long a task's turn taken again waits for the one it replaces to stop, in seconds. | `60` |
 | `ORKNUX_TUNING_TASKS_AT_ONCE` | How many tasks may be taking a turn at once, in items; 0 is no limit beyond Agent turns at once. A task past it waits as Queued. | `0` |
 | `ORKNUX_TUNING_BOX_OPEN_WAIT_SECONDS` | How long opening a box session waits in line for a full box before the agent is told to try later, in seconds; 0 never waits. Keep it under `ORKNUX_TEMPORAL_STEP_TIMEOUT_SECONDS`. | `1200` |
 | `ORKNUX_TUNING_BOX_OPEN_RETRY_SECONDS` | How often a full box is asked again for a session by whoever is first in line, in seconds. | `5` |

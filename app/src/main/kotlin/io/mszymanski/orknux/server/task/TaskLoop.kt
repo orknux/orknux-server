@@ -77,6 +77,7 @@ sealed interface TaskTurn {
 @Service
 class TaskLoop(
     private val tasks: TaskRepository,
+    private val rows: TaskRowWrites,
     private val requests: TaskRequestRepository,
     private val messages: TaskMessageRepository,
     private val conversation: AgentConversation,
@@ -214,7 +215,7 @@ class TaskLoop(
              * what was delivered is marked delivered.
              */
             // The model was reached to call task_done, so any run of waits for it is over.
-            reached(task)
+            if (!reached(task)) return TaskTurn.Over
             reconsider(task) ?: end(task, TaskStatus.DONE, "finished", finished.summary, finished.delivered)
         } catch (unrunnable: TaskNotRunnableException) {
             // The agent was deleted, or its model is gone. Not something
@@ -434,7 +435,7 @@ class TaskLoop(
         if (hangup.hungUp && !task.status.over) {
             pauses.holding(task)?.let {
                 task.turnsSpent = (task.turnsSpent - 1).coerceAtLeast(0)
-                tasks.save(task)
+                if (!rows.saveIfGoing(task)) return TaskTurn.Over
                 return TaskTurn.Paused(pauses.pollFor(task))
             }
         }
@@ -455,7 +456,7 @@ class TaskLoop(
              */
             is ChatCompletion.Failed if shutdown.stopping -> {
                 task.turnsSpent = (task.turnsSpent - 1).coerceAtLeast(0)
-                tasks.save(task)
+                if (!rows.saveIfGoing(task)) return TaskTurn.Over
                 log.info("Task {} was interrupted by the server stopping: {}", taskId, answer.reason)
                 TaskTurn.Working
             }
@@ -470,7 +471,7 @@ class TaskLoop(
              * a shape some providers refuse.
              */
             is ChatCompletion.Answered -> {
-                reached(task)
+                if (!reached(task)) return TaskTurn.Over
                 sessions.userSaid(session, TASK, CARRY_ON)
                 log.debug("Task {} took turn {}", taskId, task.turnsSpent)
                 TaskTurn.Working
@@ -491,7 +492,7 @@ class TaskLoop(
              * bounds a model that never finishes.
              */
             is ChatCompletion.Failed if answer.outOfRounds -> {
-                reached(task)
+                if (!reached(task)) return TaskTurn.Over
                 sessions.userSaid(session, TASK, OUT_OF_ROUNDS)
                 log.debug("Task {} used a turn's rounds on turn {}", taskId, task.turnsSpent)
                 TaskTurn.Working
@@ -509,7 +510,7 @@ class TaskLoop(
                 task.modelRetries < tuning[Tunable.TASK_MODEL_RETRIES] -> {
                 task.modelRetries += 1
                 task.turnsSpent = (task.turnsSpent - 1).coerceAtLeast(0)
-                tasks.save(task)
+                if (!rows.saveIfGoing(task)) return TaskTurn.Over
                 val wait = retryWait(task.modelRetries)
                 sessions.note(
                     session,
@@ -528,7 +529,7 @@ class TaskLoop(
              */
             is ChatCompletion.Failed if pauses.holding(task) != null -> {
                 task.turnsSpent = (task.turnsSpent - 1).coerceAtLeast(0)
-                tasks.save(task)
+                if (!rows.saveIfGoing(task)) return TaskTurn.Over
                 TaskTurn.Paused(pauses.pollFor(task))
             }
 
@@ -750,7 +751,7 @@ class TaskLoop(
 
         task.status = TaskStatus.WAITING
         task.waitingUntil = OffsetDateTime.now().plus(properties.patience)
-        tasks.save(task)
+        if (!rows.saveIfGoing(task)) return TaskTurn.Over
 
         task.sessionId?.let { sessions.note(it, parked.message.orEmpty()) }
         news.waiting(task, written)
@@ -759,10 +760,10 @@ class TaskLoop(
 
     /** Adds what this turn cost, whether or not it produced anything. */
     /** The model was reached this turn: the run of waits is over. */
-    private fun reached(task: Task) {
-        if (task.modelRetries == 0) return
+    private fun reached(task: Task): Boolean {
+        if (task.modelRetries == 0) return true
         task.modelRetries = 0
-        tasks.save(task)
+        return rows.saveIfGoing(task)
     }
 
     /** How long before the [attempt]th try: half a minute, doubling, up to the tunable. */
@@ -791,7 +792,7 @@ class TaskLoop(
             task.status = now.status
             return
         }
-        tasks.save(task)
+        rows.saveIfGoing(task)
     }
 
     /** Whether the task has run out of something, in the words the page shows. */
@@ -825,7 +826,7 @@ class TaskLoop(
             task.expectedFinishAt = null
             tasks.finishProgress(requireNotNull(task.id))
         }
-        tasks.save(task)
+        if (!rows.saveIfGoing(task)) return TaskTurn.Over
 
         /*
          * Its box sessions end with it, so a place on a full box is not held

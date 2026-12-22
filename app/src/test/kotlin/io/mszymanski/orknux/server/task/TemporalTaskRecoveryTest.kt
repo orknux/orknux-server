@@ -112,6 +112,68 @@ class TemporalTaskRecoveryTest {
         assertThat(turns.taken).describedAs("the lost turn and the one after it").isEqualTo(2)
     }
 
+    /**
+     * A turn that outlives the step timeout is not run twice. Task 88 on
+     * 2026-12-22: Temporal wrote its turn off at the timeout, the workflow took
+     * the turn again, and the first copy - still inside a model call - went on
+     * beside the second for half an hour, past two Stops. Here the first turn
+     * would hang on for ten seconds against a one-second timeout: it has to be
+     * hung up, and the turn taken again must not begin until it has ended.
+     * Issue #129.
+     */
+    @Test
+    fun `a turn past the step timeout is hung up and the next begins only once it has ended`() {
+        val hangups = TaskHangups { 30L }
+        val running = java.util.concurrent.atomic.AtomicInteger()
+        val most = java.util.concurrent.atomic.AtomicInteger()
+        val taken = java.util.concurrent.atomic.AtomicInteger()
+        val firstHungUp = java.util.concurrent.atomic.AtomicBoolean()
+        val loop = org.mockito.Mockito.mock(TaskLoop::class.java)
+        org.mockito.Mockito.`when`(loop.advance(TASK)).thenAnswer {
+            val turn = taken.incrementAndGet()
+            val hangup = hangups.open(TASK)
+            most.accumulateAndGet(running.incrementAndGet(), ::maxOf)
+            try {
+                if (turn == 1) {
+                    // A model call that does not come back by itself; only a hang-up ends it.
+                    val until = System.nanoTime() + java.time.Duration.ofSeconds(10).toNanos()
+                    while (!hangup.hungUp && System.nanoTime() < until) Thread.sleep(20)
+                    firstHungUp.set(hangup.hungUp)
+                    TaskTurn.Working
+                } else {
+                    TaskTurn.Over
+                }
+            } finally {
+                running.decrementAndGet()
+                hangups.close(TASK, hangup)
+            }
+        }
+        val recovery = object : io.mszymanski.orknux.workflow.execution.StepRecovery {
+            override fun stepHeartbeatSeconds(): Long = 0
+            override fun stepTimeoutSeconds(): Long = 1
+            override fun restartAttempts(): Int = 1
+        }
+        val worker = environment.newWorker(QUEUE)
+        val engine = TemporalTaskEngine(
+            client = environment.workflowClient,
+            temporal = TemporalProperties(taskQueue = QUEUE),
+            properties = TaskProperties(),
+            activities = TaskActivitiesImpl(loop, recovery, hangups),
+            recovery = recovery,
+        )
+        engine.register(worker)
+        environment.start()
+
+        engine.begin(TASK)
+        environment.workflowClient
+            .newUntypedWorkflowStub(TemporalTaskEngine.temporalWorkflowId(TASK))
+            .getResult(Void::class.java)
+
+        assertThat(firstHungUp.get()).describedAs("the turn past its timeout was hung up").isTrue()
+        assertThat(most.get()).describedAs("turns of the task running at once").isEqualTo(1)
+        assertThat(taken.get()).describedAs("the turn written off and the one after it").isEqualTo(2)
+    }
+
     /** Fails the first turn the way a worker that died does, and ends on the second. */
     private class LosesFirstTurn : TaskActivities {
         var taken = 0

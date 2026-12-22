@@ -1226,6 +1226,8 @@ orknux:
     task.failure.retry.seconds: ${ORKNUX_TUNING_TASK_FAILURE_RETRY_SECONDS:30}
     task.model.retries: ${ORKNUX_TUNING_TASK_MODEL_RETRIES:6}
     task.model.retry.longest.seconds: ${ORKNUX_TUNING_TASK_MODEL_RETRY_LONGEST_SECONDS:300}
+    # A turn taken again waits this long for the one it replaces to stop, so a task never runs twice (#129).
+    task.turn.handover.seconds: ${ORKNUX_TUNING_TASK_TURN_HANDOVER_SECONDS:60}
     # Tasks past this wait as Queued for a place; 0 is no limit of their own. Issue #41.
     tasks.at.once: ${ORKNUX_TUNING_TASKS_AT_ONCE:0}
     # A full box: orkbox_open waits in line for a session rather than failing, and a task that ends closes its own.

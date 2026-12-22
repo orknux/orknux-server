@@ -14,41 +14,82 @@ import java.util.concurrent.ConcurrentHashMap
  * round, as a group chat's agents already do; [TaskService.stop] pulls it.
  */
 @Component
-class TaskHangups {
+class TaskHangups(private val handoverSeconds: () -> Long) {
+
+    @org.springframework.beans.factory.annotation.Autowired
+    constructor(tuning: io.mszymanski.orknux.server.tuning.Tuning) :
+        this({ tuning[io.mszymanski.orknux.server.tuning.Tunable.TASK_TURN_HANDOVER_SECONDS].toLong() })
+
+    /** With the installation's default hand-over, for whatever is built without a context. */
+    constructor() : this({ DEFAULT_HANDOVER_SECONDS })
 
     private val running = ConcurrentHashMap<Long, Turn>()
 
-    /** One turn: its hang-up, and the thread taking it, which is what names a turn from outside. */
-    private class Turn(val hangup: Hangup, val thread: Thread)
+    /** One turn: its hang-up, the thread taking it - which is what names a turn from outside - and whether it has ended. */
+    private class Turn(val taskId: Long, val hangup: Hangup, val thread: Thread) {
+        val ended = java.util.concurrent.CountDownLatch(1)
+    }
 
     /**
      * A turn of [taskId] begins on this thread: the hang-up its rounds listen to.
      *
-     * An older turn of the same task still running is hung up here. There is
-     * only ever meant to be one, and the second is the workflow taking a turn
-     * again that Temporal wrote off - its timeout ran out - while the first was
-     * still inside a model call: task 88 on 2026-12-22 ran two copies of one
-     * turn into one session for half an hour. Issue #129.
+     * One still running is not forgotten when this one takes its place: it is
+     * kept, so a Stop reaches it too and a hand-over can wait for it. Task 88 on
+     * 2026-12-22 had a turn Temporal wrote off still in a model call when the
+     * workflow took the turn again; the second replaced the first here, and two
+     * Stops hung up only the second while the first worked on for half an hour.
+     * Issue #129.
      */
     fun open(taskId: Long): Hangup {
-        val turn = Turn(Hangup(), Thread.currentThread())
+        val turn = Turn(taskId, Hangup(), Thread.currentThread())
         running.put(taskId, turn)?.let { older ->
-            log.warn("Task {} began a turn while an earlier one was still running; the earlier one is hung up", taskId)
-            older.hangup.hangUp()
+            log.warn("Task {} began a turn while an earlier one was still running", taskId)
+            superseded[older.hangup] = older
         }
         return turn.hangup
     }
 
     /** The turn is over, however it ended. Only its own entry is removed. */
     fun close(taskId: Long, hangup: Hangup) {
-        running.computeIfPresent(taskId) { _, turn -> turn.takeUnless { it.hangup === hangup } }
+        var closed: Turn? = null
+        running.computeIfPresent(taskId) { _, turn -> if (turn.hangup === hangup) null.also { closed = turn } else turn }
+        closed?.ended?.countDown()
+        // One an older turn's entry had already been replaced by ends here too.
+        superseded.remove(hangup)?.ended?.countDown()
     }
 
-    /** Stops whatever turn [taskId] is taking; false where it was not taking one. */
+    /** Turns hung up by a newer one, kept until they end so a hand-over can wait for them. */
+    private val superseded = ConcurrentHashMap<Hangup, Turn>()
+
+    /**
+     * Before a turn of [taskId] is taken: hangs up one still running and waits
+     * for it to end, so the two never work at once. Temporal writes a turn off
+     * at its timeout without stopping it, and the workflow takes the turn again
+     * a few seconds later. Throws where the old one has not stopped in time,
+     * which fails this attempt and leaves the workflow to take it again later.
+     * Issue #129.
+     */
+    fun handOver(taskId: Long) {
+        val older = (listOfNotNull(running[taskId]) + superseded.values.filter { it.taskId == taskId })
+            .filter { it.thread !== Thread.currentThread() }
+        if (older.isEmpty()) return
+        log.warn("Task {} is taken again while a turn of it is still running; that turn is hung up and waited for", taskId)
+        older.forEach { it.hangup.hangUp() }
+        val seconds = handoverSeconds()
+        val until = System.nanoTime() + java.util.concurrent.TimeUnit.SECONDS.toNanos(seconds)
+        older.forEach { turn ->
+            val left = until - System.nanoTime()
+            if (!turn.ended.await(left.coerceAtLeast(0), java.util.concurrent.TimeUnit.NANOSECONDS)) {
+                throw TaskTurnStillRunningException(taskId, seconds)
+            }
+        }
+    }
+
+    /** Stops every turn [taskId] is taking - one taken again beside another included; false where it was taking none. */
     fun hangUp(taskId: Long): Boolean {
-        val turn = running[taskId] ?: return false
-        turn.hangup.hangUp()
-        return true
+        val turns = listOfNotNull(running[taskId]) + superseded.values.filter { it.taskId == taskId }
+        turns.forEach { it.hangup.hangUp() }
+        return turns.isNotEmpty()
     }
 
     /**
@@ -56,12 +97,20 @@ class TaskHangups {
      * activity whose time ran out ends its own turn, never one begun since.
      */
     fun hangUpOn(taskId: Long, thread: Thread): Boolean {
-        val turn = running[taskId]?.takeIf { it.thread === thread } ?: return false
+        val turn = (listOfNotNull(running[taskId]) + superseded.values.filter { it.taskId == taskId })
+            .firstOrNull { it.thread === thread } ?: return false
         turn.hangup.hangUp()
         return true
     }
 
     private companion object {
+        /** What [io.mszymanski.orknux.server.tuning.Tunable.TASK_TURN_HANDOVER_SECONDS] starts at. */
+        const val DEFAULT_HANDOVER_SECONDS = 60L
         val log: org.slf4j.Logger = org.slf4j.LoggerFactory.getLogger(TaskHangups::class.java)
     }
 }
+
+/** A turn written off is still running past the hand-over: this attempt does not begin beside it. Issue #129. */
+class TaskTurnStillRunningException(taskId: Long, seconds: Long) : RuntimeException(
+    "Task $taskId still has a turn running ${seconds}s after it was hung up; this one does not start beside it.",
+)

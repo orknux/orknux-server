@@ -1249,6 +1249,11 @@ enum class Tunable(
         "The longest a task waits before trying its model again",
         "The wait starts at half a minute and doubles each time, up to this.",
     ),
+    TASK_TURN_HANDOVER_SECONDS(
+        "task.turn.handover.seconds", 60, 5, null, TuningSection.AGENTS, TuningUnit.SECONDS,
+        "How long a task's turn taken again waits for the one it replaces to stop",
+        "A turn written off at the step timeout is hung up, and the turn taken again waits for it to stop before it begins, so one task never runs twice. One that has not stopped by then fails, and is tried again.",
+    ),
     BOX_OPEN_WAIT_SECONDS(
         "box.open.wait.seconds", 1200, 0, null, TuningSection.AGENTS, TuningUnit.SECONDS,
         "How long opening a box session waits for a full box",

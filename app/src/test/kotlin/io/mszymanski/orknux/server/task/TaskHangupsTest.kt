@@ -23,39 +23,58 @@ class TaskHangupsTest {
     }
 
     @Test
-    fun `a second turn of the same task hangs up the first`() {
+    fun `a stop reaches both turns of a task taken again beside each other`() {
         val (_, first) = openElsewhere(TASK)
         val (_, second) = openElsewhere(TASK)
 
-        assertThat(first.hungUp).describedAs("the turn written off").isTrue()
-        assertThat(second.hungUp).describedAs("the turn taken again").isFalse()
-    }
+        assertThat(hangups.hangUp(TASK)).isTrue()
 
-    @Test
-    fun `the first turn ending does not take the second one's place`() {
-        val (_, first) = openElsewhere(TASK)
-        val (_, second) = openElsewhere(TASK)
-        hangups.close(TASK, first)
-
-        assertThat(hangups.hangUp(TASK)).describedAs("the second is still there to stop").isTrue()
+        assertThat(first.hungUp).describedAs("the turn replaced among the hang-ups").isTrue()
         assertThat(second.hungUp).isTrue()
     }
 
     @Test
-    fun `a turn whose time ran out hangs up itself and never a turn begun since`() {
-        val (firstThread, _) = openElsewhere(TASK)
-        val (secondThread, second) = openElsewhere(TASK)
+    fun `a turn ending does not take the place of the other`() {
+        val (_, first) = openElsewhere(TASK)
+        val (_, second) = openElsewhere(TASK)
+        hangups.close(TASK, second)
 
-        assertThat(hangups.hangUpOn(TASK, firstThread)).describedAs("the first is no longer the running turn").isFalse()
+        assertThat(hangups.hangUp(TASK)).describedAs("the first is still there to stop").isTrue()
+        assertThat(first.hungUp).isTrue()
+    }
+
+    @Test
+    fun `a turn whose time ran out hangs up itself and never another`() {
+        val (firstThread, first) = openElsewhere(TASK)
+        val (_, second) = openElsewhere(TASK)
+
+        assertThat(hangups.hangUpOn(TASK, firstThread)).isTrue()
+        assertThat(first.hungUp).isTrue()
         assertThat(second.hungUp).isFalse()
-        assertThat(hangups.hangUpOn(TASK, secondThread)).isTrue()
-        assertThat(second.hungUp).isTrue()
+    }
+
+    @Test
+    fun `a turn taken again waits for the one still running to end`() {
+        val (_, first) = openElsewhere(TASK)
+        val ended = java.util.concurrent.atomic.AtomicBoolean()
+        val closer = Thread {
+            while (!first.hungUp) Thread.sleep(5)
+            Thread.sleep(100)
+            ended.set(true)
+            hangups.close(TASK, first)
+        }
+        closer.start()
+
+        hangups.handOver(TASK)
+
+        assertThat(ended.get()).describedAs("the old turn had ended before the hand-over returned").isTrue()
     }
 
     @Test
     fun `other tasks are not touched`() {
         val (_, one) = openElsewhere(TASK)
         openElsewhere(TASK + 1)
+        hangups.hangUp(TASK + 1)
 
         assertThat(one.hungUp).isFalse()
     }

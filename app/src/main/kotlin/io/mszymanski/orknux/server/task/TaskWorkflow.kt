@@ -118,6 +118,8 @@ class TaskActivitiesImpl(
         val beating = context?.let { heartbeat(it, plan.taskId, worker) }
         val deadline = context?.let { deadline(it, plan.taskId, worker) }
         try {
+            // A turn of this task Temporal wrote off may still be running: it stops before this one begins. #129.
+            hangups.handOver(plan.taskId)
             return turn(plan)
         } finally {
             beating?.cancel(false)
