@@ -1086,7 +1086,7 @@ class OrknuxTools(
                     description =
                         "Runs a past run again, on the same input it was given. It acts on the same event: " +
                             "if that run answered somebody, it answers them again.",
-                    parameters = listOf(ToolParameterSpec("id", "The run to repeat.", required = true)),
+                    parameters = listOf(ToolParameterSpec("id", "The run to repeat.", required = true, schema = mapOf("type" to "integer"))),
                 ),
             )
             add(
@@ -1095,7 +1095,7 @@ class OrknuxTools(
                     description = "Turns a workflow on or off. A workflow that is off does not run when its trigger fires.",
                     parameters = listOf(
                         ToolParameterSpec("workflow", "The workflow's name, or its id.", required = true),
-                        ToolParameterSpec("enabled", "true to turn it on, false to turn it off.", required = true),
+                        ToolParameterSpec("enabled", "true to turn it on, false to turn it off.", required = true, schema = mapOf("type" to "boolean")),
                     ),
                 ),
             )
@@ -1107,7 +1107,7 @@ class OrknuxTools(
                         "the answer names them.",
                     parameters = listOf(
                         ToolParameterSpec("agent", "The agent's name, or its id.", required = true),
-                        ToolParameterSpec("enabled", "true to turn it on, false to turn it off.", required = true),
+                        ToolParameterSpec("enabled", "true to turn it on, false to turn it off.", required = true, schema = mapOf("type" to "boolean")),
                     ),
                 ),
             )
@@ -1239,12 +1239,9 @@ class OrknuxTools(
             for (param in spec.parameters.filter { it.required }) {
                 val node = parsed.get(param.name)
                 val schemaType = param.schema?.get("type") as? String
-                val desc = param.description.lowercase()
                 val allowsContainer = schemaType == "array" || schemaType == "object" || (param.schema != null && schemaType == null)
-                val allowsBoolean = schemaType == "boolean" || desc.contains("true or false")
-                val allowsNumber = schemaType == "integer" || schemaType == "number" ||
-                    desc.contains(" id") || desc.contains("id.") || desc.contains("id,") ||
-                    desc.contains("number") || desc.contains("index") || desc.contains("minutes") || desc.contains("seconds")
+                val allowsBoolean = schemaType == "boolean"
+                val allowsNumber = schemaType == "integer" || schemaType == "number" || param.name in NUMERIC_OR_REF_PARAMS
                 when {
                     node == null || node.isNull || (node.isString && node.stringValue().isBlank()) -> missing.add(param.name)
                     !allowsContainer && (node.isArray || node.isObject) -> invalidType.add(param.name)
@@ -3148,5 +3145,12 @@ class OrknuxTools(
 
         /** A step's output can be a megabyte; a model reading it needs the shape. */
         const val FIELD = 2_000
+
+        /** Entity-reference and numeric parameter names that legitimately accept a JSON number (or name/id). */
+        private val NUMERIC_OR_REF_PARAMS = setOf(
+            "id", "issue", "task", "channel", "board", "workflow", "agent", "model", "project", "rule",
+            "function", "tool", "document", "sheet", "wireframe", "diagram", "chat", "list", "connection",
+            "plugin", "variable", "catalog", "execution", "research", "session", "reply", "thread", "index", "parent",
+        )
     }
 }

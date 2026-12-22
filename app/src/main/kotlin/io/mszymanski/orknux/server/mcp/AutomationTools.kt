@@ -96,7 +96,7 @@ class AutomationTools(
                 parameters = listOf(
                     ToolParameterSpec(PROJECT, "The project, by key, name or id.", required = true),
                     ToolParameterSpec(RULE, "The rule, by name or id.", required = true),
-                    ToolParameterSpec("enabled", "true or false.", required = true),
+                    ToolParameterSpec("enabled", "true or false.", required = true, schema = mapOf("type" to "boolean")),
                 ),
             ),
         )

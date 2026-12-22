@@ -250,4 +250,20 @@ class McpValidationAndCompactQueriesTest(
         assertThat(byQuery.path("tasks").size()).isEqualTo(1)
         assertThat(byQuery.path("tasks")[0].path("agent").stringValue()).isEqualTo("NeedleBot")
     }
+
+    @Test
+    fun `valid boolean toggles and numeric rerun ids pass pre-dispatch validation and reach their handlers`() {
+        val agent = agents.save(Agent(workspaceId = workspaceId, name = "ToggleBot", type = AgentType.LLM))
+        val toggledAgent = call("orknux_set_agent_enabled", """{"agent": "ToggleBot", "enabled": false}""")
+        assertThat(toggledAgent.has("error")).isFalse()
+        assertThat(toggledAgent.path("enabled").asBoolean()).isFalse()
+
+        val wfToggle = call("orknux_set_workflow_enabled", """{"workflow": "nonexistent-wf", "enabled": true}""")
+        assertThat(wfToggle.has("requestId")).isFalse()
+        assertThat(wfToggle.path("error").stringValue()).doesNotContain("rejected")
+
+        val rerun = call("orknux_rerun_execution", """{"id": 999999}""")
+        assertThat(rerun.has("requestId")).isFalse()
+        assertThat(rerun.path("error").stringValue()).doesNotContain("rejected")
+    }
 }
