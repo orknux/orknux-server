@@ -320,11 +320,13 @@ class ChatGenerations {
     }
 
     fun release(chatId: Long, generation: ChatGeneration) {
-        generation.finish()
+        // Let go before it is said to be over: a reader who hears the end may send the next message at once, and found
+        // this turn still here, joined it, and was read the same answer again.
         inFlight.computeIfPresent(chatId) { _, held ->
             held.remove(generation)
             held.ifEmpty { null }
         }
+        generation.finish()
         if (!answering(chatId)) idle.forEach { listener -> runCatching { listener(chatId) } }
     }
 
@@ -339,7 +341,7 @@ class ChatGenerations {
             val left = (until - System.nanoTime()) / 1_000_000
             val held = current(chatId) ?: return true
             if (left <= 0) return false
-            // Over is said a moment before the turn is let go; the loop reads it again rather than trusting the moment.
+            // Read again rather than trusted: another turn may have begun by now.
             if (held.awaitOver(left)) Thread.sleep(5)
         }
     }
