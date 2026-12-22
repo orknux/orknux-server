@@ -100,10 +100,18 @@ a Claude Code channel plugin (Bun, the MCP SDK) that long-polls `/api/claude/nex
 for a person's chat messages, pushes them into their Claude Code session, and
 posts Claude's replies to `/api/claude/replies`. `ClaudeCodeChats` is the
 server's half. Two rules hold it inside Anthropic's terms and are not to be
-relaxed: Orknux never holds or uses a Claude credential - Claude Code makes
-every call - and it is a person's conversation, never a model provider an agent,
-a workflow, a trigger or a schedule can run on. Within those it is offered to
-everybody, on every server: each message reaches only its owner's Claude Code.
+relaxed. Orknux never holds or uses a Claude credential - Claude Code makes
+every call, and each message reaches only its owner's Claude Code. And it is
+never a model provider: no workflow, trigger, schedule, task or ordinary agent
+runs on it. A session its owner has connected to their channels is handed what is
+said there, as the owner is, and answers as them; connecting it is the owner's
+choice.
+A *personal agent* (#83) may stand on it: an agent's page - name, instructions,
+skills, tools - over its owner's own conversation, in that person's chats and
+private channels and nowhere else. Only a message its owner typed sets one off:
+not another person, not another agent, not an automation, and not a message sent
+over MCP. The same holds for any other program on a person's computer that
+answers one. Within these it is offered to everybody, on every server.
 Its check:
 `orknux-claude/test/run.sh`.
 
