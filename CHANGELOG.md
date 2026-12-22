@@ -15,6 +15,12 @@ released together, under one version, and a reader who has to hold two
 changelogs side by side to work out what a release contains is a reader we
 have failed.
 
+## Unreleased
+
+### 🐛 Fixed
+
+- A task's turn that ran past the step timeout was started a second time while the first copy went on, and Stop reached only the second: the task kept working after it read Stopped, and could end as Done over the stop.
+
 ## 1.8.0
 
 ### ✨ Added

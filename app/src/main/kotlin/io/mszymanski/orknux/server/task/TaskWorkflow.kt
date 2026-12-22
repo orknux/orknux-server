@@ -90,6 +90,7 @@ interface TaskActivities {
 class TaskActivitiesImpl(
     private val loop: TaskLoop,
     private val recovery: io.mszymanski.orknux.workflow.execution.StepRecovery,
+    private val hangups: TaskHangups,
 ) : TaskActivities {
 
     /**
@@ -112,21 +113,55 @@ class TaskActivitiesImpl(
     }
 
     override fun advanceTask(plan: TaskPlan): TaskTurnReport {
-        val beating = heartbeat()
+        val context = runCatching { io.temporal.activity.Activity.getExecutionContext() }.getOrNull()
+        val worker = Thread.currentThread()
+        val beating = context?.let { heartbeat(it, plan.taskId, worker) }
+        val deadline = context?.let { deadline(it, plan.taskId, worker) }
         try {
             return turn(plan)
         } finally {
             beating?.cancel(false)
+            deadline?.cancel(false)
         }
     }
 
-    private fun heartbeat(): java.util.concurrent.ScheduledFuture<*>? {
-        val context = runCatching { io.temporal.activity.Activity.getExecutionContext() }.getOrNull() ?: return null
+    /**
+     * When Temporal writes this attempt off - its timeout ran out - it tells
+     * nobody but whoever heartbeats, and the code still running is not stopped:
+     * the workflow takes the turn again beside it. Issue #129. So the beat that
+     * hears it is over hangs up this attempt's own turn.
+     */
+    private fun heartbeat(
+        context: io.temporal.activity.ActivityExecutionContext,
+        taskId: Long,
+        worker: Thread,
+    ): java.util.concurrent.ScheduledFuture<*>? {
         val timeout = context.info.heartbeatTimeout
         if (timeout == null || timeout.isZero || timeout.isNegative) return null
         // A third of the timeout apart, so two can be lost before Temporal counts the worker dead.
         val every = (timeout.toMillis() / 3).coerceAtLeast(MIN_BEAT_MILLIS)
-        return heart.scheduleAtFixedRate({ context.heartbeat(null) }, 0, every, java.util.concurrent.TimeUnit.MILLISECONDS)
+        return heart.scheduleAtFixedRate({
+            try {
+                context.heartbeat(null)
+            } catch (over: io.temporal.client.ActivityCompletionException) {
+                hangups.hangUpOn(taskId, worker)
+                throw over
+            }
+        }, 0, every, java.util.concurrent.TimeUnit.MILLISECONDS)
+    }
+
+    /**
+     * The attempt's start-to-close timeout, kept on this side as well: with no
+     * heartbeat nothing would ever tell the turn its time was up. Issue #129.
+     */
+    private fun deadline(
+        context: io.temporal.activity.ActivityExecutionContext,
+        taskId: Long,
+        worker: Thread,
+    ): java.util.concurrent.ScheduledFuture<*>? {
+        val timeout = context.info.startToCloseTimeout
+        if (timeout == null || timeout.isZero || timeout.isNegative) return null
+        return heart.schedule({ hangups.hangUpOn(taskId, worker) }, timeout.toMillis(), java.util.concurrent.TimeUnit.MILLISECONDS)
     }
 
     private fun turn(plan: TaskPlan): TaskTurnReport {

@@ -70,6 +70,7 @@ class TaskLoopTest(
     @Autowired val taskTools: TaskTools,
     @Autowired val tuning: Tunables,
     @Autowired val service: TaskService,
+    @Autowired val hangups: TaskHangups,
     @Autowired val tasks: TaskRepository,
     @Autowired val requests: TaskRequestRepository,
     @Autowired val grants: TaskGrantRepository,
@@ -237,6 +238,36 @@ class TaskLoopTest(
         // And it is not taken up again.
         assertThat(loop.advance(taskId)).isEqualTo(TaskTurn.Over)
         assertThat(received).hasSize(1)
+    }
+
+    /**
+     * A turn taken again beside one still running does not hide the first from
+     * Stop. Task 88 on 2026-12-22: Temporal wrote a turn off at its timeout and
+     * the workflow took it again while the first was still in a model call. The
+     * second took the first's place among the hang-ups, Stop hung up only the
+     * second, and the first went on - box commands six minutes later, then DONE
+     * written over STOPPED. Issue #129.
+     */
+    @Test
+    fun `a stop reaches the turn a second copy of it was started beside`() {
+        val stopping = java.util.concurrent.atomic.AtomicLong(0)
+        val taskId = taskFor(serve {
+            // The copy Temporal starts beside this turn, on a worker thread of its own.
+            val copy = Thread { hangups.open(stopping.get()) }
+            copy.start()
+            copy.join()
+            service.stop(stopping.get(), "alice")
+            // A tool call, so the loop would ask for another round if nothing stopped it.
+            calling("no_such_tool", "{}")
+        })
+        stopping.set(taskId)
+
+        assertThat(loop.advance(taskId)).isEqualTo(TaskTurn.Over)
+
+        assertThat(received).describedAs("rounds asked of the model").hasSize(1)
+        val task = requireNotNull(tasks.findByIdOrNull(taskId))
+        assertThat(task.status).isEqualTo(TaskStatus.STOPPED)
+        assertThat(task.endedBecause).isEqualTo("stopped by alice")
     }
 
     /**
