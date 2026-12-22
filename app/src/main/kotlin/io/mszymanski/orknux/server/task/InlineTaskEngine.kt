@@ -162,6 +162,9 @@ class InlineTaskEngine(
         val carried = tasks.inState(listOf(TaskStatus.QUEUED, TaskStatus.RUNNING, TaskStatus.WAITING))
         if (carried.isEmpty()) return
         log.info("Picking up {} task(s) left running", carried.size)
+        // Back in line before any of them asks, so the first thread to run is not the first task let in - and here as well
+        // as in the loop, which does it once in its life, for an engine stopped and started in place.
+        bulkheads?.seed(carried.filter { it.status == TaskStatus.QUEUED }.mapNotNull { one -> one.queuedAt?.let { requireNotNull(one.id) to it } })
         carried.mapNotNull { it.id }.forEach(::submit)
     }
 

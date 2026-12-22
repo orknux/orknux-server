@@ -243,7 +243,8 @@ class TaskQueueTest(
         assertThat(requireNotNull(tasks.findByIdOrNull(taskId)).status).isEqualTo(TaskStatus.DONE)
     }
 
-    @Test
+    // Several times over: whether the newer one got in first was a race, lost about once in a full run.
+    @org.junit.jupiter.api.RepeatedTest(10)
     fun `a queued task is picked up after a restart, in the order it queued in`() {
         /*
          * One place, so the order is something the queue decides: with places free both start at once on two

@@ -105,6 +105,7 @@ have failed.
 
 - **Back returns to the channel or chat you came from:** moving between them left no trace in the browser's history, so Back skipped them.
 - **A message sent the moment an answer ends gets its own answer:** a script or an MCP client that sent at once could be read the answer before it a second time.
+- **Queued tasks keep their order over a restart:** one that had waited less could be let in first as the server came back.
 - **Notifications marked read stay read:** opening the bell with more than fifty waiting marked only the oldest fifty. A notification of a message in the channel already open now goes to it.
 - **The agent and model picker stays inside the chat:** in a narrower window it slid under the side list and cut the names off.
 - **Reactions in a thread are no longer cut off:** the ones to choose from stay inside the thread's panel. The ones given stand under the words.

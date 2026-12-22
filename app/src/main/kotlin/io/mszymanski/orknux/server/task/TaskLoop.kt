@@ -17,6 +17,7 @@ import org.springframework.data.repository.findByIdOrNull
 import org.springframework.stereotype.Service
 import java.time.Duration
 import java.time.OffsetDateTime
+import kotlin.concurrent.withLock
 
 /**
  * How far a task got in one go, as whatever is carrying it needs to know.
@@ -118,6 +119,7 @@ class TaskLoop(
 
     /** Whether the queue as a restart left it has been read back into [bulkheads]. */
     private val seeded = java.util.concurrent.atomic.AtomicBoolean(false)
+    private val seeding = java.util.concurrent.locks.ReentrantLock()
 
     /**
      * Takes the task one turn further, or says why it did not.
@@ -261,10 +263,15 @@ class TaskLoop(
      * order the engine happens to pick them up.
      */
     private fun seedQueue() {
-        if (!seeded.compareAndSet(false, true)) return
-        runCatching {
-            bulkheads.seed(tasks.waitingForAPlace().mapNotNull { one -> one.queuedAt?.let { requireNotNull(one.id) to it } })
-        }.onFailure { seeded.set(false) }
+        if (seeded.get()) return
+        // Whoever asks meanwhile waits for it: marked done before it was, the second task to ask found the queue empty
+        // and took the place of one that had waited longer.
+        seeding.withLock {
+            if (seeded.get()) return
+            runCatching {
+                bulkheads.seed(tasks.waitingForAPlace().mapNotNull { one -> one.queuedAt?.let { requireNotNull(one.id) to it } })
+            }.onSuccess { seeded.set(true) }
+        }
     }
 
     /**
