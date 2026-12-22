@@ -22,7 +22,7 @@ have failed.
 - **Notifications beside your chats:** the chat page's side list has two tabs, Chats and Notifications; the second lists what the bell holds and opens it. It shows all of them or only the unread, and remembers which. *Mark all as read* clears them and the bell. Pressing one opens its message and marks that one read.
 - **Search a channel:** a search box in the channel's header - Ctrl+F (Cmd+F) opens it, Escape closes it - finds messages by their words or their author, thread replies included, and jumps to one. `searchGroupChatMessages` for a script and `orknux_channel_search` for an agent.
 - **Unpublish a template:** a template published to the marketplace links to its page on orknux.ai, where it is taken down.
-- **Edit a template where it is:** Admin → Templates → a template → *Open in editor* shows what it holds as JSON, editable; JSON that does not read is said so, and Save Changes writes the edit into the template, as choosing a file does.
+- **Edit a template where it is:** Admin → Templates → a template → *Open in editor* opens two editors to choose between, over the same template. **Visual** lists what is inside, draws a workflow, and gives each part ordinary fields - its name, description, an agent's prompt, a step's settings, a function's code; renaming a part renames it everywhere the template uses it. **JSON** is the file itself, and JSON that does not read is said so. Save Changes writes the edit into the template, with edited code compiled.
 - **Choose whether a reply wakes an agent:** a channel's Members panel has *Replying to an agent's message asks it to answer*, on by default. Off, an agent answers only an @mention.
 - **Code in a real box while you write:** typing three backticks, or pasting code, opens a code box in the message, in a chat, a channel and a thread, with its language and no backticks to look at. The message is sent as the same Markdown as before.
 - **Run an action from an automation:** a project's automation step can be one of the workspace's own actions, chosen by name from *And then…*, with a field for each thing the action takes. `orknux_*` tools can write such a rule too.
@@ -103,6 +103,9 @@ have failed.
 
 ### 🐛 Fixed
 
+- **Deleting a connection takes it off the agents that held it.** They kept it, and every later change to such an agent - its model, its prompt - was refused over a connection that no longer exists. Agents already in that state are put right when the server starts, with a line in the audit log.
+- **An agent can be moved to a model that takes no thinking effort:** the effort set for the old model is dropped with it. The save was refused, and the new model's form had no field to clear the effort in.
+- **A refused save says why beside Save** on the agent, action, trigger, condition and template pages. The reason was at the end of the form, out of sight while Save floats in view, so a refusal looked like a press that did nothing.
 - **Back returns to the channel or chat you came from:** moving between them left no trace in the browser's history, so Back skipped them.
 - **A message sent the moment an answer ends gets its own answer:** a script or an MCP client that sent at once could be read the answer before it a second time.
 - **Queued tasks keep their order over a restart:** one that had waited less could be let in first as the server came back.

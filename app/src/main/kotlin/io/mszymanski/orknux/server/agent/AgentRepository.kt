@@ -170,6 +170,10 @@ interface AgentRepository : JpaRepository<Agent, Long> {
     @Query("select a from Agent a join a.mcpServers s where a.workspaceId = :workspaceId and a.temporary = false and s = :name")
     fun findGrantedMcpServer(@Param("workspaceId") workspaceId: Long, @Param("name") name: String): List<Agent>
 
+    /** The workspace's agents granted this connection, a conversation's own temporary ones among them. */
+    @Query("select distinct a from Agent a join a.connections c where a.workspaceId = :workspaceId and c = :id")
+    fun findGrantedConnection(@Param("workspaceId") workspaceId: Long, @Param("id") id: Long): List<Agent>
+
     /**
      * The workspace's agents that may ask this one, as their ids and names.
      *

@@ -140,6 +140,38 @@ class AgentAPITest(
     }
 
     @Test
+    fun `an effort the new model does not take goes with the old model, and one asked for anew is still refused`() {
+        val takes = model("Open", "OPENAI", "http://models.invalid/v1")
+        val takesToo = model("Open too", "OPENAI", "http://models.invalid/v1")
+        val takesNone = model("Claude", "ANTHROPIC", "http://models.invalid")
+        val id = create("Terra", "LLM")
+        fun save(model: String, effort: String) = graphQlTester.document(
+            """mutation { updateAgent(id: $id, input: { name: "Terra", modelId: $model, reasoningEffort: "$effort" }) { modelId reasoningEffort } }""",
+        ).execute()
+
+        save(takes, "none").path("updateAgent.reasoningEffort").entity(String::class.java).isEqualTo("none")
+        // A model that takes the word keeps it.
+        save(takesToo, "none").path("updateAgent.reasoningEffort").entity(String::class.java).isEqualTo("none")
+        // The settings form sends back the effort it holds, whatever model was picked: the save goes through without it.
+        save(takesNone, "none")
+            .path("updateAgent.modelId").entity(String::class.java).isEqualTo(takesNone)
+            .path("updateAgent.reasoningEffort").valueIsNull()
+        assertThat(agents.findAll().single().modelId).isEqualTo(takesNone.toLong())
+        // A word it did not have before is somebody's choice, and is refused in words.
+        save(takesNone, "high").errors().satisfy { said -> assertThat(said).isNotEmpty() }
+        assertThat(agents.findAll().single().reasoningEffort).isNull()
+    }
+
+    private fun model(name: String, type: String, endpoint: String): String {
+        val provider = graphQlTester.document(
+            """mutation { createModelProvider(input: { workspaceId: $workspaceId, name: "$name", type: $type, endpoint: "$endpoint", secret: "sk-test" }) { id } }""",
+        ).execute().errors().verify().path("createModelProvider.id").entity(String::class.java).get()
+        return graphQlTester.document(
+            """mutation { createModel(input: { providerId: $provider, name: "$name", modelId: "${name.lowercase()}", kind: CHAT }) { id } }""",
+        ).execute().errors().verify().path("createModel.id").entity(String::class.java).get()
+    }
+
+    @Test
     fun `drops blank and repeated mcp servers, keeping order`() {
         val id = create("Research Agent", "LLM")
 

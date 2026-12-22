@@ -430,6 +430,7 @@ class AgentAPI(
         // of #455 changing where a built-in's answer is kept.
         val previousTools = (agent.tools + BuiltInTools.grantedTo(agent)).distinct()
         val previousConnections = agent.connections.toList()
+        val previousAgents = agent.agents.toList()
         val previousShare = agent.memoryShare
         val previousBoxLabels = agent.boxLabels
         val previousDelegated = agent.delegatedTools.toList()
@@ -509,7 +510,15 @@ class AgentAPI(
          */
         val effortWas = agent.reasoningEffort
         val effort = input.reasoningEffort?.trim()?.ifEmpty { null }
-        agent.reasoningEffort = if (effort == null) null else agent.modelId?.let { models.heldReasoningEffort(it, effort) } ?: effort
+        // The word the agent already held, sent back beside another model, is the old model's setting and not a
+        // choice for the new one: it goes with the model it was for. Refused, no agent with one could be moved to a
+        // provider that takes none - whose form draws no field to clear it in.
+        val carriedOver = effort != null && effort == effortWas && agent.modelId != previousModel
+        agent.reasoningEffort = when {
+            effort == null -> null
+            carriedOver -> agent.modelId?.let { runCatching { models.heldReasoningEffort(it, effort) }.getOrNull() }
+            else -> agent.modelId?.let { models.heldReasoningEffort(it, effort) } ?: effort
+        }
 
         if (input.mcpServers != null) {
             // Keep the given order, dropping blanks and repeats.
@@ -737,10 +746,14 @@ class AgentAPI(
         if (input.connectionIds != null) {
             // Another workspace's connection is not this agent's to be granted -
             // unless that workspace lends it this one - so the id is checked here
-            // rather than trusted into the briefing.
-            agent.connections = input.connectionIds.distinct().onEach { id ->
-                connections.workspaceConnection(id)?.takeIf { sharing.connectionUsable(agent.workspaceId, id, it.workspaceId) }
-                    ?: throw AgentConnectionUnusableException(id)
+            // rather than trusted into the briefing. One it already held and can
+            // use no longer is not being granted: it was deleted, or came back
+            // with an older version. It is dropped, because refused it stopped
+            // every other change to the agent from being saved.
+            agent.connections = input.connectionIds.distinct().filter { id ->
+                val usable = connections.workspaceConnection(id)?.let { sharing.connectionUsable(agent.workspaceId, id, it.workspaceId) } == true
+                if (!usable && id !in previousConnections) throw AgentConnectionUnusableException(id)
+                usable
             }.toMutableList()
         }
         if (input.agentIds != null) {
@@ -751,10 +764,12 @@ class AgentAPI(
              * on is the round limit. Both are refused here rather than left for
              * the tool to work out.
              */
-            agent.agents = input.agentIds.distinct().onEach { id ->
+            agent.agents = input.agentIds.distinct().filter { id ->
                 if (id == agent.id) throw AgentCannotAskItselfException(agent.name)
-                agents.findByIdOrNull(id)?.takeIf { it.workspaceId == agent.workspaceId }
-                    ?: throw AgentUnreachableException(id)
+                val reachable = agents.findByIdOrNull(id)?.workspaceId == agent.workspaceId
+                // As a connection above: one it already held and that is gone is dropped, not a grant being asked for.
+                if (!reachable && id !in previousAgents) throw AgentUnreachableException(id)
+                reachable
             }.toMutableList()
         }
         loaded.keepUnchanged(agent)

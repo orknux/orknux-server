@@ -46,6 +46,7 @@ class WorkspaceConnectionAPI(
     private val pluginKinds: io.mszymanski.orknux.server.plugin.PluginConnectionTypes,
     /** A Slack connection's socket: its state, and the Reconnect press. #592. */
     private val slackSockets: SlackSocketService,
+    private val agents: io.mszymanski.orknux.server.agent.AgentRepository,
 ) {
 
     @QueryMapping
@@ -319,6 +320,19 @@ class WorkspaceConnectionAPI(
             WorkspaceAuditCategory.INTEGRATION,
             "Connection ${connection.name} disconnected",
         )
+        // Gone rather than back to its default: this workspace's own agents lose the grant too. Left behind it was an
+        // id naming nothing, and every later save of the agent was refused over it.
+        if (connections.workspaceConnection(id) == null) {
+            agents.findGrantedConnection(connection.workspaceId, id).forEach { agent ->
+                agent.connections.removeAll { it == id }
+                agents.save(agent)
+                auditRecorder.record(
+                    connection.workspaceId,
+                    WorkspaceAuditCategory.AGENT,
+                    "Agent ${agent.name} no longer holds connection ${connection.name}: it was deleted",
+                )
+            }
+        }
         return true
     }
 
