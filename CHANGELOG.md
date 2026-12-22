@@ -103,6 +103,7 @@ have failed.
 
 ### 🐛 Fixed
 
+- **A channel message is never shown without its author:** read in the instant it was being written, it could come without a name or a time.
 - **Deleting a connection takes it off the agents that held it.** They kept it, and every later change to such an agent - its model, its prompt - was refused over a connection that no longer exists. Agents already in that state are put right when the server starts, with a line in the audit log.
 - **An agent can be moved to a model that takes no thinking effort:** the effort set for the old model is dropped with it. The save was refused, and the new model's form had no field to clear the effort in.
 - **A refused save says why beside Save** on the agent, action, trigger, condition and template pages. The reason was at the end of the form, out of sight while Save floats in view, so a refusal looked like a press that did nothing.

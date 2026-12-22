@@ -719,9 +719,14 @@ class GroupChats(
                     }
                     if (text.isEmpty() && claimed.isEmpty()) throw GroupChatMessageEmptyException()
                     val message = if (userId != null) UserMessage(text) else AssistantMessage(text)
-                    history.saveAll(group.conversationId, thread + message)
                     val now = OffsetDateTime.now()
-                    val line = lines.save(
+                    /*
+                     * Who said it is written before what was said. The message store has a transaction manager of its
+                     * own and commits on the connection it is handed, so what was written before it is there the
+                     * instant the message is, and what is written after it is not: a reader in between got a message
+                     * that nobody had said.
+                     */
+                    val line = lines.saveAndFlush(
                         answered ?: GroupChatLine(
                             groupChatId = groupId, messageIndex = thread.size, userId = userId, agentId = agentId,
                             authorName = name.take(TITLE_LENGTH), saidAt = now,
@@ -730,6 +735,7 @@ class GroupChats(
                             parentIndex = parent,
                         ),
                     )
+                    history.saveAll(group.conversationId, thread + message)
                     group.lastMessageAt = now
                     groups.save(group)
                     // Something new said in a direct conversation brings it back to whoever had hidden it.
