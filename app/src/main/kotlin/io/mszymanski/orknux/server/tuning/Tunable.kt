@@ -1219,6 +1219,11 @@ enum class Tunable(
         "How many times a task tries its model again after it could not be reached",
         "A rate limit or an outage parks the task and tries again, waiting longer each time; 0 ends the task at the first.",
     ),
+    TASK_REPEAT_LIMIT(
+        "task.repeat.limit", 3, 0, null, TuningSection.AGENTS, TuningUnit.TIMES,
+        "How many identical turns without tool use pause a task",
+        "A task whose agent repeats the same plain-text answer this many turns in a row without calling a tool, writing a note or hearing from a person pauses and asks for instructions; 0 disables the guard.",
+    ),
     RATE_LIMIT_RETRIES(
         "model.rate.limit.retries", 5, 0, null, TuningSection.AGENTS, TuningUnit.TIMES,
         "How many times an agent's turn waits out a rate limit",

@@ -10,9 +10,12 @@ import io.mszymanski.orknux.server.chat.AgentBriefing
 import io.mszymanski.orknux.server.chat.AgentConversation
 import io.mszymanski.orknux.server.chat.Interjections
 import io.mszymanski.orknux.server.chat.RoundWatch
+import io.mszymanski.orknux.server.llm.LlmSessionEventKind
+import io.mszymanski.orknux.server.llm.LlmSessionEventRepository
 import io.mszymanski.orknux.server.llm.LlmSessionRecorder
 import io.mszymanski.orknux.server.llm.SessionMemoryBudgets
 import org.slf4j.LoggerFactory
+import org.springframework.data.domain.PageRequest
 import org.springframework.data.repository.findByIdOrNull
 import org.springframework.stereotype.Service
 import java.time.Duration
@@ -109,6 +112,8 @@ class TaskLoop(
     private val shutdown: TaskShutdown,
     /** Where a task's last word was written, to tell a task a restart left behind. */
     private val sessionRows: io.mszymanski.orknux.server.llm.LlmSessionRepository,
+    /** Recent session events, to detect repeated plain-text turns with no progress. Issue #106. */
+    private val sessionEvents: LlmSessionEventRepository,
     /** Whether the agent or the model is switched off, which holds the task rather than failing it. #40. */
     private val pauses: TaskPauses,
     /** Moves the issue a task came from when the task ends; see [IssueTaskOutcome]. */
@@ -468,6 +473,13 @@ class TaskLoop(
              */
             is ChatCompletion.Answered -> {
                 reached(task)
+                val repeated = repeatedWithoutProgress(session)
+                if (repeated > 0) {
+                    val asks = "The agent repeated the same response $repeated turns in a row without calling any tools " +
+                        "or making progress. Reply with new instructions to resume, or stop the task."
+                    log.warn("Task {} paused after {} identical plain-text turns without progress", taskId, repeated)
+                    return park(task, TaskParked(TaskRequestKind.QUESTION, capability = null, subject = null, asks = asks))
+                }
                 sessions.userSaid(session, TASK, CARRY_ON)
                 log.debug("Task {} took turn {}", taskId, task.turnsSpent)
                 TaskTurn.Working
@@ -791,6 +803,54 @@ class TaskLoop(
         tasks.save(task)
     }
 
+    /**
+     * Counts consecutive identical plain-text agent turns at the tail of [session]
+     * with no tool call, working note, or human message between them, returning
+     * the streak length when it reaches [Tunable.TASK_REPEAT_LIMIT] (or 0 otherwise).
+     *
+     * Derived from `llm_session_event` rather than an in-memory counter so it
+     * survives server restarts and Temporal replays. Any tool call (real work,
+     * `task_progress`, `save_artifact`, or a timed wait), any working note, or
+     * any human message resets the streak. Issue #106.
+     */
+    private fun repeatedWithoutProgress(session: Long): Int {
+        val limit = tuning[Tunable.TASK_REPEAT_LIMIT]
+        if (limit <= 0) return 0
+
+        var target: String? = null
+        var streak = 0
+        var page = 0
+        while (true) {
+            val tail = sessionEvents.latest(session, PROGRESS_KINDS, PageRequest.of(page, REPEAT_SCAN_PAGE))
+            if (tail.isEmpty()) break
+            for (event in tail) {
+                when (event.kind) {
+                    LlmSessionEventKind.TOOL, LlmSessionEventKind.NOTE -> return 0
+                    LlmSessionEventKind.USER -> if (event.actor != TASK) return 0
+                    LlmSessionEventKind.AGENT -> {
+                        val normalized = normalizeRepeatText(event.content)
+                        if (target == null) {
+                            target = normalized
+                            streak = 1
+                        } else if (normalized == target) {
+                            streak += 1
+                        } else {
+                            return 0
+                        }
+                        if (streak >= limit) return streak
+                    }
+                    else -> Unit
+                }
+            }
+            if (tail.size < REPEAT_SCAN_PAGE) break
+            page += 1
+        }
+        return 0
+    }
+
+    private fun normalizeRepeatText(text: String?): String =
+        text.orEmpty().trim().replace(WHITESPACE, " ").lowercase()
+
     /** Whether the task has run out of something, in the words the page shows. */
     private fun spent(task: Task): String? = when {
         task.turnsSpent >= task.turnsAllowed -> "out of turns after ${task.turnsSpent}"
@@ -878,6 +938,19 @@ class TaskLoop(
             "and anything it had not written down with it. Box sessions you opened may be gone as well: " +
             "if a box tool answers that a session does not exist, open a new one and redo what it held. " +
             "What is in the log above is what was done. Carry on with the task, and call task_done when it is finished."
+
+        /** Event kinds inspected for cross-turn repeat-text detection. Issue #106. */
+        val PROGRESS_KINDS = listOf(
+            LlmSessionEventKind.AGENT,
+            LlmSessionEventKind.TOOL,
+            LlmSessionEventKind.NOTE,
+            LlmSessionEventKind.USER,
+        )
+
+        /** Page size when scanning backwards across turns for repeated answers. */
+        const val REPEAT_SCAN_PAGE = 50
+
+        val WHITESPACE = Regex("\\s+")
 
         /** How many close polls a freshly parked task gets before they lengthen. */
         const val CLOSE_POLLS = 10L

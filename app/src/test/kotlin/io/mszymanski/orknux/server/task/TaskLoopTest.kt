@@ -1102,6 +1102,116 @@ class TaskLoopTest(
             .isEqualTo(newest.at.toInstant())
     }
 
+    /**
+     * Issue #106: a scripted agent repeating the same plain-text sentence across
+     * turns without calling tools pauses cleanly with a resumable question, and
+     * resumes once a person answers.
+     */
+    @Test
+    fun `repeating the same plain-text response without tool calls pauses the task and resumes after an answer`() {
+        var calls = 0
+        val taskId = taskFor(
+            serve { body ->
+                calls += 1
+                when {
+                    body.contains("Try another approach.") -> finishing("Fixed after guidance.")
+                    calls == 3 -> saying("  i am still  thinking about this. ")
+                    else -> saying("I am still thinking about this.")
+                }
+            },
+            turns = 10,
+        )
+
+        assertThat(loop.advance(taskId)).isEqualTo(TaskTurn.Working)
+        assertThat(loop.advance(taskId)).isEqualTo(TaskTurn.Working)
+        val third = loop.advance(taskId)
+        assertThat(third).isInstanceOf(TaskTurn.Parked::class.java)
+
+        val paused = requireNotNull(tasks.findByIdOrNull(taskId))
+        assertThat(paused.status).isEqualTo(TaskStatus.WAITING)
+        assertThat(paused.turnsSpent).isEqualTo(3)
+        val open = requests.findFirstByTaskIdAndDecisionIsNullOrderByAskedAtAscIdAsc(taskId)
+        assertThat(open).isNotNull()
+        assertThat(open!!.kind).isEqualTo(TaskRequestKind.QUESTION)
+        assertThat(open.asks).contains("3 turns").contains("without calling any tools")
+
+        // Answering the question resets the streak and lets the task finish.
+        service.answer(requireNotNull(open.id), "Try another approach.", "alice")
+        assertThat(loop.advance(taskId)).isEqualTo(TaskTurn.Over)
+        val done = requireNotNull(tasks.findByIdOrNull(taskId))
+        assertThat(done.status).isEqualTo(TaskStatus.DONE)
+        assertThat(done.outcome).isEqualTo("Fixed after guidance.")
+    }
+
+    /**
+     * Issue #106 control: an agent repeating the same status line while making
+     * real tool calls each turn must not be stopped early.
+     */
+    @Test
+    fun `repeating the same status text while calling a tool each turn does not pause early`() {
+        var round = 0
+        val taskId = taskFor(
+            serve {
+                round += 1
+                when {
+                    round >= 9 -> finishing("All checks done.")
+                    round % 2 == 1 -> calling("current_time", "{}")
+                    else -> saying("Still working.")
+                }
+            },
+            turns = 10,
+        )
+
+        repeat(4) {
+            assertThat(loop.advance(taskId)).isEqualTo(TaskTurn.Working)
+        }
+        assertThat(loop.advance(taskId)).isEqualTo(TaskTurn.Over)
+        val done = requireNotNull(tasks.findByIdOrNull(taskId))
+        assertThat(done.status).isEqualTo(TaskStatus.DONE)
+        assertThat(done.turnsSpent).isEqualTo(5)
+    }
+
+    @Test
+    fun `setting task repeat limit to zero disables the cross-turn repeat guard`() {
+        tuning.set(Tunable.TASK_REPEAT_LIMIT, 0, "alice")
+        try {
+            val taskId = taskFor(serve { saying("Still going.") }, turns = 10)
+            repeat(4) {
+                assertThat(loop.advance(taskId)).isEqualTo(TaskTurn.Working)
+            }
+            assertThat(requireNotNull(tasks.findByIdOrNull(taskId)).status).isEqualTo(TaskStatus.RUNNING)
+        } finally {
+            tuning.set(Tunable.TASK_REPEAT_LIMIT, null, "alice")
+        }
+    }
+
+    /**
+     * Regression for PR #54 review (#1475): high repeat limits spanning multiple
+     * event pages (>200 events) must still paginate and pause at the configured limit.
+     */
+    @Test
+    fun `a high repeat limit paginates past 200 session events and pauses at the boundary`() {
+        tuning.set(Tunable.TASK_REPEAT_LIMIT, 101, "alice")
+        try {
+            val taskId = taskFor(serve { saying("Still waiting.") }, turns = 200)
+            val task = requireNotNull(tasks.findByIdOrNull(taskId))
+            val session = requireNotNull(task.sessionId)
+            repeat(100) {
+                recorder.agentSaid(session, "Worker", "Still waiting.")
+                recorder.userSaid(session, "task", "Carry on with the task. Call task_done when it is finished.")
+            }
+
+            val turn = loop.advance(taskId)
+            assertThat(turn).isInstanceOf(TaskTurn.Parked::class.java)
+            val paused = requireNotNull(tasks.findByIdOrNull(taskId))
+            assertThat(paused.status).isEqualTo(TaskStatus.WAITING)
+            val open = requests.findFirstByTaskIdAndDecisionIsNullOrderByAskedAtAscIdAsc(taskId)
+            assertThat(open?.asks).contains("101 turns")
+        } finally {
+            tuning.set(Tunable.TASK_REPEAT_LIMIT, null, "alice")
+        }
+    }
+
     @Test
     fun `advancing a task that is over does nothing`() {
         val taskId = taskFor(serve { finishing("Done.") })

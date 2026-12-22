@@ -1225,6 +1225,7 @@ orknux:
     # A turn that threw unexpectedly is tried again after this pause, not at once (#58).
     task.failure.retry.seconds: ${ORKNUX_TUNING_TASK_FAILURE_RETRY_SECONDS:30}
     task.model.retries: ${ORKNUX_TUNING_TASK_MODEL_RETRIES:6}
+    task.repeat.limit: ${ORKNUX_TUNING_TASK_REPEAT_LIMIT:3}
     task.model.retry.longest.seconds: ${ORKNUX_TUNING_TASK_MODEL_RETRY_LONGEST_SECONDS:300}
     # Tasks past this wait as Queued for a place; 0 is no limit of their own. Issue #41.
     tasks.at.once: ${ORKNUX_TUNING_TASKS_AT_ONCE:0}
