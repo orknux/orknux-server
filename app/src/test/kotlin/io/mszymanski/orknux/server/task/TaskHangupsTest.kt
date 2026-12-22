@@ -44,13 +44,35 @@ class TaskHangupsTest {
     }
 
     @Test
-    fun `a turn whose time ran out hangs up itself and never another`() {
-        val (firstThread, first) = openElsewhere(TASK)
-        val (_, second) = openElsewhere(TASK)
+    fun `an attempt written off hangs up its own claim and never a later one`() {
+        val first = Attempt()
+        val claim = hangups.claim(TASK)
+        first.claimed(claim)
+        hangups.release(TASK, claim)
 
-        assertThat(hangups.hangUpOn(TASK, firstThread)).isTrue()
-        assertThat(first.hungUp).isTrue()
-        assertThat(second.hungUp).isFalse()
+        // A later attempt on the same thread - a reused worker - claims the task.
+        val second = Attempt()
+        val next = hangups.claim(TASK)
+        second.claimed(next)
+        // The first attempt's timer fires late, as one left running would.
+        first.writeOff()
+
+        assertThat(claim.hungUp).isTrue()
+        assertThat(next.hungUp).describedAs("the later attempt's claim").isFalse()
+        assertThat(second.writtenOff).isFalse()
+        hangups.release(TASK, next)
+    }
+
+    @Test
+    fun `an attempt written off before it claimed hangs up its claim the moment it gets it`() {
+        val attempt = Attempt()
+        attempt.writeOff()
+        val claim = hangups.claim(TASK)
+        attempt.claimed(claim)
+
+        assertThat(claim.hungUp).isTrue()
+        assertThat(attempt.writtenOff).isTrue()
+        hangups.release(TASK, claim)
     }
 
     @Test

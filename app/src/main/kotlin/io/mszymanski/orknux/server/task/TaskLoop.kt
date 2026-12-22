@@ -243,10 +243,10 @@ class TaskLoop(
      * Otherwise the log shows a turn starting over with nothing to say why - and
      * the agent, reading it, works out for itself where it was. Issue #129.
      */
-    fun retried(taskId: Long) {
+    fun retried(taskId: Long, after: String) {
         val session = tasks.findByIdOrNull(taskId)?.sessionId ?: return
-        sessions.note(session, RETRIED)
-        log.info("Task {} takes a turn again after the last one was written off", taskId)
+        sessions.note(session, if (after == TaskWorkflowImpl.RETRIED_TIMEOUT) RETRIED_TIMEOUT else RETRIED_FAILURE)
+        log.info("Task {} takes a turn again after the last one was written off ({})", taskId, after)
     }
 
     private fun restarted(task: Task) {
@@ -890,7 +890,10 @@ class TaskLoop(
             "differently, and call task_done again when that is finished."
 
         /** Noted in a task's log when a turn is taken again after the last was written off; see [retried]. */
-        const val RETRIED = "The last turn ran past the step timeout and was stopped; this turn takes the task up again from the log above."
+        const val RETRIED_TIMEOUT = "The last turn ran past the step timeout and was stopped; this turn takes the task up again from the log above."
+
+        /** Noted when the turn before failed or its worker went, rather than running out of time. */
+        const val RETRIED_FAILURE = "The last turn did not finish - it failed, or the worker running it went away; this turn takes the task up again from the log above."
 
         /** Said to an agent whose task a restart interrupted; see [restarted]. */
         const val RESTARTED = "The server was restarted while you were working, so the turn you were on was lost " +

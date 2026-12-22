@@ -173,7 +173,7 @@ class TemporalTaskRecoveryTest {
         assertThat(most.get()).describedAs("turns of the task running at once").isEqualTo(1)
         assertThat(taken.get()).describedAs("the turn written off and the one after it").isEqualTo(2)
         // The turn taken again says so in the task's log.
-        org.mockito.Mockito.verify(loop, org.mockito.Mockito.times(1)).retried(TASK)
+        org.mockito.Mockito.verify(loop, org.mockito.Mockito.times(1)).retried(TASK, TaskWorkflowImpl.RETRIED_TIMEOUT)
     }
 
     /**
@@ -236,6 +236,42 @@ class TemporalTaskRecoveryTest {
         assertThat(lateFoundHungUp.get()).describedAs("the late turn's rounds began hung up").isTrue()
         assertThat(most.get()).describedAs("turns of the task running at once").isEqualTo(1)
         assertThat(taken.get()).isEqualTo(2)
+    }
+
+    /** A turn that failed rather than ran out of time is noted as that, not as a timeout. ChatGPT's review of #129. */
+    @Test
+    fun `a turn taken again after a failure says it failed, not that it timed out`() {
+        val hangups = TaskHangups { 30L }
+        val taken = java.util.concurrent.atomic.AtomicInteger()
+        val loop = org.mockito.Mockito.mock(TaskLoop::class.java)
+        org.mockito.Mockito.`when`(loop.advance(TASK)).thenAnswer {
+            if (taken.incrementAndGet() == 1) throw IllegalStateException("the model provider went away")
+            TaskTurn.Over
+        }
+        val recovery = object : io.mszymanski.orknux.workflow.execution.StepRecovery {
+            override fun stepHeartbeatSeconds(): Long = 0
+            override fun stepTimeoutSeconds(): Long = 30
+            override fun restartAttempts(): Int = 1
+        }
+        val worker = environment.newWorker(QUEUE)
+        val engine = TemporalTaskEngine(
+            client = environment.workflowClient,
+            temporal = TemporalProperties(taskQueue = QUEUE),
+            properties = TaskProperties(),
+            activities = TaskActivitiesImpl(loop, recovery, hangups),
+            recovery = recovery,
+        )
+        engine.register(worker)
+        environment.start()
+
+        engine.begin(TASK)
+        environment.workflowClient
+            .newUntypedWorkflowStub(TemporalTaskEngine.temporalWorkflowId(TASK))
+            .getResult(Void::class.java)
+
+        assertThat(taken.get()).isEqualTo(2)
+        org.mockito.Mockito.verify(loop, org.mockito.Mockito.times(1)).retried(TASK, TaskWorkflowImpl.RETRIED_FAILURE)
+        org.mockito.Mockito.verify(loop, org.mockito.Mockito.never()).retried(TASK, TaskWorkflowImpl.RETRIED_TIMEOUT)
     }
 
     /** Fails the first turn the way a worker that died does, and ends on the second. */

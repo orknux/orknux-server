@@ -130,16 +130,6 @@ class TaskHangups(private val handoverSeconds: () -> Long) {
         return turns.isNotEmpty()
     }
 
-    /**
-     * Stops the turn of [taskId] that [thread] is taking, and no other: the
-     * activity whose time ran out ends its own turn, never one begun since.
-     */
-    fun hangUpOn(taskId: Long, thread: Thread): Boolean {
-        val turn = (listOfNotNull(running[taskId]) + superseded.values.filter { it.taskId == taskId })
-            .firstOrNull { it.thread === thread } ?: return false
-        turn.hangup.hangUp()
-        return true
-    }
 
     private companion object {
         /** What [io.mszymanski.orknux.server.tuning.Tunable.TASK_TURN_HANDOVER_SECONDS] starts at. */
