@@ -9,6 +9,9 @@ import org.springframework.security.core.context.SecurityContextHolder
 import org.springframework.data.repository.findByIdOrNull
 import org.springframework.stereotype.Controller
 import org.springframework.transaction.annotation.Transactional
+import java.time.Duration
+import java.time.Instant
+import java.util.concurrent.ConcurrentHashMap
 
 /**
  * What has happened that concerns whoever is reading, across every workspace
@@ -132,11 +135,37 @@ class NotificationAPI(
         return cleared
     }
 
+    /** Records or clears active focus on [groupChatId] for the signed-in user so other clients suppress duplicate desktop toasts (#85). */
+    @MutationMapping
+    fun setMyChannelFocus(@Argument groupChatId: Long, @Argument focused: Boolean): Boolean {
+        val me = whoever()?.lowercase() ?: return false
+        val active = focusedChannels.computeIfAbsent(me) { ConcurrentHashMap() }
+        if (focused) {
+            active[groupChatId] = Instant.now()
+        } else {
+            active.remove(groupChatId)
+        }
+        return true
+    }
+
+    /** Channel IDs currently focused on any of the signed-in user's clients (#85). */
+    @QueryMapping
+    fun myFocusedChannels(): List<Long> {
+        val me = whoever()?.lowercase() ?: return emptyList()
+        val active = focusedChannels[me] ?: return emptyList()
+        val cutoff = Instant.now().minus(FOCUS_TTL)
+        active.entries.removeIf { it.value.isBefore(cutoff) }
+        return active.keys.toList()
+    }
+
     private fun whoever(): String? = SecurityContextHolder.getContext().authentication?.name
 
     private companion object {
         /** A bell is not a list to page through; past this, open the tracker. */
         const val MANY = 50
+        /** How long a focused-channel heartbeat remains valid before expiring if a tab closes abruptly. */
+        val FOCUS_TTL: Duration = Duration.ofSeconds(30)
+        private val focusedChannels = ConcurrentHashMap<String, ConcurrentHashMap<Long, Instant>>()
     }
 }
 

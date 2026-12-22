@@ -179,4 +179,39 @@ class NotificationSeenTest(
         assertThat(cleared).isEqualTo(1)
         assertThat(bellCount()).isEqualTo(1)
     }
+
+    @Test
+    fun `setMyChannelFocus tracks focused channels across clients and clears on blur`() {
+        val ch1Id = createRoom("focus-room")
+
+        graphQlTester.document("mutation (\$g: ID!, \$f: Boolean!) { setMyChannelFocus(groupChatId: \$g, focused: \$f) }")
+            .variable("g", ch1Id.toString())
+            .variable("f", true)
+            .execute()
+            .path("setMyChannelFocus")
+            .entity(Boolean::class.java)
+            .isEqualTo(true)
+
+        val active = graphQlTester.document("query { myFocusedChannels }")
+            .execute()
+            .path("myFocusedChannels")
+            .entityList(String::class.java)
+            .get()
+        assertThat(active).contains(ch1Id.toString())
+
+        graphQlTester.document("mutation (\$g: ID!, \$f: Boolean!) { setMyChannelFocus(groupChatId: \$g, focused: \$f) }")
+            .variable("g", ch1Id.toString())
+            .variable("f", false)
+            .execute()
+            .path("setMyChannelFocus")
+            .entity(Boolean::class.java)
+            .isEqualTo(true)
+
+        val afterBlur = graphQlTester.document("query { myFocusedChannels }")
+            .execute()
+            .path("myFocusedChannels")
+            .entityList(String::class.java)
+            .get()
+        assertThat(afterBlur).doesNotContain(ch1Id.toString())
+    }
 }

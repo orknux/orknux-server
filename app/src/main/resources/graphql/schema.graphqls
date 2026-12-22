@@ -86,6 +86,8 @@ type Query {
     myNotifications(limit: Int): [Notification!]!
     "How many are waiting, which is all the bell needs to know."
     myNotificationCount: Int!
+    "Channel IDs currently focused on any of the signed-in user's clients (#85)."
+    myFocusedChannels: [ID!]!
     "What an issue can be assigned to here: people, agents and models together."
     issueAssignees(workspaceId: ID!, search: String): [Assignee!]!
     """
@@ -1658,6 +1660,8 @@ type Mutation {
     readMyNotification(id: ID!): Boolean!
     "Marks unread notifications for a viewed issue, task, or seen channel messages as read (#85, #128)."
     readMyNotificationsFor(workspaceId: ID!, issueNumber: Int, taskId: ID, groupChatId: ID, upToIndex: Int, messageIndices: [Int!]): Int!
+    "Records or clears active focus on a channel for the signed-in user across clients (#85)."
+    setMyChannelFocus(groupChatId: ID!, focused: Boolean!): Boolean!
 
     """
     Adds a kind of thing this workspace files. Whoever administers it may.
