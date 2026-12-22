@@ -329,6 +329,12 @@ jobs:
       # suite.mjs and the runner drains the other worker before starting them.
       - name: Run the browser suite
         working-directory: orknux-ui
+        # A check that stands something in for a service the server calls - a
+        # webhook, a model - listens on this runner, and the server is in a
+        # container, where 127.0.0.1 is the container. This is the runner as
+        # that container reaches it: Docker's own bridge.
+        env:
+          ORKNUX_STUB_HOST: 172.17.0.1
         run: node scripts/suite/run.mjs --ci --jobs 2
 
       # Reports matter most when the job failed, which is when the step above
