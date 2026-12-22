@@ -440,8 +440,11 @@ class TaskLoop(
         }
 
         // Stopped while the turn was running: the row already says so, and a torn
-        // round must not be written down as the model failing over it.
-        if (hangup.hungUp || task.status.over) return TaskTurn.Over
+        // round must not be written down as the model failing over it. The row is
+        // read again rather than trusted from the turn's start: every branch below
+        // saves [task], and one loaded before a Stop saved RUNNING back over it -
+        // task 88 on 2026-12-22, whose turn the Stop never reached. Issue #129.
+        if (hangup.hungUp || task.status.over || tasks.findByIdOrNull(taskId)?.status?.over != false) return TaskTurn.Over
 
         return when (answer) {
             /*

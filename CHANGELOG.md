@@ -23,6 +23,7 @@ have failed.
 - **Security updates in the interface:** PDF.js 6.5 (a crafted PDF could run JavaScript when opened; Orknux's content policy already refused it, and now the library does too), KaTeX 0.18, DOMPurify 3.5, react-router 7.18.8, vite 8.4 and parse5 8.1. The PDF reader and the math in messages work as before.
 - **Security updates in the desktop app:** Electron 44.13, and newer versions of the tools that build the packages. Update the desktop app or Orknux Client to get the new Electron.
 - An agent could not push from a box it had opened with a shallow clone (`git_depth`): git answered only "HTTP 403", and the agent went looking for other ways to upload its work.
+- A task's turn that ran past the step timeout was started a second time while the first copy went on, and Stop reached only the second: the task kept working after it read Stopped, and could end as Done over the stop.
 
 ## 1.8.0
 
