@@ -265,5 +265,21 @@ class McpValidationAndCompactQueriesTest(
         val rerun = call("orknux_rerun_execution", """{"id": 999999}""")
         assertThat(rerun.has("requestId")).isFalse()
         assertThat(rerun.path("error").stringValue()).doesNotContain("rejected")
+
+        // Fractional IDs, non-numeric IDs, and invalid boolean strings are rejected before dispatch (#108)
+        val fractionalId = call("orknux_rerun_execution", """{"id": 1.9}""")
+        assertThat(fractionalId.path("tool").stringValue()).isEqualTo("orknux_rerun_execution")
+        assertThat(fractionalId.path("requestId").stringValue()).isNotBlank()
+        assertThat(fractionalId.path("error").stringValue()).contains("rejected").contains("id")
+
+        val alphaId = call("orknux_rerun_execution", """{"id": "abc"}""")
+        assertThat(alphaId.path("tool").stringValue()).isEqualTo("orknux_rerun_execution")
+        assertThat(alphaId.path("requestId").stringValue()).isNotBlank()
+        assertThat(alphaId.path("error").stringValue()).contains("rejected").contains("id")
+
+        val badBool = call("orknux_set_workflow_enabled", """{"workflow": "wf", "enabled": "maybe"}""")
+        assertThat(badBool.path("tool").stringValue()).isEqualTo("orknux_set_workflow_enabled")
+        assertThat(badBool.path("requestId").stringValue()).isNotBlank()
+        assertThat(badBool.path("error").stringValue()).contains("rejected").contains("enabled")
     }
 }

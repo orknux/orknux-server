@@ -1242,12 +1242,26 @@ class OrknuxTools(
                 val allowsContainer = schemaType == "array" || schemaType == "object" || (param.schema != null && schemaType == null)
                 val allowsBoolean = schemaType == "boolean"
                 val allowsNumber = schemaType == "integer" || schemaType == "number" || param.name in NUMERIC_OR_REF_PARAMS
-                when {
-                    node == null || node.isNull || (node.isString && node.stringValue().isBlank()) -> missing.add(param.name)
-                    !allowsContainer && (node.isArray || node.isObject) -> invalidType.add(param.name)
-                    node.isBoolean && !allowsBoolean -> invalidType.add(param.name)
-                    node.isNumber && !allowsNumber -> invalidType.add(param.name)
+                val valid = when {
+                    node == null || node.isNull || (node.isString && node.stringValue().isBlank()) -> {
+                        missing.add(param.name)
+                        true
+                    }
+                    schemaType == "integer" ->
+                        (node.isIntegralNumber && node.canConvertToLong()) ||
+                            (node.isString && node.stringValue().trim().toLongOrNull() != null)
+                    schemaType == "number" ->
+                        node.isNumber || (node.isString && node.stringValue().trim().toDoubleOrNull() != null)
+                    schemaType == "boolean" ->
+                        node.isBoolean || (node.isString && node.stringValue().trim().lowercase() in setOf("true", "false"))
+                    schemaType == "array" -> node.isArray
+                    schemaType == "object" -> node.isObject
+                    !allowsContainer && (node.isArray || node.isObject) -> false
+                    node.isBoolean && !allowsBoolean -> false
+                    node.isNumber && (!allowsNumber || !node.isIntegralNumber || !node.canConvertToLong()) -> false
+                    else -> true
                 }
+                if (!valid) invalidType.add(param.name)
             }
             if (missing.isNotEmpty() || invalidType.isNotEmpty()) {
                 val reason = buildList {
