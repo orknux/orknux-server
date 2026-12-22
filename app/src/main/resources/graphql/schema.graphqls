@@ -1660,8 +1660,8 @@ type Mutation {
     readMyNotification(id: ID!): Boolean!
     "Marks unread notifications for a viewed issue, task, or seen channel messages as read (#85, #128)."
     readMyNotificationsFor(workspaceId: ID!, issueNumber: Int, taskId: ID, groupChatId: ID, upToIndex: Int, messageIndices: [Int!]): Int!
-    "Records or clears active focus on a channel for the signed-in user across clients (#85)."
-    setMyChannelFocus(groupChatId: ID!, focused: Boolean!): Boolean!
+    "Records or clears active focus on a channel for a specific client instance of the signed-in user (#85)."
+    setMyChannelFocus(groupChatId: ID!, focused: Boolean!, clientId: String): Boolean!
 
     """
     Adds a kind of thing this workspace files. Whoever administers it may.

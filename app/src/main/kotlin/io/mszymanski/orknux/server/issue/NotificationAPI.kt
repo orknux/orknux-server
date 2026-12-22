@@ -135,27 +135,44 @@ class NotificationAPI(
         return cleared
     }
 
-    /** Records or clears active focus on [groupChatId] for the signed-in user so other clients suppress duplicate desktop toasts (#85). */
+    /** Records or clears active focus on [groupChatId] for a specific [clientId] of the signed-in user so one client leaving never cancels another focused client (#85). */
     @MutationMapping
-    fun setMyChannelFocus(@Argument groupChatId: Long, @Argument focused: Boolean): Boolean {
+    fun setMyChannelFocus(
+        @Argument groupChatId: Long,
+        @Argument focused: Boolean,
+        @Argument clientId: String?,
+    ): Boolean {
         val me = whoever()?.lowercase() ?: return false
-        val active = focusedChannels.computeIfAbsent(me) { ConcurrentHashMap() }
+        val key = clientId?.trim()?.takeIf { it.isNotEmpty() } ?: "default"
+        val byChannel = focusedChannels.computeIfAbsent(me) { ConcurrentHashMap() }
         if (focused) {
-            active[groupChatId] = Instant.now()
+            byChannel.computeIfAbsent(groupChatId) { ConcurrentHashMap() }[key] = Instant.now()
         } else {
-            active.remove(groupChatId)
+            val clients = byChannel[groupChatId]
+            clients?.remove(key)
+            if (clients != null && clients.isEmpty()) {
+                byChannel.remove(groupChatId, clients)
+            }
         }
         return true
     }
 
-    /** Channel IDs currently focused on any of the signed-in user's clients (#85). */
+    /** Channel IDs currently focused on any active client of the signed-in user (#85). */
     @QueryMapping
     fun myFocusedChannels(): List<Long> {
         val me = whoever()?.lowercase() ?: return emptyList()
-        val active = focusedChannels[me] ?: return emptyList()
+        val byChannel = focusedChannels[me] ?: return emptyList()
         val cutoff = Instant.now().minus(FOCUS_TTL)
-        active.entries.removeIf { it.value.isBefore(cutoff) }
-        return active.keys.toList()
+        val active = mutableListOf<Long>()
+        for ((channelId, clients) in byChannel) {
+            clients.entries.removeIf { it.value.isBefore(cutoff) }
+            if (clients.isEmpty()) {
+                byChannel.remove(channelId, clients)
+            } else {
+                active.add(channelId)
+            }
+        }
+        return active
     }
 
     private fun whoever(): String? = SecurityContextHolder.getContext().authentication?.name
@@ -165,7 +182,7 @@ class NotificationAPI(
         const val MANY = 50
         /** How long a focused-channel heartbeat remains valid before expiring if a tab closes abruptly. */
         val FOCUS_TTL: Duration = Duration.ofSeconds(30)
-        private val focusedChannels = ConcurrentHashMap<String, ConcurrentHashMap<Long, Instant>>()
+        private val focusedChannels = ConcurrentHashMap<String, ConcurrentHashMap<Long, ConcurrentHashMap<String, Instant>>>()
     }
 }
 
