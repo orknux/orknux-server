@@ -68,6 +68,16 @@ class McpValidationAndCompactQueriesTest(
         assertThat(blankTitle.path("requestId").stringValue()).isNotBlank()
         assertThat(issues.findAll()).isEmpty()
 
+        val arrayTitle = call("orknux_open_issue", """{"title": []}""")
+        assertThat(arrayTitle.path("error").stringValue()).contains("orknux_open_issue").contains("title")
+        assertThat(arrayTitle.path("requestId").stringValue()).isNotBlank()
+        assertThat(issues.findAll()).isEmpty()
+
+        val objectTitle = call("orknux_open_issue", """{"title": {"nested": "value"}}""")
+        assertThat(objectTitle.path("error").stringValue()).contains("orknux_open_issue").contains("title")
+        assertThat(objectTitle.path("requestId").stringValue()).isNotBlank()
+        assertThat(issues.findAll()).isEmpty()
+
         val placeholder = call("orknux_open_issue", """{"title": "placeholder"}""")
         assertThat(placeholder.path("error").stringValue()).contains("placeholder")
         assertThat(issues.findAll()).isEmpty()
@@ -178,5 +188,53 @@ class McpValidationAndCompactQueriesTest(
         val byQuery = call("orknux_tasks", """{"query": "changelog"}""", mayWrite = false)
         assertThat(byQuery.path("total").asInt()).isEqualTo(1)
         assertThat(byQuery.path("tasks")[0].path("agent").stringValue()).isEqualTo("BetaBot")
+    }
+
+    @Test
+    fun `orknux_tasks scans past the first 100 tasks when filtering by agent and query`() {
+        val alpha = agents.save(Agent(workspaceId = workspaceId, name = "AlphaBot", type = AgentType.LLM))
+        val needle = agents.save(Agent(workspaceId = workspaceId, name = "NeedleBot", type = AgentType.LLM))
+        val base = OffsetDateTime.now()
+
+        // Oldest task (101st when ordered newest-first) is the only match
+        tasks.save(
+            Task(
+                workspaceId = workspaceId,
+                agentId = requireNotNull(needle.id),
+                title = "Legacy needle task",
+                prompt = "Find old needle",
+                createdBy = "alice",
+                status = TaskStatus.DONE,
+                turnsAllowed = 10,
+                secondsAllowed = 600,
+                outcome = "rare-sentinel-token",
+                startedAt = base.minusMinutes(200),
+            ),
+        )
+        (1..100).forEach { i ->
+            tasks.save(
+                Task(
+                    workspaceId = workspaceId,
+                    agentId = requireNotNull(alpha.id),
+                    title = "Routine task #$i",
+                    prompt = "Routine work",
+                    createdBy = "alice",
+                    status = TaskStatus.DONE,
+                    turnsAllowed = 10,
+                    secondsAllowed = 600,
+                    startedAt = base.minusMinutes((101 - i).toLong()),
+                ),
+            )
+        }
+
+        val byAgent = call("orknux_tasks", """{"agent": "NeedleBot"}""", mayWrite = false)
+        assertThat(byAgent.path("total").asInt()).isEqualTo(1)
+        assertThat(byAgent.path("tasks").size()).isEqualTo(1)
+        assertThat(byAgent.path("tasks")[0].path("title").stringValue()).isEqualTo("Legacy needle task")
+
+        val byQuery = call("orknux_tasks", """{"query": "rare-sentinel-token"}""", mayWrite = false)
+        assertThat(byQuery.path("total").asInt()).isEqualTo(1)
+        assertThat(byQuery.path("tasks").size()).isEqualTo(1)
+        assertThat(byQuery.path("tasks")[0].path("agent").stringValue()).isEqualTo("NeedleBot")
     }
 }

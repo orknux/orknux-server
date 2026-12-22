@@ -180,15 +180,24 @@ class TaskMcpTools(
             taskApi.issueTasks(requireNotNull(issue.id))
                 .let { list -> if (status != null) list.filter { it.status == status } else list }
         } else {
-            taskApi.workspaceTasks(
-                workspaceId = scope.workspaceId,
-                status = status,
-                page = 0,
-                size = 100,
-                search = null,
-                order = "STARTED",
-                ascending = false,
-            ).content
+            val all = mutableListOf<TaskView>()
+            var page = 0
+            while (true) {
+                val batch = taskApi.workspaceTasks(
+                    workspaceId = scope.workspaceId,
+                    status = status,
+                    page = page,
+                    size = 100,
+                    search = null,
+                    order = "STARTED",
+                    ascending = false,
+                )
+                if (batch.content.isEmpty()) break
+                all.addAll(batch.content)
+                if (all.size >= batch.totalElements) break
+                page += 1
+            }
+            all
         }
 
         val filtered = candidates.filter { task ->

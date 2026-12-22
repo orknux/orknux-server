@@ -1234,20 +1234,33 @@ class OrknuxTools(
         val isWriteTool = spec != null && scope.mayWrite &&
             runCatching { specs(scope.copy(mayWrite = false)).none { it.name == name } }.getOrDefault(false)
         if (isWriteTool && spec != null) {
-            val missing = spec.parameters.filter { it.required }.map { it.name }.filter { param ->
-                val node = parsed.get(param)
-                node == null || node.isNull || (node.isString && node.stringValue().isBlank())
+            val missing = mutableListOf<String>()
+            val invalidType = mutableListOf<String>()
+            for (param in spec.parameters.filter { it.required }) {
+                val node = parsed.get(param.name)
+                val schemaType = param.schema?.get("type") as? String
+                val allowsContainer = schemaType == "array" || schemaType == "object" || (param.schema != null && schemaType == null)
+                when {
+                    node == null || node.isNull || (node.isString && node.stringValue().isBlank()) -> missing.add(param.name)
+                    !allowsContainer && (node.isArray || node.isObject) -> invalidType.add(param.name)
+                }
             }
-            if (missing.isNotEmpty()) {
+            if (missing.isNotEmpty() || invalidType.isNotEmpty()) {
+                val reason = buildList {
+                    if (missing.isNotEmpty()) add("missing or empty required parameter(s): ${missing.joinToString(", ")}")
+                    if (invalidType.isNotEmpty()) add("invalid non-scalar value for required parameter(s): ${invalidType.joinToString(", ")}")
+                }.joinToString("; ")
                 log.warn(
-                    "mcp_tool_dispatch requestedTool={} dispatchedTool=none validation=REJECTED_MISSING_REQUIRED missing={} requestId={}",
+                    "mcp_tool_dispatch requestedTool={} dispatchedTool=none validation={} missing={} invalidType={} requestId={}",
                     name,
+                    if (invalidType.isNotEmpty()) "REJECTED_INVALID_REQUIRED" else "REJECTED_MISSING_REQUIRED",
                     missing.joinToString(","),
+                    invalidType.joinToString(","),
                     requestId,
                 )
                 return mapper.writeValueAsString(
                     mapOf(
-                        "error" to "Tool $name rejected: missing or empty required parameter(s): ${missing.joinToString(", ")}.",
+                        "error" to "Tool $name rejected: $reason.",
                         "tool" to name,
                         "requestId" to requestId,
                     ),
