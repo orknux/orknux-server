@@ -1656,6 +1656,8 @@ type Mutation {
     readMyNotifications: Int!
     "Says one of the caller's notifications has been opened, leaving the rest as they are; false for one that is not theirs."
     readMyNotification(id: ID!): Boolean!
+    "Marks unread notifications for a viewed issue, task, or channel as read (#85, #128)."
+    readMyNotificationsFor(workspaceId: ID!, issueNumber: Int, taskId: ID, groupChatId: ID, upToIndex: Int): Int!
 
     """
     Adds a kind of thing this workspace files. Whoever administers it may.

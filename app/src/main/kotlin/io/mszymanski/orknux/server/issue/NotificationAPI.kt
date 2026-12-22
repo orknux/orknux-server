@@ -106,6 +106,25 @@ class NotificationAPI(
         return true
     }
 
+    /** Marks unread notifications for a viewed issue, task, or channel (up to message index) as read (#85, #128). */
+    @MutationMapping
+    @Transactional
+    fun readMyNotificationsFor(
+        @Argument workspaceId: Long,
+        @Argument issueNumber: Int?,
+        @Argument taskId: Long?,
+        @Argument groupChatId: Long?,
+        @Argument upToIndex: Int?,
+    ): Int {
+        val me = whoever() ?: return 0
+        if (workspaces.findByIdOrNull(workspaceId)?.let { access.canSee(it) } != true) return 0
+        var cleared = 0
+        if (issueNumber != null) cleared += desk.markIssueSeen(workspaceId, me, issueNumber)
+        if (taskId != null) cleared += desk.markTaskSeen(workspaceId, me, taskId)
+        if (groupChatId != null) cleared += desk.markChannelSeen(workspaceId, me, groupChatId, upToIndex ?: Int.MAX_VALUE)
+        return cleared
+    }
+
     private fun whoever(): String? = SecurityContextHolder.getContext().authentication?.name
 
     private companion object {

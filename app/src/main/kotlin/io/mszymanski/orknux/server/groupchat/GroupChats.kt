@@ -904,15 +904,19 @@ class GroupChats(
     /** What was said in [group] after the place [after], oldest first. */
     fun since(group: GroupChat, after: Int): List<GroupSaid> = thread(group).filter { it.index > after }
 
-    /** The group chat read up to now by [user]. */
+    /** The group chat read up to now by [user]. Also clears bell notifications for messages seen up to this point (#85, #128). */
     fun markRead(group: GroupChat, user: String) {
-        val member = members.findByGroupChatIdAndUserId(requireNotNull(group.id), user) ?: return
+        val groupId = requireNotNull(group.id)
+        val member = members.findByGroupChatIdAndUserId(groupId, user) ?: return
         val length = history.findByConversationId(group.conversationId).size
         if (member.seen != length) {
             member.seen = length
             members.save(member)
         }
-        if (length > 0) read(member, length - 1)
+        if (length > 0) {
+            read(member, length - 1)
+            desk.markChannelSeen(group.workspaceId, user, groupId, length - 1)
+        }
     }
 
     /**

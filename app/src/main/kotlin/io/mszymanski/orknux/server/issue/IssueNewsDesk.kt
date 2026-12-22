@@ -244,6 +244,49 @@ class IssueNewsDesk(
     }
 
     /**
+     * Marks unread channel notifications for [username] in [groupId] up to message [upToIndex] as opened (#85, #128).
+     * Notifications for newer unseen messages or other channels stay unread.
+     */
+    @Transactional
+    fun markChannelSeen(workspaceId: Long, username: String, groupId: Long, upToIndex: Int): Int {
+        val waiting = waiting(workspaceId, NewsReader(AssigneeKind.USER, username))
+        val prefix = "/chat/group/$groupId"
+        val matched = waiting.filter { item ->
+            val link = item.link ?: return@filter false
+            if (link == prefix) return@filter true
+            if (!link.startsWith("$prefix?message=")) return@filter false
+            val idx = link.removePrefix("$prefix?message=").substringBefore('&').toIntOrNull()
+            idx != null && idx <= upToIndex
+        }
+        if (matched.isEmpty()) return 0
+        matched.forEach { it.opened = true }
+        news.saveAll(matched)
+        return matched.size
+    }
+
+    /** Marks unread notifications for [issueNumber] in [workspaceId] as opened for [username] (#128). */
+    @Transactional
+    fun markIssueSeen(workspaceId: Long, username: String, issueNumber: Int): Int {
+        val matched = waiting(workspaceId, NewsReader(AssigneeKind.USER, username))
+            .filter { it.issueNumber == issueNumber }
+        if (matched.isEmpty()) return 0
+        matched.forEach { it.opened = true }
+        news.saveAll(matched)
+        return matched.size
+    }
+
+    /** Marks unread notifications for [taskId] in [workspaceId] as opened for [username] (#128). */
+    @Transactional
+    fun markTaskSeen(workspaceId: Long, username: String, taskId: Long): Int {
+        val matched = waiting(workspaceId, NewsReader(AssigneeKind.USER, username))
+            .filter { it.taskId == taskId }
+        if (matched.isEmpty()) return 0
+        matched.forEach { it.opened = true }
+        news.saveAll(matched)
+        return matched.size
+    }
+
+    /**
      * A promise kept the moment anything is written down.
      *
      * Taken before looking, so news written between the look and the wait rings
