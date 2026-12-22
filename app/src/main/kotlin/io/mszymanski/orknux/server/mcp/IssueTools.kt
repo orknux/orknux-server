@@ -373,12 +373,39 @@ class IssueTools(
     @Transactional(propagation = Propagation.REQUIRES_NEW, readOnly = true)
     fun one(scope: OrknuxScope, arguments: String): String {
         val held = issueIn(scope, arguments) ?: return refuse("Which issue? Give its number.")
+        val summary = runCatching { mapper.readTree(arguments).path("summary") }.getOrNull()
+            ?.let { (it.isBoolean && it.asBoolean()) || (it.isString && it.stringValue().equals("true", ignoreCase = true)) } == true
+        val commentsLimit = number(arguments, "comments_limit")?.toInt()?.coerceAtLeast(0)
+        val commentsSinceNode = runCatching { mapper.readTree(arguments).path("comments_since") }.getOrNull()
+        val allComments = held.comments
+        val filtered = when {
+            commentsSinceNode == null || commentsSinceNode.isMissingNode || commentsSinceNode.isNull -> allComments
+            commentsSinceNode.isNumber -> allComments.drop(commentsSinceNode.asInt().coerceAtLeast(0))
+            commentsSinceNode.isString -> {
+                val rawSince = commentsSinceNode.stringValue().trim()
+                when {
+                    rawSince.isEmpty() -> allComments
+                    rawSince.toIntOrNull() != null -> allComments.drop(rawSince.toInt().coerceAtLeast(0))
+                    else -> runCatching { OffsetDateTime.parse(rawSince) }.getOrNull()
+                        ?.let { since -> allComments.filter { !it.createdAt.isBefore(since) } }
+                        ?: return refuse("comments_since must be a non-negative integer count or an ISO-8601 timestamp.")
+                }
+            }
+            else -> return refuse("comments_since must be a non-negative integer count or an ISO-8601 timestamp.")
+        }
+        val effectiveLimit = commentsLimit ?: if (summary) 0 else null
+        val shownComments = if (effectiveLimit != null) filtered.takeLast(effectiveLimit) else filtered
+        val description = if (summary && held.description != null && held.description!!.length > 500) {
+            held.description!!.take(500) + "…"
+        } else {
+            held.description
+        }
         return mapper.writeValueAsString(
             mapOf(
                 "number" to held.number,
                 "project" to held.projectId?.let { projects.inWorkspace(scope.workspaceId, it)?.key },
                 "title" to held.title,
-                "description" to held.description,
+                "description" to description,
                 "status" to held.status,
                 "type" to held.type?.name,
                 "reporter" to held.reporter,
@@ -397,7 +424,8 @@ class IssueTools(
                 // request first among them. A separate key from `links`, which
                 // was there first and means other issues.
                 "web_links" to addressesOn(held),
-                "comments" to held.comments.map {
+                "comments_total" to allComments.size,
+                "comments" to shownComments.map {
                     mapOf("author" to it.author, "said" to it.content, "at" to it.createdAt.toString())
                 },
                 "url" to issueLink(scope.workspaceId, held.number),
@@ -431,6 +459,9 @@ class IssueTools(
         if (!scope.mayWrite) return refuse("This conversation may read issues, but not open them")
         val title = text(arguments, "title")?.trim() ?: return refuse("What should the issue be called?")
         tooLong("title", title, TITLE)?.let { return refuse(it) }
+        if (title.equals("placeholder", ignoreCase = true) && text(arguments, "description").isNullOrBlank()) {
+            return refuse("Tool orknux_open_issue rejected: placeholder title without a description is not allowed.")
+        }
 
         val labels = text(arguments, "labels")
             ?.split(',')

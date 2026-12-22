@@ -1,0 +1,182 @@
+package io.mszymanski.orknux.server.mcp
+
+import io.mszymanski.orknux.server.agent.Agent
+import io.mszymanski.orknux.server.agent.AgentRepository
+import io.mszymanski.orknux.server.agent.AgentType
+import io.mszymanski.orknux.server.issue.Issue
+import io.mszymanski.orknux.server.issue.IssueComment
+import io.mszymanski.orknux.server.issue.IssueRepository
+import io.mszymanski.orknux.server.task.Task
+import io.mszymanski.orknux.server.task.TaskRepository
+import io.mszymanski.orknux.server.task.TaskStatus
+import io.mszymanski.orknux.server.workspace.Workspace
+import io.mszymanski.orknux.server.workspace.WorkspaceRepository
+import org.assertj.core.api.Assertions.assertThat
+import org.junit.jupiter.api.BeforeEach
+import org.junit.jupiter.api.Test
+import org.springframework.beans.factory.annotation.Autowired
+import org.springframework.boot.test.context.SpringBootTest
+import org.springframework.security.test.context.support.WithMockUser
+import tools.jackson.databind.ObjectMapper
+import java.time.OffsetDateTime
+
+/**
+ * Issue #108: strict pre-dispatch tool-call validation, placeholder/retry safety on issue creation,
+ * compact `orknux_issue` comment filtering/summary mode, and `orknux_tasks` list/search tool.
+ */
+@SpringBootTest
+@WithMockUser(username = "alice", roles = ["ADMINS"])
+class McpValidationAndCompactQueriesTest(
+    @Autowired val tools: OrknuxTools,
+    @Autowired val workspaces: WorkspaceRepository,
+    @Autowired val issues: IssueRepository,
+    @Autowired val agents: AgentRepository,
+    @Autowired val tasks: TaskRepository,
+    @Autowired val mapper: ObjectMapper,
+) {
+
+    private var workspaceId: Long = 0
+
+    @BeforeEach
+    fun reset() {
+        tasks.deleteAll()
+        issues.deleteAll()
+        agents.deleteAll()
+        workspaces.deleteAll()
+        workspaceId = requireNotNull(workspaces.save(Workspace(name = "mcp-108")).id)
+    }
+
+    private fun scope(mayWrite: Boolean = true) = OrknuxScope(workspaceId = workspaceId, mayWrite = mayWrite, actor = "alice")
+
+    private fun call(name: String, args: String, mayWrite: Boolean = true) =
+        mapper.readTree(tools.run(scope(mayWrite), name, args))
+
+    @Test
+    fun `rejects malformed JSON and empty required parameters before dispatch with tool name and requestId`() {
+        val badJson = call("orknux_open_issue", "{not json")
+        assertThat(badJson.path("error").stringValue()).contains("orknux_open_issue").contains("JSON object")
+        assertThat(badJson.path("tool").stringValue()).isEqualTo("orknux_open_issue")
+        assertThat(badJson.path("requestId").stringValue()).isNotBlank()
+        assertThat(issues.findAll()).isEmpty()
+
+        val arrayArgs = call("orknux_open_issue", "[]")
+        assertThat(arrayArgs.path("error").stringValue()).contains("orknux_open_issue").contains("JSON object")
+        assertThat(issues.findAll()).isEmpty()
+
+        val blankTitle = call("orknux_open_issue", """{"title": "   "}""")
+        assertThat(blankTitle.path("error").stringValue()).contains("orknux_open_issue").contains("title")
+        assertThat(blankTitle.path("requestId").stringValue()).isNotBlank()
+        assertThat(issues.findAll()).isEmpty()
+
+        val placeholder = call("orknux_open_issue", """{"title": "placeholder"}""")
+        assertThat(placeholder.path("error").stringValue()).contains("placeholder")
+        assertThat(issues.findAll()).isEmpty()
+    }
+
+    @Test
+    fun `retrying an identical orknux_open_issue call does not silently create duplicate issues`() {
+        val first = call("orknux_open_issue", """{"title": "Fix intermittent cache eviction on restart", "description": "Details here"}""")
+        assertThat(first.path("issue").asInt()).isEqualTo(1)
+        assertThat(issues.findAll()).hasSize(1)
+
+        val retry = call("orknux_open_issue", """{"title": "Fix intermittent cache eviction on restart", "description": "Details here"}""")
+        assertThat(retry.path("filed").asBoolean()).isFalse()
+        assertThat(retry.path("similar").size()).isGreaterThanOrEqualTo(1)
+        assertThat(issues.findAll()).hasSize(1)
+    }
+
+    @Test
+    fun `orknux_issue supports comments_limit, comments_since, and summary mode`() {
+        val now = OffsetDateTime.now()
+        val issue = issues.save(
+            Issue(
+                workspaceId = workspaceId,
+                number = 1,
+                title = "Active issue",
+                description = "A".repeat(700),
+                reporter = "alice",
+            ).also { item ->
+                (1..5).forEach { i ->
+                    item.comments.add(
+                        IssueComment(
+                            author = "alice",
+                            content = "Comment #$i",
+                            createdAt = now.minusMinutes((6 - i).toLong()),
+                        ),
+                    )
+                }
+            },
+        )
+
+        val limited = call("orknux_issue", """{"issue": ${issue.number}, "comments_limit": 2}""")
+        assertThat(limited.path("comments_total").asInt()).isEqualTo(5)
+        assertThat(limited.path("comments").size()).isEqualTo(2)
+        assertThat(limited.path("comments")[0].path("said").stringValue()).isEqualTo("Comment #4")
+        assertThat(limited.path("comments")[1].path("said").stringValue()).isEqualTo("Comment #5")
+
+        val sinceCount = call("orknux_issue", """{"issue": ${issue.number}, "comments_since": 3}""")
+        assertThat(sinceCount.path("comments").size()).isEqualTo(2)
+        assertThat(sinceCount.path("comments")[0].path("said").stringValue()).isEqualTo("Comment #4")
+
+        val sinceTime = call("orknux_issue", """{"issue": ${issue.number}, "comments_since": "${now.minusMinutes(2)}"}""")
+        assertThat(sinceTime.path("comments").size()).isEqualTo(2)
+
+        val summary = call("orknux_issue", """{"issue": ${issue.number}, "summary": true}""")
+        assertThat(summary.path("comments_total").asInt()).isEqualTo(5)
+        assertThat(summary.path("comments").size()).isEqualTo(0)
+        assertThat(summary.path("description").stringValue().length).isLessThanOrEqualTo(501)
+    }
+
+    @Test
+    fun `orknux_tasks lists and filters workspace tasks by status, issue, agent, and query`() {
+        val alpha = agents.save(Agent(workspaceId = workspaceId, name = "AlphaBot", type = AgentType.LLM))
+        val beta = agents.save(Agent(workspaceId = workspaceId, name = "BetaBot", type = AgentType.LLM))
+        val issue1 = issues.save(Issue(workspaceId = workspaceId, number = 1, title = "Issue one", reporter = "alice"))
+
+        tasks.save(
+            Task(
+                workspaceId = workspaceId,
+                agentId = requireNotNull(alpha.id),
+                issueId = issue1.id,
+                title = "Fix login timeout",
+                prompt = "Investigate timeout",
+                createdBy = "alice",
+                status = TaskStatus.RUNNING,
+                turnsAllowed = 10,
+                secondsAllowed = 600,
+                startedAt = OffsetDateTime.now().minusMinutes(5),
+            ),
+        )
+        tasks.save(
+            Task(
+                workspaceId = workspaceId,
+                agentId = requireNotNull(beta.id),
+                title = "Clean up docs",
+                prompt = "Fix typos",
+                createdBy = "alice",
+                status = TaskStatus.DONE,
+                turnsAllowed = 10,
+                secondsAllowed = 600,
+                outcome = "Updated README and changelog",
+                startedAt = OffsetDateTime.now().minusMinutes(1),
+            ),
+        )
+
+        val all = call("orknux_tasks", """{}""", mayWrite = false)
+        assertThat(all.path("total").asInt()).isEqualTo(2)
+        assertThat(all.path("tasks").size()).isEqualTo(2)
+
+        val running = call("orknux_tasks", """{"status": "RUNNING"}""", mayWrite = false)
+        assertThat(running.path("total").asInt()).isEqualTo(1)
+        assertThat(running.path("tasks")[0].path("title").stringValue()).isEqualTo("Fix login timeout")
+        assertThat(running.path("tasks")[0].path("issue").asInt()).isEqualTo(1)
+
+        val byIssue = call("orknux_tasks", """{"issue": 1}""", mayWrite = false)
+        assertThat(byIssue.path("total").asInt()).isEqualTo(1)
+        assertThat(byIssue.path("tasks")[0].path("agent").stringValue()).isEqualTo("AlphaBot")
+
+        val byQuery = call("orknux_tasks", """{"query": "changelog"}""", mayWrite = false)
+        assertThat(byQuery.path("total").asInt()).isEqualTo(1)
+        assertThat(byQuery.path("tasks")[0].path("agent").stringValue()).isEqualTo("BetaBot")
+    }
+}

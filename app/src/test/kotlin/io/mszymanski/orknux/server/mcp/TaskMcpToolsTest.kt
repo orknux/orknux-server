@@ -224,7 +224,7 @@ class TaskMcpToolsTest(
         val taskId = parked("Needs access")
         val requestId = openRequest(taskId)
 
-        assertThat(call(TaskMcpTools.ANSWER, """{"task": $taskId}""").path("error").stringValue()).contains("decision is one of")
+        assertThat(call(TaskMcpTools.ANSWER, """{"task": $taskId}""").path("error").stringValue()).contains("decision")
         assertThat(call(TaskMcpTools.ANSWER, """{"task": $taskId, "decision": "maybe"}""").path("error").stringValue()).contains("approve, refuse, answer")
         assertThat(call(TaskMcpTools.ANSWER, """{"task": $taskId, "decision": "answer", "said": "yes"}""").path("error").stringValue())
             .contains("is a permission, not a question")
@@ -282,8 +282,8 @@ class TaskMcpToolsTest(
         assertThat(auditLines()).anyMatch { it.contains("Needs access") && it.contains("given a message") }
         assertThat(auditLines()).noneMatch { it.contains("Make it a table") }
 
-        assertThat(call(TaskMcpTools.SAY, """{"task": $taskId, "said": "   "}""").path("error").stringValue()).contains("needs something in it")
-        assertThat(call(TaskMcpTools.SAY, """{"task": $taskId}""").path("error").stringValue()).contains("needs something in it")
+        assertThat(call(TaskMcpTools.SAY, """{"task": $taskId, "said": "   "}""").path("error").stringValue()).contains("said")
+        assertThat(call(TaskMcpTools.SAY, """{"task": $taskId}""").path("error").stringValue()).contains("said")
         assertThat(messages.findAll()).hasSize(1)
     }
 
@@ -320,7 +320,7 @@ class TaskMcpToolsTest(
         assertThat(call(TaskMcpTools.START_ISSUE_TASK, """{"issue": 1}""").path("error").stringValue())
             .contains("Issue #1 is not assigned to an agent")
         assertThat(call(TaskMcpTools.START_ISSUE_TASK, """{"issue": 99}""").path("error").stringValue()).contains("There is no issue #99")
-        assertThat(call(TaskMcpTools.START_ISSUE_TASK, """{}""").path("error").stringValue()).contains("Which issue")
+        assertThat(call(TaskMcpTools.START_ISSUE_TASK, """{}""").path("error").stringValue()).contains("issue")
         assertThat(tasks.findAll()).isEmpty()
 
         call("orknux_update_issue", """{"issue": 1, "assignee": "Worker"}""")

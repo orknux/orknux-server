@@ -635,10 +635,16 @@ class OrknuxTools(
             ToolSpec(
                 name = "orknux_issue",
                 description =
-                    "One issue in full, with its description, every comment, and what it has to do with " +
-                        "other issues - read that before starting on it, since one that is blocked or is a " +
-                        "duplicate says so there and nowhere else.",
-                parameters = listOf(ToolParameterSpec("issue", "Its number in this workspace, like 4.", required = true)),
+                    "One issue, with its description, comments, and what it has to do with other issues - " +
+                        "read that before starting on it, since one that is blocked or is a duplicate says so " +
+                        "there and nowhere else. Use comments_limit, comments_since, or summary=true on active " +
+                        "issues to keep responses compact.",
+                parameters = listOf(
+                    ToolParameterSpec("issue", "Its number in this workspace, like 4.", required = true),
+                    ToolParameterSpec("comments_limit", "At most this many latest comments to return (0 omits comments; omitted returns all).", required = false),
+                    ToolParameterSpec("comments_since", "Only comments after this 0-based comment count or ISO-8601 timestamp.", required = false),
+                    ToolParameterSpec("summary", "true for a compact summary (short description, no comments unless comments_limit is set, plus comments_total).", required = false),
+                ),
             ),
         )
 
@@ -1206,11 +1212,53 @@ class OrknuxTools(
      * refusing would cost more calls than it saves.
      */
     fun run(scope: OrknuxScope, name: String, arguments: String): String {
+        val log = org.slf4j.LoggerFactory.getLogger(OrknuxTools::class.java)
+        val requestId = java.util.UUID.randomUUID().toString().take(8)
+        val raw = arguments.trim()
+        val parsed = if (raw.isEmpty()) {
+            mapper.createObjectNode()
+        } else {
+            runCatching { mapper.readTree(raw) }.getOrNull()
+        }
+        if (parsed == null || !parsed.isObject) {
+            log.warn("mcp_tool_dispatch requestedTool={} dispatchedTool=none validation=REJECTED_INVALID_JSON requestId={}", name, requestId)
+            return mapper.writeValueAsString(
+                mapOf(
+                    "error" to "Tool $name rejected: arguments must be a valid JSON object.",
+                    "tool" to name,
+                    "requestId" to requestId,
+                ),
+            )
+        }
+        val spec = runCatching { specs(scope).firstOrNull { it.name == name } }.getOrNull()
+        val isWriteTool = spec != null && scope.mayWrite &&
+            runCatching { specs(scope.copy(mayWrite = false)).none { it.name == name } }.getOrDefault(false)
+        if (isWriteTool && spec != null) {
+            val missing = spec.parameters.filter { it.required }.map { it.name }.filter { param ->
+                val node = parsed.get(param)
+                node == null || node.isNull || (node.isString && node.stringValue().isBlank())
+            }
+            if (missing.isNotEmpty()) {
+                log.warn(
+                    "mcp_tool_dispatch requestedTool={} dispatchedTool=none validation=REJECTED_MISSING_REQUIRED missing={} requestId={}",
+                    name,
+                    missing.joinToString(","),
+                    requestId,
+                )
+                return mapper.writeValueAsString(
+                    mapOf(
+                        "error" to "Tool $name rejected: missing or empty required parameter(s): ${missing.joinToString(", ")}.",
+                        "tool" to name,
+                        "requestId" to requestId,
+                    ),
+                )
+            }
+        }
+        log.debug("mcp_tool_dispatch requestedTool={} dispatchedTool={} validation=OK requestId={}", name, name, requestId)
         val answer = answered(scope, name, arguments)
-        val spec = runCatching { specs(scope).firstOrNull { it.name == name } }.getOrNull() ?: return answer
-        val asked = runCatching { mapper.readTree(arguments.ifBlank { "{}" }) }.getOrNull()?.takeIf { it.isObject } ?: return answer
+        if (spec == null) return answer
         val taken = spec.parameters.map { it.name }.toSet()
-        val unknown = asked.propertyNames().filter { it !in taken }
+        val unknown = parsed.propertyNames().filter { it !in taken }
         if (unknown.isEmpty()) return answer
         val tree = runCatching { mapper.readTree(answer) }.getOrNull() as? tools.jackson.databind.node.ObjectNode ?: return answer
         tree.put(
