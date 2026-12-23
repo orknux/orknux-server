@@ -145,13 +145,14 @@ class NotificationAPI(
         val me = whoever()?.lowercase() ?: return false
         val key = clientId?.trim()?.takeIf { it.isNotEmpty() } ?: "default"
         val byChannel = focusedChannels.computeIfAbsent(me) { ConcurrentHashMap() }
-        if (focused) {
-            byChannel.computeIfAbsent(groupChatId) { ConcurrentHashMap() }[key] = Instant.now()
-        } else {
-            val clients = byChannel[groupChatId]
-            clients?.remove(key)
-            if (clients != null && clients.isEmpty()) {
-                byChannel.remove(groupChatId, clients)
+        byChannel.compute(groupChatId) { _, existing ->
+            if (focused) {
+                val clients = existing ?: ConcurrentHashMap()
+                clients[key] = Instant.now()
+                clients
+            } else {
+                existing?.remove(key)
+                if (existing == null || existing.isEmpty()) null else existing
             }
         }
         return true
@@ -164,11 +165,12 @@ class NotificationAPI(
         val byChannel = focusedChannels[me] ?: return emptyList()
         val cutoff = Instant.now().minus(FOCUS_TTL)
         val active = mutableListOf<Long>()
-        for ((channelId, clients) in byChannel) {
-            clients.entries.removeIf { it.value.isBefore(cutoff) }
-            if (clients.isEmpty()) {
-                byChannel.remove(channelId, clients)
-            } else {
+        for (channelId in byChannel.keys) {
+            val remaining = byChannel.computeIfPresent(channelId) { _, clients ->
+                clients.entries.removeIf { it.value.isBefore(cutoff) }
+                if (clients.isEmpty()) null else clients
+            }
+            if (remaining != null) {
                 active.add(channelId)
             }
         }

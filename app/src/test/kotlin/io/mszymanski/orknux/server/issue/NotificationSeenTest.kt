@@ -17,7 +17,13 @@ import org.springframework.beans.factory.annotation.Autowired
 import org.springframework.boot.graphql.test.autoconfigure.tester.AutoConfigureGraphQlTester
 import org.springframework.boot.test.context.SpringBootTest
 import org.springframework.graphql.test.tester.ExecutionGraphQlServiceTester
+import org.springframework.security.authentication.UsernamePasswordAuthenticationToken
+import org.springframework.security.core.authority.SimpleGrantedAuthority
+import org.springframework.security.core.context.SecurityContextHolder
 import org.springframework.security.test.context.support.WithMockUser
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
 
 /**
  * Issues #85 and #128: marking a channel read clears bell notifications up to the seen message index,
@@ -38,6 +44,7 @@ class NotificationSeenTest(
     @Autowired val desk: IssueNewsDesk,
     @Autowired val news: IssueNewsRepository,
     @Autowired val issues: IssueRepository,
+    @Autowired val notificationApi: NotificationAPI,
 ) {
 
     private var workspaceId: Long = 0
@@ -229,5 +236,48 @@ class NotificationSeenTest(
             .entityList(String::class.java)
             .get()
         assertThat(afterAllBlur).doesNotContain(ch1Id.toString())
+    }
+
+    @Test
+    fun `concurrent channel focus register and blur never drops an active client registration`() {
+        val chId = createRoom("concurrent-focus-room")
+        val auth = UsernamePasswordAuthenticationToken("alice", "n/a", listOf(SimpleGrantedAuthority("ROLE_ADMINS")))
+        val pool = Executors.newFixedThreadPool(2)
+        try {
+            repeat(200) { iter ->
+                val clientA = "client-a-$iter"
+                val clientB = "client-b-$iter"
+                notificationApi.setMyChannelFocus(chId, true, clientA)
+
+                val start = CountDownLatch(1)
+                val blurA = pool.submit {
+                    SecurityContextHolder.getContext().authentication = auth
+                    try {
+                        start.await()
+                        notificationApi.setMyChannelFocus(chId, false, clientA)
+                    } finally {
+                        SecurityContextHolder.clearContext()
+                    }
+                }
+                val focusB = pool.submit {
+                    SecurityContextHolder.getContext().authentication = auth
+                    try {
+                        start.await()
+                        notificationApi.setMyChannelFocus(chId, true, clientB)
+                    } finally {
+                        SecurityContextHolder.clearContext()
+                    }
+                }
+                start.countDown()
+                blurA.get(5, TimeUnit.SECONDS)
+                focusB.get(5, TimeUnit.SECONDS)
+
+                assertThat(notificationApi.myFocusedChannels()).contains(chId)
+                notificationApi.setMyChannelFocus(chId, false, clientB)
+            }
+            assertThat(notificationApi.myFocusedChannels()).doesNotContain(chId)
+        } finally {
+            pool.shutdownNow()
+        }
     }
 }
