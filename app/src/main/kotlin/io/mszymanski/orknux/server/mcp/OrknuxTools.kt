@@ -239,6 +239,8 @@ class OrknuxTools(
     private val setupTools: WorkspaceSetupTools,
     /** Plugins and libraries, read and installed, and a plugin's parameters here; see [InstallationSetupTools]. */
     private val installationTools: InstallationSetupTools,
+    /** The installation's boxes, read and moved to another port; see [BoxAdminTools]. */
+    private val boxAdminTools: BoxAdminTools,
     /** Reading and drawing wireframes; see [WireframeTools]. Issue #655. */
     private val wireframeTools: WireframeTools,
     /** Projects and boards: orknux_projects, orknux_boards and the rest; see [ProjectBoardTools]. */
@@ -368,7 +370,7 @@ class OrknuxTools(
             .groupBy({ it.first }, { it.second })
 
     private fun everySpec(scope: OrknuxScope): List<ToolSpec> =
-        (ownSpecs(scope) + buildTools.specs(scope) + projectBoardTools.specs(scope) + automationTools.specs(scope) + wireframeTools.specs(scope) + diagramTools.specs(scope) + skillTools.specs(scope) + claudeMemoryTools.specs(scope) + documentTools.specs(scope) + sheetTools.specs(scope) + fileTools.specs(scope) + taskTools.specs(scope) + manualTools.specs() + feedTools.specs(scope) + setupTools.specs(scope) + installationTools.specs(scope) + channelTools.specs(scope) + chatMcpTools.specs(scope))
+        (ownSpecs(scope) + buildTools.specs(scope) + projectBoardTools.specs(scope) + automationTools.specs(scope) + wireframeTools.specs(scope) + diagramTools.specs(scope) + skillTools.specs(scope) + claudeMemoryTools.specs(scope) + documentTools.specs(scope) + sheetTools.specs(scope) + fileTools.specs(scope) + taskTools.specs(scope) + manualTools.specs() + feedTools.specs(scope) + setupTools.specs(scope) + installationTools.specs(scope) + boxAdminTools.specs(scope) + channelTools.specs(scope) + chatMcpTools.specs(scope))
 
     /**
      * The module a tool serves, where that module is switched off in Admin ->
@@ -1457,6 +1459,8 @@ class OrknuxTools(
                 access.actingIn(scope.workspaceId, scope.actor) { setupTools.run(scope, name, arguments) }
             } else if (installationTools.handles(name)) {
                 access.actingIn(scope.workspaceId, scope.actor) { installationTools.run(scope, name, arguments) }
+            } else if (boxAdminTools.handles(name)) {
+                access.actingIn(scope.workspaceId, scope.actor) { boxAdminTools.run(scope, name, arguments) }
             } else if (sheetTools.handles(name)) {
                 access.actingIn(scope.workspaceId, scope.actor) { sheetTools.run(scope, name, arguments) }
             } else {
@@ -3145,10 +3149,11 @@ class OrknuxTools(
          * here could reach out to, or send its conversations - and the two that
          * install code for the whole server, a plugin or a library. Each is
          * turned on one agent at a time; V451, V731, V766 and V767 hid them on
-         * the agents already there.
+         * the agents already there. orknux_update_box too, which moves where a
+         * box's token is sent (V786).
          */
         val STARTS_HIDDEN: Set<String> = DiagramTools.STARTS_HIDDEN + CREATE_CONNECTION + WorkspaceSetupTools.CREATE_MODEL_PROVIDER +
-            WorkspaceSetupTools.CREATE_MCP_SERVER + InstallationSetupTools.INSTALL_PLUGIN + InstallationSetupTools.INSTALL_LIBRARY +
+            WorkspaceSetupTools.CREATE_MCP_SERVER + InstallationSetupTools.INSTALL_PLUGIN + InstallationSetupTools.INSTALL_LIBRARY + BoxAdminTools.UPDATE_BOX +
             ProjectBoardTools.STARTS_HIDDEN + AutomationTools.STARTS_HIDDEN
         const val UPDATE_AGENT = "orknux_update_agent"
 
