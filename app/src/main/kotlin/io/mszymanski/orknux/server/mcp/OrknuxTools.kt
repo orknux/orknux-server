@@ -1247,9 +1247,7 @@ class OrknuxTools(
                         missing.add(param.name)
                         true
                     }
-                    param.name == "issue" ->
-                        (node.isIntegralNumber && node.canConvertToInt() && node.intValue() > 0) ||
-                            (node.isString && (node.stringValue().trim().removePrefix("#").toIntOrNull() ?: 0) > 0)
+                    param.name == "issue" -> isValidPositiveIssueNumber(node)
                     schemaType == "integer" ->
                         (node.isIntegralNumber && node.canConvertToLong()) ||
                             (node.isString && node.stringValue().trim().toLongOrNull() != null)
@@ -1288,6 +1286,27 @@ class OrknuxTools(
                 )
             }
         }
+        // Validate any supplied issue number (including optional read filters like orknux_tasks and orknux_issue)
+        // so oversized values cannot narrow via Long.toInt() and hit an unrelated issue (#108).
+        if (spec != null && spec.parameters.any { it.name == "issue" }) {
+            val issueNode = parsed.get("issue")
+            if (issueNode != null && !issueNode.isNull && !(issueNode.isString && issueNode.stringValue().isBlank()) &&
+                !isValidPositiveIssueNumber(issueNode)
+            ) {
+                log.warn(
+                    "mcp_tool_dispatch requestedTool={} dispatchedTool=none validation=REJECTED_INVALID_ISSUE requestId={}",
+                    name,
+                    requestId,
+                )
+                return mapper.writeValueAsString(
+                    mapOf(
+                        "error" to "Tool $name rejected: invalid value for parameter issue (expected positive 32-bit issue number).",
+                        "tool" to name,
+                        "requestId" to requestId,
+                    ),
+                )
+            }
+        }
         log.debug("mcp_tool_dispatch requestedTool={} dispatchedTool={} validation=OK requestId={}", name, name, requestId)
         val answer = answered(scope, name, arguments)
         if (spec == null) return answer
@@ -1302,6 +1321,10 @@ class OrknuxTools(
         )
         return mapper.writeValueAsString(tree)
     }
+
+    private fun isValidPositiveIssueNumber(node: tools.jackson.databind.JsonNode): Boolean =
+        (node.isIntegralNumber && node.canConvertToInt() && node.intValue() > 0) ||
+            (node.isString && (node.stringValue().trim().removePrefix("#").toIntOrNull() ?: 0) > 0)
 
     private fun answered(scope: OrknuxScope, name: String, arguments: String): String = try {
         switchedOff(name)?.let { off -> refuse("${off.label} is switched off by the administrator, so $name cannot be used") } ?: when (name) {

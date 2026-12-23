@@ -300,5 +300,34 @@ class McpValidationAndCompactQueriesTest(
         assertThat(oversizedHash.path("error").stringValue()).contains("rejected").contains("issue")
 
         assertThat(call("orknux_issue", """{"issue": "#1"}""").path("comments_total").asInt()).isEqualTo(0)
+
+        // Read queries (orknux_issue and orknux_tasks) also reject oversized issue numbers without returning issue #1's data (#108)
+        val worker = agents.save(Agent(workspaceId = workspaceId, name = "Worker", type = AgentType.LLM))
+        tasks.save(
+            Task(
+                workspaceId = workspaceId,
+                agentId = requireNotNull(worker.id),
+                issueId = issue1.id,
+                title = "Task for issue #1",
+                prompt = "Inspect issue #1",
+                status = TaskStatus.DONE,
+                createdBy = "alice",
+                turnsAllowed = 10,
+                secondsAllowed = 600,
+            ),
+        )
+        for (raw in listOf("""4294967297""", """"4294967297"""", """"#4294967297"""")) {
+            val badIssueRead = call("orknux_issue", """{"issue": $raw}""")
+            assertThat(badIssueRead.path("tool").stringValue()).isEqualTo("orknux_issue")
+            assertThat(badIssueRead.path("requestId").stringValue()).isNotBlank()
+            assertThat(badIssueRead.path("error").stringValue()).contains("rejected").contains("issue")
+            assertThat(badIssueRead.has("title")).isFalse()
+
+            val badTasksRead = call("orknux_tasks", """{"issue": $raw}""")
+            assertThat(badTasksRead.path("tool").stringValue()).isEqualTo("orknux_tasks")
+            assertThat(badTasksRead.path("requestId").stringValue()).isNotBlank()
+            assertThat(badTasksRead.path("error").stringValue()).contains("rejected").contains("issue")
+            assertThat(badTasksRead.has("tasks")).isFalse()
+        }
     }
 }
