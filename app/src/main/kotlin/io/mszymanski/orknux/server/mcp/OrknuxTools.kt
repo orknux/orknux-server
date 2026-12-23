@@ -1237,7 +1237,12 @@ class OrknuxTools(
             val missing = mutableListOf<String>()
             val invalidType = mutableListOf<String>()
             // `show` is declared required so a model decides it, and every tool that takes it has an answer for
-            // its absence; refusing the call lost the drawing over it.
+            // its absence; refusing the call lost the drawing over it. One that is there and cannot be read is
+            // refused: it would be taken as true, and show the person a picture that may have been a draft.
+            if (spec.parameters.any { it.name == io.mszymanski.orknux.server.chat.AgentTools.SHOW }) {
+                val show = parsed.get(io.mszymanski.orknux.server.chat.AgentTools.SHOW)
+                if (show != null && !show.isNull && !isReadableBoolean(show)) invalidType.add(io.mszymanski.orknux.server.chat.AgentTools.SHOW)
+            }
             for (param in spec.parameters.filter { it.required && it.name != io.mszymanski.orknux.server.chat.AgentTools.SHOW }) {
                 val node = parsed.get(param.name)
                 val schemaType = param.schema?.get("type") as? String
@@ -1255,11 +1260,9 @@ class OrknuxTools(
                             (node.isString && node.stringValue().trim().toLongOrNull() != null)
                     schemaType == "number" ->
                         node.isNumber || (node.isString && node.stringValue().trim().toDoubleOrNull() != null)
-                    schemaType == "boolean" ->
-                        node.isBoolean || (node.isString && node.stringValue().trim().lowercase() in setOf("true", "false"))
-                    // Text is let through: models send a list as the text of one, and the tools read it or say what they want.
-                    schemaType == "array" -> node.isArray || node.isString
-                    schemaType == "object" -> node.isObject || node.isString
+                    schemaType == "boolean" -> isReadableBoolean(node)
+                    schemaType == "array" -> node.isArray || (node.isString && isListAsText(node.stringValue(), param.schema))
+                    schemaType == "object" -> node.isObject || (node.isString && jsonIn(node.stringValue())?.isObject == true)
                     !allowsContainer && (node.isArray || node.isObject) -> false
                     node.isBoolean && !allowsBoolean -> false
                     node.isNumber && (!allowsNumber || !node.isIntegralNumber || !node.canConvertToLong()) -> false
@@ -1272,6 +1275,18 @@ class OrknuxTools(
                     if (missing.isNotEmpty()) add("missing or empty required parameter(s): ${missing.joinToString(", ")}")
                     if (invalidType.isNotEmpty()) add("invalid value type for required parameter(s): ${invalidType.joinToString(", ")}")
                 }.joinToString("; ")
+                // What shape was wanted, so the next call can be right.
+                val wanted = invalidType.mapNotNull { wrong ->
+                    when {
+                        wrong == io.mszymanski.orknux.server.chat.AgentTools.SHOW -> "$wrong, as true or false"
+                        else -> when (spec.parameters.first { it.name == wrong }.schema?.get("type")) {
+                            "array" -> "$wrong, as a list"
+                            "object" -> "$wrong, as an object"
+                            "boolean" -> "$wrong, as true or false"
+                            else -> null
+                        }
+                    }
+                }.joinToString("; ").let { if (it.isEmpty()) "" else " Give $it." }
                 log.warn(
                     "mcp_tool_dispatch requestedTool={} dispatchedTool=none validation={} missing={} invalidType={} requestId={}",
                     name,
@@ -1282,7 +1297,7 @@ class OrknuxTools(
                 )
                 return mapper.writeValueAsString(
                     mapOf(
-                        "error" to "Tool $name rejected: $reason.",
+                        "error" to "Tool $name rejected: $reason.$wanted",
                         "tool" to name,
                         "requestId" to requestId,
                     ),
@@ -1323,6 +1338,24 @@ class OrknuxTools(
                 (if (unknown.size == 1) "it" else "them") + ". It takes: ${taken.joinToString(", ")}.",
         )
         return mapper.writeValueAsString(tree)
+    }
+
+    private fun isReadableBoolean(node: tools.jackson.databind.JsonNode): Boolean =
+        node.isBoolean || (node.isString && node.stringValue().trim().lowercase() in setOf("true", "false"))
+
+    private fun jsonIn(text: String): tools.jackson.databind.JsonNode? = runCatching { mapper.readTree(text) }.getOrNull()
+
+    /**
+     * Whether [text] is a list sent as the text of one, which models do and the
+     * tools read. A list of plain values may also be one bare value - the
+     * settings tools take `"a"` for `["a"]` - but a list of objects may not.
+     */
+    private fun isListAsText(text: String, schema: Map<String, Any?>?): Boolean {
+        val said = text.trim()
+        val itemType = (schema?.get("items") as? Map<*, *>)?.get("type")
+        val plainItems = itemType != "object" && itemType != "array"
+        if (plainItems && !said.startsWith("[") && !said.startsWith("{")) return true
+        return jsonIn(said)?.isArray == true
     }
 
     private fun isValidPositiveIssueNumber(node: tools.jackson.databind.JsonNode): Boolean =
