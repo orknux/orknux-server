@@ -70,6 +70,8 @@ class TaskLoopTest(
     @Autowired val taskTools: TaskTools,
     @Autowired val tuning: Tunables,
     @Autowired val service: TaskService,
+    @Autowired val hangups: TaskHangups,
+    @Autowired val rows: TaskRowWrites,
     @Autowired val tasks: TaskRepository,
     @Autowired val requests: TaskRequestRepository,
     @Autowired val grants: TaskGrantRepository,
@@ -237,6 +239,75 @@ class TaskLoopTest(
         // And it is not taken up again.
         assertThat(loop.advance(taskId)).isEqualTo(TaskTurn.Over)
         assertThat(received).hasSize(1)
+    }
+
+    /**
+     * A turn taken again beside one still running does not hide the first from
+     * Stop. Task 88 on 2026-12-22: Temporal wrote a turn off at its timeout and
+     * the workflow took it again while the first was still in a model call. The
+     * second took the first's place among the hang-ups, Stop hung up only the
+     * second, and the first went on - box commands six minutes later, then DONE
+     * written over STOPPED. Issue #129.
+     */
+    @Test
+    fun `a stop reaches the turn a second copy of it was started beside`() {
+        val stopping = java.util.concurrent.atomic.AtomicLong(0)
+        val taskId = taskFor(serve {
+            // The copy Temporal starts beside this turn, on a worker thread of its own.
+            val copy = Thread { hangups.open(stopping.get()) }
+            copy.start()
+            copy.join()
+            service.stop(stopping.get(), "alice")
+            // A tool call, so the loop would ask for another round if nothing stopped it.
+            calling("no_such_tool", "{}")
+        })
+        stopping.set(taskId)
+
+        assertThat(loop.advance(taskId)).isEqualTo(TaskTurn.Over)
+
+        assertThat(received).describedAs("rounds asked of the model").hasSize(1)
+        val task = requireNotNull(tasks.findByIdOrNull(taskId))
+        assertThat(task.status).isEqualTo(TaskStatus.STOPPED)
+        assertThat(task.endedBecause).isEqualTo("stopped by alice")
+    }
+
+    /**
+     * A turn's copy of its task, loaded before a Stop, is not written over the
+     * stopped row: the check and the save are one held write. Issue #129.
+     */
+    /** A turn taken again says why in the task's own log, and a lost worker is not called a timeout. #129. */
+    @Test
+    fun `a turn taken again notes why in the session`() {
+        val taskId = taskFor(serve { finishing("Done.") })
+        val session = requireNotNull(requireNotNull(tasks.findByIdOrNull(taskId)).sessionId)
+
+        loop.retried(taskId, TaskWorkflowImpl.RETRIED_FAILURE)
+        loop.retried(taskId, TaskWorkflowImpl.RETRIED_TIMEOUT)
+
+        val notes = events.findAll().filter { it.sessionId == session && it.kind == LlmSessionEventKind.SYSTEM }
+            .sortedBy { it.id }.map { it.content }
+        assertThat(notes).containsSubsequence(TaskLoop.RETRIED_FAILURE, TaskLoop.RETRIED_TIMEOUT)
+        assertThat(TaskLoop.RETRIED_FAILURE).doesNotContain("timeout")
+    }
+
+    @Test
+    fun `a copy of a task loaded before it was stopped is not saved over it`() {
+        val taskId = taskFor(serve { finishing("Done.") })
+        // A task still going is saved as before.
+        val going = requireNotNull(tasks.findByIdOrNull(taskId))
+        going.modelRetries = 2
+        assertThat(rows.saveIfGoing(going)).isTrue()
+        assertThat(requireNotNull(tasks.findByIdOrNull(taskId)).modelRetries).isEqualTo(2)
+
+        val stale = requireNotNull(tasks.findByIdOrNull(taskId))
+        service.stop(taskId, "alice")
+        stale.modelRetries = 5
+
+        assertThat(rows.saveIfGoing(stale)).isFalse()
+
+        val row = requireNotNull(tasks.findByIdOrNull(taskId))
+        assertThat(row.status).isEqualTo(TaskStatus.STOPPED)
+        assertThat(row.modelRetries).isEqualTo(2)
     }
 
     /**

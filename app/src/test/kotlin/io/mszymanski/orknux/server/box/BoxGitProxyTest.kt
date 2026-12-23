@@ -194,6 +194,36 @@ class BoxGitProxyTest(
     }
 
     @Test
+    fun `a shallow clone pushes - its shallow lines are let through to the host`() {
+        val session = opened()
+        // What `orkbox_open` with `git_depth` makes: a clone cut off at a commit whose parent it does not hold.
+        val ran = run(
+            session,
+            "git init -q -b base full && cd full && git config user.email t@example.com && git config user.name t && " +
+                "echo one > a.txt && git add a.txt && git commit -q -m one && echo two > a.txt && git commit -q -am two && cd .. && " +
+                "git clone -q --depth 1 file://\$PWD/full repo && cd repo && git config user.email t@example.com && git config user.name t && " +
+                "test -f .git/shallow && git checkout -q -b fix-shallow && echo three > a.txt && git commit -q -am three && " +
+                "git remote set-url origin https://github.com/owner/repo.git",
+        )
+        assertThat(ran.path("exitCode").asInt()).describedAs(ran.toString()).isZero()
+        val pushed = run(session, "cd repo && git push origin fix-shallow 2>&1")
+        assertThat(pushed.path("exitCode").asInt()).describedAs(pushed.toString()).isZero()
+        val body = upstream.last { it.path.endsWith("/git-receive-pack") }.body
+        assertThat(body).contains("shallow ").contains("refs/heads/fix-shallow")
+    }
+
+    @Test
+    fun `a shallow line after a ref update is not let through`() {
+        val sha = "1".repeat(40)
+        fun pkt(text: String) = "%04x".format(text.length + 4) + text
+        val before = (pkt("shallow $sha") + pkt("${"0".repeat(40)} $sha refs/heads/x\u0000report-status") + "0000").toByteArray(StandardCharsets.ISO_8859_1)
+        val after = (pkt("${"0".repeat(40)} $sha refs/heads/x\u0000report-status") + pkt("shallow $sha") + "0000").toByteArray(StandardCharsets.ISO_8859_1)
+        assertThat(BoxGitProxy.commandsOf(before, false)?.map { it.ref }).containsExactly("refs/heads/x")
+        assertThat(BoxGitProxy.commandsOf(after, false)).isNull()
+        assertThat(BoxGitProxy.commandsOf((pkt("shallow $sha") + "0000").toByteArray(StandardCharsets.ISO_8859_1), false)).isNull()
+    }
+
+    @Test
     fun `an agent without the connection is given no way to push and cannot reach the proxy`() {
         val plain = agents.save(Agent(workspaceId = workspaceId, name = "Plain", type = AgentType.LLM).apply { boxLabels = listOf("local") })
         val session = opened(plain)

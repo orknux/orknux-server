@@ -3,8 +3,6 @@ package io.mszymanski.orknux.server.issue
 import io.mszymanski.orknux.server.agent.AgentRepository
 import io.mszymanski.orknux.server.tuning.Tunable
 import io.mszymanski.orknux.server.tuning.Tuning
-import io.mszymanski.orknux.server.workspace.WorkspaceAuditCategory
-import io.mszymanski.orknux.server.workspace.WorkspaceAuditRecorder
 import org.slf4j.LoggerFactory
 import org.springframework.data.repository.findByIdOrNull
 import org.springframework.stereotype.Service
@@ -17,7 +15,14 @@ import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicReference
 
 /**
- * An issue in Review closes itself when its pull requests have merged (#54).
+ * An issue in Review says so when its pull requests have merged (#54), and stays
+ * where it is.
+ *
+ * It used to move itself to Closed, and that was wrong: Closed is the column the
+ * person who tests a change moves it to once they have seen it work, and a merge is
+ * not that. On 2026-12-23 nine merged issues went to Closed before anybody had
+ * tried them, and went back there six minutes after they were reopened. Moving an
+ * issue on a merge is for an automation somebody sets up, not for the server.
  *
  * Follow-up to #50, which puts an issue in Review when its task delivers pull
  * requests. The links are the ones that delivery wrote into the thread, any GitHub pull
@@ -27,19 +32,18 @@ import java.util.concurrent.atomic.AtomicReference
  *
  * What it does with what [PullRequestReader] answers:
  *
- * - every pull request merged: the issue moves to Closed with a comment naming them
- *   (`Merged: orknux-server #24, orknux-ui #16`), written the way a person's change
- *   is - status, audit line, history and the notification the page's change sends;
+ * - every pull request merged: one comment naming them (`Merged: orknux-server #24,
+ *   orknux-ui #16`), with the notification a comment sends - once, and the status
+ *   is not touched;
  * - one still open: nothing;
  * - one closed without merging: nothing moves, and one comment says so - once, so a
  *   check every ten minutes does not fill the thread;
  * - one that could not be read: nothing, and no comment. A link it cannot read is left
  *   alone and the issue stays in Review.
  *
- * **A person's own status change always wins.** Only an issue that is in Review when
- * the pull requests have been read *and* when the change is written is moved: GitHub
- * is asked outside any transaction, and the status is read again inside the one that
- * writes, so somebody who moved the issue meanwhile is not overwritten.
+ * Only an issue in Review is looked at, both when the pull requests are read and when
+ * the comment is written: GitHub is asked outside any transaction, and the status is
+ * read again inside the one that writes.
  *
  * It is asked from two places: [sweepDue], on the clock ([IssueMergeWatchConfig], every
  * [Tunable.ISSUE_MERGE_WATCH_MINUTES]), and [heardOf], from a webhook trigger that
@@ -51,10 +55,7 @@ class IssueMergeWatch(
     private val issues: IssueRepository,
     private val links: IssueLinkRepository,
     private val reader: PullRequestReader,
-    private val statuses: IssueStatusCatalogue,
-    private val history: IssueHistoryRecorder,
     private val newsDesk: IssueNewsDesk,
-    private val audit: WorkspaceAuditRecorder,
     private val agents: AgentRepository,
     private val tuning: Tuning,
     transactions: PlatformTransactionManager,
@@ -67,7 +68,7 @@ class IssueMergeWatch(
     private val last = AtomicReference<OffsetDateTime?>(null)
 
     /** What the pass over one issue decided, for the sweep's count and for the suite. */
-    enum class Outcome { CLOSED, SAID_NOT_MERGED, LEFT }
+    enum class Outcome { SAID_MERGED, SAID_NOT_MERGED, LEFT }
 
     /** Sweeps when the setting's interval has passed since the last. */
     fun sweepDue() {
@@ -77,13 +78,13 @@ class IssueMergeWatch(
         sweep()
     }
 
-    /** Looks at every issue in Review; answers how many it closed. One that fails is logged and the rest go on. */
+    /** Looks at every issue in Review; answers how many it said were merged. One that fails is logged and the rest go on. */
     fun sweep(): Int {
         last.set(OffsetDateTime.now())
         return issues.idsWithStatus(IssueStatuses.REVIEW).count { id ->
             runCatching { check(id) }
                 .onFailure { log.warn("Issue {} could not be checked for merged pull requests", id, it) }
-                .getOrNull() == Outcome.CLOSED
+                .getOrNull() == Outcome.SAID_MERGED
         }
     }
 
@@ -103,7 +104,7 @@ class IssueMergeWatch(
     fun onPullRequest(ref: PullRequestRef): Int =
         issues.idsWithStatus(IssueStatuses.REVIEW).count { id ->
             val names = reading.execute { issues.findByIdOrNull(id)?.let { refsOf(it) } }.orEmpty()
-            names.any { it.sameAs(ref) } && check(id) == Outcome.CLOSED
+            names.any { it.sameAs(ref) } && check(id) == Outcome.SAID_MERGED
         }
 
     /** One issue: read its pull requests, then act on what they say. */
@@ -125,8 +126,8 @@ class IssueMergeWatch(
         val unmerged = states.filterValues { it is PullRequestState.ClosedUnmerged }.keys
 
         return when {
-            merged.size == states.size -> write(issueId, merged.toList(), closing = true)
-            unmerged.isNotEmpty() -> write(issueId, unmerged.toList(), closing = false)
+            merged.size == states.size -> write(issueId, merged.toList(), merged = true)
+            unmerged.isNotEmpty() -> write(issueId, unmerged.toList(), merged = false)
             else -> Outcome.LEFT
         }
     }
@@ -140,46 +141,28 @@ class IssueMergeWatch(
         return PullRequestRef.of(text)
     }
 
-    /** Writes what was found, if the issue is still in Review - a person's change since is theirs. */
-    private fun write(issueId: Long, named: List<PullRequestRef>, closing: Boolean): Outcome = writing.execute {
+    /** Says what was found, if the issue is still in Review; never moves it. */
+    private fun write(issueId: Long, named: List<PullRequestRef>, merged: Boolean): Outcome = writing.execute {
         val issue = issues.findByIdOrNull(issueId)?.takeIf { it.status == IssueStatuses.REVIEW } ?: return@execute Outcome.LEFT
-        val said = if (closing) {
+        val said = if (merged) {
             "Merged: " + named.joinToString(", ") { it.named }
         } else {
             "Not closed: " + named.joinToString(", ") { it.named } +
                 (if (named.size == 1) " was" else " were") + " closed without merging, so the issue stays in Review."
         }
         // The same words again would be the same news every check.
-        if (!closing && issue.comments.any { it.author == AUTHOR && it.content == said }) return@execute Outcome.LEFT
+        if (issue.comments.any { it.author == AUTHOR && it.content == said }) return@execute Outcome.LEFT
 
         val now = OffsetDateTime.now()
-        val was = issue.status
-        var target: String? = null
-        if (closing) {
-            val held = statuses.of(issue.workspaceId)
-            target = (held.firstOrNull { it.key == IssueStatuses.CLOSED } ?: held.firstOrNull { it.closed })?.key
-                ?: return@execute Outcome.LEFT
-            issue.status = target
-        }
         issue.comments.add(IssueComment(author = AUTHOR, content = said))
         issue.lastCommentAt = now
         issue.lastModifiedAt = now
         issue.lastModifiedBy = AUTHOR
         val saved = issues.saveAndFlush(issue)
 
-        if (target != null) {
-            audit.recordAutomated(
-                saved.workspaceId,
-                WorkspaceAuditCategory.WORKSPACE,
-                "Issue #${saved.number} ${statuses.auditedAs(saved.workspaceId, saved.status, was)}",
-                AUTHOR,
-            )
-            history.statusChanged(saved, was, saved.status, AUTHOR)
-            newsDesk.statusChanged(saved, AUTHOR)
-        }
         val posted = saved.comments.maxByOrNull { requireNotNull(it.id) }
         newsDesk.commented(saved, AUTHOR, requireNotNull(posted).content, commentId = posted.id)
-        if (closing) Outcome.CLOSED else Outcome.SAID_NOT_MERGED
+        if (merged) Outcome.SAID_MERGED else Outcome.SAID_NOT_MERGED
     } ?: Outcome.LEFT
 
     private fun PullRequestRef.sameAs(other: PullRequestRef) =

@@ -24,6 +24,15 @@ have failed.
 ### 🔧 Changed
 
 - **A box that refuses its token is shown as down:** Admin → Boxes asked a remote box only whether it was up, so one refusing its token was drawn healthy while every session on it failed. It is now asked with its token too and says *The box refused the token*. Nothing to do on upgrade.
+- **A merged pull request no longer closes its issue:** an issue in Review whose pull requests have all merged gets one comment naming them ("Merged: orknux-server #24") and stays in Review. Closed is for whoever tests the change; an issue reopened after a merge is no longer closed again ten minutes later. Nothing to do on upgrade; issues it already closed stay closed.
+
+### 🐛 Fixed
+
+- **Security updates in the server:** jsoup 1.23.2 (memory exhaustion through deeply nested XML; a cleaner that could let markup through), Guava 33.7.2 (memory exhaustion while deserializing), PlantUML 1.2026.0 (script in an interactive attribute of a GraphViz diagram). Nothing to do on upgrade.
+- **Security updates in the interface:** PDF.js 6.5 (a crafted PDF could run JavaScript when opened; Orknux's content policy already refused it, and now the library does too), KaTeX 0.18, DOMPurify 3.5, react-router 7.18.8, vite 8.4 and parse5 8.1. The PDF reader and the math in messages work as before.
+- **Security updates in the desktop app:** Electron 44.13, and newer versions of the tools that build the packages. Update the desktop app or Orknux Client to get the new Electron.
+- An agent could not push from a box it had opened with a shallow clone (`git_depth`): git answered only "HTTP 403", and the agent went looking for other ways to upload its work.
+- A task's turn that ran past the step timeout was started a second time while the first copy went on, and Stop reached only the second: the task kept working after it read Stopped, and could end as Done over the stop.
 
 ## 1.8.0
 

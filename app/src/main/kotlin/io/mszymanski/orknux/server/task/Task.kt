@@ -460,6 +460,16 @@ class TaskMessage(
 
 interface TaskRepository : JpaRepository<Task, Long>, org.springframework.data.jpa.repository.JpaSpecificationExecutor<Task> {
 
+    /**
+     * Holds [id]'s row for the rest of the transaction, where the task is not
+     * over: an update that changes nothing, which on Postgres takes the row's
+     * lock as any update does, and on SQLite is inside the one writer's
+     * `BEGIN IMMEDIATE`. Zero where the task is over. Issue #129.
+     */
+    @org.springframework.data.jpa.repository.Modifying
+    @Query("update Task t set t.status = t.status where t.id = :id and t.status not in :over")
+    fun holdGoing(@Param("id") id: Long, @Param("over") over: Collection<TaskStatus>): Int
+
     /** Narrow writes: a model turn holds a detached task while people can stop it. */
     @org.springframework.data.jpa.repository.Modifying
     @org.springframework.transaction.annotation.Transactional
