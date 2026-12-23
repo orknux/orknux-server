@@ -8,6 +8,7 @@ import io.mszymanski.orknux.server.security.WebProperties
 import io.mszymanski.orknux.server.task.TaskAPI
 import io.mszymanski.orknux.server.task.TaskRequestKind
 import io.mszymanski.orknux.server.task.TaskRequestView
+import io.mszymanski.orknux.server.task.TaskStatus
 import io.mszymanski.orknux.server.task.TaskView
 import org.springframework.context.annotation.Lazy
 import org.springframework.data.repository.findByIdOrNull
@@ -52,6 +53,23 @@ class TaskMcpTools(
     fun handles(name: String): Boolean = name in NAMES
 
     fun specs(scope: OrknuxScope): List<ToolSpec> = buildList {
+        add(
+            ToolSpec(
+                name = TASKS,
+                description =
+                    "Lists and searches tasks in this workspace, newest first, with compact summaries so you " +
+                        "do not have to probe task IDs manually. Filter by status, issue number, agent name, or " +
+                        "a text query matching title, outcome, endedBecause, or open request.",
+                parameters = listOf(
+                    ToolParameterSpec("status", "Optional status filter: QUEUED, RUNNING, WAITING, DONE, FAILED, or STOPPED.", required = false),
+                    ToolParameterSpec("issue", "Optional issue number in this workspace to list tasks for that issue.", required = false),
+                    ToolParameterSpec("agent", "Optional agent name substring (case-insensitive).", required = false),
+                    ToolParameterSpec("query", "Optional text substring matching title, outcome, endedBecause, or open request.", required = false),
+                    ToolParameterSpec("limit", "Maximum tasks to return (default 25, max 100).", required = false),
+                ),
+                summary = "Lists or searches tasks in this workspace",
+            ),
+        )
         add(
             ToolSpec(
                 name = TASK,
@@ -130,8 +148,9 @@ class TaskMcpTools(
     fun run(scope: OrknuxScope, name: String, arguments: String): String {
         val asked = runCatching { mapper.readTree(arguments.ifBlank { "{}" }) }.getOrNull()?.takeIf { it.isObject }
             ?: return refuse("The arguments are not a JSON object")
-        if (name != TASK && !scope.mayWrite) return refuse("This conversation may read what is here, but not change it")
+        if (name != TASK && name != TASKS && !scope.mayWrite) return refuse("This conversation may read what is here, but not change it")
         return when (name) {
+            TASKS -> listTasks(scope, asked)
             TASK -> withTask(scope, asked) { described(it) }
             START_ISSUE_TASK -> startIssueTask(scope, asked)
             ANSWER -> withTask(scope, asked) { answer(it, asked) }
@@ -139,6 +158,83 @@ class TaskMcpTools(
             STOP -> withTask(scope, asked) { described(taskApi.stopTask(it.id)) }
             else -> refuse("There is no tool called $name")
         }
+    }
+
+    /** Lists and searches tasks in [scope]'s workspace with compact summaries. Issue #108. */
+    private fun listTasks(scope: OrknuxScope, asked: JsonNode): String {
+        val statusText = text(asked, "status")
+        val status = if (statusText != null) {
+            TaskStatus.entries.firstOrNull { it.name.equals(statusText, ignoreCase = true) }
+                ?: return refuse("Unknown task status '$statusText'. Expected one of: ${TaskStatus.entries.joinToString(", ") { it.name }}.")
+        } else {
+            null
+        }
+        val issueNum = whole(asked, "issue")?.toInt()
+        val agentFilter = text(asked, "agent")?.lowercase()
+        val queryFilter = text(asked, "query")?.lowercase()
+        val limit = (whole(asked, "limit")?.toInt() ?: 25).coerceIn(1, 100)
+
+        val candidates: List<TaskView> = if (issueNum != null) {
+            val issue = issues.findByWorkspaceIdAndNumber(scope.workspaceId, issueNum)
+                ?: return refuse("There is no issue #$issueNum here")
+            taskApi.issueTasks(requireNotNull(issue.id))
+                .let { list -> if (status != null) list.filter { it.status == status } else list }
+        } else {
+            val all = mutableListOf<TaskView>()
+            var page = 0
+            while (true) {
+                val batch = taskApi.workspaceTasks(
+                    workspaceId = scope.workspaceId,
+                    status = status,
+                    page = page,
+                    size = 100,
+                    search = null,
+                    order = "STARTED",
+                    ascending = false,
+                )
+                if (batch.content.isEmpty()) break
+                all.addAll(batch.content)
+                if (all.size >= batch.totalElements) break
+                page += 1
+            }
+            all
+        }
+
+        val filtered = candidates.filter { task ->
+            (agentFilter == null || task.agentName?.lowercase()?.contains(agentFilter) == true) &&
+                (
+                    queryFilter == null ||
+                        task.title.lowercase().contains(queryFilter) ||
+                        task.outcome?.lowercase()?.contains(queryFilter) == true ||
+                        task.endedBecause?.lowercase()?.contains(queryFilter) == true ||
+                        task.requests.any { req -> req.asks.lowercase().contains(queryFilter) || req.subject?.lowercase()?.contains(queryFilter) == true }
+                    )
+        }
+        val shown = filtered.take(limit)
+        val issueNumbers = shown.mapNotNull { it.issueId }.distinct()
+            .let { ids -> if (ids.isEmpty()) emptyMap() else issues.findAllById(ids).associate { requireNotNull(it.id) to it.number } }
+
+        return mapper.writeValueAsString(
+            linkedMapOf(
+                "total" to filtered.size,
+                "tasks" to shown.map { task ->
+                    val open = task.requests.lastOrNull { it.decision == null }
+                    linkedMapOf(
+                        "id" to task.id,
+                        "title" to task.title,
+                        "status" to task.status.name,
+                        "agent" to task.agentName,
+                        "issue" to task.issueId?.let { issueNumbers[it] },
+                        "turns" to "${task.turnsSpent} of ${task.turnsAllowed}",
+                        "startedAt" to task.startedAt,
+                        "finishedAt" to task.finishedAt,
+                        "endedBecause" to task.endedBecause,
+                        "waitingOn" to open?.asks?.take(200),
+                        "url" to link("/workspace/${task.workspaceId}/tasks/${task.id}"),
+                    )
+                },
+            ),
+        )
     }
 
     /** Through the button's own mutation, so the announcement, the link back and the pick-up are its. */
@@ -264,13 +360,14 @@ class TaskMcpTools(
     private fun refuse(says: String): String = mapper.writeValueAsString(mapOf("error" to says))
 
     companion object {
+        const val TASKS = "orknux_tasks"
         const val TASK = "orknux_task"
         const val START_ISSUE_TASK = "orknux_start_issue_task"
         const val ANSWER = "orknux_answer_task_request"
         const val SAY = "orknux_say_to_task"
         const val STOP = "orknux_stop_task"
 
-        private val NAMES = setOf(TASK, START_ISSUE_TASK, ANSWER, SAY, STOP)
+        private val NAMES = setOf(TASKS, TASK, START_ISSUE_TASK, ANSWER, SAY, STOP)
 
         private const val APPROVING = "approve"
         private const val REFUSING = "refuse"

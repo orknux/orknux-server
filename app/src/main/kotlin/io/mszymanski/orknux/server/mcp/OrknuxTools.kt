@@ -635,10 +635,16 @@ class OrknuxTools(
             ToolSpec(
                 name = "orknux_issue",
                 description =
-                    "One issue in full, with its description, every comment, and what it has to do with " +
-                        "other issues - read that before starting on it, since one that is blocked or is a " +
-                        "duplicate says so there and nowhere else.",
-                parameters = listOf(ToolParameterSpec("issue", "Its number in this workspace, like 4.", required = true)),
+                    "One issue, with its description, comments, and what it has to do with other issues - " +
+                        "read that before starting on it, since one that is blocked or is a duplicate says so " +
+                        "there and nowhere else. Use comments_limit, comments_since, or summary=true on active " +
+                        "issues to keep responses compact.",
+                parameters = listOf(
+                    ToolParameterSpec("issue", "Its number in this workspace, like 4.", required = true),
+                    ToolParameterSpec("comments_limit", "At most this many latest comments to return (0 omits comments; omitted returns all).", required = false),
+                    ToolParameterSpec("comments_since", "Only comments after this 0-based comment count or ISO-8601 timestamp.", required = false),
+                    ToolParameterSpec("summary", "true for a compact summary (short description, no comments unless comments_limit is set, plus comments_total).", required = false),
+                ),
             ),
         )
 
@@ -1080,7 +1086,7 @@ class OrknuxTools(
                     description =
                         "Runs a past run again, on the same input it was given. It acts on the same event: " +
                             "if that run answered somebody, it answers them again.",
-                    parameters = listOf(ToolParameterSpec("id", "The run to repeat.", required = true)),
+                    parameters = listOf(ToolParameterSpec("id", "The run to repeat.", required = true, schema = mapOf("type" to "integer"))),
                 ),
             )
             add(
@@ -1089,7 +1095,7 @@ class OrknuxTools(
                     description = "Turns a workflow on or off. A workflow that is off does not run when its trigger fires.",
                     parameters = listOf(
                         ToolParameterSpec("workflow", "The workflow's name, or its id.", required = true),
-                        ToolParameterSpec("enabled", "true to turn it on, false to turn it off.", required = true),
+                        ToolParameterSpec("enabled", "true to turn it on, false to turn it off.", required = true, schema = mapOf("type" to "boolean")),
                     ),
                 ),
             )
@@ -1101,7 +1107,7 @@ class OrknuxTools(
                         "the answer names them.",
                     parameters = listOf(
                         ToolParameterSpec("agent", "The agent's name, or its id.", required = true),
-                        ToolParameterSpec("enabled", "true to turn it on, false to turn it off.", required = true),
+                        ToolParameterSpec("enabled", "true to turn it on, false to turn it off.", required = true, schema = mapOf("type" to "boolean")),
                     ),
                 ),
             )
@@ -1206,11 +1212,106 @@ class OrknuxTools(
      * refusing would cost more calls than it saves.
      */
     fun run(scope: OrknuxScope, name: String, arguments: String): String {
+        val log = org.slf4j.LoggerFactory.getLogger(OrknuxTools::class.java)
+        val requestId = java.util.UUID.randomUUID().toString().take(8)
+        val raw = arguments.trim()
+        val parsed = if (raw.isEmpty()) {
+            mapper.createObjectNode()
+        } else {
+            runCatching { mapper.readTree(raw) }.getOrNull()
+        }
+        if (parsed == null || !parsed.isObject) {
+            log.warn("mcp_tool_dispatch requestedTool={} dispatchedTool=none validation=REJECTED_INVALID_JSON requestId={}", name, requestId)
+            return mapper.writeValueAsString(
+                mapOf(
+                    "error" to "Tool $name rejected: arguments must be a valid JSON object.",
+                    "tool" to name,
+                    "requestId" to requestId,
+                ),
+            )
+        }
+        val spec = runCatching { specs(scope).firstOrNull { it.name == name } }.getOrNull()
+        val isWriteTool = spec != null && scope.mayWrite &&
+            runCatching { specs(scope.copy(mayWrite = false)).none { it.name == name } }.getOrDefault(false)
+        if (isWriteTool && spec != null) {
+            val missing = mutableListOf<String>()
+            val invalidType = mutableListOf<String>()
+            for (param in spec.parameters.filter { it.required }) {
+                val node = parsed.get(param.name)
+                val schemaType = param.schema?.get("type") as? String
+                val allowsContainer = schemaType == "array" || schemaType == "object" || (param.schema != null && schemaType == null)
+                val allowsBoolean = schemaType == "boolean"
+                val allowsNumber = schemaType == "integer" || schemaType == "number" || param.name in NUMERIC_OR_REF_PARAMS
+                val valid = when {
+                    node == null || node.isNull || (node.isString && node.stringValue().isBlank()) -> {
+                        missing.add(param.name)
+                        true
+                    }
+                    param.name == "issue" -> isValidPositiveIssueNumber(node)
+                    schemaType == "integer" ->
+                        (node.isIntegralNumber && node.canConvertToLong()) ||
+                            (node.isString && node.stringValue().trim().toLongOrNull() != null)
+                    schemaType == "number" ->
+                        node.isNumber || (node.isString && node.stringValue().trim().toDoubleOrNull() != null)
+                    schemaType == "boolean" ->
+                        node.isBoolean || (node.isString && node.stringValue().trim().lowercase() in setOf("true", "false"))
+                    schemaType == "array" -> node.isArray
+                    schemaType == "object" -> node.isObject
+                    !allowsContainer && (node.isArray || node.isObject) -> false
+                    node.isBoolean && !allowsBoolean -> false
+                    node.isNumber && (!allowsNumber || !node.isIntegralNumber || !node.canConvertToLong()) -> false
+                    else -> true
+                }
+                if (!valid) invalidType.add(param.name)
+            }
+            if (missing.isNotEmpty() || invalidType.isNotEmpty()) {
+                val reason = buildList {
+                    if (missing.isNotEmpty()) add("missing or empty required parameter(s): ${missing.joinToString(", ")}")
+                    if (invalidType.isNotEmpty()) add("invalid value type for required parameter(s): ${invalidType.joinToString(", ")}")
+                }.joinToString("; ")
+                log.warn(
+                    "mcp_tool_dispatch requestedTool={} dispatchedTool=none validation={} missing={} invalidType={} requestId={}",
+                    name,
+                    if (invalidType.isNotEmpty()) "REJECTED_INVALID_REQUIRED" else "REJECTED_MISSING_REQUIRED",
+                    missing.joinToString(","),
+                    invalidType.joinToString(","),
+                    requestId,
+                )
+                return mapper.writeValueAsString(
+                    mapOf(
+                        "error" to "Tool $name rejected: $reason.",
+                        "tool" to name,
+                        "requestId" to requestId,
+                    ),
+                )
+            }
+        }
+        // Validate any supplied issue number (including optional read filters like orknux_tasks and orknux_issue)
+        // so oversized values cannot narrow via Long.toInt() and hit an unrelated issue (#108).
+        if (spec != null && spec.parameters.any { it.name == "issue" }) {
+            val issueNode = parsed.get("issue")
+            if (issueNode != null && !issueNode.isNull && !(issueNode.isString && issueNode.stringValue().isBlank()) &&
+                !isValidPositiveIssueNumber(issueNode)
+            ) {
+                log.warn(
+                    "mcp_tool_dispatch requestedTool={} dispatchedTool=none validation=REJECTED_INVALID_ISSUE requestId={}",
+                    name,
+                    requestId,
+                )
+                return mapper.writeValueAsString(
+                    mapOf(
+                        "error" to "Tool $name rejected: invalid value for parameter issue (expected positive 32-bit issue number).",
+                        "tool" to name,
+                        "requestId" to requestId,
+                    ),
+                )
+            }
+        }
+        log.debug("mcp_tool_dispatch requestedTool={} dispatchedTool={} validation=OK requestId={}", name, name, requestId)
         val answer = answered(scope, name, arguments)
-        val spec = runCatching { specs(scope).firstOrNull { it.name == name } }.getOrNull() ?: return answer
-        val asked = runCatching { mapper.readTree(arguments.ifBlank { "{}" }) }.getOrNull()?.takeIf { it.isObject } ?: return answer
+        if (spec == null) return answer
         val taken = spec.parameters.map { it.name }.toSet()
-        val unknown = asked.propertyNames().filter { it !in taken }
+        val unknown = parsed.propertyNames().filter { it !in taken }
         if (unknown.isEmpty()) return answer
         val tree = runCatching { mapper.readTree(answer) }.getOrNull() as? tools.jackson.databind.node.ObjectNode ?: return answer
         tree.put(
@@ -1220,6 +1321,10 @@ class OrknuxTools(
         )
         return mapper.writeValueAsString(tree)
     }
+
+    private fun isValidPositiveIssueNumber(node: tools.jackson.databind.JsonNode): Boolean =
+        (node.isIntegralNumber && node.canConvertToInt() && node.intValue() > 0) ||
+            (node.isString && (node.stringValue().trim().removePrefix("#").toIntOrNull() ?: 0) > 0)
 
     private fun answered(scope: OrknuxScope, name: String, arguments: String): String = try {
         switchedOff(name)?.let { off -> refuse("${off.label} is switched off by the administrator, so $name cannot be used") } ?: when (name) {
@@ -3080,5 +3185,12 @@ class OrknuxTools(
 
         /** A step's output can be a megabyte; a model reading it needs the shape. */
         const val FIELD = 2_000
+
+        /** Entity-reference and numeric parameter names that legitimately accept a JSON number (or name/id). */
+        private val NUMERIC_OR_REF_PARAMS = setOf(
+            "id", "issue", "task", "channel", "board", "workflow", "agent", "model", "project", "rule",
+            "function", "tool", "document", "sheet", "wireframe", "diagram", "chat", "list", "connection",
+            "plugin", "variable", "catalog", "execution", "research", "session", "reply", "thread", "index", "parent",
+        )
     }
 }
