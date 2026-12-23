@@ -251,6 +251,51 @@ class McpValidationAndCompactQueriesTest(
         assertThat(byQuery.path("tasks")[0].path("agent").stringValue()).isEqualTo("NeedleBot")
     }
 
+    /** What a tool has an answer for reaches it: refusing these before the call broke drawing, automations and reactions. */
+    @Test
+    fun `a call its tool can read is not refused before it gets there`() {
+        val withoutShow = call("orknux_create_diagram", """{"name": "No show said"}""")
+        assertThat(withoutShow.path("error").asString("")).describedAs(withoutShow.toString()).doesNotContain("rejected")
+
+        val listsAsText = call("orknux_save_workflow_graph", """{"workflow": "nonexistent-wf", "nodes": "[]", "edges": "[]"}""")
+        assertThat(listsAsText.path("error").asString("")).describedAs(listsAsText.toString()).doesNotContain("rejected")
+
+        val numericMessage = call("orknux_channel_react", """{"channel": 999999, "message": 999999, "emoji": "+1"}""")
+        assertThat(numericMessage.path("error").asString("")).describedAs(numericMessage.toString()).isNotBlank().doesNotContain("rejected")
+
+        // A list whose schema is said only in words.
+        val undeclaredList = call("orknux_create_automation", """{"project": "NOPE", "name": "x", "trigger": "issue_created", "actions": []}""")
+        assertThat(undeclaredList.path("error").asString("")).describedAs(undeclaredList.toString()).isNotBlank().doesNotContain("rejected")
+    }
+
+    @Test
+    fun `a list or object sent as text has to be one`() {
+        fun saved(nodes: String, edges: String) =
+            call("orknux_save_workflow_graph", """{"workflow": "nonexistent-wf", "nodes": $nodes, "edges": $edges}""").path("error").asString("")
+
+        assertThat(saved("\"garbage\"", "[]")).contains("rejected").contains("nodes").doesNotContain("edges")
+        assertThat(saved("[]", "\"{}\"")).contains("rejected").contains("edges").doesNotContain("nodes")
+        assertThat(saved("\"[{\"", "[]")).contains("rejected").contains("nodes")
+
+        assertThat(call("orknux_create_trigger", """{"name": "t", "fields": "garbage"}""").path("error").asString("")).contains("rejected").contains("fields")
+        assertThat(call("orknux_create_trigger", """{"name": "t", "fields": "[]"}""").path("error").asString("")).contains("rejected").contains("fields")
+        assertThat(call("orknux_create_trigger", """{"name": "t", "fields": "{}"}""").path("error").asString("")).doesNotContain("rejected")
+    }
+
+    @Test
+    fun `show may be left out, but one that cannot be read is refused rather than shown`() {
+        for ((at, readable) in listOf("false", "true", "\"false\"", "\" False \"", "null").withIndex()) {
+            val drawn = call("orknux_create_diagram", """{"name": "Readable $at", "show": $readable}""")
+            assertThat(drawn.has("error")).describedAs("$readable: $drawn").isFalse()
+        }
+        for (unreadable in listOf("\"flase\"", "\"no\"", "0", "[]", "\"\"")) {
+            val refused = call("orknux_create_diagram", """{"name": "Draft", "show": $unreadable}""")
+            assertThat(refused.path("error").asString("")).describedAs("$unreadable: $refused").contains("rejected").contains("show")
+        }
+        // Nothing was drawn by the refused ones.
+        assertThat(call("orknux_diagrams", "{}").toString()).contains("Readable 0").doesNotContain("Draft")
+    }
+
     @Test
     fun `valid boolean toggles and numeric rerun ids pass pre-dispatch validation and reach their handlers`() {
         val agent = agents.save(Agent(workspaceId = workspaceId, name = "ToggleBot", type = AgentType.LLM))
