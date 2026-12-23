@@ -15,9 +15,10 @@ released together, under one version, and a reader who has to hold two
 changelogs side by side to work out what a release contains is a reader we
 have failed.
 
-## Unreleased
+## 1.8.1
 
 ### 🔧 Changed
+
 - **A merged pull request no longer closes its issue:** an issue in Review whose pull requests have all merged gets one comment naming them ("Merged: orknux-server #24") and stays in Review. Closed is for whoever tests the change; an issue reopened after a merge is no longer closed again ten minutes later. Nothing to do on upgrade; issues it already closed stay closed.
 
 ### 🐛 Fixed
