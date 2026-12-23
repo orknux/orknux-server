@@ -269,6 +269,34 @@ class McpValidationAndCompactQueriesTest(
     }
 
     @Test
+    fun `a list or object sent as text has to be one`() {
+        fun saved(nodes: String, edges: String) =
+            call("orknux_save_workflow_graph", """{"workflow": "nonexistent-wf", "nodes": $nodes, "edges": $edges}""").path("error").asString("")
+
+        assertThat(saved("\"garbage\"", "[]")).contains("rejected").contains("nodes").doesNotContain("edges")
+        assertThat(saved("[]", "\"{}\"")).contains("rejected").contains("edges").doesNotContain("nodes")
+        assertThat(saved("\"[{\"", "[]")).contains("rejected").contains("nodes")
+
+        assertThat(call("orknux_create_trigger", """{"name": "t", "fields": "garbage"}""").path("error").asString("")).contains("rejected").contains("fields")
+        assertThat(call("orknux_create_trigger", """{"name": "t", "fields": "[]"}""").path("error").asString("")).contains("rejected").contains("fields")
+        assertThat(call("orknux_create_trigger", """{"name": "t", "fields": "{}"}""").path("error").asString("")).doesNotContain("rejected")
+    }
+
+    @Test
+    fun `show may be left out, but one that cannot be read is refused rather than shown`() {
+        for ((at, readable) in listOf("false", "true", "\"false\"", "\" False \"", "null").withIndex()) {
+            val drawn = call("orknux_create_diagram", """{"name": "Readable $at", "show": $readable}""")
+            assertThat(drawn.has("error")).describedAs("$readable: $drawn").isFalse()
+        }
+        for (unreadable in listOf("\"flase\"", "\"no\"", "0", "[]", "\"\"")) {
+            val refused = call("orknux_create_diagram", """{"name": "Draft", "show": $unreadable}""")
+            assertThat(refused.path("error").asString("")).describedAs("$unreadable: $refused").contains("rejected").contains("show")
+        }
+        // Nothing was drawn by the refused ones.
+        assertThat(call("orknux_diagrams", "{}").toString()).contains("Readable 0").doesNotContain("Draft")
+    }
+
+    @Test
     fun `valid boolean toggles and numeric rerun ids pass pre-dispatch validation and reach their handlers`() {
         val agent = agents.save(Agent(workspaceId = workspaceId, name = "ToggleBot", type = AgentType.LLM))
         val toggledAgent = call("orknux_set_agent_enabled", """{"agent": "ToggleBot", "enabled": false}""")
