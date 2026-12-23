@@ -137,6 +137,21 @@ class GroupChatAckThreadTest(
         assertThat(asked.first()).contains("chat_say (load it first)", "first call chat_say with one line")
     }
 
+    /** "On it - I am working on this", quoting every request, was clutter beside "is working" (alice, #120). */
+    @Test
+    fun `unless somebody turns it on, the server says nothing for an agent at work`() {
+        assertThat(tuning[Tunable.GROUP_CHAT_ACK_SECONDS]).isEqualTo(0)
+        val slow = serve {
+            Thread.sleep(2_000)
+            """{"role":"assistant","content":"Done."}"""
+        }
+        val worker = agent("Worker", model(slow))
+        val id = create("Room", people = listOf("bob"), agents = listOf(worker to "MENTIONED"))
+        say(id, "@Worker slow job please")
+        await().pollInSameThread().atMost(Duration.ofSeconds(15)).untilAsserted { assertThat(thread(id)).hasSize(2) }
+        assertThat(thread(id)[1]["content"]).isEqualTo("Done.")
+    }
+
     @Test
     fun `an agent that says nothing is acknowledged by the server once, in the thread, and a quick one is not`() {
         tuning.set(Tunable.GROUP_CHAT_ACK_SECONDS, 1, "alice")

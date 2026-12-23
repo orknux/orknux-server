@@ -428,7 +428,7 @@ allows, the variable is ignored and the default applies.
 | `ORKNUX_TUNING_GOAL_REVIEW_CHARS` | How much of a goal's work its reviewer reads, in characters. | `20000` |
 | `ORKNUX_TUNING_EMBEDDED_SKILLS_CHARACTERS` | How much of the skills marked Embedded one agent's system turn holds, in characters. | `20000` |
 | `ORKNUX_TUNING_GROUP_CHAT_AGENT_REPLIES` | How many times agents in a group chat may answer each other, in times. | `3` |
-| `ORKNUX_TUNING_GROUP_CHAT_ACK_SECONDS` | How long an agent works in a group chat before it is said to be on it, in seconds. | `8` |
+| `ORKNUX_TUNING_GROUP_CHAT_ACK_SECONDS` | How long an agent works in a group chat before it is said to be on it, in seconds; `0` says nothing. | `0` |
 | `ORKNUX_TUNING_GROUP_CHAT_CONTEXT_MESSAGES` | How much of a group chat an agent reads, in items. | `60` |
 | `ORKNUX_TUNING_GROUP_CHAT_FOLLOW_WAITING` | How far a page following a group chat may fall behind, in items. | `5000` |
 | `ORKNUX_TUNING_AGENT_WAIT_LONGEST_SECONDS` | The longest agent_wait may wait, in seconds. | `300` |
