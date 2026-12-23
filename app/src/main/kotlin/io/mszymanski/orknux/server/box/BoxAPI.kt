@@ -148,11 +148,23 @@ class BoxAPI(
         return boxes.all().mapNotNull { it.label }.distinct().sorted()
     }
 
+    /**
+     * Whether a box answers. A remote box's /readyz asks no token, so one that
+     * is up is asked /v1/info with its own as well: a box that refuses its
+     * token runs no session, and was drawn healthy beside every refusal (#135).
+     */
     @SchemaMapping(typeName = "Box", field = "health")
     fun health(box: BoxView): BoxHealthView? {
         val row = box.known.row ?: return localHealth(box.known)
-        val (up, detail) = boxes.remote(row).health()
-        return BoxHealthView(if (up) BoxHealthStatus.UP else BoxHealthStatus.DOWN, detail)
+        val client = boxes.remote(row)
+        val (up, detail) = client.health()
+        if (!up) return BoxHealthView(BoxHealthStatus.DOWN, detail)
+        return try {
+            client.info()
+            BoxHealthView(BoxHealthStatus.UP, null)
+        } catch (failed: BoxCallException) {
+            BoxHealthView(BoxHealthStatus.DOWN, if (failed.status == 401) "The box refused the token: ${failed.message}" else failed.message)
+        }
     }
 
     /**

@@ -242,6 +242,16 @@ class BoxAPITest(
         assertThat(messages()).contains("Box gpu-1 label set to spare", "Box gpu-2 label set to cuda, and the 1 agents granted gpu with it")
     }
 
+    /** #135: /readyz asks no token, so a box refusing its own was drawn healthy beside every refused session. */
+    @Test
+    fun `a box that refuses its token is not drawn healthy`() {
+        val id = create("refusing", token = "not-the-one")
+        graphQlTester.document("""{ box(id: "$id") { health { status detail } } }""").execute().also {
+            it.path("box.health.status").entity(String::class.java).isEqualTo("DOWN")
+            it.path("box.health.detail").entity(String::class.java).satisfies({ detail -> assertThat(detail).startsWith("The box refused the token") })
+        }
+    }
+
     @Test
     fun `a remote box is asked how it is, and an unreachable one says so`() {
         val id = create("builder")
