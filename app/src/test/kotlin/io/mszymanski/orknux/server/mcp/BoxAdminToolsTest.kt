@@ -107,6 +107,21 @@ class BoxAdminToolsTest(
     }
 
     @Test
+    fun `an https box is never moved down to http, nor its token tested there`() {
+        val workspaceId = workspace()
+        val secure = "https://127.0.0.1:${stub.address.substringAfterLast(':')}"
+        val id = box(secure)
+
+        for (name in listOf(BoxAdminTools.TEST_BOX, BoxAdminTools.UPDATE_BOX)) {
+            assertThat(call(workspaceId, name, mapOf("box" to BOX, "address" to stub.address)).path("error").asString())
+                .describedAs(name).contains("https down to http")
+        }
+        // Refused before anything was sent: the plain-http stub was never asked, with the token or without.
+        assertThat(stub.asked).isEmpty()
+        assertThat(rows.findByIdOrNull(id)!!.address).isEqualTo(secure)
+    }
+
+    @Test
     fun `a token the box refuses is said, though the box is up`() {
         val workspaceId = workspace()
         val wrong = StubOrkbox(token = "another")

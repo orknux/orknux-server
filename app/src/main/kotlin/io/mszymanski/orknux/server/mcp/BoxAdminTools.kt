@@ -29,8 +29,8 @@ import java.net.URI
  * A box's token goes wherever its address points, so a tool must never be the
  * way it is pointed somewhere new: an agent talked into it would hand the
  * token to whoever listens there. These tools therefore move a box only to
- * another port or path **on the same host**, and test the stored token only
- * against that host. A new host is a person's change, on the admin screen.
+ * another port or path **on the same host**, never from https down to http,
+ * and test the stored token only where it could be moved to. A new host is a person's change, on the admin screen.
  * The token itself is never answered and never set here.
  */
 @Service
@@ -70,13 +70,14 @@ class BoxAdminTools(
                 ToolSpec(
                     name = UPDATE_BOX,
                     description = "Changes a box's address or name, as Admin -> Boxes does - so only an administrator " +
-                        "may. A new address must be on the same host as the box's current one (another port or path): " +
+                        "may. A new address must be on the same host as the box's current one (another port or path), and an " +
+                        "https box stays https: " +
                         "the box's token goes wherever it points, so a new host is a person's change on the admin " +
                         "screen. The new address is called with the stored token first, and saved only if an orkbox " +
                         "answers there.",
                     parameters = listOf(
                         ToolParameterSpec("box", "The box, by id or name from $BOXES.", required = true),
-                        ToolParameterSpec("address", "Its new address, on the same host: http://192.168.0.190:8091.", required = false),
+                        ToolParameterSpec("address", "Its new address, on the same host and never https down to http: http://192.168.0.190:8091.", required = false),
                         ToolParameterSpec("name", "Its new name.", required = false),
                     ),
                 ),
@@ -144,7 +145,7 @@ class BoxAdminTools(
         val box = said(node, "box")?.let { find(it) ?: return refuse("There is no box called $it") }
         if (box != null) {
             val current = box.address ?: return refuse("${box.name} is the box inside this server; it has no address or token")
-            if (!sameHost(current, target)) return refuse(otherHost(box.name, current, target))
+            if (!mayCarryToken(current, target)) return refuse(otherHost(box.name, current, target))
         }
         val tested = boxApi.testBoxConnection(target, null, box?.id)
         return mapper.writeValueAsString(
@@ -168,7 +169,7 @@ class BoxAdminTools(
         val newName = said(node, "name")
         if (address == null && newName == null) return refuse("Nothing to change: give `address`, `name`, or both.")
         if (address != null && address != current) {
-            if (!sameHost(current, address)) return refuse(otherHost(box.name, current, address))
+            if (!mayCarryToken(current, address)) return refuse(otherHost(box.name, current, address))
             val tested = boxApi.testBoxConnection(address, null, box.id)
             if (!tested.ok) {
                 return refuse("${box.name} was not moved: nothing answered as a box at $address with its token. ${tested.message}")
@@ -199,14 +200,20 @@ class BoxAdminTools(
         private val WRITES = setOf(UPDATE_BOX)
         val NAMES = setOf(BOXES, TEST_BOX) + WRITES
 
-        internal fun sameHost(one: String, other: String): Boolean {
-            val a = runCatching { URI(one).host }.getOrNull() ?: return false
-            val b = runCatching { URI(other).host }.getOrNull() ?: return false
-            return a.equals(b, ignoreCase = true)
+        /**
+         * Whether a box's token may go to [wanted] when the box is at [current]:
+         * the same host, and not from https down to http, which would send a
+         * token kept for an encrypted connection across the network in clear.
+         */
+        internal fun mayCarryToken(current: String, wanted: String): Boolean {
+            val from = runCatching { URI(current) }.getOrNull() ?: return false
+            val to = runCatching { URI(wanted) }.getOrNull() ?: return false
+            if (from.host == null || !from.host.equals(to.host, ignoreCase = true)) return false
+            return !(from.scheme.equals("https", ignoreCase = true) && !to.scheme.equals("https", ignoreCase = true))
         }
 
         private fun otherHost(box: String, current: String, wanted: String) =
-            "$wanted is not on the same host as $box ($current). Its token goes wherever it points, so moving it to " +
-                "another host is a person's change, on Admin -> Boxes."
+            "$wanted is not on the same host as $box ($current), or would take it from https down to http. Its token " +
+                "goes wherever it points, so that is a person's change, on Admin -> Boxes."
     }
 }
