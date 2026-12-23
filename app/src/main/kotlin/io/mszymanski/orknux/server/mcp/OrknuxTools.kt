@@ -1238,12 +1238,14 @@ class OrknuxTools(
         if (isWriteTool && spec != null) {
             val missing = mutableListOf<String>()
             val invalidType = mutableListOf<String>()
-            for (param in spec.parameters.filter { it.required }) {
+            // `show` is declared required so a model decides it, and every tool that takes it has an answer for
+            // its absence; refusing the call lost the drawing over it.
+            for (param in spec.parameters.filter { it.required && it.name != io.mszymanski.orknux.server.chat.AgentTools.SHOW }) {
                 val node = parsed.get(param.name)
                 val schemaType = param.schema?.get("type") as? String
-                val allowsContainer = schemaType == "array" || schemaType == "object" || (param.schema != null && schemaType == null)
+                val allowsContainer = schemaType == "array" || schemaType == "object" || (schemaType == null && param.name !in TEXT_PARAMS)
                 val allowsBoolean = schemaType == "boolean"
-                val allowsNumber = schemaType == "integer" || schemaType == "number" || param.name in NUMERIC_OR_REF_PARAMS
+                val allowsNumber = schemaType == "integer" || schemaType == "number" || (schemaType == null && param.name !in TEXT_PARAMS)
                 val valid = when {
                     node == null || node.isNull || (node.isString && node.stringValue().isBlank()) -> {
                         missing.add(param.name)
@@ -1257,8 +1259,9 @@ class OrknuxTools(
                         node.isNumber || (node.isString && node.stringValue().trim().toDoubleOrNull() != null)
                     schemaType == "boolean" ->
                         node.isBoolean || (node.isString && node.stringValue().trim().lowercase() in setOf("true", "false"))
-                    schemaType == "array" -> node.isArray
-                    schemaType == "object" -> node.isObject
+                    // Text is let through: models send a list as the text of one, and the tools read it or say what they want.
+                    schemaType == "array" -> node.isArray || node.isString
+                    schemaType == "object" -> node.isObject || node.isString
                     !allowsContainer && (node.isArray || node.isObject) -> false
                     node.isBoolean && !allowsBoolean -> false
                     node.isNumber && (!allowsNumber || !node.isIntegralNumber || !node.canConvertToLong()) -> false
@@ -3192,10 +3195,13 @@ class OrknuxTools(
         const val FIELD = 2_000
 
         /** Entity-reference and numeric parameter names that legitimately accept a JSON number (or name/id). */
-        private val NUMERIC_OR_REF_PARAMS = setOf(
-            "id", "issue", "task", "channel", "board", "workflow", "agent", "model", "project", "rule",
-            "function", "tool", "document", "sheet", "wireframe", "diagram", "chat", "list", "connection",
-            "plugin", "variable", "catalog", "execution", "research", "session", "reply", "thread", "index", "parent",
-        )
+        /**
+         * What a person reads as words, where a bare number or a list is a call gone wrong.
+         * Everything else undeclared may be an id - a message, a member, a request - or
+         * a list described in words, as an automation's actions are, and is left to
+         * its tool, which refuses in words of its own: a list of the ids instead
+         * refused every one nobody had remembered to put on it.
+         */
+        private val TEXT_PARAMS = setOf("title", "content", "description", "prompt", "text", "name")
     }
 }
