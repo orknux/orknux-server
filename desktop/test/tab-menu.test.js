@@ -94,7 +94,7 @@ test('Move to window lists other open windows in a submenu and hands back the ch
 
 test('Copy URL sits right after Refresh and copies the tab current http(s) URL', () => {
   const copied = [];
-  let url = 'http://192.168.0.190:8070/workspace/1/issues/133';
+  let url = 'http://orknux.example/workspace/1/issues/133';
   const mine = {
     splash: false,
     contents: {
@@ -119,7 +119,7 @@ test('Copy URL sits right after Refresh and copies the tab current http(s) URL',
   url = 'https://orknux.example/chat/group/1?message=1648';
   items[1].click();
   assert.deepEqual(copied, [
-    'http://192.168.0.190:8070/workspace/1/issues/133',
+    'http://orknux.example/workspace/1/issues/133',
     'https://orknux.example/chat/group/1?message=1648',
   ]);
 });
