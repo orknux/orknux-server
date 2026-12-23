@@ -24,6 +24,7 @@ have failed.
 ### 🔧 Changed
 
 - **A box that refuses its token is shown as down:** Admin → Boxes asked a remote box only whether it was up, so one refusing its token was drawn healthy while every session on it failed. It is now asked with its token too and says *The box refused the token*. Nothing to do on upgrade.
+- **Test connection on a box:** the button is in the bar at the foot of the page, left of Discard, with what the test found beside it - as on a model provider, a connection and an MCP server.
 - **A merged pull request no longer closes its issue:** an issue in Review whose pull requests have all merged gets one comment naming them ("Merged: orknux-server #24") and stays in Review. Closed is for whoever tests the change; an issue reopened after a merge is no longer closed again ten minutes later. Nothing to do on upgrade; issues it already closed stay closed.
 
 ### 🐛 Fixed
