@@ -27,6 +27,7 @@ have failed.
 - **Test connection on a box:** the button is in the bar at the foot of the page, left of Discard, with what the test found beside it - as on a model provider, a connection and an MCP server.
 - **What an agent is doing, newest first:** the panel opened from "is working…" in a channel has the latest step at the top and keeps it in view; *Newest first* in its header turns the order round, and the browser remembers it.
 - **No more automatic "On it - I am working on this" in a channel:** "is working" already says it. An agent still says what it took on when it has something to say. To have the server's line back, set *How long an agent works in a group chat before it is said to be on it* under Admin → Settings → Limits (`ORKNUX_TUNING_GROUP_CHAT_ACK_SECONDS`), which was 8 seconds; a value you set yourself is kept.
+- **React, edit and delete in a thread are at a message's bottom right corner**, as in the channel. At its top they were out of sight once you had read a long message to its end.
 - **A merged pull request no longer closes its issue:** an issue in Review whose pull requests have all merged gets one comment naming them ("Merged: orknux-server #24") and stays in Review. Closed is for whoever tests the change; an issue reopened after a merge is no longer closed again ten minutes later. Nothing to do on upgrade; issues it already closed stay closed.
 
 ### 🐛 Fixed
