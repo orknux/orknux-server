@@ -1247,6 +1247,9 @@ class OrknuxTools(
                         missing.add(param.name)
                         true
                     }
+                    param.name == "issue" ->
+                        (node.isIntegralNumber && node.canConvertToInt() && node.intValue() > 0) ||
+                            (node.isString && (node.stringValue().trim().removePrefix("#").toIntOrNull() ?: 0) > 0)
                     schemaType == "integer" ->
                         (node.isIntegralNumber && node.canConvertToLong()) ||
                             (node.isString && node.stringValue().trim().toLongOrNull() != null)

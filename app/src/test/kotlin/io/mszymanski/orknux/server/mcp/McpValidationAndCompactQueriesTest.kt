@@ -281,5 +281,24 @@ class McpValidationAndCompactQueriesTest(
         assertThat(badBool.path("tool").stringValue()).isEqualTo("orknux_set_workflow_enabled")
         assertThat(badBool.path("requestId").stringValue()).isNotBlank()
         assertThat(badBool.path("error").stringValue()).contains("rejected").contains("enabled")
+
+        // Oversized issue numbers (which would wrap to 1 via Long.toInt()) are rejected before dispatch (#108)
+        val issue1 = issues.save(Issue(workspaceId = workspaceId, number = 1, title = "Protected issue #1", reporter = "alice"))
+        val oversizedNum = call("orknux_comment_on_issue", """{"issue": 4294967297, "content": "should not reach #1"}""")
+        assertThat(oversizedNum.path("tool").stringValue()).isEqualTo("orknux_comment_on_issue")
+        assertThat(oversizedNum.path("requestId").stringValue()).isNotBlank()
+        assertThat(oversizedNum.path("error").stringValue()).contains("rejected").contains("issue")
+
+        val oversizedStr = call("orknux_comment_on_issue", """{"issue": "4294967297", "content": "should not reach #1"}""")
+        assertThat(oversizedStr.path("tool").stringValue()).isEqualTo("orknux_comment_on_issue")
+        assertThat(oversizedStr.path("requestId").stringValue()).isNotBlank()
+        assertThat(oversizedStr.path("error").stringValue()).contains("rejected").contains("issue")
+
+        val oversizedHash = call("orknux_comment_on_issue", """{"issue": "#4294967297", "content": "should not reach #1"}""")
+        assertThat(oversizedHash.path("tool").stringValue()).isEqualTo("orknux_comment_on_issue")
+        assertThat(oversizedHash.path("requestId").stringValue()).isNotBlank()
+        assertThat(oversizedHash.path("error").stringValue()).contains("rejected").contains("issue")
+
+        assertThat(call("orknux_issue", """{"issue": "#1"}""").path("comments_total").asInt()).isEqualTo(0)
     }
 }
