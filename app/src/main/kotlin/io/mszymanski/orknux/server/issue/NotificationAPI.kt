@@ -119,11 +119,12 @@ class NotificationAPI(
         @Argument groupChatId: Long?,
         @Argument upToIndex: Int?,
         @Argument messageIndices: List<Int>?,
+        @Argument seenCommentIds: List<Long>?,
     ): Int {
         val me = whoever() ?: return 0
         if (workspaces.findByIdOrNull(workspaceId)?.let { access.canSee(it) } != true) return 0
         var cleared = 0
-        if (issueNumber != null) cleared += desk.markIssueSeen(workspaceId, me, issueNumber)
+        if (issueNumber != null) cleared += desk.markIssueSeen(workspaceId, me, issueNumber, seenCommentIds?.toSet())
         if (taskId != null) cleared += desk.markTaskSeen(workspaceId, me, taskId)
         if (groupChatId != null) {
             cleared += when {

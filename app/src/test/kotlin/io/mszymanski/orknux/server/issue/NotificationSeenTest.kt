@@ -188,6 +188,51 @@ class NotificationSeenTest(
     }
 
     @Test
+    fun `readMyNotificationsFor with seenCommentIds clears only rendered comments and keeps newer comments unread`() {
+        val i1 = issues.save(Issue(workspaceId = workspaceId, number = 1, title = "First", reporter = "alice"))
+        desk.commented(i1, "bob", "first comment", commentId = 101L)
+        desk.commented(i1, "bob", "second comment", commentId = 102L)
+
+        assertThat(bellCount()).isEqualTo(2)
+
+        val clearedFirst = graphQlTester.document(
+            """
+            mutation (${'$'}w: ID!, ${'$'}n: Int, ${'$'}c: [ID!]) {
+                readMyNotificationsFor(workspaceId: ${'$'}w, issueNumber: ${'$'}n, seenCommentIds: ${'$'}c)
+            }
+            """.trimIndent(),
+        )
+            .variable("w", workspaceId.toString())
+            .variable("n", 1)
+            .variable("c", listOf("101"))
+            .execute()
+            .path("readMyNotificationsFor")
+            .entity(Int::class.java)
+            .get()
+
+        assertThat(clearedFirst).isEqualTo(1)
+        assertThat(bellCount()).isEqualTo(1)
+
+        val clearedSecond = graphQlTester.document(
+            """
+            mutation (${'$'}w: ID!, ${'$'}n: Int, ${'$'}c: [ID!]) {
+                readMyNotificationsFor(workspaceId: ${'$'}w, issueNumber: ${'$'}n, seenCommentIds: ${'$'}c)
+            }
+            """.trimIndent(),
+        )
+            .variable("w", workspaceId.toString())
+            .variable("n", 1)
+            .variable("c", listOf("101", "102"))
+            .execute()
+            .path("readMyNotificationsFor")
+            .entity(Int::class.java)
+            .get()
+
+        assertThat(clearedSecond).isEqualTo(1)
+        assertThat(bellCount()).isEqualTo(0)
+    }
+
+    @Test
     fun `setMyChannelFocus tracks focused channels per client so one client leaving does not cancel another`() {
         val ch1Id = createRoom("focus-room")
 

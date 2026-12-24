@@ -1659,7 +1659,7 @@ type Mutation {
     "Says one of the caller's notifications has been opened, leaving the rest as they are; false for one that is not theirs."
     readMyNotification(id: ID!): Boolean!
     "Marks unread notifications for a viewed issue, task, or seen channel messages as read (#85, #128)."
-    readMyNotificationsFor(workspaceId: ID!, issueNumber: Int, taskId: ID, groupChatId: ID, upToIndex: Int, messageIndices: [Int!]): Int!
+    readMyNotificationsFor(workspaceId: ID!, issueNumber: Int, taskId: ID, groupChatId: ID, upToIndex: Int, messageIndices: [Int!], seenCommentIds: [ID!]): Int!
     "Records or clears active focus on a channel for a specific client instance of the signed-in user (#85)."
     setMyChannelFocus(groupChatId: ID!, focused: Boolean!, clientId: String): Boolean!
 

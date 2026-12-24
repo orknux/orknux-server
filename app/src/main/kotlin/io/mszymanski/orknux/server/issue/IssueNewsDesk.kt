@@ -286,11 +286,23 @@ class IssueNewsDesk(
         return matched.size
     }
 
-    /** Marks unread notifications for [issueNumber] in [workspaceId] as opened for [username] (#128). */
+    /**
+     * Marks unread notifications for [issueNumber] in [workspaceId] as opened for [username] (#128).
+     * When [seenCommentIds] is supplied, comment-scoped notifications are only cleared if their comment
+     * is present in [seenCommentIds], so comments not yet rendered on screen stay unread.
+     */
     @Transactional
-    fun markIssueSeen(workspaceId: Long, username: String, issueNumber: Int): Int {
+    fun markIssueSeen(
+        workspaceId: Long,
+        username: String,
+        issueNumber: Int,
+        seenCommentIds: Set<Long>? = null,
+    ): Int {
         val matched = waiting(workspaceId, NewsReader(AssigneeKind.USER, username))
-            .filter { it.issueNumber == issueNumber }
+            .filter { item ->
+                item.issueNumber == issueNumber &&
+                    (seenCommentIds == null || item.commentId == null || item.commentId in seenCommentIds)
+            }
         if (matched.isEmpty()) return 0
         matched.forEach { it.opened = true }
         news.saveAll(matched)
