@@ -25,6 +25,10 @@ type ConnectionOffer {
     "Where it would be made: the workspace the offer was made in."
     workspaceId: ID!
     type: ConnectionType!
+    "The plugin's kind of connection it is made as, as key/name; its type is HTTP then. Null for a built-in kind."
+    pluginType: String
+    "What the plugin calls that kind, such as AnkiConnect."
+    pluginLabel: String
     "The name the agent suggested; the person may change it."
     name: String!
     "An HTTP connection's base URL, or a mail or SMS server's host; null for the kinds with an address of their own."

@@ -9,7 +9,10 @@ import io.mszymanski.orknux.server.llm.LlmSessionStore
 import io.mszymanski.orknux.server.llm.TemporaryFiles
 import io.mszymanski.orknux.server.groupchat.GroupChatAPI
 import io.mszymanski.orknux.server.groupchat.GroupChatMessageView
+import io.mszymanski.orknux.server.agent.Agent
 import io.mszymanski.orknux.server.agent.AgentRepository
+import io.mszymanski.orknux.server.groupchat.GroupChatReactionFrame
+import io.mszymanski.orknux.server.groupchat.GroupChatReactionView
 import io.mszymanski.orknux.server.groupchat.CreateGroupChatInput
 import io.mszymanski.orknux.server.groupchat.GroupChatAgentInput
 import io.mszymanski.orknux.server.groupchat.GroupChatAgents
@@ -24,6 +27,7 @@ import io.mszymanski.orknux.server.security.WebProperties
 import io.mszymanski.orknux.server.security.WorkspaceAccess
 import org.springframework.context.annotation.Lazy
 import org.springframework.data.domain.Sort
+import org.springframework.data.repository.findByIdOrNull
 import org.springframework.stereotype.Service
 import tools.jackson.databind.JsonNode
 import tools.jackson.databind.ObjectMapper
@@ -36,8 +40,12 @@ import java.util.concurrent.TimeUnit
  * The page stays the authority. A message is sent through [GroupChatAPI.sendGroupChatMessage], the mutation
  * the composer calls, so the member check, the live frame every open page hears, the notification to the
  * author of a quoted message and the agents woken by an @ are the page's own and not a copy. A channel is
- * the signed-in person's: only one they are in is read or written, and a caller with no person behind it
- * (an agent working a task, which carries a synthetic actor) has none.
+ * the signed-in person's: only one they are in is read or written.
+ *
+ * An agent's are the ones *it* is a member of, wherever it is working - somebody's chat, a task, a workflow -
+ * and it reads and speaks there as itself (#140): see [asAgent]. Who it is comes from its own tool call
+ * ([OrknuxScope.agentId]), never from the person it is talking to, whose channels it does not borrow, and
+ * never from a name. Making a channel and moving its members stay a person's.
  *
  * A message is addressed by its `id`: its place in the channel, from nought, which is how the page and
  * `reply_to` name one. Reading shows each message's quoted message inline - id, author and a snippet, or
@@ -271,10 +279,14 @@ class ChannelMcpTools(
     }
 
     fun run(scope: OrknuxScope, name: String, arguments: String): String {
-        if (!access.signedIn() || scope.actor != null) return refuse("A signed-in person is needed: a channel is read and written as one of its members")
+        val agent = scope.agentId?.let { agents.findByIdOrNull(it) }?.takeIf { it.workspaceId == scope.workspaceId }
+        if (agent == null && (!access.signedIn() || scope.actor != null)) {
+            return refuse("A signed-in person is needed: a channel is read and written as one of its members")
+        }
         if (name in WRITES && !scope.mayWrite) return refuse("This conversation may read what is here, but not change it")
         val args = runCatching { mapper.readTree(arguments.ifBlank { "{}" }) }.getOrNull()?.takeIf { it.isObject }
             ?: return refuse("The arguments must be a JSON object")
+        if (agent != null) return asAgent(scope, agent, name, args)
         // Everything but making a channel is about one the caller named, resolved here once so that
         // every tool refuses a channel it cannot see in the same words. `create` names none: the
         // channel it answers with is the one it just made.
@@ -294,6 +306,120 @@ class ChannelMcpTools(
             WAIT -> wait(scope, args)
             else -> refuse("There is no tool called $name")
         }
+    }
+
+    /**
+     * The same tools for an agent, over the channels it is a member of and no others: one it is not in is
+     * as absent as it is to a person who is not. What it says is its own, told and heard as its answers are.
+     */
+    private fun asAgent(scope: OrknuxScope, agent: Agent, name: String, args: JsonNode): String {
+        if (name == CREATE || name == ADD_MEMBER || name == REMOVE_MEMBER) {
+            return refuse("Only a person makes a channel or changes who is in it: ask somebody in it to")
+        }
+        val agentId = requireNotNull(agent.id)
+        val mine = chats.groupsOfAgent(scope.workspaceId, agentId)
+        if (name == CHANNELS) return json(mapOf("channels" to mine.map { agentsView(it, agentId) }))
+        val asked = text(args, "channel")?.trim().orEmpty()
+        val group = mine.firstOrNull { it.id?.toString() == asked } ?: mine.firstOrNull { it.title.equals(asked, ignoreCase = true) }
+            ?: return refuse(
+                "There is no channel $asked you are a member of, in this workspace. " +
+                    (if (mine.isEmpty()) "You are in none" else "You are in: ${mine.joinToString { it.title }}") +
+                    ". Somebody in it can add you",
+            )
+        val id = requireNotNull(group.id)
+        val member = chats.membersOf(id).first { it.agentId == agentId }
+        return when (name) {
+            READ, WAIT -> {
+                val stood = member.readThrough ?: -1
+                val unreadOnly = name == READ && (boolean(args, "unread_only") ?: false)
+                val after = if (unreadOnly) stood else (number(args, "after")?.toInt() ?: if (name == READ) -1 else return refuse("Give the after cursor a read or a wait returned"))
+                val limit = (number(args, "limit") ?: SOME.toLong()).coerceIn(1, MOST.toLong()).toInt()
+                if (name == WAIT) {
+                    val seconds = waitSeconds(args) ?: return refuse("wait_seconds is between 0 and $MAX_WAIT seconds")
+                    bell.waitFor(id, seconds) { if ((chats.lastIndex(id) ?: -1) > after) true else null }
+                    if (chats.group(id) == null) return json(mapOf("channel" to id, "deleted" to true))
+                }
+                val newer = chats.views(group).filter { it.index > after }
+                val page = newer.takeLast(limit)
+                page.lastOrNull()?.let { chats.read(member, it.index) }
+                json(
+                    mapOf(
+                        "channel" to mapOf("id" to id, "name" to group.title, "url" to link("/chat/group/$id")),
+                        "messages" to page.map { message(id, it) },
+                        "next" to (page.lastOrNull()?.index ?: after),
+                        "more" to (newer.size > page.size),
+                        "working" to working(id),
+                    ),
+                )
+            }
+            SEARCH -> {
+                val query = text(args, "query")?.trim()?.takeIf { it.isNotEmpty() } ?: return refuse("query is required")
+                val limit = (number(args, "limit") ?: SOME.toLong()).coerceIn(1, MOST.toLong()).toInt()
+                val matches = chats.views(group)
+                    .filter { !it.deleted && (it.content.contains(query, ignoreCase = true) || it.authorName.contains(query, ignoreCase = true)) }
+                    .takeLast(limit).reversed()
+                json(
+                    mapOf(
+                        "channel" to mapOf("id" to id, "name" to group.title, "url" to link("/chat/group/$id")),
+                        "query" to query, "messages" to matches.map { message(id, it) }, "count" to matches.size,
+                    ),
+                )
+            }
+            SEND -> {
+                // Said rather than dropped: a message that arrived without its file would read as though it had been sent whole.
+                if (args.path("attachments").let { it.isArray && it.size() > 0 }) {
+                    return refuse("An agent sends words in a channel, not files: nothing was sent. Say where the file is instead, as a link")
+                }
+                val said = text(args, "message")?.takeIf { it.isNotBlank() } ?: return refuse("There is nothing to send")
+                val replyTo = messageId(args, "reply_to").getOrElse { return refuse("reply_to is a message id, a number as $READ shows it") }
+                val thread = messageId(args, "thread").getOrElse { return refuse("thread is a message id, a number as $READ shows it") }
+                val sent = GroupChatMessageView.of(answering.post(id, agent, said, replyTo, thread))
+                json(
+                    mapOf(
+                        "id" to sent.index, "channel" to id, "as" to agent.name, "replyTo" to replyTo, "thread" to sent.parentIndex,
+                        "quote" to sent.quote?.let { mapOf("id" to it.index, "author" to it.authorName, "snippet" to snippet(it.text.orEmpty())) },
+                        "reached" to reachedOf(sent.groupMention, sent.reached),
+                        "url" to link("/chat/group/$id?message=${sent.index}"),
+                    ),
+                )
+            }
+            REACT -> {
+                val index = number(args, "message")?.toInt() ?: return refuse("message is a message id, as $READ shows it")
+                val emoji = text(args, "emoji") ?: return refuse("A reaction is one emoji, such as a thumbs up")
+                val on = !args.path("off").asBoolean(false)
+                chats.react(group, member, index, emoji, on)?.let { hub.post(id, "reaction", GroupChatReactionFrame.of(it, on)) }
+                json(
+                    mapOf(
+                        "channel" to id, "message" to index, "reactions" to chats.reactionsOn(id, index).map(GroupChatReactionView::of),
+                        "url" to link("/chat/group/$id?message=$index"),
+                    ),
+                )
+            }
+            MARK_READ -> {
+                chats.lastIndex(id)?.let { chats.read(member, it) }
+                json(mapOf("channel" to id, "url" to link("/chat/group/$id"), "unread" to 0))
+            }
+            else -> refuse("There is no tool called $name")
+        }
+    }
+
+    /** One of an agent's channels, as [channelView] says a person's. */
+    private fun agentsView(group: GroupChat, agentId: Long): Map<String, Any?> {
+        val id = requireNotNull(group.id)
+        val members = chats.membersOf(id)
+        val stood = members.first { it.agentId == agentId }.readThrough ?: -1
+        return linkedMapOf(
+            "id" to id,
+            "name" to group.title,
+            "unread" to ((chats.lastIndex(id) ?: -1) - stood).coerceAtLeast(0),
+            "lastMessageAt" to group.lastMessageAt?.toString(),
+            "members" to members.mapNotNull { member ->
+                val person = member.userId
+                if (person != null) mapOf("kind" to "PERSON", "username" to person, "name" to chats.nameOf(person))
+                else agents.findByIdOrNull(requireNotNull(member.agentId))?.let { mapOf("kind" to "AGENT", "agentId" to it.id, "name" to it.name) }
+            },
+            "url" to link("/chat/group/$id"),
+        )
     }
 
     /** The channel named by id or by title that the caller is in, in this workspace; a direct conversation is not one. */

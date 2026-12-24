@@ -88,13 +88,7 @@ class GroupChatAPI(
     /** The thread, each message with the reactions on it and, on one that opened a thread, how many replies it holds. */
     @QueryMapping
     fun groupChatMessages(@Argument id: Long): List<GroupChatMessageView> {
-        val group = chats.requireMember(id)
-        val reacted = chats.reactions(group).groupBy { it.messageIndex }
-        val thread = chats.thread(group)
-        val replies = thread.filterNot { it.deleted }.mapNotNull { it.parentIndex }.groupingBy { it }.eachCount()
-        return thread.map {
-            GroupChatMessageView.of(it, if (it.deleted) emptyList() else reacted[it.index].orEmpty().map(GroupChatReactionView::of), replies[it.index] ?: 0)
-        }
+        return chats.views(chats.requireMember(id))
     }
 
     /** Messages in a group chat whose text or author name matches [query] (case-insensitive), newest first. */

@@ -554,18 +554,7 @@ class GroupChatAgents(
                 }
                 // In the thread of the message it answers (and quoting it), with what it said along the way.
                 val said = chats.sayAsAgent(groupId, agent, text, replyTo = working.asked, inThread = working.under)
-                hub.post(groupId, "message", GroupChatMessageView.of(said))
-                // An agent that writes @all or @online notifies the people it reaches, as a person's does.
-                chats.group(groupId)?.let {
-                    chats.notifyMentioned(it, said)
-                    // The person whose message it answers is told, as for any reply to them - unless an @all or
-                    // @online in the same message already told them: nobody is told twice.
-                    val quotedUser = said.quote?.userId
-                    if (quotedUser == null || said.reached.none { who -> who.username.equals(quotedUser, ignoreCase = true) }) chats.notifyQuoted(it, said)
-                    chats.notifyGroupMention(it, said)
-                    chats.notifyThread(it, said)
-                }
-                heard(groupId, said)
+                told(groupId, said)
             }
             is ChatCompletion.Failed ->
                 hub.post(groupId, "failed", mapOf("agentId" to agentId.toString(), "reason" to answered.reason))
@@ -614,6 +603,29 @@ class GroupChatAgents(
         chats.group(groupId)?.let { chats.notifyGroupMention(it, said) }
         heard(groupId, said)
         return said
+    }
+
+    /**
+     * Posts [text] in [groupId] as [agent], a member of it speaking from somewhere else - a chat, a task, a
+     * workflow - rather than answering a message there. Who is told and who is woken is as for its answers.
+     */
+    fun post(groupId: Long, agent: Agent, text: String, replyTo: Int?, inThread: Int?): GroupSaid =
+        chats.sayAsAgent(groupId, agent, text, replyTo = replyTo, inThread = inThread).also { told(groupId, it) }
+
+    /** What an agent said, on every open page, to the people it concerns, and to the agents it names. */
+    private fun told(groupId: Long, said: GroupSaid) {
+        hub.post(groupId, "message", GroupChatMessageView.of(said))
+        // An agent that writes @all or @online notifies the people it reaches, as a person's does.
+        chats.group(groupId)?.let {
+            chats.notifyMentioned(it, said)
+            // The person whose message it answers is told, as for any reply to them - unless an @all or
+            // @online in the same message already told them: nobody is told twice.
+            val quotedUser = said.quote?.userId
+            if (quotedUser == null || said.reached.none { who -> who.username.equals(quotedUser, ignoreCase = true) }) chats.notifyQuoted(it, said)
+            chats.notifyGroupMention(it, said)
+            chats.notifyThread(it, said)
+        }
+        heard(groupId, said)
     }
 
     /**

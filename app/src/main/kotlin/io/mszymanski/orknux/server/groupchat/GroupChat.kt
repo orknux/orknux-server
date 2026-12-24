@@ -426,6 +426,14 @@ interface GroupChatRepository : JpaRepository<GroupChat, Long> {
     )
     fun of(workspaceId: Long, userId: String): List<GroupChat>
 
+    /** The channels the agent [agentId] is in, in one workspace, most recently spoken in first. */
+    @Query(
+        "select g from GroupChat g where g.workspaceId = :workspaceId and g.directPair is null and exists " +
+            "(select m.id from GroupChatMember m where m.groupChatId = g.id and m.agentId = :agentId) " +
+            "order by coalesce(g.lastMessageAt, g.createdAt) desc, g.id desc",
+    )
+    fun ofAgent(workspaceId: Long, agentId: Long): List<GroupChat>
+
     /** The direct conversations [userId] is one of the two people in and has not hidden, most recently spoken in first. */
     @Query(
         "select g from GroupChat g where g.workspaceId = :workspaceId and g.directPair is not null and exists " +

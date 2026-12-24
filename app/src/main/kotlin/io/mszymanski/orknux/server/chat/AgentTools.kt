@@ -114,6 +114,8 @@ class AgentTools(
          * is the true answer to who commented.
          */
         actor = agent.name,
+        // And it is itself in the channels it is a member of. #140.
+        agentId = agent.id,
         // So "read this conversation" means its own without it knowing the id. Issue #524.
         session = session,
     )

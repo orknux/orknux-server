@@ -161,6 +161,9 @@ class GroupChats(
 
     fun groupsOf(workspaceId: Long, user: String): List<GroupChat> = groups.of(workspaceId, user)
 
+    /** The channels the agent [agentId] is a member of, in a workspace. */
+    fun groupsOfAgent(workspaceId: Long, agentId: Long): List<GroupChat> = groups.ofAgent(workspaceId, agentId)
+
     /** The direct conversations [user] holds in a workspace and has not hidden. */
     fun directOf(workspaceId: Long, user: String): List<GroupChat> = groups.directOf(workspaceId, user)
 
@@ -903,6 +906,16 @@ class GroupChats(
 
     /** What was said in [group] after the place [after], oldest first. */
     fun since(group: GroupChat, after: Int): List<GroupSaid> = thread(group).filter { it.index > after }
+
+    /** The thread as it is shown: each message with the reactions on it and, on one that opened a thread, how many replies it holds. */
+    fun views(group: GroupChat): List<GroupChatMessageView> {
+        val reacted = reactions(group).groupBy { it.messageIndex }
+        val thread = thread(group)
+        val replies = thread.filterNot { it.deleted }.mapNotNull { it.parentIndex }.groupingBy { it }.eachCount()
+        return thread.map {
+            GroupChatMessageView.of(it, if (it.deleted) emptyList() else reacted[it.index].orEmpty().map(GroupChatReactionView::of), replies[it.index] ?: 0)
+        }
+    }
 
     /** The group chat read up to now by [user]. */
     fun markRead(group: GroupChat, user: String) {

@@ -23,6 +23,8 @@ have failed.
 
 ### 🔧 Changed
 
+- An agent can offer to set up a connection of a type a plugin brings, such as AnkiConnect, and the card in the chat creates it as that type. It could offer only the built-in types, and the plugin's tools refused the plain HTTP connection that made.
+- **An agent uses the channels it is a member of:** from a chat, a task or a workflow, an agent with Orknux access lists them, reads them and posts there under its own name; before, every channel tool refused it. Channels it is not in stay out of its reach, and only a person makes a channel or changes who is in it. Anybody who can talk to an agent can have it read the channels it is in, so take it out of one that is not for them.
 - **A box that refuses its token is shown as down:** Admin → Boxes asked a remote box only whether it was up, so one refusing its token was drawn healthy while every session on it failed. It is now asked with its token too and says *The box refused the token*. Nothing to do on upgrade.
 - **Test connection on a box:** the button is in the bar at the foot of the page, left of Discard, with what the test found beside it - as on a model provider, a connection and an MCP server.
 - **What an agent is doing, newest first:** the panel opened from "is working…" in a channel has the latest step at the top and keeps it in view; *Newest first* in its header turns the order round, and the browser remembers it.
@@ -33,6 +35,7 @@ have failed.
 
 ### 🐛 Fixed
 
+- **A message and an agent's calls drawn twice in a chat:** something said in voice mode while the page was already showing an answer being written, or sent just as the server started a turn, had the page read that turn twice. It was stored, and reached the agent, once.
 - **Security updates in the server:** jsoup 1.23.2 (memory exhaustion through deeply nested XML; a cleaner that could let markup through), Guava 33.7.2 (memory exhaustion while deserializing), PlantUML 1.2026.0 (script in an interactive attribute of a GraphViz diagram). Nothing to do on upgrade.
 - **Security updates in the interface:** PDF.js 6.5 (a crafted PDF could run JavaScript when opened; Orknux's content policy already refused it, and now the library does too), KaTeX 0.18, DOMPurify 3.5, react-router 7.18.8, vite 8.4 and parse5 8.1. The PDF reader and the math in messages work as before.
 - **Security updates in the desktop app:** Electron 44.13, and newer versions of the tools that build the packages. Update the desktop app or Orknux Client to get the new Electron.

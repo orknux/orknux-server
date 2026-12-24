@@ -102,6 +102,12 @@ data class OrknuxScope(
      */
     val actor: String? = null,
     /**
+     * The agent asking, where it is one's own tool call: what an agent is a member of - a channel - is
+     * its own to use, and a name is not enough to say so. Null for a person, and for an agent's tool
+     * reaching into another workspace, where it is a member of nothing.
+     */
+    val agentId: Long? = null,
+    /**
      * The conversation the caller is in, where it is in one. Issue #524.
      *
      * An agent asking to read "this conversation" means its own, and has no way

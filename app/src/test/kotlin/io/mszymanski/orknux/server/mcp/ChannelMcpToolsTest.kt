@@ -3,6 +3,7 @@ package io.mszymanski.orknux.server.mcp
 import com.sun.net.httpserver.HttpServer
 import io.mszymanski.orknux.connector.model.LlmModelRepository
 import io.mszymanski.orknux.connector.model.ModelProviderRepository
+import io.mszymanski.orknux.connector.model.ToolCall
 import io.mszymanski.orknux.server.agent.AgentRepository
 import io.mszymanski.orknux.server.groupchat.GroupChat
 import io.mszymanski.orknux.server.groupchat.GroupChatLineRepository
@@ -58,6 +59,7 @@ import java.util.concurrent.TimeUnit
 @WithMockUser(username = "alice", roles = ["ADMINS"])
 class ChannelMcpToolsTest(
     @Autowired val tools: OrknuxTools,
+    @Autowired val agentTools: io.mszymanski.orknux.server.chat.AgentTools,
     @Autowired val mcp: McpAPI,
     @Autowired val graph: ExecutionGraphQlServiceTester,
     @Autowired val groups: GroupChatRepository,
@@ -386,6 +388,83 @@ class ChannelMcpToolsTest(
     private fun unreadFor(id: Long, who: String): Int =
         asPerson(who) { call(ChannelMcpTools.CHANNELS) }.path("channels").values()
             .first { it.path("id").asLong() == id }.path("unread").asInt()
+
+    /** Through [AgentTools], as a round runs it: who the agent is comes from its own call and from nothing it says. */
+    private fun asEcho(name: String, args: Map<String, Any?> = emptyMap()): JsonNode {
+        val echo = agents.findById(echoId).orElseThrow()
+        if (!echo.orknuxAccess) agents.save(echo.also { it.orknuxAccess = true })
+        return mapper.readTree(agentTools.run(echo, ToolCall(id = "c1", name = name, arguments = mapper.writeValueAsString(args))))
+    }
+
+    @Test
+    fun `an agent lists, reads and posts in the channel it is in, as itself, from anywhere it works`() {
+        val id = create("Design", people = listOf("bob"), agents = listOf(mapOf("agent" to "Echo")))
+        val closed = create("Closed", people = listOf("bob"))
+        rpc(ChannelMcpTools.SEND, mapOf("channel" to id, "message" to "Morning all"))
+        rpc(ChannelMcpTools.SEND, mapOf("channel" to closed, "message" to "Not for Echo"))
+
+        // Only its own, though the person it is talking to is in both.
+        val listed = asEcho(ChannelMcpTools.CHANNELS).path("channels").values()
+        assertThat(listed.map { it.path("name").stringValue() }).containsExactly("Design")
+        assertThat(listed.single().path("unread").asInt()).isEqualTo(1)
+        assertThat(asEcho(ChannelMcpTools.READ, mapOf("channel" to "Design")).path("messages").values().map { it.path("text").stringValue() })
+            .containsExactly("Morning all")
+        assertThat(asEcho(ChannelMcpTools.CHANNELS).path("channels").values().single().path("unread").asInt()).isZero()
+
+        val sent = asEcho(ChannelMcpTools.SEND, mapOf("channel" to "design", "message" to "@bob #139 is filed", "reply_to" to 0))
+        assertThat(sent.has("error")).describedAs(sent.toString()).isFalse()
+        val posted = read(id, 0).path("messages").values().single()
+        assertThat(posted.path("author").path("kind").stringValue()).isEqualTo("agent")
+        assertThat(posted.path("author").path("name").stringValue()).isEqualTo("Echo")
+        assertThat(posted.path("text").stringValue()).isEqualTo("@bob #139 is filed")
+        assertThat(posted.path("quote").path("author").stringValue()).isEqualTo("Alice Admin")
+        assertThat(asEcho(ChannelMcpTools.SEARCH, mapOf("channel" to id, "query" to "#139")).path("count").asInt()).isEqualTo(1)
+        assertThat(asEcho(ChannelMcpTools.REACT, mapOf("channel" to id, "message" to 0, "emoji" to "\ud83d\udc4d")).path("reactions").size()).isEqualTo(1)
+
+        // A wait answers with what a person says next, and by itself where nobody does.
+        rpc(ChannelMcpTools.SEND, mapOf("channel" to id, "message" to "Thanks"))
+        assertThat(asEcho(ChannelMcpTools.WAIT, mapOf("channel" to id, "after" to 1, "wait_seconds" to 5)).path("messages").values()
+            .map { it.path("text").stringValue() }).containsExactly("Thanks")
+        assertThat(asEcho(ChannelMcpTools.WAIT, mapOf("channel" to id, "after" to 2, "wait_seconds" to 1)).path("messages").size()).isZero()
+    }
+
+    @Test
+    fun `an agent has no channel it is not in, and cannot make one or put anybody in it`() {
+        val closed = create("Closed", people = listOf("bob"))
+        for ((name, args) in listOf(
+            ChannelMcpTools.READ to mapOf("channel" to closed),
+            ChannelMcpTools.SEARCH to mapOf("channel" to closed, "query" to "a"),
+            ChannelMcpTools.SEND to mapOf("channel" to "Closed", "message" to "hi"),
+            ChannelMcpTools.WAIT to mapOf("channel" to closed, "after" to -1, "wait_seconds" to 0),
+            ChannelMcpTools.REACT to mapOf("channel" to closed, "message" to 0, "emoji" to "\ud83d\udc4d"),
+            ChannelMcpTools.MARK_READ to mapOf("channel" to closed),
+        )) {
+            assertThat(asEcho(name, args).path("error").stringValue()).describedAs(name).contains("no channel").contains("member of")
+        }
+        for (name in listOf(ChannelMcpTools.CREATE, ChannelMcpTools.ADD_MEMBER, ChannelMcpTools.REMOVE_MEMBER)) {
+            assertThat(asEcho(name, mapOf("channel" to closed, "title" to "Mine", "agent" to "Echo", "member" to 1)).path("error").stringValue())
+                .describedAs(name).contains("Only a person")
+        }
+        assertThat(read(closed).path("messages").size()).isZero()
+
+        // Taken out of a channel, it is out of it here too.
+        val id = create("Design", agents = listOf(mapOf("agent" to "Echo")))
+        assertThat(asEcho(ChannelMcpTools.SEND, mapOf("channel" to id, "message" to "In")).has("error")).isFalse()
+        val member = requireNotNull(members.findByGroupChatIdAndAgentId(id, echoId)?.id)
+        call(ChannelMcpTools.REMOVE_MEMBER, mapOf("channel" to id, "member" to member))
+        assertThat(asEcho(ChannelMcpTools.SEND, mapOf("channel" to id, "message" to "Out")).path("error").stringValue()).contains("no channel")
+    }
+
+    @Test
+    fun `an agent that may only read cannot post, and one that sends a file is told nothing was sent`() {
+        val id = create("Design", agents = listOf(mapOf("agent" to "Echo")))
+        val reading = OrknuxScope(workspaceId, mayWrite = false, actor = "Echo", agentId = echoId)
+        assertThat(mapper.readTree(tools.run(reading, ChannelMcpTools.SEND, """{"channel":"$id","message":"hi"}""")).path("error").stringValue())
+            .contains("not change it")
+        assertThat(asEcho(ChannelMcpTools.SEND, mapOf("channel" to id, "message" to "See this", "attachments" to listOf(mapOf("key" to "a"))))
+            .path("error").stringValue()).contains("nothing was sent")
+        assertThat(read(id).path("messages").size()).isZero()
+    }
 
     /** [name] signs in for the block, as the page would for the person at that keyboard. */
     private fun <T> asPerson(name: String, block: () -> T): T {
