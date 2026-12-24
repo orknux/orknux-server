@@ -538,18 +538,22 @@ class SlackListener(
                     val ticked = payload.state?.values.orEmpty().values.flatMap { it.values }
                         .flatMap { value -> value.selectedOptions.orEmpty().mapNotNull { it.value } }
                     val chosen = listOfNotNull(action.value?.takeIf { it.isNotBlank() && it != SUBMIT_VALUE }) + ticked
-                    events.publishEvent(
-                        SlackChoice(
-                            connectionId = id,
-                            workspaceId = workspaceId,
-                            actionId = action.actionId,
-                            chosen = chosen,
-                            userId = payload.user?.id,
-                            userName = payload.user?.username ?: payload.user?.name,
-                            channel = payload.channel?.id ?: payload.container?.channelId,
-                            messageTs = payload.container?.messageTs ?: payload.message?.ts,
-                        ),
+                    val choice = SlackChoice(
+                        connectionId = id,
+                        workspaceId = workspaceId,
+                        actionId = action.actionId,
+                        chosen = chosen,
+                        userId = payload.user?.id,
+                        userName = payload.user?.username ?: payload.user?.name,
+                        channel = payload.channel?.id ?: payload.container?.channelId,
+                        messageTs = payload.container?.messageTs ?: payload.message?.ts,
                     )
+                    // Off the socket's thread like everything else: answering a press writes back to Slack,
+                    // and every event behind it waited for that.
+                    dispatcher.execute {
+                        runCatching { events.publishEvent(choice) }
+                            .onFailure { log.warn("A Slack button on connection {} could not be handled: {}", id, it.message) }
+                    }
                 }
             }.onFailure { log.warn("A Slack button on connection {} could not be read: {}", id, it.message) }
             context.ack()

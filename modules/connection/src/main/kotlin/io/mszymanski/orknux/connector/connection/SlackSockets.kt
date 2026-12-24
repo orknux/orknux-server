@@ -76,12 +76,7 @@ class SocketModeSockets(private val slackClients: SlackClients) : SlackSockets {
         // here rather than left behind once per attempt. Issue #616.
         var socket: SocketModeApp? = null
         try {
-            val app = App(
-                AppConfig.builder()
-                    .singleTeamBotToken(request.botToken)
-                    .slack(routed.slack)
-                    .build(),
-            )
+            val app = boltApp(request.botToken, routed.slack)
             request.register(app)
 
             // Tyrus is the websocket client the standalone bundle provides; the
@@ -106,6 +101,30 @@ class SocketModeSockets(private val slackClients: SlackClients) : SlackSockets {
             runCatching { routed.slack.close() }
             throw failed
         }
+    }
+
+    companion object {
+        /**
+         * The Bolt app one session is built on, which checks whose token it has
+         * when it is built and not again.
+         *
+         * **Bolt asks `auth.test` again every ten minutes unless told otherwise,
+         * and takes a socket's events one at a time.** The event that comes due
+         * waits for it with everything behind it, and where Slack is busy or out
+         * of reach that event, and each one after it until Slack answers, never
+         * reaches its handler: a mention not heard, a Home tab left loading. A
+         * refusal is kept for the ten minutes as an answer is. Issue #138.
+         *
+         * Nothing here needs asking twice: a changed token closes the session and
+         * opens another, and a revoked one is told by the calls made with it.
+         */
+        fun boltApp(botToken: String, slack: Slack): App = App(
+            AppConfig.builder()
+                .singleTeamBotToken(botToken)
+                .slack(slack)
+                .authTestCacheExpirationMillis(-1)
+                .build(),
+        )
     }
 }
 

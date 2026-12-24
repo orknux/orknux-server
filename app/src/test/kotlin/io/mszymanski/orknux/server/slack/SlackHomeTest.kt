@@ -68,6 +68,7 @@ class SlackHomeTest(
             exchange.sendResponseHeaders(200, bytes.size.toLong())
             exchange.responseBody.use { it.write(bytes) }
         }
+        api.executor = java.util.concurrent.Executors.newVirtualThreadPerTaskExecutor()
         api.start()
         realEndpoint = slackClients.webApi.config.methodsEndpointUrlPrefix
         slackClients.webApi.config.methodsEndpointUrlPrefix = "http://${api.address.hostString}:${api.address.port}/api/"
@@ -211,5 +212,80 @@ class SlackHomeTest(
         home.onHomeOpened(opened())
 
         assertThat(offers.findAll()).isEmpty()
+    }
+
+    /** Slack answering views.publish with [answers] in turn - a status and a body - and everything else as [arrange] does. */
+    private fun publishAnswers(vararg answers: Pair<Int, String>, lookupMillis: Long = 0) {
+        val left = java.util.concurrent.ConcurrentLinkedQueue(answers.toList())
+        api.removeContext("/")
+        api.createContext("/") { exchange ->
+            val method = exchange.requestURI.path.substringAfterLast('/')
+            val body = exchange.requestBody.readBytes().toString(StandardCharsets.UTF_8)
+            val (status, answer) = when (method) {
+                "views.publish" -> {
+                    published += form(body)
+                    left.poll() ?: (200 to """{"ok":true}""")
+                }
+                "users.info" -> {
+                    Thread.sleep(lookupMillis)
+                    200 to """{"ok":true,"user":{"id":"U0ADA0001","name":"ada","profile":{"display_name":"ada"}}}"""
+                }
+                else -> 200 to """{"ok":true}"""
+            }
+            val bytes = answer.toByteArray()
+            exchange.responseHeaders.add("Content-Type", "application/json")
+            exchange.sendResponseHeaders(status, bytes.size.toLong())
+            exchange.responseBody.use { it.write(bytes) }
+        }
+    }
+
+    @Test
+    fun `a Home Slack could not take just then is published again`() {
+        publishAnswers(503 to "busy", 200 to """{"ok":false,"error":"internal_error"}""")
+
+        home.onHomeOpened(opened())
+
+        // The same view each time: the link made for the first try is the one that is shown.
+        assertThat(published).hasSize(3)
+        assertThat(published.map { it["view"] }.distinct()).hasSize(1)
+        assertThat(offers.findAll()).hasSize(1)
+    }
+
+    @Test
+    fun `a view Slack will not have is replaced by one that says so, never left loading`() {
+        publishAnswers(200 to """{"ok":false,"error":"invalid_arguments"}""")
+
+        home.onHomeOpened(opened())
+
+        assertThat(published).hasSize(2)
+        assertThat(published.last()["view"]).contains("could not be loaded just now").doesNotContain("/link/slack/accept")
+        assertThat(offers.findAll()).describedAs("the link nobody was shown").isEmpty()
+    }
+
+    @Test
+    fun `an unlinked person's Home does not wait for Slack to say who they are`() {
+        publishAnswers(lookupMillis = 3_000)
+
+        val opening = Thread.ofVirtual().start { home.onHomeOpened(opened()) }
+        val until = System.currentTimeMillis() + 2_000
+        while (published.isEmpty() && System.currentTimeMillis() < until) Thread.sleep(20)
+
+        assertThat(published).describedAs("published while the lookup is still out").hasSize(1)
+        opening.join()
+        // And the page the button opens still names them.
+        assertThat(offers.findAll().single().slackName).isEqualTo("ada")
+    }
+
+    @Test
+    fun `run-out offers do not stop a tab opened twice at once from being drawn`() {
+        val past = java.time.OffsetDateTime.now().minusHours(1)
+        repeat(20) { offers.save(SlackLinkOffer("%064d".format(it), "T0TEAM001", "U0ADA0001", null, connectionId, workspaceId, null, past, past)) }
+
+        val both = (1..2).map { Thread.ofVirtual().start { home.onHomeOpened(opened()) } }
+        both.forEach { it.join() }
+
+        assertThat(published).isNotEmpty()
+        assertThat(published.map { it["view"] }).allMatch { it!!.contains("Link my account") }
+        assertThat(offers.findAll()).noneMatch { it.expiresAt.isBefore(java.time.OffsetDateTime.now()) }
     }
 }

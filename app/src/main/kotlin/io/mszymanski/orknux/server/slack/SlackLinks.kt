@@ -17,6 +17,8 @@ import jakarta.persistence.Table
 import org.slf4j.LoggerFactory
 import org.springframework.context.event.EventListener
 import org.springframework.data.jpa.repository.JpaRepository
+import org.springframework.data.jpa.repository.Modifying
+import org.springframework.data.jpa.repository.Query
 import org.springframework.data.repository.findByIdOrNull
 import org.springframework.graphql.data.method.annotation.Argument
 import org.springframework.graphql.data.method.annotation.MutationMapping
@@ -139,6 +141,16 @@ class SlackLinkOffer(
 
 interface SlackLinkOfferRepository : JpaRepository<SlackLinkOffer, String> {
     fun findBySlackUserId(slackUserId: String): List<SlackLinkOffer>
+
+    /** One statement, so two at once - the Home tab opened twice - delete what is there rather than failing over each other's rows. */
+    @Modifying
+    @Query("DELETE FROM SlackLinkOffer o WHERE o.slackUserId = :slackUserId AND o.expiresAt < :now")
+    fun deleteRunOut(slackUserId: String, now: OffsetDateTime): Int
+
+    /** The name learnt after the offer was made; nothing where the offer has been spent since. */
+    @Modifying
+    @Query("UPDATE SlackLinkOffer o SET o.slackName = :name WHERE o.tokenHash = :tokenHash")
+    fun name(tokenHash: String, name: String): Int
 }
 
 /** That an unlinked Slack user was offered the button unasked, by one bot - once, not on every message. */
@@ -242,11 +254,17 @@ class SlackLinks(
     fun offer(teamId: String?, slackUserId: String, name: String?, connectionId: Long?, workspaceId: Long?, channel: String?): String {
         val now = OffsetDateTime.now()
         // Spent and run-out offers of this person go as a new one is made: nothing else sweeps them.
-        offers.deleteAll(offers.findBySlackUserId(slackUserId).filter { it.expiresAt.isBefore(now) })
+        offers.deleteRunOut(slackUserId, now)
         val bytes = ByteArray(TOKEN_BYTES).also(random::nextBytes)
         val token = java.util.Base64.getUrlEncoder().withoutPadding().encodeToString(bytes)
         offers.save(SlackLinkOffer(hash(token), teamId.orEmpty(), slackUserId, name, connectionId, workspaceId, channel, now, now.plusMinutes(OFFER_MINUTES)))
         return token
+    }
+
+    /** Says how Slack names the person [token] was offered to, where that was asked after the button was shown. */
+    @Transactional
+    fun nameOffer(token: String, name: String) {
+        offers.name(hash(token), name)
     }
 
     /** Takes back an offer whose button never reached Slack, so it is not counted as shown. */

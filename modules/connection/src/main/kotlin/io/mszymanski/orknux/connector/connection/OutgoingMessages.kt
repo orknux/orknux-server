@@ -1,8 +1,10 @@
 package io.mszymanski.orknux.connector.connection
 
+import com.slack.api.methods.SlackApiException
 import org.slf4j.LoggerFactory
 import org.springframework.data.repository.findByIdOrNull
 import org.springframework.stereotype.Component
+import java.time.Duration
 
 /** What became of a message a workflow asked to send. */
 sealed interface Delivery {
@@ -169,18 +171,42 @@ class OutgoingMessages(
      * Sets what [slackUser] sees on the app's Home tab: [view], a Block Kit
      * `home` view as JSON. Slack keeps one per user and app, so publishing
      * again replaces it.
+     *
+     * Tried again where Slack was unreachable, busy or failing: until a view is
+     * published Slack goes on showing that person its loading state, and nothing
+     * asks again before they open the tab once more. Not where Slack refused it
+     * for a reason that will be the same a second later. [wanted] is asked before
+     * each try, so a view that has been overtaken by a newer one is not put over it.
      */
-    fun publishHome(connectionId: Long, slackUser: String, view: String, on: Long? = null): Delivery {
+    fun publishHome(
+        connectionId: Long,
+        slackUser: String,
+        view: String,
+        on: Long? = null,
+        wanted: () -> Boolean = { true },
+    ): Delivery {
         val token = when (val held = tokenFor(connectionId, on)) {
             is Delivery -> return held
             else -> held as String
         }
-        return try {
-            val answer = slack.methods(token).viewsPublish { request -> request.userId(slackUser).viewAsString(view) }
-            if (answer.isOk) Delivery.Sent(slackUser, null) else Delivery.Refused(answer.error ?: "Slack refused the Home view")
-        } catch (failure: Exception) {
-            log.warn("Could not publish a Slack Home view on connection {}", connectionId, failure)
-            Delivery.Refused(failure.message ?: "Slack could not be reached")
+        var wait = Duration.ZERO
+        var tried = 0
+        while (true) {
+            java.lang.Thread.sleep(wait)
+            if (!wanted()) return Delivery.NotPossible("a newer Home view was drawn")
+            var asked: Duration? = null
+            val refused = try {
+                val answer = slack.methods(token).viewsPublish { request -> request.userId(slackUser).viewAsString(view) }
+                if (answer.isOk) return Delivery.Sent(slackUser, null)
+                Delivery.Refused(answer.error ?: "Slack refused the Home view").also { if (it.reason !in PASSING) return it }
+            } catch (failure: Exception) {
+                log.warn("Could not publish a Slack Home view on connection {}: {}", connectionId, failure.message)
+                asked = (failure as? SlackApiException)?.response?.header("Retry-After")?.toLongOrNull()?.let(Duration::ofSeconds)
+                Delivery.Refused(failure.message ?: "Slack could not be reached")
+            }
+            if (tried == HOME_WAITS.size) return refused
+            // As long as Slack asked for, where it did, up to a bound: past that the person has gone or opened it again.
+            wait = maxOf(HOME_WAITS[tried++], minOf(asked ?: Duration.ZERO, LONGEST_HOME_WAIT))
         }
     }
 
@@ -219,6 +245,13 @@ class OutgoingMessages(
 
     private companion object {
         const val APP_TOKEN_PREFIX = "xapp-"
+
+        /** How long a Home view waits before each further try. */
+        val HOME_WAITS: List<Duration> = listOf(Duration.ofSeconds(1), Duration.ofSeconds(4))
+        val LONGEST_HOME_WAIT: Duration = Duration.ofSeconds(30)
+
+        /** Slack's own words for "not now", as opposed to "not this". */
+        val PASSING = setOf("ratelimited", "internal_error", "fatal_error", "service_unavailable", "request_timeout")
     }
 }
 
