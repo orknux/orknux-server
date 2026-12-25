@@ -79,6 +79,11 @@ if [ "$ACTION" != "start" ]; then
   exit 2
 fi
 
+if [ -s "$STATE_DIR/pids" ] || [ -s "$STATE_DIR/imap_container_id" ]; then
+  echo "::error::State directory ${STATE_DIR} already has active stub state; stop it first or use a distinct STATE_DIR" >&2
+  exit 1
+fi
+
 mkdir -p "$STATE_DIR"
 : > "$STATE_DIR/pids"
 

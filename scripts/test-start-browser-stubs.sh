@@ -124,5 +124,23 @@ else
 fi
 kill "$FAKE_IMAP_PID" 2>/dev/null || true
 
+# 5. Active state directory guard: a second start against an already-active
+# STATE_DIR must fail without modifying pids, without modifying
+# imap_container_id, and without calling docker rm on the first run's container.
+: > "$DOCKER_LOG"
+STATE_ACTIVE="$TMP/state-active"
+mkdir -p "$STATE_ACTIVE"
+printf '999991\n999992\n' > "$STATE_ACTIVE/pids"
+printf 'first-run-cid-999\n' > "$STATE_ACTIVE/imap_container_id"
+if PATH="$MOCK_BIN:$PATH" SUITE_DIR="$PARTIAL_DIR" ORKNUX_STUB_HOST="127.0.0.2" SKIP_GREENMAIL=0 ENV_OUT="$TMP/active.env" STATE_DIR="$STATE_ACTIVE" bash "$SCRIPT" start >"$TMP/active.log" 2>&1; then
+  check 0 "second start against active STATE_DIR unexpectedly succeeded"
+else
+  pids_kept="$(tr '\n' ',' < "$STATE_ACTIVE/pids")"
+  cid_kept="$(cat "$STATE_ACTIVE/imap_container_id")"
+  rm_calls="$(grep -c '^rm ' "$DOCKER_LOG" || true)"
+  check "$([ "$pids_kept" = "999991,999992," ] && [ "$cid_kept" = "first-run-cid-999" ] && [ "$rm_calls" -eq 0 ] && echo 1 || echo 0)" \
+    "second start against active STATE_DIR fails and preserves first run's PIDs and container ID (pids=$pids_kept cid=$cid_kept rm=$rm_calls)"
+fi
+
 echo "Summary: $pass passed, $fail failed"
 [ "$fail" -eq 0 ]
