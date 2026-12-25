@@ -274,11 +274,11 @@
           GPL-3.0 and openhtmltopdf is LGPL-2.1-or-later, and Orknux is
           AGPL-3.0, which is written to allow exactly this combination.
         -->
-        <dependency>
-            <groupId>net.sourceforge.plantuml</groupId>
-            <artifactId>plantuml</artifactId>
-            <version>1.2026.10</version>
-        </dependency>
+        <!--
+          PlantUML (GPL-3.0) is declared after LanguageTool below because
+          plantuml 1.2026.10 ships a root git.properties without git.build.time
+          that would otherwise shadow languagetool-core's git.properties.
+        -->
         <dependency>
             <groupId>io.github.openhtmltopdf</groupId>
             <artifactId>openhtmltopdf-pdfbox</artifactId>
@@ -606,6 +606,18 @@
                     <artifactId>*</artifactId>
                 </exclusion>
             </exclusions>
+        </dependency>
+        <!--
+          PlantUML (GPL-3.0) must stay declared AFTER LanguageTool: starting in
+          1.2026.x, plantuml.jar bundles a root git.properties without
+          git.build.time. If plantuml precedes languagetool-core on the
+          classpath, LtBuildInfo.<clinit> loads PlantUML's git.properties and
+          throws NullPointerException in OffsetDateTime.parse. Issue #123.
+        -->
+        <dependency>
+            <groupId>net.sourceforge.plantuml</groupId>
+            <artifactId>plantuml</artifactId>
+            <version>1.2026.10</version>
         </dependency>
         <!--
           Struck-through words, for the Markdown a model writes into a document:
