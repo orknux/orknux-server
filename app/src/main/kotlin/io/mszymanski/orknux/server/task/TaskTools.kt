@@ -380,11 +380,29 @@ class TaskTools(
          * open for work that was handed over.
          */
         private fun finishing(call: ToolCall): String {
-            val node = runCatching { mapper.readTree(call.arguments).path("delivered") }.getOrNull()
+            val tree = runCatching { mapper.readTree(call.arguments) }.getOrNull()
+            val node = tree?.path("delivered")
             val given = node != null && !node.isMissingNode && !node.isNull
             val delivered = node?.takeIf { given }?.let(::deliveryOf)
             if (given && delivered == null) return refuse(BAD_DELIVERY)
-            throw TaskFinished(argument(call, "summary").orEmpty().ifBlank { "The work is finished." }, delivered)
+            val verification = tree?.path("verification")?.takeIf { it.isObject }?.let(::verificationSummary)
+            val base = argument(call, "summary").orEmpty().ifBlank { "The work is finished." }
+            val fullSummary = if (verification == null) base else "$base\n\nVerification: $verification"
+            throw TaskFinished(fullSummary, delivered)
+        }
+
+        private fun verificationSummary(node: JsonNode): String? {
+            fun field(name: String): String? =
+                node.path(name).takeIf { it.isString }?.stringValue()?.trim()?.takeIf(String::isNotEmpty)
+            val parts = listOfNotNull(
+                field("branch")?.let { "branch=$it" },
+                field("commit")?.let { "commit=$it" },
+                field("pr")?.let { "pr=$it" },
+                field("target_release")?.let { "target_release=$it" },
+                field("ci_result")?.let { "ci_result=$it" },
+                field("notes")?.let { "notes=$it" },
+            )
+            return parts.takeIf { it.isNotEmpty() }?.joinToString(", ")
         }
 
         private fun deliveryOf(node: JsonNode): TaskDelivery? = when (node.path("kind").stringValue()) {
@@ -535,6 +553,22 @@ class TaskTools(
                                 "kind" to mapOf("type" to "string", "enum" to listOf("pr", "handover")),
                                 "urls" to mapOf("type" to "array", "items" to mapOf("type" to "string")),
                                 "where" to mapOf("type" to "string"),
+                            ),
+                        ),
+                    ),
+                    ToolParameterSpec(
+                        "verification",
+                        "Optional build/review traceability recorded with the task outcome: branch, commit SHA, pull request URL, target release, CI result, and verification notes.",
+                        required = false,
+                        schema = mapOf(
+                            "type" to "object",
+                            "properties" to mapOf(
+                                "branch" to mapOf("type" to "string"),
+                                "commit" to mapOf("type" to "string"),
+                                "pr" to mapOf("type" to "string"),
+                                "target_release" to mapOf("type" to "string"),
+                                "ci_result" to mapOf("type" to "string"),
+                                "notes" to mapOf("type" to "string"),
                             ),
                         ),
                     ),

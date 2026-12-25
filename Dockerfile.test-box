@@ -1,0 +1,57 @@
+# syntax=docker/dockerfile:1
+
+# Pre-baked dev/test box image for agent tasks and local verification (#109).
+#
+# Stage 1 creates a credential-free checkout at the exact HEAD and pinned
+# orknux-ui submodule revision so the builder's .git/config, remote URLs, or
+# credentials never enter any layer of the final image.
+FROM alpine/git AS src
+
+COPY . /src
+
+RUN set -eu \
+    && git config --global --add safe.directory /src \
+    && git config --global --add safe.directory /src/orknux-ui \
+    && ui_pin="$(git -C /src ls-tree HEAD orknux-ui | awk '$2 == "commit" { print $3 }')" \
+    && test -n "$ui_pin" \
+    && git -c protocol.file.allow=always clone --no-hardlinks --depth 1 "file:///src" /clean \
+    && git -C /clean config submodule.orknux-ui.url "file:///src/orknux-ui" \
+    && git -C /clean -c protocol.file.allow=always submodule update --init --depth 1 orknux-ui \
+    && git -C /clean checkout --detach HEAD \
+    && git -C /clean/orknux-ui checkout --detach "$ui_pin" \
+    && git -C /clean remote remove origin \
+    && git -C /clean submodule sync -- orknux-ui \
+    && rm -rf /clean/.git/logs /clean/.git/modules/orknux-ui/logs
+
+# Stage 2: the dev/test box toolchain with only the sanitized checkout copied in.
+FROM maven:3.9-eclipse-temurin-25
+
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends \
+        ca-certificates \
+        curl \
+        fontconfig \
+        fonts-dejavu-core \
+        git \
+        gnupg \
+        python3 \
+    && mkdir -p /etc/apt/keyrings \
+    && curl -fsSL https://deb.nodesource.com/gpgkey/nodesource-repo.gpg.key \
+        | gpg --dearmor -o /etc/apt/keyrings/nodesource.gpg \
+    && echo "deb [signed-by=/etc/apt/keyrings/nodesource.gpg] https://deb.nodesource.com/node_22.x nodistro main" \
+        > /etc/apt/sources.list.d/nodesource.list \
+    && apt-get update \
+    && apt-get install -y --no-install-recommends nodejs \
+    && fc-cache -f \
+    && rm -rf /var/lib/apt/lists/*
+
+COPY scripts/box-preflight.sh /usr/local/bin/box-preflight
+RUN sed -i 's/\r$//' /usr/local/bin/box-preflight \
+    && chmod +x /usr/local/bin/box-preflight
+
+WORKDIR /workspace
+
+COPY --from=src /clean /workspace
+RUN git config --global --add safe.directory /workspace \
+    && git config --global --add safe.directory /workspace/orknux-ui \
+    && /usr/local/bin/box-preflight --with-ui --repo /workspace
