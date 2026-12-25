@@ -83,20 +83,25 @@ class BrowserPlanHelpersTests(unittest.TestCase):
             self.assertIn("orknux-ui/scripts/turn-check.mjs", paths)
             self.assertIn("orknux-ui/src/Boxes.tsx", paths)
 
-    def test_merge_timings_combines_shards_and_ignores_corrupt(self) -> None:
+    def test_merge_timings_preserves_independent_updates_from_full_snapshots(self) -> None:
         with tempfile.TemporaryDirectory() as td:
             root = Path(td)
             base = root / "base.json"
             s1 = root / "s1.json"
             s2 = root / "s2.json"
             bad = root / "bad.json"
-            base.write_text(json.dumps({"a": 1000, "b": 2000}), encoding="utf-8")
-            s1.write_text(json.dumps({"a": 1200, "c": 3000}), encoding="utf-8")
-            s2.write_text(json.dumps({"d": 4000, "bad": -5, "flag": True}), encoding="utf-8")
+            base.write_text(json.dumps({"a": 1000, "b": 2000, "unchanged": 500}), encoding="utf-8")
+            # Shard 1 carries full snapshot and updates "a" + adds "c"
+            s1.write_text(json.dumps({"a": 1200, "b": 2000, "unchanged": 500, "c": 3000}), encoding="utf-8")
+            # Shard 2 carries full snapshot (with stale "a": 1000) and updates "b" + adds "d"
+            s2.write_text(json.dumps({"a": 1000, "b": 2500, "unchanged": 500, "d": 4000, "bad": -5, "flag": True}), encoding="utf-8")
             bad.write_text("{corrupt", encoding="utf-8")
 
             merged = helpers.merge_timings(base, [s1, s2, bad, root / "missing.json"])
-            self.assertEqual(merged, {"a": 1200, "b": 2000, "c": 3000, "d": 4000})
+            self.assertEqual(
+                merged,
+                {"a": 1200, "b": 2500, "c": 3000, "d": 4000, "unchanged": 500},
+            )
 
 
 if __name__ == "__main__":

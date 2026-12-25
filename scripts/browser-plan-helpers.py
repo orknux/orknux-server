@@ -112,25 +112,30 @@ def collect_changed_files(
     return out
 
 
-def merge_timings(base_path: Path | None, shard_paths: list[Path]) -> dict[str, float]:
-    """Merge numeric timings from base_path and shard_paths (later wins)."""
-    merged: dict[str, float] = {}
-    sources: list[Path] = []
-    if base_path is not None:
-        sources.append(base_path)
-    sources.extend(shard_paths)
+def _read_timings_file(path: Path) -> dict[str, float]:
+    if not path.is_file():
+        return {}
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except Exception:
+        return {}
+    if not isinstance(data, dict):
+        return {}
+    out: dict[str, float] = {}
+    for key, val in data.items():
+        if isinstance(key, str) and isinstance(val, (int, float)) and not isinstance(val, bool) and val > 0:
+            out[key] = val
+    return out
 
-    for path in sources:
-        if not path.is_file():
-            continue
-        try:
-            data = json.loads(path.read_text(encoding="utf-8"))
-        except Exception:
-            continue
-        if not isinstance(data, dict):
-            continue
-        for key, val in data.items():
-            if isinstance(key, str) and isinstance(val, (int, float)) and not isinstance(val, bool) and val > 0:
+
+def merge_timings(base_path: Path | None, shard_paths: list[Path]) -> dict[str, float]:
+    """Merge per-shard timings onto base_path without letting unchanged inherited entries clobber fresh updates."""
+    base_map = _read_timings_file(base_path) if base_path is not None else {}
+    merged = dict(base_map)
+    for path in shard_paths:
+        shard_map = _read_timings_file(path)
+        for key, val in shard_map.items():
+            if key not in base_map or val != base_map[key]:
                 merged[key] = val
     return dict(sorted(merged.items()))
 
