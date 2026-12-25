@@ -170,7 +170,9 @@ class IssueTaskStarter(
     /** Where the installation is reached from, so the link to the task is one that works anywhere it is read. */
     private val web: WebProperties,
     private val users: io.mszymanski.orknux.server.user.AppUserRepository,
+    transactions: org.springframework.transaction.PlatformTransactionManager,
 ) {
+    private val writing = org.springframework.transaction.support.TransactionTemplate(transactions)
 
     /**
      * The task this issue already has going, or null.
@@ -197,33 +199,36 @@ class IssueTaskStarter(
      * unpressable - they are here because a button is a courtesy and a check is
      * a rule, and the second window is the case where the two differ.
      */
-    @Transactional
-    fun start(issue: Issue, by: String): Task {
-        val agentId = agentOn(issue)
-            ?: throw TaskNotRunnableException("Issue #${issue.number} is not assigned to an agent")
-        // Any status the workspace counts as done, not only the one called
-        // Closed: an issue marked Won't fix is not to be started either.
-        if (statuses.isClosed(issue.workspaceId, issue.status)) {
-            throw TaskNotRunnableException("Issue #${issue.number} is closed")
-        }
-        if (runningOn(issue) != null) {
-            throw TaskNotRunnableException("Issue #${issue.number} already has a task working on it")
-        }
+    fun start(issue: Issue, by: String): Task = service.withIssueLock(issue.id) {
+        requireNotNull(
+            writing.execute {
+                val agentId = agentOn(issue)
+                    ?: throw TaskNotRunnableException("Issue #${issue.number} is not assigned to an agent")
+                // Any status the workspace counts as done, not only the one called
+                // Closed: an issue marked Won't fix is not to be started either.
+                if (statuses.isClosed(issue.workspaceId, issue.status)) {
+                    throw TaskNotRunnableException("Issue #${issue.number} is closed")
+                }
+                if (runningOn(issue) != null) {
+                    throw TaskNotRunnableException("Issue #${issue.number} already has a task working on it")
+                }
 
-        val task = service.start(
-            NewTask(
-                workspaceId = issue.workspaceId,
-                prompt = IssueTaskPrompt.of(issue),
-                title = IssueTaskPrompt.titleOf(issue),
-                agentId = agentId,
-                issueId = issue.id,
-                createdBy = by,
-            ),
+                val task = service.start(
+                    NewTask(
+                        workspaceId = issue.workspaceId,
+                        prompt = IssueTaskPrompt.of(issue),
+                        title = IssueTaskPrompt.titleOf(issue),
+                        agentId = agentId,
+                        issueId = issue.id,
+                        createdBy = by,
+                    ),
+                )
+                audit.record(issue.workspaceId, WorkspaceAuditCategory.TASK, "Task ${task.title} started")
+                announce(issue, agents.findByIdOrNull(agentId)?.name, by, task)
+                pickUp(issue, by)
+                task
+            },
         )
-        audit.record(issue.workspaceId, WorkspaceAuditCategory.TASK, "Task ${task.title} started")
-        announce(issue, agents.findByIdOrNull(agentId)?.name, by, task)
-        pickUp(issue, by)
-        return task
     }
 
     /**
