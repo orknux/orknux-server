@@ -279,7 +279,12 @@ class PageBlocks(
      * lays out as a blank box with the drawing swallowed into one element.
      */
     private fun inline(svg: String): Element {
-        val cleaned = svg.substringAfter("?>", svg).trim()
+        // Strip only a leading XML prolog (<?xml ...?>); PlantUML 1.2026.1+ omits the XML
+        // prolog and emits <?plantuml ...?> *inside* <svg>, so substringAfter("?>") would
+        // chop off the opening <svg> tag (#123).
+        val cleaned = svg.trimStart().let { trimmed ->
+            if (trimmed.startsWith("<?xml", ignoreCase = true)) trimmed.substringAfter("?>", trimmed).trim() else trimmed
+        }
         val parsed = Jsoup.parse(cleaned, "", org.jsoup.parser.Parser.xmlParser())
         val root = parsed.selectFirst("svg") ?: return note("drawing not drawn: it came back empty")
         sized(root)
