@@ -1,6 +1,7 @@
 package io.mszymanski.orknux.server.chat
 
 import io.mszymanski.orknux.server.agent.Agent
+import io.mszymanski.orknux.server.llm.SessionFrames
 import io.mszymanski.orknux.server.revision.ComponentRevisionKind
 import io.mszymanski.orknux.server.revision.ComponentRevisionRepository
 import io.mszymanski.orknux.server.revision.ComponentSnapshot
@@ -8,8 +9,6 @@ import org.springframework.data.repository.findByIdOrNull
 import org.springframework.stereotype.Service
 import tools.jackson.databind.JsonNode
 import tools.jackson.databind.ObjectMapper
-import java.time.Instant
-import java.time.ZoneOffset
 
 /**
  * What an agent was given or lost since a conversation's frame was made, said
@@ -46,18 +45,26 @@ class PermissionChanges(
     /** A frame kept across a change in grants: what to say, or null where nothing a person would name moved. */
     data class Kept(val notice: String?)
 
+    /** Highest recorded revision id for [agentId] right now, or 0 when none exists yet (#118). */
+    fun currentRevisionId(agentId: Long?): Long =
+        if (agentId == null) 0L else revisions.latestId(ComponentRevisionKind.AGENT, agentId) ?: 0L
+
     /**
-     * Whether a frame made on [agent] as it stood at [stamp] (epoch seconds,
-     * as [io.mszymanski.orknux.server.llm.SessionFrames.stampOf] writes it)
-     * may be kept, and what to tell it: null where it may not.
+     * Whether a frame made on [agent] as it stood at [stamp] / [revisionId]
+     * may be kept, and what to tell it: null where it may not (#118).
+     *
+     * Uses the first displaced revision strictly after [revisionId] so multiple
+     * saves within the same epoch second (either before or after framing) always
+     * compare against the exact snapshot the conversation was framed on.
      */
-    fun since(agent: Agent, stamp: Long): Kept? = runCatching {
+    fun since(agent: Agent, stamp: Long, revisionId: Long?): Kept? = runCatching {
         val id = agent.id ?: return null
-        if (agent.temporary) return null
-        val from = Instant.ofEpochSecond(stamp).atOffset(ZoneOffset.UTC)
-        val then = revisions.findFirstByKindAndComponentIdAndSavedAtGreaterThanEqualAndSavedAtLessThanOrderByRecordedAtAscIdAsc(
-            ComponentRevisionKind.AGENT, id, from, from.plusSeconds(1),
+        if (agent.temporary || revisionId == null) return null
+        val then = revisions.findFirstByKindAndComponentIdAndIdGreaterThanOrderByIdAsc(
+            ComponentRevisionKind.AGENT, id, revisionId,
         ) ?: return null
+        // Guard against a pruned revision gap: the displaced state must still belong to the framed stamp.
+        if (SessionFrames.stampOf(then.savedAt) != stamp) return null
         between(mapper.readTree(then.snapshot), mapper.readTree(ComponentSnapshot.of(agent, mapper)))
     }.getOrNull()
 

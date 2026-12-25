@@ -1322,6 +1322,7 @@ class AgentAPI(
         )
         if (held?.mark == mark) return view
 
+        val wasRevisionId = frames.currentRevisionId(agent.id)
         revisions.saved(agent)
         if (mark == null) {
             agent.recipeMarks.removeIf { it.boxRef == box.id && it.recipeId == recipeId }
@@ -1334,7 +1335,7 @@ class AgentAPI(
         agent.lastModifiedAt = OffsetDateTime.now()
         agent.lastModifiedBy = currentUser()
         agents.save(agent)
-        frames.absorbEverywhere(agent.id, was, agent.lastModifiedAt)
+        frames.absorbEverywhere(agent.id, was, agent.lastModifiedAt, wasRevisionId)
         auditRecorder.record(
             agent.workspaceId,
             WorkspaceAuditCategory.AGENT,

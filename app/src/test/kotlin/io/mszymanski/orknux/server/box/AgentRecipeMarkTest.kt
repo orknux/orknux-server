@@ -237,6 +237,7 @@ class AgentRecipeMarkTest(
                 agentId = agentId,
                 modelId = 1,
                 agentStamp = SessionFrames.stampOf(before.lastModifiedAt),
+                agentRevisionId = 0L,
                 tools = "[]",
             ),
         )

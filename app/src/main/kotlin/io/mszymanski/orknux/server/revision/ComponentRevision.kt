@@ -206,16 +206,18 @@ interface ComponentRevisionRepository : JpaRepository<ComponentRevision, Long> {
     )
     fun idsRecordedBefore(before: OffsetDateTime): List<Long>
 
+    /** Highest revision id recorded for a component, or null when it has no revisions yet (#118). */
+    @Query("select max(r.id) from ComponentRevision r where r.kind = :kind and r.componentId = :componentId")
+    fun latestId(@Param("kind") kind: ComponentRevisionKind, @Param("componentId") componentId: Long): Long?
+
     /**
-     * The first state a component was saved away from within [from, until):
-     * what it was as it stood at a moment - an agent as a conversation was
-     * framed on it, see [io.mszymanski.orknux.server.chat.PermissionChanges].
+     * First displaced revision recorded strictly after [afterId] — the exact state
+     * the component stood at when a conversation was framed on [afterId] (#118).
      */
-    fun findFirstByKindAndComponentIdAndSavedAtGreaterThanEqualAndSavedAtLessThanOrderByRecordedAtAscIdAsc(
+    fun findFirstByKindAndComponentIdAndIdGreaterThanOrderByIdAsc(
         kind: ComponentRevisionKind,
         componentId: Long,
-        from: OffsetDateTime,
-        until: OffsetDateTime,
+        afterId: Long,
     ): ComponentRevision?
 
     /** One component's revision ids, newest first: what is past the count kept is pruned. */
