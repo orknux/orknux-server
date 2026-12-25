@@ -125,4 +125,25 @@ class InstallationSettingsToolsTest(
         // Atomic pre-validation: the earlier valid key was NOT applied when another key was unknown.
         assertThat(settings.modelAnswerLimitMinutes()).isEqualTo(originalAnswerLimit)
     }
+
+    @Test
+    fun `range validation failure on a later setting rolls back earlier settings and audit entries atomically`() {
+        val ws = workspace()
+        val beforeAuditCount = audit.count()
+
+        val res = call(
+            ws,
+            InstallationSettingsTools.SET_SETTINGS,
+            mapOf(
+                "settings" to linkedMapOf(
+                    "modelAnswerLimitMinutes" to 10,
+                    "workflowStepHeartbeatSeconds" to -1,
+                ),
+            ),
+        )
+        assertThat(res.has("error")).describedAs(res.toString()).isTrue()
+        assertThat(settings.modelAnswerLimitMinutes()).isEqualTo(originalAnswerLimit)
+        assertThat(settings.workflowStepHeartbeatSeconds().toInt()).isEqualTo(originalStepHeartbeat)
+        assertThat(audit.count()).isEqualTo(beforeAuditCount)
+    }
 }

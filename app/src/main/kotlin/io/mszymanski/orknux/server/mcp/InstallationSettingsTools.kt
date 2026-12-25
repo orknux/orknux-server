@@ -8,6 +8,8 @@ import io.mszymanski.orknux.server.security.WebProperties
 import io.mszymanski.orknux.server.security.WorkspaceAccess
 import org.springframework.context.annotation.Lazy
 import org.springframework.stereotype.Service
+import org.springframework.transaction.PlatformTransactionManager
+import org.springframework.transaction.support.TransactionTemplate
 import tools.jackson.databind.JsonNode
 import tools.jackson.databind.ObjectMapper
 
@@ -27,7 +29,10 @@ class InstallationSettingsTools(
     private val web: WebProperties,
     private val address: InstallationAddress,
     private val mapper: ObjectMapper,
+    transactions: PlatformTransactionManager,
 ) {
+
+    private val writing = TransactionTemplate(transactions)
 
     fun specs(scope: OrknuxScope): List<ToolSpec> = buildList {
         add(
@@ -106,8 +111,12 @@ class InstallationSettingsTools(
             entries += key to value
         }
 
-        for ((key, value) in entries) {
-            applySetting(key, value)
+        // Run the entire batch in one transaction so a range/config validation failure on a later
+        // setting rolls back earlier settings AND their audit entries atomically (#131).
+        writing.executeWithoutResult {
+            for ((key, value) in entries) {
+                applySetting(key, value)
+            }
         }
 
         return mapper.writeValueAsString(
