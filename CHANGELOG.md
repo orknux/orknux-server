@@ -15,15 +15,10 @@ released together, under one version, and a reader who has to hold two
 changelogs side by side to work out what a release contains is a reader we
 have failed.
 
-## Unreleased
-
-### ✨ Added
-
-- **Boxes from an agent's tools:** `orknux_boxes` lists the boxes with the address each is called at and, for one that cannot be reached, why - refused, timed out, its token refused; `orknux_test_box` calls an address as a box; `orknux_update_box` moves a box to another port or path on the same host. Administrators only; the token is never answered, never sent to another host, and `orknux_update_box` starts switched off on every agent.
+## 1.8.1
 
 ### 🔧 Changed
 
-- **A box that refuses its token is shown as down:** Admin → Boxes asked a remote box only whether it was up, so one refusing its token was drawn healthy while every session on it failed. It is now asked with its token too and says *The box refused the token*. Nothing to do on upgrade.
 - **A merged pull request no longer closes its issue:** an issue in Review whose pull requests have all merged gets one comment naming them ("Merged: orknux-server #24") and stays in Review. Closed is for whoever tests the change; an issue reopened after a merge is no longer closed again ten minutes later. Nothing to do on upgrade; issues it already closed stay closed.
 
 ### 🐛 Fixed
