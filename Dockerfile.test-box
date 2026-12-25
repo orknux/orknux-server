@@ -29,7 +29,15 @@ RUN apt-get update \
 
 COPY scripts/box-preflight.sh /usr/local/bin/box-preflight
 RUN sed -i 's/\r$//' /usr/local/bin/box-preflight \
-    && chmod +x /usr/local/bin/box-preflight \
-    && /usr/local/bin/box-preflight --with-ui
+    && chmod +x /usr/local/bin/box-preflight
 
 WORKDIR /workspace
+
+# Pre-bake the repository checkout with its initialized orknux-ui submodule
+# (build context must have `git submodule update --init orknux-ui` checked out,
+# matching Dockerfile). Verify toolchain, fonts, Node/npm, and pinned orknux-ui
+# submodule revision at image build time so fresh test boxes start ready.
+COPY . /workspace
+RUN git config --global --add safe.directory /workspace \
+    && git config --global --add safe.directory /workspace/orknux-ui \
+    && /usr/local/bin/box-preflight --with-ui --repo /workspace

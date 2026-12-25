@@ -72,7 +72,7 @@ class CiGuardTests(unittest.TestCase):
             self.assertEqual(res["counts"]["migrations"]["sqlite"], 1)
             self.assertEqual(res["counts"]["test_classes"], 1)
 
-    def test_catches_duplicate_orknux_tool_across_files_and_constants(self) -> None:
+    def test_catches_duplicate_orknux_tool_across_files_and_reordered_named_args(self) -> None:
         with tempfile.TemporaryDirectory() as td:
             root = Path(td)
             self.make_clean_repo(root)
@@ -83,7 +83,11 @@ class CiGuardTests(unittest.TestCase):
                 package io.mszymanski.orknux.server.mcp
                 class BetaTools {
                     fun specs() = listOf(
-                        ToolSpec("orknux_alpha_read", "Colliding literal"),
+                        ToolSpec(
+                            description = "Reordered named args collision",
+                            parameters = emptyList(),
+                            name = "orknux_alpha_read",
+                        ),
                         // ToolSpec("orknux_alpha_write", "Commented out, should be ignored")
                     )
                 }

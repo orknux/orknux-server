@@ -32,9 +32,102 @@ CONST_RE = re.compile(
     re.VERBOSE,
 )
 TOOL_SPEC_RE = re.compile(r"\bToolSpec\s*\(")
-TOOL_NAME_ARG_RE = re.compile(
-    r"""\s*(?:name\s*=\s*)?(?:"([^"]+)"|([A-Za-z_][A-Za-z0-9_.]*))(?:\s*,|\s*\))"""
+VALUE_EXPR_RE = re.compile(r"""^(?:"([^"]+)"|([A-Za-z_][A-Za-z0-9_.]*))$""")
+NAMED_NAME_ARG_RE = re.compile(
+    r"""^name\s*=\s*(?:"([^"]+)"|([A-Za-z_][A-Za-z0-9_.]*))$"""
 )
+
+
+def extract_call_args(text: str, open_paren_end: int) -> list[str]:
+    """Extract top-level comma-separated arguments starting right after '('."""
+    args: list[str] = []
+    buf: list[str] = []
+    depth = 1
+    i = open_paren_end
+    n = len(text)
+    in_string = False
+    in_raw_string = False
+    while i < n and depth > 0:
+        ch = text[i]
+        if in_raw_string:
+            if text.startswith('"""', i):
+                buf.append('"""')
+                i += 3
+                in_raw_string = False
+            else:
+                buf.append(ch)
+                i += 1
+            continue
+        if in_string:
+            buf.append(ch)
+            if ch == "\\" and i + 1 < n:
+                buf.append(text[i + 1])
+                i += 2
+                continue
+            if ch == '"':
+                in_string = False
+            i += 1
+            continue
+        if text.startswith('"""', i):
+            buf.append('"""')
+            i += 3
+            in_raw_string = True
+            continue
+        if ch == '"':
+            buf.append(ch)
+            i += 1
+            in_string = True
+            continue
+        if ch in "([{":
+            depth += 1
+            buf.append(ch)
+        elif ch in ")]}":
+            depth -= 1
+            if depth == 0:
+                arg = "".join(buf).strip()
+                if arg:
+                    args.append(arg)
+                break
+            buf.append(ch)
+        elif ch == "," and depth == 1:
+            args.append("".join(buf).strip())
+            buf = []
+        else:
+            buf.append(ch)
+        i += 1
+    return args
+
+
+def resolve_tool_spec_name(
+    args: list[str],
+    local_consts: dict[str, str],
+    qualified_consts: dict[str, str],
+    global_consts: dict[str, str],
+) -> str | None:
+    """Resolve the tool name from named `name = ...` at any position, or positional arg 0."""
+    for arg in args:
+        nm = NAMED_NAME_ARG_RE.match(arg)
+        if nm:
+            literal, ident = nm.group(1), nm.group(2)
+            if literal is not None:
+                return literal
+            return (
+                local_consts.get(ident)
+                or qualified_consts.get(ident)
+                or global_consts.get(ident)
+            )
+    if args and "=" not in args[0]:
+        vm = VALUE_EXPR_RE.match(args[0])
+        if vm:
+            literal, ident = vm.group(1), vm.group(2)
+            if literal is not None:
+                return literal
+            return (
+                local_consts.get(ident)
+                or qualified_consts.get(ident)
+                or global_consts.get(ident)
+            )
+    return None
 MIGRATION_RE = re.compile(r"^V([0-9]+(?:[._][0-9]+)*)__.+\.sql$")
 TEST_CLASS_RE = re.compile(
     r"(?m)^(?:(?:public|internal|open|abstract|final)\s+)*class\s+([A-Za-z_][A-Za-z0-9_]*Test)\b"
@@ -141,22 +234,11 @@ def check_duplicate_orknux_tools(root: Path) -> tuple[list[str], int]:
         rel = path.relative_to(root).as_posix()
         consts = local_consts[path]
         for m in TOOL_SPEC_RE.finditer(text):
-            snippet = text[m.end() : m.end() + 240]
-            nm = TOOL_NAME_ARG_RE.match(snippet)
-            if not nm:
-                continue
-            literal, ident = nm.group(1), nm.group(2)
-            if literal is not None:
-                name = literal
-            elif ident is not None:
-                name = (
-                    consts.get(ident)
-                    or qualified_consts.get(ident)
-                    or global_consts.get(ident)
-                )
-                if not name:
-                    continue
-            else:
+            args = extract_call_args(text, m.end())
+            name = resolve_tool_spec_name(
+                args, consts, qualified_consts, global_consts
+            )
+            if not name:
                 continue
             line = text.count("\n", 0, m.start()) + 1
             locations[name].append(f"{rel}:{line}")

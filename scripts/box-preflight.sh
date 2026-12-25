@@ -69,6 +69,24 @@ fi
 if [ -n "$REPO_DIR" ]; then
   if [ ! -f "$REPO_DIR/orknux-ui/package.json" ]; then
     missing+=("initialized orknux-ui submodule at $REPO_DIR/orknux-ui (run: git submodule update --init orknux-ui)")
+  elif [ -f "$REPO_DIR/.gitmodules" ] && git -C "$REPO_DIR" rev-parse --is-inside-work-tree >/dev/null 2>&1; then
+    sub_status="$(git -C "$REPO_DIR" submodule status orknux-ui 2>/dev/null || true)"
+    case "$sub_status" in
+      " "*)
+        ;;
+      -*)
+        missing+=("orknux-ui submodule is uninitialized ($sub_status); run: git submodule update --init orknux-ui")
+        ;;
+      +*)
+        missing+=("orknux-ui submodule does not match pinned revision ($sub_status); run: git submodule update --init orknux-ui")
+        ;;
+      U*)
+        missing+=("orknux-ui submodule has merge conflicts ($sub_status)")
+        ;;
+      *)
+        missing+=("could not verify orknux-ui submodule revision in $REPO_DIR")
+        ;;
+    esac
   fi
 fi
 
