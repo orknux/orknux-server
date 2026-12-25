@@ -83,15 +83,70 @@ class SlackHome(
         }
     }
 
+    /**
+     * The newest drawing asked for, per person and connection, while one is on
+     * its way. A publish that is being tried again looks here first, so the "not
+     * linked" view of a moment ago is not put over the one that says linked.
+     */
+    private val drawing = java.util.concurrent.ConcurrentHashMap<Pair<Long, String>, Any>()
+
+    /**
+     * Draws the Home tab. Slack shows its own loading state until something is
+     * published, however long that takes, so nothing slow stands in front of the
+     * publish and there is always one: where the view cannot be drawn, or Slack
+     * will not take it, a plain one that says so.
+     */
     @EventListener
     fun onHomeOpened(opened: SlackHomeOpened) {
         log.info("Slack {} tab opened by {} on connection {}", opened.tab, opened.userId, opened.connectionId)
         // The Messages tab is the direct message itself; only Home is ours to draw.
         if (opened.tab != HOME) return
-        val server = web.baseUrl.trimEnd('/').ifEmpty { "http://localhost:5173" }
+        val started = System.nanoTime()
+        val key = opened.connectionId to opened.userId
+        val mine = Any()
+        drawing[key] = mine
+        try {
+            val drawn = runCatching { draw(opened) }
+                .onFailure { log.warn("Could not draw the Slack Home tab on connection {}", opened.connectionId, it) }
+                .getOrNull()
+            val wanted = { drawing[key] === mine }
+            var sent: Delivery? = drawn?.let { publish(opened, it.view, wanted) }
+            if (sent is Delivery.Sent) {
+                // Said each time, so "Home keeps loading" can be told apart: an event that never came here, or one Slack refused.
+                log.info(
+                    "Published the Slack Home tab for {} on connection {} ({}) in {} ms",
+                    opened.userId, opened.connectionId, if (drawn?.token == null) "linked" else "not linked",
+                    (System.nanoTime() - started) / 1_000_000,
+                )
+                drawn?.token?.let { nameOffer(it, opened) }
+                return
+            }
+            log.warn("The Slack Home tab on connection {} was not published: {}", opened.connectionId, sent)
+            // A link nobody was shown is not left standing.
+            drawn?.token?.let { links.withdraw(it) }
+            // Not drawn at all, or Slack would not have this view: something it will take, rather than its loading state for ever.
+            if (drawn == null || (sent as? Delivery.Refused)?.reason?.startsWith("invalid_") == true) {
+                sent = publish(opened, unavailableView(server()), wanted)
+                log.info("The Slack Home tab on connection {} says it could not be loaded: {}", opened.connectionId, sent)
+            }
+        } finally {
+            drawing.remove(key, mine)
+        }
+    }
+
+    /** A Home view, and the one-time link's token where it carries one. */
+    private data class Drawn(val view: String, val token: String?)
+
+    private fun server(): String = web.baseUrl.trimEnd('/').ifEmpty { "http://localhost:5173" }
+
+    private fun draw(opened: SlackHomeOpened): Drawn {
+        val server = server()
         val linked = links.linkFor(opened.slackWorkspaceId, opened.userId)
-        var token: String? = null
-        val view = if (linked != null) {
+        if (linked == null) {
+            val token = links.offer(opened.slackWorkspaceId, opened.userId, null, opened.connectionId, opened.workspaceId, null)
+            return Drawn(unlinkedView("$server/link/slack/accept#$token"), token)
+        }
+        return Drawn(
             linkedView(
                 linked.userId, server,
                 linked.linkedAt.format(DateTimeFormatter.ofLocalizedDate(FormatStyle.MEDIUM).withLocale(Locale.ENGLISH)),
@@ -100,25 +155,26 @@ class SlackHome(
                 agents = AgentLink("$server/workspace/${opened.workspaceId}/agents", null),
                 privateMcp = privateMcpOf(linked.userId),
                 privateMcpPage = "$server/workspace/${opened.workspaceId}/integrations#private-mcp-servers",
-            )
-        } else {
-            val named = runCatching { users.info(opened.connectionId, opened.userId, opened.workspaceId) as? SlackUser.Found }.getOrNull()
-                ?.let { it.displayName?.takeIf(String::isNotBlank) ?: it.realName ?: it.name }
-            token = links.offer(opened.slackWorkspaceId, opened.userId, named, opened.connectionId, opened.workspaceId, null)
-            unlinkedView("$server/link/slack/accept#$token")
-        }
-        val sent = runCatching { outgoing.publishHome(opened.connectionId, opened.userId, view, opened.workspaceId) }
+            ),
+            null,
+        )
+    }
+
+    private fun publish(opened: SlackHomeOpened, view: String, wanted: () -> Boolean): Delivery? =
+        runCatching { outgoing.publishHome(opened.connectionId, opened.userId, view, opened.workspaceId, wanted) }
             .onFailure { log.warn("Could not publish the Slack Home tab on connection {}", opened.connectionId, it) }
             .getOrNull()
-        // Said each time, so "Home keeps loading" can be told apart: an event that never came here, or one Slack refused.
-        if (sent is Delivery.Sent) {
-            log.info("Published the Slack Home tab for {} on connection {} ({})", opened.userId, opened.connectionId, if (linked != null) "linked" else "not linked")
-        }
-        if (sent !is Delivery.Sent) {
-            log.info("The Slack Home tab on connection {} was not published: {}", opened.connectionId, sent)
-            // A link nobody was shown is not left standing.
-            token?.let { links.withdraw(it) }
-        }
+
+    /**
+     * Whom the offer is for, asked of Slack once the tab is drawn: the page the
+     * button opens says it, the tab does not, and the lookup used to be what an
+     * unlinked person's tab waited on.
+     */
+    private fun nameOffer(token: String, opened: SlackHomeOpened) {
+        runCatching {
+            val found = users.info(opened.connectionId, opened.userId, opened.workspaceId) as? SlackUser.Found ?: return
+            links.nameOffer(token, found.displayName?.takeIf(String::isNotBlank) ?: found.realName ?: found.name)
+        }.onFailure { log.warn("Could not name a Slack link offer on connection {}: {}", opened.connectionId, it.message) }
     }
 
     /** What [user] has connected now, read when the tab is opened: the tab is drawn then and not again until the next look. */
@@ -159,6 +215,9 @@ class SlackHome(
 
     companion object {
         const val HOME = "home"
+
+        /** How many private MCP servers are listed: Slack takes a hundred blocks and refuses the whole view past that. */
+        const val MOST_MCP = 30
         /** Pair on the Home tab: the Chrome extension's, and the desktop app's. */
         const val PAIR_CHROME = io.mszymanski.orknux.connector.connection.SlackListener.CHOICE_PREFIX + "home-pair-chrome"
         const val PAIR_DESKTOP = io.mszymanski.orknux.connector.connection.SlackListener.CHOICE_PREFIX + "home-pair-desktop"
@@ -258,12 +317,13 @@ class SlackHome(
                         "Add one in Orknux", privateMcpPage, io.mszymanski.orknux.connector.connection.SlackListener.CHOICE_PREFIX + "home-add-mcp",
                     )
                 } else {
-                    privateMcp.forEach { one ->
+                    privateMcp.take(MOST_MCP).forEach { one ->
                         blocks.section(
                             if (one.notUsed == null) ":white_check_mark: *${one.name}* - in use"
                             else ":white_circle: *${one.name}* - ${one.notUsed}",
                         )
                     }
+                    if (privateMcp.size > MOST_MCP) blocks.section("and ${privateMcp.size - MOST_MCP} more, in <$privateMcpPage|Orknux>")
                     blocks.context("Yours alone, used only in your own chats and direct messages.")
                 }
             }
@@ -276,6 +336,15 @@ class SlackHome(
                 add(":link: <$server/preferences#slack|Preferences › Slack> - your linked Slack accounts, and unlinking")
             }
             links.forEach { blocks.context(it) }
+        }
+
+        /** What stands in where the real view could not be drawn: no button, and nothing Slack could refuse. */
+        fun unavailableView(server: String): String = view { blocks ->
+            blocks.header("Orknux")
+            blocks.section(
+                ":warning: This page could not be loaded just now. Switch to the Messages tab and back to try again, " +
+                    "or open Orknux at $server.",
+            )
         }
 
         /** Not linked: said plainly, with the one-time button to link. */

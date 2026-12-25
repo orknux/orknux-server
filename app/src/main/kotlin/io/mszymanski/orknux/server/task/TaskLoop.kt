@@ -80,6 +80,7 @@ sealed interface TaskTurn {
 @Service
 class TaskLoop(
     private val tasks: TaskRepository,
+    private val rows: TaskRowWrites,
     private val requests: TaskRequestRepository,
     private val messages: TaskMessageRepository,
     private val conversation: AgentConversation,
@@ -219,7 +220,7 @@ class TaskLoop(
              * what was delivered is marked delivered.
              */
             // The model was reached to call task_done, so any run of waits for it is over.
-            reached(task)
+            if (!reached(task)) return TaskTurn.Over
             reconsider(task) ?: end(task, TaskStatus.DONE, "finished", finished.summary, finished.delivered)
         } catch (unrunnable: TaskNotRunnableException) {
             // The agent was deleted, or its model is gone. Not something
@@ -228,6 +229,18 @@ class TaskLoop(
             pauses.holding(task)?.let { TaskTurn.Paused(pauses.pollFor(task)) }
                 ?: end(task, TaskStatus.FAILED, unrunnable.message ?: "it could not be run", said = null)
         }
+    }
+
+    /**
+     * Says in the task's log that this turn is one taken again: the one before
+     * it ran past the step timeout, or its worker went, and was stopped first.
+     * Otherwise the log shows a turn starting over with nothing to say why - and
+     * the agent, reading it, works out for itself where it was. Issue #129.
+     */
+    fun retried(taskId: Long, after: String) {
+        val session = tasks.findByIdOrNull(taskId)?.sessionId ?: return
+        sessions.note(session, if (after == TaskWorkflowImpl.RETRIED_TIMEOUT) RETRIED_TIMEOUT else RETRIED_FAILURE)
+        log.info("Task {} takes a turn again after the last one was written off ({})", taskId, after)
     }
 
     /**
@@ -448,14 +461,17 @@ class TaskLoop(
         if (hangup.hungUp && !task.status.over) {
             pauses.holding(task)?.let {
                 task.turnsSpent = (task.turnsSpent - 1).coerceAtLeast(0)
-                tasks.save(task)
+                if (!rows.saveIfGoing(task)) return TaskTurn.Over
                 return TaskTurn.Paused(pauses.pollFor(task))
             }
         }
 
         // Stopped while the turn was running: the row already says so, and a torn
-        // round must not be written down as the model failing over it.
-        if (hangup.hungUp || task.status.over) return TaskTurn.Over
+        // round must not be written down as the model failing over it. The row is
+        // read again rather than trusted from the turn's start: every branch below
+        // saves [task], and one loaded before a Stop saved RUNNING back over it -
+        // task 88 on 2026-12-22, whose turn the Stop never reached. Issue #129.
+        if (hangup.hungUp || task.status.over || tasks.findByIdOrNull(taskId)?.status?.over != false) return TaskTurn.Over
 
         return when (answer) {
             /*
@@ -466,7 +482,7 @@ class TaskLoop(
              */
             is ChatCompletion.Failed if shutdown.stopping -> {
                 task.turnsSpent = (task.turnsSpent - 1).coerceAtLeast(0)
-                tasks.save(task)
+                if (!rows.saveIfGoing(task)) return TaskTurn.Over
                 log.info("Task {} was interrupted by the server stopping: {}", taskId, answer.reason)
                 TaskTurn.Working
             }
@@ -481,7 +497,7 @@ class TaskLoop(
              * a shape some providers refuse.
              */
             is ChatCompletion.Answered -> {
-                reached(task)
+                if (!reached(task)) return TaskTurn.Over
                 val repeated = repeatedWithoutProgress(session)
                 if (repeated > 0) {
                     val asks = "The agent repeated the same response $repeated turns in a row without calling any tools " +
@@ -509,7 +525,7 @@ class TaskLoop(
              * bounds a model that never finishes.
              */
             is ChatCompletion.Failed if answer.outOfRounds -> {
-                reached(task)
+                if (!reached(task)) return TaskTurn.Over
                 sessions.userSaid(session, TASK, OUT_OF_ROUNDS)
                 log.debug("Task {} used a turn's rounds on turn {}", taskId, task.turnsSpent)
                 TaskTurn.Working
@@ -527,7 +543,7 @@ class TaskLoop(
                 task.modelRetries < tuning[Tunable.TASK_MODEL_RETRIES] -> {
                 task.modelRetries += 1
                 task.turnsSpent = (task.turnsSpent - 1).coerceAtLeast(0)
-                tasks.save(task)
+                if (!rows.saveIfGoing(task)) return TaskTurn.Over
                 val wait = retryWait(task.modelRetries)
                 sessions.note(
                     session,
@@ -546,7 +562,7 @@ class TaskLoop(
              */
             is ChatCompletion.Failed if pauses.holding(task) != null -> {
                 task.turnsSpent = (task.turnsSpent - 1).coerceAtLeast(0)
-                tasks.save(task)
+                if (!rows.saveIfGoing(task)) return TaskTurn.Over
                 TaskTurn.Paused(pauses.pollFor(task))
             }
 
@@ -768,7 +784,7 @@ class TaskLoop(
 
         task.status = TaskStatus.WAITING
         task.waitingUntil = OffsetDateTime.now().plus(properties.patience)
-        tasks.save(task)
+        if (!rows.saveIfGoing(task)) return TaskTurn.Over
 
         task.sessionId?.let { sessions.note(it, parked.message.orEmpty()) }
         news.waiting(task, written)
@@ -777,10 +793,10 @@ class TaskLoop(
 
     /** Adds what this turn cost, whether or not it produced anything. */
     /** The model was reached this turn: the run of waits is over. */
-    private fun reached(task: Task) {
-        if (task.modelRetries == 0) return
+    private fun reached(task: Task): Boolean {
+        if (task.modelRetries == 0) return true
         task.modelRetries = 0
-        tasks.save(task)
+        return rows.saveIfGoing(task)
     }
 
     /** How long before the [attempt]th try: half a minute, doubling, up to the tunable. */
@@ -809,7 +825,7 @@ class TaskLoop(
             task.status = now.status
             return
         }
-        tasks.save(task)
+        rows.saveIfGoing(task)
     }
 
     /**
@@ -891,7 +907,7 @@ class TaskLoop(
             task.expectedFinishAt = null
             tasks.finishProgress(requireNotNull(task.id))
         }
-        tasks.save(task)
+        if (!rows.saveIfGoing(task)) return TaskTurn.Over
 
         /*
          * Its box sessions end with it, so a place on a full box is not held
@@ -914,7 +930,7 @@ class TaskLoop(
         return TaskTurn.Over
     }
 
-    private companion object {
+    internal companion object {
         /** How long a task with no place waits before asking again, if no place frees and wakes it first. */
         val QUEUE_POLL: Duration = Duration.ofSeconds(10)
 
@@ -941,6 +957,12 @@ class TaskLoop(
         const val RECONSIDER = "You called task_done, but the message above arrived while you were working " +
             "and is the newest word on what is wanted. Take it into account, say what you are doing " +
             "differently, and call task_done again when that is finished."
+
+        /** Noted in a task's log when a turn is taken again after the last was written off; see [retried]. */
+        const val RETRIED_TIMEOUT = "The last turn ran past the step timeout and was stopped; this turn takes the task up again from the log above."
+
+        /** Noted when the turn before failed or its worker went, rather than running out of time. */
+        const val RETRIED_FAILURE = "The last turn did not finish - it failed, or the worker running it went away; this turn takes the task up again from the log above."
 
         /** Said to an agent whose task a restart interrupted; see [restarted]. */
         const val RESTARTED = "The server was restarted while you were working, so the turn you were on was lost " +

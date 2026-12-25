@@ -244,6 +244,83 @@ class IssueNewsDesk(
     }
 
     /**
+     * Marks unread channel notifications for [username] in [groupId] for the exact [indices] actually seen in viewport (#85, #128).
+     * Notifications for unseen/off-screen messages, unopened threads, or other channels stay unread.
+     */
+    @Transactional
+    fun markChannelMessagesSeen(workspaceId: Long, username: String, groupId: Long, indices: Collection<Int>): Int {
+        if (indices.isEmpty()) return 0
+        val seenSet = indices.toSet()
+        val waiting = waiting(workspaceId, NewsReader(AssigneeKind.USER, username))
+        val prefix = "/chat/group/$groupId?message="
+        val matched = waiting.filter { item ->
+            val link = item.link ?: return@filter false
+            if (!link.startsWith(prefix)) return@filter false
+            val idx = link.removePrefix(prefix).substringBefore('&').toIntOrNull()
+            idx != null && idx in seenSet
+        }
+        if (matched.isEmpty()) return 0
+        matched.forEach { it.opened = true }
+        news.saveAll(matched)
+        return matched.size
+    }
+
+    /**
+     * Marks unread channel notifications for [username] in [groupId] up to message [upToIndex] as opened (#85, #128).
+     * Notifications for newer unseen messages or other channels stay unread.
+     */
+    @Transactional
+    fun markChannelSeen(workspaceId: Long, username: String, groupId: Long, upToIndex: Int): Int {
+        val waiting = waiting(workspaceId, NewsReader(AssigneeKind.USER, username))
+        val prefix = "/chat/group/$groupId"
+        val matched = waiting.filter { item ->
+            val link = item.link ?: return@filter false
+            if (link == prefix) return@filter true
+            if (!link.startsWith("$prefix?message=")) return@filter false
+            val idx = link.removePrefix("$prefix?message=").substringBefore('&').toIntOrNull()
+            idx != null && idx <= upToIndex
+        }
+        if (matched.isEmpty()) return 0
+        matched.forEach { it.opened = true }
+        news.saveAll(matched)
+        return matched.size
+    }
+
+    /**
+     * Marks unread notifications for [issueNumber] in [workspaceId] as opened for [username] (#128).
+     * When [seenCommentIds] is supplied, comment-scoped notifications are only cleared if their comment
+     * is present in [seenCommentIds], so comments not yet rendered on screen stay unread.
+     */
+    @Transactional
+    fun markIssueSeen(
+        workspaceId: Long,
+        username: String,
+        issueNumber: Int,
+        seenCommentIds: Set<Long>? = null,
+    ): Int {
+        val matched = waiting(workspaceId, NewsReader(AssigneeKind.USER, username))
+            .filter { item ->
+                item.issueNumber == issueNumber &&
+                    (seenCommentIds == null || item.commentId == null || item.commentId in seenCommentIds)
+            }
+        if (matched.isEmpty()) return 0
+        matched.forEach { it.opened = true }
+        news.saveAll(matched)
+        return matched.size
+    }
+
+    /** Marks unread notifications for [taskId] in [workspaceId] as opened for [username] (#128). */
+    @Transactional
+    fun markTaskSeen(workspaceId: Long, username: String, taskId: Long): Int {
+        val matched = waiting(workspaceId, NewsReader(AssigneeKind.USER, username))
+            .filter { it.taskId == taskId }
+        if (matched.isEmpty()) return 0
+        matched.forEach { it.opened = true }
+        news.saveAll(matched)
+        return matched.size
+    }
+
+    /**
      * A promise kept the moment anything is written down.
      *
      * Taken before looking, so news written between the look and the wait rings

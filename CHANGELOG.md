@@ -19,11 +19,75 @@ have failed.
 
 ### ✨ Added
 
-- **Boxes from an agent's tools:** `orknux_boxes` lists the boxes with the address each is called at and, for one that cannot be reached, why - refused, timed out, its token refused; `orknux_test_box` calls an address as a box; `orknux_update_box` moves a box to another port or path on the same host. Administrators only; the token is never answered, never sent to another host, and `orknux_update_box` starts switched off on every agent.
+- **Edit and delete your own message in a channel**, and in a thread, from the buttons at its bottom right corner.
+- **How hard a model thinks, chosen for each task:** the Tasks page and an issue's Start by AI have a *Reasoning effort* beside the agent, on the agent's own level to begin with. The task keeps it to its end, and its page and the list show it. An agent that starts a task with `orknux_start_task` or `orknux_start_issue_task` has to say which, in the new `thinking`; `default` is the agent's own.
+- **The levels a model really has:** list them on its page, least thinking first - `low, high, max` - and only those are offered for it, in chats, on agents, for tasks and to agents. Without a list everything stays as it was. Worth doing for GLM, whose server takes any level it does not know as the longest thinking.
+- **New replies in a thread are counted under its message:** a small coloured number beside "5 replies" says how many of them you have not read. Opening the thread clears it, in your other windows too; looking at the channel does not. Replies from before the upgrade are not counted as new.
+- **The desktop apps open the windows you had:** after a restart or an update every window comes back on its monitor, at its size, with its tabs, its splits and the page in each. A monitor that is gone or smaller now gets its windows whole on one that is there. They are kept for the server and the person signed in, and as you go, so a crash or a restart of Windows loses nothing older than a second. A window you close while others are open stays closed. The first start of this version still opens one window, as nothing was kept before it.
 
 ### 🔧 Changed
 
+- **A task says how long it really worked:** in the list, on its page and in `orknux_task` and `orknux_tasks`, over every time it was asked to carry on. Only its first start and last end were given before, and the days it lay finished in between read as work. For a task carried on before the upgrade the earlier time was not kept, and it says so.
+- **An agent uses the channels it is a member of:** from a chat, a task or a workflow, an agent with Orknux access lists them, reads them and posts there under its own name; before, every channel tool refused it. Channels it is not in stay out of its reach, and only a person makes a channel or changes who is in it. Anybody who can talk to an agent can have it read the channels it is in, so take it out of one that is not for them.
+- **What an agent is doing, newest first:** the panel opened from "is working…" in a channel has the latest step at the top and keeps it in view; *Newest first* in its header turns the order round, and the browser remembers it.
+
+### 🐛 Fixed
+
+- A finished task's **Delete** stood past the end of its row in a narrow window.
+- A channel could be marked read before the messages it had missed while hidden were there.
+- A notification is cleared once its person has seen what caused it: the message in a channel, the reply in its thread, the issue or its comment. They stayed in the bell until all were marked read. A channel in front of somebody in one window no longer sends a desktop notice from another.
+- Boards: a card can be dropped at any height of a column, not only right below its last card; the sideways scrollbar is at the very bottom of the window, where it no longer covers a card; and the card that is open no longer looks like a selected one.
+- Dictation keeps to one language: it wrote words of another language into a sentence, and cut words at the ends of its pieces, because each piece was too short to tell the language by. Pieces are longer now and end in a pause.
+- **A message and an agent's calls drawn twice in a chat:** something said in voice mode while the page was already showing an answer being written, or sent just as the server started a turn, had the page read that turn twice. It was stored, and reached the agent, once.
+- **Slack's Home tab left loading:** a view Slack did not take the first time was never sent again, so the tab stayed on Slack's loading state until it was opened again. It is now sent again, and says so where it cannot be loaded. Somebody not linked no longer waits for Slack to be asked their name first, and Slack events are no longer lost when Slack does not answer its ten-minute check of the bot's token.
+
+## 1.8.2
+
+### ✨ Added
+
+- **Dictate a message in a channel:** the microphone a chat has is now in a channel's message box and in a thread's. The words appear in the box while you speak, in a chat too, where they used to come only after the recording; you read them and press Send. The transcription model is asked about once a second while somebody speaks, which counts where it is paid by use. It is there where the workspace has a transcription model.
+- **Boxes from an agent's tools:** `orknux_boxes` lists the boxes with the address each is called at and, for one that cannot be reached, why - refused, timed out, its token refused; `orknux_test_box` calls an address as a box; `orknux_update_box` moves a box to another port or path on the same host. Administrators only; the token is never answered, never sent to another host, and `orknux_update_box` starts switched off on every agent.
+- **Move several issues on a board at once:** Shift+click selects them, or the box on each card, or *Select all* in a column's menu. Drag any of them, or choose a column in the bar that appears.
+- **Limits from an agent's tools:** `orknux_settings` and `orknux_set_settings` read and change what is under Admin → Settings → Limits. Administrators only.
+- `orknux_tasks` lists and searches a workspace's tasks, and `orknux_set_task_progress` sets how far along one is.
+- An issue opened beside a board has **Share**, with a link to the issue's own page.
+
+### 🔧 Changed
+
+- **A task that repeats itself waits for you:** after three identical answers in a row with no tool called, it pauses and asks what to do, where it went on until its time ran out. The number is under Admin → Settings → Limits (`ORKNUX_TUNING_TASK_REPEAT_LIMIT`); 0 switches it off.
+- An agent can offer to set up a connection of a type a plugin brings, such as AnkiConnect, and the card in the chat creates it as that type. It could offer only the built-in types, and the plugin's tools refused the plain HTTP connection that made.
 - **A box that refuses its token is shown as down:** Admin → Boxes asked a remote box only whether it was up, so one refusing its token was drawn healthy while every session on it failed. It is now asked with its token too and says *The box refused the token*. Nothing to do on upgrade.
+- **Test connection on a box:** the button is in the bar at the foot of the page, left of Discard, with what the test found beside it - as on a model provider, a connection and an MCP server.
+- **No more automatic "On it - I am working on this" in a channel:** "is working" already says it. An agent still says what it took on when it has something to say. To have the server's line back, set *How long an agent works in a group chat before it is said to be on it* under Admin → Settings → Limits (`ORKNUX_TUNING_GROUP_CHAT_ACK_SECONDS`), which was 8 seconds; a value you set yourself is kept.
+- **A long channel opens quickly.** Every message was drawn before the first could be read, about two seconds at 2,000 messages. It now opens on the newest, and older ones are drawn as you scroll up.
+- **React in a thread is at a message's bottom right corner**, as in the channel. At its top it was out of sight once you had read a long message to its end.
+- A thread's message box grows with what you write and can be dragged taller, and its messages stand closer together.
+- **+ Add issue** on a board is at the top of its column, above the cards.
+- A tool call whose arguments do not fit the tool is refused with what is wrong, before anything runs.
+
+### 🐛 Fixed
+
+- **Tables in a narrow window:** a table whose columns do not fit now scrolls sideways inside its own card at any window width. Between about 900 and 1300 pixels Admin → Boxes had no box names to press and its Edit was cut off, and Models, Triggers, Actions, Sessions and others lost their last columns.
+- A chat message was lost when the connection broke while it was being sent. If the server did not get it, it is put back in the box.
+- Typing and deleting in a long thread was slow.
+- The caret jumped to the start of the box after you added somebody to a channel by naming them with @.
+- A long link in your own message ran out of its bubble and was cut off.
+- `orknux_open_issue` and `orknux_update_issue` ignored labels and observers given as a list, and said nothing.
+- Diagrams are drawn with PlantUML 1.2026.10, the current version, with Orknux's own style kept.
+
+## 1.8.1
+
+### 🔧 Changed
+
+- **A merged pull request no longer closes its issue:** an issue in Review whose pull requests have all merged gets one comment naming them ("Merged: orknux-server #24") and stays in Review. Closed is for whoever tests the change; an issue reopened after a merge is no longer closed again ten minutes later. Nothing to do on upgrade; issues it already closed stay closed.
+
+### 🐛 Fixed
+
+- **Security updates in the server:** jsoup 1.23.2 (memory exhaustion through deeply nested XML; a cleaner that could let markup through), Guava 33.7.2 (memory exhaustion while deserializing), PlantUML 1.2026.0 (script in an interactive attribute of a GraphViz diagram). Nothing to do on upgrade.
+- **Security updates in the interface:** PDF.js 6.5 (a crafted PDF could run JavaScript when opened; Orknux's content policy already refused it, and now the library does too), KaTeX 0.18, DOMPurify 3.5, react-router 7.18.8, vite 8.4 and parse5 8.1. The PDF reader and the math in messages work as before.
+- **Security updates in the desktop app:** Electron 44.13, and newer versions of the tools that build the packages. Update the desktop app or Orknux Client to get the new Electron.
+- An agent could not push from a box it had opened with a shallow clone (`git_depth`): git answered only "HTTP 403", and the agent went looking for other ways to upload its work.
+- A task's turn that ran past the step timeout was started a second time while the first copy went on, and Stop reached only the second: the task kept working after it read Stopped, and could end as Done over the stop.
 
 ## 1.8.0
 

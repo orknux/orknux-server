@@ -111,6 +111,7 @@ class CrossEntryTaskDedupTest(
         val args = mapper.writeValueAsString(
             mapOf(
                 "agent" to agent.name,
+                "thinking" to "default",
                 "issue" to issue.number.toString(),
                 "title" to "Handle #${issue.number}",
                 "prompt" to "Investigate and fix issue #${issue.number}",
@@ -170,6 +171,7 @@ class CrossEntryTaskDedupTest(
         val args = mapper.writeValueAsString(
             mapOf(
                 "agent" to agent.name,
+                "thinking" to "default",
                 "issue" to issue.number.toString(),
                 "title" to "Handle #${issue.number}",
                 "prompt" to "Investigate and fix issue #${issue.number}",

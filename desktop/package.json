@@ -1,7 +1,7 @@
 {
   "name": "orknux-desktop",
   "productName": "Orknux",
-  "version": "1.8.0",
+  "version": "1.8.2",
   "description": "Orknux on one machine: the server on SQLite, in a window of its own.",
   "homepage": "https://orknux.ai",
   "author": {
@@ -28,10 +28,16 @@
     "dist:win:store": "electron-builder --win nsis msi -c.extraMetadata.orknux.packageUpdate=false"
   },
   "devDependencies": {
-    "electron": "44.5.1",
-    "electron-builder": "26.16.1"
+    "electron": "44.13.3",
+    "electron-builder": "26.18.1"
   },
   "dependencies": {
     "electron-updater": "6.8.11"
+  },
+  "overrides": {
+    "tar": "8.0.2",
+    "semver@>=7.0.0": "7.8.6",
+    "minimatch@>=7.0.0": "11.0.21",
+    "plist": "5.0.1"
   }
 }

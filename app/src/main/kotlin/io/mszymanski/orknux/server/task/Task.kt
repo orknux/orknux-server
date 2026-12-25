@@ -195,6 +195,18 @@ class Task(
     @Column(name = "model_id")
     var modelId: Long? = null,
 
+    /**
+     * How hard it thinks, for the whole task: a level of its model's, or
+     * [DEFAULT_EFFORT] where neither whoever started it nor its agent chose one.
+     * Null for a task from before this, which reads its agent's as it did.
+     *
+     * Settled at the start and never changed: on some models - GLM is one - the
+     * level is the first line of the prompt, so another one in the middle makes
+     * the server read the whole conversation again. Issue #149.
+     */
+    @Column(name = "reasoning_effort", length = 16)
+    val reasoningEffort: String? = null,
+
     @Enumerated(EnumType.STRING)
     @Column(nullable = false, length = 16)
     var status: TaskStatus = TaskStatus.QUEUED,
@@ -280,6 +292,18 @@ class Task(
     var workedSeconds: Long = 0,
 
     /**
+     * What [workedSeconds] came to in the runs before this one: it starts again
+     * each time the task is asked to carry on. Null where that is not known - a
+     * task carried on before this was kept (V788).
+     */
+    @Column(name = "worked_before_seconds")
+    var workedBeforeSeconds: Long? = 0,
+
+    /** How often it was asked to carry on after it had ended. */
+    @Column(name = "times_carried_on", nullable = false)
+    var timesCarriedOn: Int = 0,
+
+    /**
      * Copied from the installation's settings when the task was made, so a
      * later change to them does not move the goalposts under a running task.
      *
@@ -308,6 +332,9 @@ class Task(
     companion object {
         /** Matches the column, and the issue title beside it in the news. */
         const val TITLE_LENGTH = 200
+
+        /** What a delegating agent says for the agent's own level, and what a task holds where there is none. */
+        const val DEFAULT_EFFORT = "default"
     }
 }
 
@@ -459,6 +486,16 @@ class TaskMessage(
 }
 
 interface TaskRepository : JpaRepository<Task, Long>, org.springframework.data.jpa.repository.JpaSpecificationExecutor<Task> {
+
+    /**
+     * Holds [id]'s row for the rest of the transaction, where the task is not
+     * over: an update that changes nothing, which on Postgres takes the row's
+     * lock as any update does, and on SQLite is inside the one writer's
+     * `BEGIN IMMEDIATE`. Zero where the task is over. Issue #129.
+     */
+    @org.springframework.data.jpa.repository.Modifying
+    @Query("update Task t set t.status = t.status where t.id = :id and t.status not in :over")
+    fun holdGoing(@Param("id") id: Long, @Param("over") over: Collection<TaskStatus>): Int
 
     /** Narrow writes: a model turn holds a detached task while people can stop it. */
     @org.springframework.data.jpa.repository.Modifying

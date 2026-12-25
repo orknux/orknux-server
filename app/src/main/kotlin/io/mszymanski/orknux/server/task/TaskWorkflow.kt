@@ -1,5 +1,6 @@
 package io.mszymanski.orknux.server.task
 
+import io.mszymanski.orknux.connector.model.Hangup
 import com.fasterxml.jackson.annotation.JsonCreator
 import com.fasterxml.jackson.annotation.JsonProperty
 import io.temporal.activity.ActivityInterface
@@ -56,6 +57,11 @@ data class TaskPlan @JsonCreator constructor(
      * for a task started before this. Issue #28.
      */
     @JsonProperty("heartbeatSeconds") val heartbeatSeconds: Long? = null,
+    /**
+     * Set on a turn taken again after the one before was written off: [RETRIED_TIMEOUT]
+     * when its time ran out, [RETRIED_FAILURE] when it failed or its worker went. #129.
+     */
+    @JsonProperty("retriedAfter") val retriedAfter: String? = null,
 )
 
 /** What one turn did, as the workflow needs to know it. */
@@ -90,6 +96,7 @@ interface TaskActivities {
 class TaskActivitiesImpl(
     private val loop: TaskLoop,
     private val recovery: io.mszymanski.orknux.workflow.execution.StepRecovery,
+    private val hangups: TaskHangups,
 ) : TaskActivities {
 
     /**
@@ -112,21 +119,63 @@ class TaskActivitiesImpl(
     }
 
     override fun advanceTask(plan: TaskPlan): TaskTurnReport {
-        val beating = heartbeat()
+        val context = runCatching { io.temporal.activity.Activity.getExecutionContext() }.getOrNull()
+        val worker = Thread.currentThread()
+        // This attempt's own: what its timers hang up is its claim and nothing else, whichever thread runs what later.
+        val attempt = Attempt()
+        val beating = context?.let { heartbeat(it, attempt) }
+        val deadline = context?.let { deadline(it, attempt) }
+        var claim: Hangup? = null
         try {
+            // The task is this attempt's from here to the end: a turn Temporal wrote off is stopped and waited for first. #129.
+            claim = hangups.claim(plan.taskId)
+            attempt.claimed(claim)
+            // Written off itself while it waited: the attempt after it is already waiting, and what this one returned would be thrown away.
+            if (attempt.writtenOff) throw TaskTurnWrittenOffException(plan.taskId)
+            plan.retriedAfter?.let { loop.retried(plan.taskId, it) }
             return turn(plan)
         } finally {
             beating?.cancel(false)
+            deadline?.cancel(false)
+            claim?.let { hangups.release(plan.taskId, it) }
         }
     }
 
-    private fun heartbeat(): java.util.concurrent.ScheduledFuture<*>? {
-        val context = runCatching { io.temporal.activity.Activity.getExecutionContext() }.getOrNull() ?: return null
+    /**
+     * When Temporal writes this attempt off - its timeout ran out - it tells
+     * nobody but whoever heartbeats, and the code still running is not stopped:
+     * the workflow takes the turn again beside it. Issue #129. So the beat that
+     * hears it is over hangs up this attempt's own turn.
+     */
+    private fun heartbeat(
+        context: io.temporal.activity.ActivityExecutionContext,
+        attempt: Attempt,
+    ): java.util.concurrent.ScheduledFuture<*>? {
         val timeout = context.info.heartbeatTimeout
         if (timeout == null || timeout.isZero || timeout.isNegative) return null
         // A third of the timeout apart, so two can be lost before Temporal counts the worker dead.
         val every = (timeout.toMillis() / 3).coerceAtLeast(MIN_BEAT_MILLIS)
-        return heart.scheduleAtFixedRate({ context.heartbeat(null) }, 0, every, java.util.concurrent.TimeUnit.MILLISECONDS)
+        return heart.scheduleAtFixedRate({
+            try {
+                context.heartbeat(null)
+            } catch (over: io.temporal.client.ActivityCompletionException) {
+                attempt.writeOff()
+                throw over
+            }
+        }, 0, every, java.util.concurrent.TimeUnit.MILLISECONDS)
+    }
+
+    /**
+     * The attempt's start-to-close timeout, kept on this side as well: with no
+     * heartbeat nothing would ever tell the turn its time was up. Issue #129.
+     */
+    private fun deadline(
+        context: io.temporal.activity.ActivityExecutionContext,
+        attempt: Attempt,
+    ): java.util.concurrent.ScheduledFuture<*>? {
+        val timeout = context.info.startToCloseTimeout
+        if (timeout == null || timeout.isZero || timeout.isNegative) return null
+        return heart.schedule({ attempt.writeOff() }, timeout.toMillis(), java.util.concurrent.TimeUnit.MILLISECONDS)
     }
 
     private fun turn(plan: TaskPlan): TaskTurnReport {
@@ -208,9 +257,10 @@ class TaskWorkflowImpl : TaskWorkflow {
         var timeout = plan.turnTimeoutSeconds
         var heartbeat = plan.heartbeatSeconds
         var lost = 0
+        var lostTo: String? = null
         while (true) {
             val turn = try {
-                turnActivities(timeout, heartbeat).advanceTask(plan)
+                turnActivities(timeout, heartbeat).advanceTask(if (lost > 0) plan.copy(retriedAfter = lostTo) else plan)
             } catch (failure: ActivityFailure) {
                 /*
                  * The worker taking the turn died or went quiet - a restart is
@@ -222,6 +272,7 @@ class TaskWorkflowImpl : TaskWorkflow {
                  * so a few in a row end it. Issue #28.
                  */
                 if (++lost > MAX_LOST_TURNS) throw failure
+                lostTo = retriedAfter(failure.cause)
                 Workflow.sleep(Duration.ofSeconds(LOST_TURN_PAUSE_SECONDS))
                 continue
             }
@@ -236,7 +287,25 @@ class TaskWorkflowImpl : TaskWorkflow {
         }
     }
 
-    private companion object {
+    companion object {
+        /** [TaskPlan.retriedAfter]: the turn before ran past its timeout. */
+        const val RETRIED_TIMEOUT = "TIMEOUT"
+
+        /** [TaskPlan.retriedAfter]: the turn before failed, or its worker went. */
+        const val RETRIED_FAILURE = "FAILURE"
+
+        /**
+         * Why the turn before was written off: its start-to-close time ran out,
+         * or anything else - a heartbeat missed because the worker went quiet
+         * is a lost worker, not a turn that took too long.
+         */
+        fun retriedAfter(cause: Throwable?): String =
+            if ((cause as? io.temporal.failure.TimeoutFailure)?.timeoutType == io.temporal.api.enums.v1.TimeoutType.TIMEOUT_TYPE_START_TO_CLOSE) {
+                RETRIED_TIMEOUT
+            } else {
+                RETRIED_FAILURE
+            }
+
         /** A turn's timeout where only a heartbeat was given; the installation's own default. */
         const val DEFAULT_TURN_SECONDS = 1800L
 
@@ -244,5 +313,28 @@ class TaskWorkflowImpl : TaskWorkflow {
         const val MAX_LOST_TURNS = 3
 
         const val LOST_TURN_PAUSE_SECONDS = 5L
+    }
+}
+
+/**
+ * One attempt at a task's turn, as its timers see it: written off, and the
+ * claim to hang up when it is. Keyed to the attempt rather than to a thread or
+ * a task, so a timer that outlives its attempt can only ever reach that
+ * attempt's own claim - never a later one that a reused worker thread runs.
+ * #129.
+ */
+internal class Attempt {
+    @Volatile var writtenOff = false
+        private set
+    @Volatile private var claim: Hangup? = null
+
+    fun claimed(hangup: Hangup) {
+        claim = hangup
+        if (writtenOff) hangup.hangUp()
+    }
+
+    fun writeOff() {
+        writtenOff = true
+        claim?.hangUp()
     }
 }

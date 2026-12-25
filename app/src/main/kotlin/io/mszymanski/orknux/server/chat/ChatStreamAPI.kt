@@ -734,8 +734,10 @@ class ChatStreamAPI(
                 runCatching { stream.send("idle", mapOf<String, Any>()) }
                 return@StreamingResponseBody
             }
-            // A woken turn says which it is, for the page's next wait to start after.
-            val announced: Map<String, Any> = if (generation.woken) mapOf("woken" to generation.wokenSeq) else emptyMap()
+            // Which turn it is, so a page already drawing it over the send that joined it does not draw it twice (#141);
+            // and a woken turn its number, for the page's next wait to start after.
+            val announced: Map<String, Any> = mapOf("turn" to generation.turn) +
+                if (generation.woken) mapOf("woken" to generation.wokenSeq) else emptyMap()
             if (runCatching { stream.send("following", announced) }.isFailure) return@StreamingResponseBody
             relay(stream, generation) {}
         }

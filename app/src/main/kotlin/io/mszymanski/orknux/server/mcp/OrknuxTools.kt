@@ -102,6 +102,12 @@ data class OrknuxScope(
      */
     val actor: String? = null,
     /**
+     * The agent asking, where it is one's own tool call: what an agent is a member of - a channel - is
+     * its own to use, and a name is not enough to say so. Null for a person, and for an agent's tool
+     * reaching into another workspace, where it is a member of nothing.
+     */
+    val agentId: Long? = null,
+    /**
      * The conversation the caller is in, where it is in one. Issue #524.
      *
      * An agent asking to read "this conversation" means its own, and has no way
@@ -513,6 +519,12 @@ class OrknuxTools(
                         ToolParameterSpec("kind", "What it is for: chat, embedding, completion, transcription, speech, image and the like - as orknux_models lists it.", required = false),
                         ToolParameterSpec("parallelToolCalls", "Whether it may call several tools in one answer; null is the provider's default.", required = false, schema = NULLABLE_BOOLEAN),
                         ToolParameterSpec("reasoningEffort", "How hard it thinks, in the provider's words (none, low, medium, high...); null is the provider's default.", required = false, schema = NULLABLE_STRING),
+                        ToolParameterSpec(
+                            "thinkingLevels",
+                            "The thinking levels it has, least first, as an array of words - only those are then offered for it. An empty array goes back to the provider's own list.",
+                            required = false,
+                            schema = mapOf("type" to listOf("array", "null"), "items" to mapOf("type" to "string")),
+                        ),
                         ToolParameterSpec("temperature", "Sampling temperature; null is the provider's default.", required = false, schema = NULLABLE_NUMBER),
                         ToolParameterSpec("topP", "Nucleus sampling; null is the provider's default.", required = false, schema = NULLABLE_NUMBER),
                         ToolParameterSpec("topK", "Top-k sampling, where the provider takes it; null is its default.", required = false, schema = NULLABLE_INTEGER),
@@ -1073,6 +1085,7 @@ class OrknuxTools(
                     parameters = listOf(
                         ToolParameterSpec("agent", "The agent to do it: its name, or its id.", required = true),
                         ToolParameterSpec("prompt", "What the agent is asked to do, in full; it sees nothing else of this conversation.", required = true),
+                        ToolParameterSpec("thinking", TaskMcpTools.THINKING, required = true),
                         ToolParameterSpec("title", "A short title; left out, the prompt's first line.", required = false),
                         ToolParameterSpec("issue", "The number of an issue the task is about, such as 12.", required = false),
                     ),
@@ -1258,7 +1271,9 @@ class OrknuxTools(
                 val allowsNumber = schemaType == "integer" || schemaType == "number" || (schemaType == null && param.name !in TEXT_PARAMS)
                 val valid = when {
                     node == null || node.isNull || (node.isString && node.stringValue().isBlank()) -> {
-                        missing.add(param.name)
+                        // A start that did not say how hard to think is refused by the tool itself, which names the levels
+                        // the agent's model has; "missing: thinking" would leave the caller to guess at them (#149).
+                        if (param.description != TaskMcpTools.THINKING) missing.add(param.name)
                         true
                     }
                     param.name == "issue" -> isValidPositiveIssueNumber(node)
@@ -1716,8 +1731,13 @@ class OrknuxTools(
                         "description" to it.description,
                         "enabled" to it.enabled,
                         "hasModel" to (it.modelId != null),
+                        // What a task started with thinking: default runs at; the model's levels are beside it.
+                        "thinking" to (it.reasoningEffort ?: model?.reasoningEffort),
                         "model" to it.modelId?.let { id ->
-                            mapOf("id" to id, "name" to model?.name, "provider" to model?.providerName, "providerModel" to model?.modelId)
+                            mapOf(
+                                "id" to id, "name" to model?.name, "provider" to model?.providerName, "providerModel" to model?.modelId,
+                                "thinkingLevels" to model?.reasoningEfforts,
+                            )
                         },
                         "url" to agentLink(scope.workspaceId, it.id),
                     )
@@ -1762,6 +1782,8 @@ class OrknuxTools(
                         "provider" to model?.providerName,
                         "providerModel" to model?.modelId,
                         "kind" to model?.kind,
+                        "reasoningEffort" to model?.reasoningEffort,
+                        "thinkingLevels" to model?.reasoningEfforts,
                     )
                 },
                 "systemPrompt" to view.systemPrompt,
@@ -1814,6 +1836,8 @@ class OrknuxTools(
                     "enabled" to it.enabled,
                     "contextWindow" to it.contextWindow,
                     "maxOutput" to it.maxOutput,
+                    // The levels it can be asked for, least thinking first; reasoningEffort is the one it uses by itself.
+                    "thinkingLevels" to it.reasoningEfforts,
                     "inputCostPerMillion" to it.inputCostPerMillion,
                     "cachedInputCostPerMillion" to it.cachedInputCostPerMillion,
                     "cacheWriteCostPerMillion" to it.cacheWriteCostPerMillion,
@@ -1856,6 +1880,7 @@ class OrknuxTools(
                 maxOutput = whole(node, "maxOutput", held.maxOutput),
                 parallelToolCalls = yesNo(node, "parallelToolCalls", held.parallelToolCalls),
                 reasoningEffort = words(node, "reasoningEffort", held.reasoningEffort),
+                reasoningLevels = levelsIn(node),
                 temperature = decimal(node, "temperature", held.temperature),
                 topP = decimal(node, "topP", held.topP),
                 topK = whole(node, "topK", held.topK),
@@ -1892,6 +1917,7 @@ class OrknuxTools(
                 "contextWindow" to saved?.contextWindow,
                 "maxOutput" to saved?.maxOutput,
                 "reasoningEffort" to saved?.reasoningEffort,
+                "thinkingLevels" to saved?.reasoningEfforts,
                 "temperature" to saved?.temperature,
                 "url" to "/workspace/${scope.workspaceId}/models/${saved?.id}",
             ),
@@ -1920,6 +1946,17 @@ class OrknuxTools(
     }
 
     /** A yes or no as given, [now] where it was not, null where it was cleared. */
+    /** `thinkingLevels` as given - an array, or words with commas between - or null where it was left out, which changes nothing. */
+    private fun levelsIn(node: tools.jackson.databind.JsonNode): List<String>? {
+        val value = node.path("thinkingLevels")
+        return when {
+            !node.has("thinkingLevels") -> null
+            value.isNull -> emptyList()
+            value.isArray -> value.toList().map { it.asString("") }
+            else -> value.asString("").split(',')
+        }
+    }
+
     private fun yesNo(node: tools.jackson.databind.JsonNode, name: String, now: Boolean?): Boolean? {
         if (!node.has(name)) return now
         val value = node.path(name)
@@ -2724,6 +2761,8 @@ class OrknuxTools(
         val prompt = text(arguments, "prompt")?.trim()?.ifEmpty { null }
             ?: return refuse("What is the task? Give the prompt the agent is to work from.")
         val agent = agentCalled(scope, which) ?: return refuse("There is no agent called $which here")
+        val thinking = text(arguments, "thinking")?.trim()?.ifEmpty { null }
+            ?: return refuse(TaskMcpTools.chooseThinking(agent.name, agent.modelId?.let(models::reasoningEfforts).orEmpty()))
         val issueId = text(arguments, "issue")?.trim()?.removePrefix("#")?.let { asked ->
             val number = asked.toIntOrNull() ?: return refuse("An issue is named by its number, such as 12")
             issues.findByWorkspaceIdAndNumber(scope.workspaceId, number)?.id
@@ -2760,6 +2799,7 @@ class OrknuxTools(
                         title = text(arguments, "title"),
                         agentId = requireNotNull(agent.id),
                         issueId = issueId,
+                        reasoningEffort = thinking,
                     ),
                 )
             }
@@ -2782,6 +2822,7 @@ class OrknuxTools(
                 "started" to started.id,
                 "title" to started.title,
                 "agent" to agent.name,
+                "thinking" to started.reasoningEffort,
                 "url" to taskLink(scope.workspaceId, started.id),
             ),
         )

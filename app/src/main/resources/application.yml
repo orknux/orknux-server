@@ -1023,7 +1023,7 @@ orknux:
     group.chat.agent.replies: ${ORKNUX_TUNING_GROUP_CHAT_AGENT_REPLIES:3}
     group.chat.context.messages: ${ORKNUX_TUNING_GROUP_CHAT_CONTEXT_MESSAGES:60}
     # How long an agent may work in a group chat, saying nothing there, before the server says it is on it (0: never).
-    group.chat.ack.seconds: ${ORKNUX_TUNING_GROUP_CHAT_ACK_SECONDS:8}
+    group.chat.ack.seconds: ${ORKNUX_TUNING_GROUP_CHAT_ACK_SECONDS:0}
     # How many unread events a page following a group chat may hold before it is dropped as gone.
     group.chat.follow.waiting: ${ORKNUX_TUNING_GROUP_CHAT_FOLLOW_WAITING:5000}
     # What an admin workspace's agent is handed per read of another workspace or an admin page.
@@ -1227,6 +1227,8 @@ orknux:
     task.model.retries: ${ORKNUX_TUNING_TASK_MODEL_RETRIES:6}
     task.repeat.limit: ${ORKNUX_TUNING_TASK_REPEAT_LIMIT:3}
     task.model.retry.longest.seconds: ${ORKNUX_TUNING_TASK_MODEL_RETRY_LONGEST_SECONDS:300}
+    # A turn taken again waits this long for the one it replaces to stop, so a task never runs twice (#129).
+    task.turn.handover.seconds: ${ORKNUX_TUNING_TASK_TURN_HANDOVER_SECONDS:60}
     # Tasks past this wait as Queued for a place; 0 is no limit of their own. Issue #41.
     tasks.at.once: ${ORKNUX_TUNING_TASKS_AT_ONCE:0}
     # A full box: orkbox_open waits in line for a session rather than failing, and a task that ends closes its own.

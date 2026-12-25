@@ -229,6 +229,76 @@ class GroupChatReadTest(
         }
     }
 
+    /**
+     * Which replies are new to somebody: looking at the channel does not read
+     * its threads, opening one does, up to what the page had - and it is their
+     * own affair, told to nobody else.
+     */
+    @Test
+    fun `a thread is read when it is opened, up to what was there, and by the one who opened it`() {
+        val id = create("Planning", people = listOf("bob"))
+        say(id, "what do we ship?")
+        listOf("the parser", "and the notes").forEach { reply(id, it, to = 0) }
+        assertThat(threads(id)).isEqualTo(mapOf("from" to 0, "threads" to emptyList<Any>()))
+
+        asPerson("bob") {
+            graphQlTester.document("""mutation { markGroupChatRead(id: $id) { unreadCount } }""").execute()
+                .path("markGroupChatRead.unreadCount").entity(Int::class.java).isEqualTo(0)
+            assertThat(threads(id)["threads"]).isEqualTo(emptyList<Any>())
+            val frames = hub.follow(id)
+            readThread(id, 0, through = 1)
+            assertThat(threads(id)["threads"]).isEqualTo(listOf(mapOf("parentIndex" to 0, "index" to 1)))
+            readThread(id, 0, through = 2)
+            // Back, and past everything said: neither moves it.
+            readThread(id, 0, through = 1)
+            readThread(id, 0, through = 99)
+            assertThat(threads(id)["threads"]).isEqualTo(listOf(mapOf("parentIndex" to 0, "index" to 2)))
+            val heard = generateSequence { frames.poll(100, TimeUnit.MILLISECONDS) }.toList()
+            hub.leave(id, frames)
+            assertThat(heard.filter { it.event == "thread_read" }.map { it.payload })
+                .containsExactly(GroupChatThreadReadFrame("bob", 0, 1), GroupChatThreadReadFrame("bob", 0, 2))
+            // A message that was never said opens no thread.
+            readThread(id, 40, through = 41)
+            assertThat(threads(id)["threads"] as List<*>).hasSize(1)
+        }
+        assertThat(threads(id)["threads"]).isEqualTo(emptyList<Any>())
+    }
+
+    @Test
+    fun `replies from before somebody joined are not new to them, and an outsider is told nothing`() {
+        val id = create("Planning")
+        say(id, "what do we ship?")
+        reply(id, "the parser", to = 0)
+        asPerson("carol") {
+            listOf(
+                """{ groupChatThreadReads(id: $id) { from } }""",
+                """mutation { markGroupChatThreadRead(id: $id, parentIndex: 0, through: 1) }""",
+            ).forEach { asked ->
+                graphQlTester.document(asked).execute().errors().satisfy {
+                    assertThat(it.single().extensions["code"]).isEqualTo("GroupChatNotFound")
+                }
+            }
+        }
+        graphQlTester.document("""mutation { addGroupChatPerson(id: $id, username: "carol") { id } }""").execute()
+            .path("addGroupChatPerson.id").hasValue()
+        assertThat(asPerson("carol") { threads(id) }["from"]).isEqualTo(2)
+        assertThat(threads(id)["from"]).isEqualTo(0)
+    }
+
+    private fun threads(id: Long): Map<*, *> =
+        graphQlTester.document("""{ groupChatThreadReads(id: $id) { from threads { parentIndex index } } }""").execute()
+            .path("groupChatThreadReads").entity(Map::class.java).get()
+
+    private fun readThread(id: Long, root: Int, through: Int) {
+        graphQlTester.document("""mutation { markGroupChatThreadRead(id: $id, parentIndex: $root, through: $through) }""").execute()
+            .path("markGroupChatThreadRead").entity(Boolean::class.java).isEqualTo(true)
+    }
+
+    private fun reply(id: Long, text: String, to: Int) {
+        graphQlTester.document("""mutation { sendGroupChatMessage(id: $id, text: "$text", parentIndex: $to) { index } }""").execute()
+            .path("sendGroupChatMessage.index").hasValue()
+    }
+
     private fun reads(id: Long): List<Map<*, *>> =
         graphQlTester.document("""{ groupChatReads(id: $id) { memberId kind username agentId name index at } }""").execute()
             .path("groupChatReads").entityList(Map::class.java).get()

@@ -24,6 +24,9 @@ extend type Query {
     "Where each member - people and agents - has read up to, for the read receipts under the messages; one per member who has read anything."
     groupChatReads(id: ID!): [GroupChatRead!]!
 
+    "How far the caller has read each thread of a channel, which says which replies are new to them. Their own reading only."
+    groupChatThreadReads(id: ID!): GroupChatThreadReads!
+
     "The people and agents that may be put in a group chat of this workspace."
     groupChatCandidates(workspaceId: ID!): GroupChatCandidates!
 
@@ -78,6 +81,9 @@ extend type Mutation {
 
     "The group chat read up to now by the caller, which clears the count beside its name."
     markGroupChatRead(id: ID!): GroupChat!
+
+    "The thread of the message at parentIndex read by the caller, up to the message at through. Only ever forward."
+    markGroupChatThreadRead(id: ID!, parentIndex: Int!, through: Int!): Boolean!
 
     "Stops an agent's turn, and takes it out of the queue of those about to answer."
     stopGroupChatAgent(id: ID!, agentId: ID!): Boolean!
@@ -262,6 +268,20 @@ type GroupChatNotice {
     at: String!
     "The notice as an English sentence: what the channel's agents read."
     text: String!
+}
+
+"Which replies in a channel's threads the caller has read. A reply is new to them where its index is from or more and past what they read of its thread."
+type GroupChatThreadReads {
+    "Where counting begins: a reply before it is not new, whether its thread was opened or not."
+    from: Int!
+    threads: [GroupChatThreadRead!]!
+}
+
+type GroupChatThreadRead {
+    "The place of the message that opened the thread."
+    parentIndex: Int!
+    "The place of the newest message of it the caller has read."
+    index: Int!
 }
 
 "How far one member of a group chat has read. An agent has read a message once its turn took it in - answering, passing, or judging it was not for it."

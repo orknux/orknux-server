@@ -351,6 +351,8 @@ jobs:
             echo "ORKNUX_USER=admin"
             echo "ORKNUX_PASSWORD=$(docker exec orknux-one-suite cat /var/lib/orknux/admin-password)"
             echo "ORKNUX_UI_URL=${{ env.BASE }}"
+            # This installation goes with the job, so the checks that leave accounts behind may run.
+            echo "ORKNUX_DISPOSABLE_DB=1"
           } >> "$GITHUB_ENV"
 
       - uses: actions/setup-node@v4
@@ -430,6 +432,7 @@ jobs:
         # that container reaches it: Docker's own bridge.
         env:
           ORKNUX_STUB_HOST: 172.17.0.1
+          ORKNUX_DISPOSABLE_DB: '1'
         run: |
           if [ -f scripts/suite/plan.mjs ]; then
             node scripts/suite/run.mjs --ci --jobs 2 \
@@ -962,13 +965,28 @@ jobs:
               fi
               echo "::error::orknux.ai refused $name: $answer"; exit 1
             }
+            drops=0
             while [ "$(jq -r '.complete' <<<"$answer")" != "true" ]; do
               offset="$(jq -r '.received' <<<"$answer")"
               [ "$offset" -lt "$size" ] || { echo "::error::orknux.ai has every byte of $name and has not completed it: $answer"; exit 1; }
               dd if="$file" of="$RUNNER_TEMP/piece" iflag=skip_bytes,count_bytes skip="$offset" count="$piece" status=none
+              code=0
               answer="$(curl -sS --fail-with-body -X PUT "$site/$name?offset=$offset" -H "Authorization: Bearer $TOKEN" \
-                -H 'Content-Type: application/octet-stream' --data-binary "@$RUNNER_TEMP/piece")" \
-                || { echo "::error::orknux.ai refused a piece of $name at $offset: $answer"; exit 1; }
+                -H 'Content-Type: application/octet-stream' --data-binary "@$RUNNER_TEMP/piece")" || code=$?
+              if [ "$code" -eq 0 ]; then drops=0; continue; fi
+              # 22 is curl's word for an answer that refuses. Anything else is a connection that
+              # broke: v1.8.1's Linux packages stopped at one, and no re-run could finish them,
+              # because a re-run's bytes are not these. So it is asked how much arrived, and
+              # goes on from there.
+              [ "$code" -ne 22 ] || { echo "::error::orknux.ai refused a piece of $name at $offset: $answer"; exit 1; }
+              while :; do
+                drops=$((drops + 1))
+                [ "$drops" -le 6 ] || { echo "::error::The connection to orknux.ai broke $drops times in a row while sending $name (curl $code)"; exit 1; }
+                echo "The connection broke at $offset of $name (curl $code); asking what arrived, try $drops"
+                sleep "$((drops * ${RETRY_SECONDS:-10}))"
+                answer="$(curl -sS --fail-with-body -X POST "$site" -H "Authorization: Bearer $TOKEN" \
+                  -F "name=$name" -F "sha256=$sha256" -F "size=$size")" && break
+              done
             done
             echo "orknux.ai has $name ($size bytes)"
           done

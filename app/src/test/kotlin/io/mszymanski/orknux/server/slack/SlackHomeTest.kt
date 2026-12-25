@@ -68,6 +68,7 @@ class SlackHomeTest(
             exchange.sendResponseHeaders(200, bytes.size.toLong())
             exchange.responseBody.use { it.write(bytes) }
         }
+        api.executor = java.util.concurrent.Executors.newVirtualThreadPerTaskExecutor()
         api.start()
         realEndpoint = slackClients.webApi.config.methodsEndpointUrlPrefix
         slackClients.webApi.config.methodsEndpointUrlPrefix = "http://${api.address.hostString}:${api.address.port}/api/"
@@ -95,9 +96,20 @@ class SlackHomeTest(
     /** Links Ada to alice and waits out the Home redraw a link makes by itself, so a test counts only what it asks for. */
     private fun linkAda() {
         slackLinks.link("alice", "T0TEAM001", "U0ADA0001", "ada", connectionId)
-        val until = System.currentTimeMillis() + 5_000
+        val until = System.currentTimeMillis() + 30_000
         while (published.isEmpty() && System.currentTimeMillis() < until) Thread.sleep(50)
         published.clear()
+    }
+
+    /**
+     * What Home shows once it was opened. Waited for: a redraw still on its way on another thread is newer than the
+     * one the test asked for, which is then dropped for it - the same view, a moment later. On a slow machine that
+     * left nothing published yet and failed the test.
+     */
+    private fun shownNow(): Map<String, String> {
+        val until = System.currentTimeMillis() + 30_000
+        while (published.isEmpty() && System.currentTimeMillis() < until) Thread.sleep(50)
+        return published.last()
     }
 
     private fun opened(tab: String = "home") = SlackHomeOpened(connectionId, workspaceId, "U0ADA0001", "T0TEAM001", tab)
@@ -129,7 +141,7 @@ class SlackHomeTest(
 
         home.onHomeOpened(opened())
 
-        val view = mapper.readTree(requireNotNull(published.single()["view"]))
+        val view = mapper.readTree(requireNotNull(shownNow()["view"]))
         assertThat(view.toString()).contains("Linked to Orknux", "*alice*", "/preferences#slack")
         // No Link my account for somebody linked. Every button is a plain link: installs, adding a server, and
         // Pair for each client not connected - which opens Orknux's Connected clients, and carries no pairing code.
@@ -156,7 +168,7 @@ class SlackHomeTest(
 
         home.onHomeOpened(opened())
 
-        val blocks = mapper.readTree(requireNotNull(published.single()["view"])).path("blocks")
+        val blocks = mapper.readTree(requireNotNull(shownNow()["view"])).path("blocks")
         val text: List<String> = (0 until blocks.size()).map { blocks.get(it).path("text").path("text").asString("") }
         fun said(start: String, also: String = "") = text.any { it.startsWith(start) && it.contains(also) }
         assertThat(said(":white_check_mark: *Chrome extension* - connected")).describedAs(text.joinToString("\n")).isTrue()
@@ -211,5 +223,80 @@ class SlackHomeTest(
         home.onHomeOpened(opened())
 
         assertThat(offers.findAll()).isEmpty()
+    }
+
+    /** Slack answering views.publish with [answers] in turn - a status and a body - and everything else as [arrange] does. */
+    private fun publishAnswers(vararg answers: Pair<Int, String>, lookupMillis: Long = 0) {
+        val left = java.util.concurrent.ConcurrentLinkedQueue(answers.toList())
+        api.removeContext("/")
+        api.createContext("/") { exchange ->
+            val method = exchange.requestURI.path.substringAfterLast('/')
+            val body = exchange.requestBody.readBytes().toString(StandardCharsets.UTF_8)
+            val (status, answer) = when (method) {
+                "views.publish" -> {
+                    published += form(body)
+                    left.poll() ?: (200 to """{"ok":true}""")
+                }
+                "users.info" -> {
+                    Thread.sleep(lookupMillis)
+                    200 to """{"ok":true,"user":{"id":"U0ADA0001","name":"ada","profile":{"display_name":"ada"}}}"""
+                }
+                else -> 200 to """{"ok":true}"""
+            }
+            val bytes = answer.toByteArray()
+            exchange.responseHeaders.add("Content-Type", "application/json")
+            exchange.sendResponseHeaders(status, bytes.size.toLong())
+            exchange.responseBody.use { it.write(bytes) }
+        }
+    }
+
+    @Test
+    fun `a Home Slack could not take just then is published again`() {
+        publishAnswers(503 to "busy", 200 to """{"ok":false,"error":"internal_error"}""")
+
+        home.onHomeOpened(opened())
+
+        // The same view each time: the link made for the first try is the one that is shown.
+        assertThat(published).hasSize(3)
+        assertThat(published.map { it["view"] }.distinct()).hasSize(1)
+        assertThat(offers.findAll()).hasSize(1)
+    }
+
+    @Test
+    fun `a view Slack will not have is replaced by one that says so, never left loading`() {
+        publishAnswers(200 to """{"ok":false,"error":"invalid_arguments"}""")
+
+        home.onHomeOpened(opened())
+
+        assertThat(published).hasSize(2)
+        assertThat(published.last()["view"]).contains("could not be loaded just now").doesNotContain("/link/slack/accept")
+        assertThat(offers.findAll()).describedAs("the link nobody was shown").isEmpty()
+    }
+
+    @Test
+    fun `an unlinked person's Home does not wait for Slack to say who they are`() {
+        publishAnswers(lookupMillis = 3_000)
+
+        val opening = Thread.ofVirtual().start { home.onHomeOpened(opened()) }
+        val until = System.currentTimeMillis() + 2_000
+        while (published.isEmpty() && System.currentTimeMillis() < until) Thread.sleep(20)
+
+        assertThat(published).describedAs("published while the lookup is still out").hasSize(1)
+        opening.join()
+        // And the page the button opens still names them.
+        assertThat(offers.findAll().single().slackName).isEqualTo("ada")
+    }
+
+    @Test
+    fun `run-out offers do not stop a tab opened twice at once from being drawn`() {
+        val past = java.time.OffsetDateTime.now().minusHours(1)
+        repeat(20) { offers.save(SlackLinkOffer("%064d".format(it), "T0TEAM001", "U0ADA0001", null, connectionId, workspaceId, null, past, past)) }
+
+        val both = (1..2).map { Thread.ofVirtual().start { home.onHomeOpened(opened()) } }
+        both.forEach { it.join() }
+
+        assertThat(published).isNotEmpty()
+        assertThat(published.map { it["view"] }).allMatch { it!!.contains("Link my account") }
+        assertThat(offers.findAll()).noneMatch { it.expiresAt.isBefore(java.time.OffsetDateTime.now()) }
     }
 }

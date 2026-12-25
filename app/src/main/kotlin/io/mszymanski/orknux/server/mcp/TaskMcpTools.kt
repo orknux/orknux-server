@@ -1,7 +1,10 @@
 package io.mszymanski.orknux.server.mcp
 
+import io.mszymanski.orknux.connector.model.ModelService
 import io.mszymanski.orknux.connector.model.ToolParameterSpec
 import io.mszymanski.orknux.connector.model.ToolSpec
+import io.mszymanski.orknux.server.agent.AgentRepository
+import io.mszymanski.orknux.server.issue.AssigneeKind
 import io.mszymanski.orknux.server.issue.IssueRepository
 import io.mszymanski.orknux.server.security.InstallationAddress
 import io.mszymanski.orknux.server.security.WebProperties
@@ -45,6 +48,9 @@ class TaskMcpTools(
     /** The Tasks page's mutations. Lazy: it is a controller, and tasks run agents, which reach these tools. */
     @param:Lazy private val taskApi: TaskAPI,
     private val issues: IssueRepository,
+    private val agents: AgentRepository,
+    /** The thinking levels an agent's model has, to name them to whoever did not choose one. */
+    private val models: ModelService,
     private val web: WebProperties,
     private val address: InstallationAddress,
     private val mapper: ObjectMapper,
@@ -58,7 +64,8 @@ class TaskMcpTools(
                 name = TASKS,
                 description =
                     "Lists and searches tasks in this workspace, newest first, with compact summaries so you " +
-                        "do not have to probe task IDs manually. Filter by status, issue number, agent name, or " +
+                        "do not have to probe task IDs manually. worked is how long a task really worked; startedAt to finishedAt " +
+                        "also spans the time it lay finished before it was carried on (carriedOn times). Filter by status, issue number, agent name, or " +
                         "a text query matching title, outcome, endedBecause, or open request.",
                 parameters = listOf(
                     ToolParameterSpec("status", "Optional status filter: QUEUED, RUNNING, WAITING, DONE, FAILED, or STOPPED.", required = false),
@@ -92,7 +99,10 @@ class TaskMcpTools(
                         "issue picked up. It really works: whatever its tools do, they do. Refused, in words, where the " +
                         "issue is not assigned to an agent, is closed, or already has a task working on it. Assign one " +
                         "first with orknux_update_issue. Returns the task; read it with $TASK.",
-                parameters = listOf(ToolParameterSpec("issue", "The issue's number in this workspace, such as 12.", required = true)),
+                parameters = listOf(
+                    ToolParameterSpec("issue", "The issue's number in this workspace, such as 12.", required = true),
+                    ToolParameterSpec("thinking", THINKING, required = true),
+                ),
                 summary = "Starts the issue's agent on it, as the Start by AI button does",
             ),
         )
@@ -241,10 +251,13 @@ class TaskMcpTools(
                         "title" to task.title,
                         "status" to task.status.name,
                         "agent" to task.agentName,
+                        "thinking" to task.reasoningEffort,
                         "issue" to task.issueId?.let { issueNumbers[it] },
                         "turns" to "${task.turnsSpent} of ${task.turnsAllowed}",
                         "startedAt" to task.startedAt,
                         "finishedAt" to task.finishedAt,
+                        "worked" to worked(task),
+                        "carriedOn" to task.timesCarriedOn,
                         "endedBecause" to task.endedBecause,
                         "waitingOn" to open?.asks?.take(200),
                         "url" to link("/workspace/${task.workspaceId}/tasks/${task.id}"),
@@ -260,7 +273,13 @@ class TaskMcpTools(
             ?: return refuse("Which issue? Give its number, such as 12.")
         val issue = issues.findByWorkspaceIdAndNumber(scope.workspaceId, number)
             ?: return refuse("There is no issue #$number here")
-        return described(taskApi.startIssueTask(requireNotNull(issue.id)))
+        val thinking = text(asked, "thinking")?.trim()?.ifEmpty { null }
+        if (thinking == null) {
+            val agent = issue.assignee?.takeIf { it.kind == AssigneeKind.AGENT }?.id?.toLongOrNull()?.let { agents.findByIdOrNull(it) }
+            // With nobody to work on it, that is what is said instead; see the start.
+            if (agent != null) return refuse(chooseThinking(agent.name, agent.modelId?.let(models::reasoningEfforts).orEmpty()))
+        }
+        return described(taskApi.startIssueTask(requireNotNull(issue.id), thinking))
     }
 
     private fun answer(task: TaskView, asked: JsonNode): String {
@@ -347,6 +366,21 @@ class TaskMcpTools(
         return then(found)
     }
 
+    /**
+     * How long it worked, in words: the one answer to "how long did it take".
+     * From startedAt to finishedAt is not - it holds the days a task lay
+     * finished before it was asked to carry on, and was read as work. #147.
+     */
+    private fun worked(task: TaskView): String {
+        val seconds = task.workedSecondsInAll ?: task.workedSeconds
+        val said = when {
+            seconds < 60 -> "${seconds}s"
+            seconds < 3600 -> "${seconds / 60}m"
+            else -> "${seconds / 3600}h ${seconds % 3600 / 60}m"
+        }
+        return if (task.workedSecondsInAll == null) "$said since it was last asked to carry on; the time before that was not kept" else said
+    }
+
     private fun described(task: TaskView): String {
         val open = task.requests.lastOrNull { it.decision == null }
         val issue = task.issueId?.let { issues.findByIdOrNull(it) }
@@ -356,10 +390,13 @@ class TaskMcpTools(
                 "title" to task.title,
                 "status" to task.status.name,
                 "agent" to task.agentName,
+                "thinking" to task.reasoningEffort,
                 "issue" to issue?.number,
                 "createdBy" to task.createdBy,
                 "startedAt" to task.startedAt,
                 "finishedAt" to task.finishedAt,
+                "worked" to worked(task),
+                "carriedOn" to task.timesCarriedOn,
                 "turns" to "${task.turnsSpent} of ${task.turnsAllowed}",
                 "endedBecause" to task.endedBecause,
                 "outcome" to task.outcome?.take(OUTCOME),
@@ -428,6 +465,17 @@ class TaskMcpTools(
         const val SET_PROGRESS = "orknux_set_task_progress"
 
         private val NAMES = setOf(TASKS, TASK, START_ISSUE_TASK, ANSWER, SAY, STOP, SET_PROGRESS)
+
+        /** What `thinking` is to whoever starts a task. It is required: how long a model thinks is a decision about this task (#149). */
+        const val THINKING =
+            "How hard its model thinks, for the whole task: one of the thinkingLevels orknux_agents gives for the agent's model, or " +
+                "\"default\" for the agent's own. Judge the task: a low level for the routine, the highest for the hardest only - " +
+                "more thinking takes longer. It cannot be changed once the task runs."
+
+        /** The refusal of a start that did not say, naming what there is to choose. */
+        fun chooseThinking(agent: String, levels: List<String>): String =
+            "How hard should $agent think? Give thinking: " +
+                (if (levels.isEmpty()) "" else levels.joinToString(", ") + ", or ") + "default for the agent's own level."
 
         private const val APPROVING = "approve"
         private const val REFUSING = "refuse"

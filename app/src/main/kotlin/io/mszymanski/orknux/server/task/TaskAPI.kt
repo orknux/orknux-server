@@ -155,6 +155,7 @@ class TaskAPI(
                             title = input.title,
                             agentId = input.agentId,
                             modelId = input.modelId,
+                            reasoningEffort = input.reasoningEffort,
                             issueId = input.issueId,
                             createdBy = who,
                         ),
@@ -184,14 +185,14 @@ class TaskAPI(
      * this application is the same check asked once.
      */
     @MutationMapping
-    fun startIssueTask(@Argument issueId: Long): TaskView {
+    fun startIssueTask(@Argument issueId: Long, @Argument reasoningEffort: String? = null): TaskView {
         val who = whoever()
         return service.withIssueLock(issueId) {
             requireNotNull(
                 writing.execute {
                     val issue = issues.findByIdOrNull(issueId) ?: throw IssueNotFoundException(issueId)
                     access.requireVisible(issue.workspaceId)
-                    describe(fromIssues.start(issue, who))
+                    describe(fromIssues.start(issue, who, reasoningEffort))
                 },
             )
         }
@@ -438,6 +439,7 @@ class TaskViews(
             agentId = task.agentId,
             agentName = task.agentId?.let { agents.findByIdOrNull(it)?.name },
             modelId = task.modelId,
+            reasoningEffort = task.reasoningEffort,
             status = task.status,
             sessionId = task.sessionId,
             issueId = task.issueId,
@@ -461,6 +463,8 @@ class TaskViews(
             roundsThisTurn = task.turnRounds,
             lastStepAt = session?.lastEventAt?.format(DateTimeFormatter.ISO_OFFSET_DATE_TIME),
             workedSeconds = task.workedSeconds.toInt(),
+            workedSecondsInAll = task.workedBeforeSeconds?.plus(task.workedSeconds)?.toInt(),
+            timesCarriedOn = task.timesCarriedOn,
             secondsAllowed = task.secondsAllowed.toInt(),
             waitingUntil = task.waitingUntil?.format(DateTimeFormatter.ISO_OFFSET_DATE_TIME),
             queuedAt = task.queuedAt.takeIf { task.status == TaskStatus.QUEUED }?.format(DateTimeFormatter.ISO_OFFSET_DATE_TIME),
@@ -552,6 +556,7 @@ data class StartTaskInput(
     val agentId: Long,
     val modelId: Long? = null,
     val issueId: Long? = null,
+    val reasoningEffort: String? = null,
 )
 
 data class TaskView(
@@ -563,6 +568,8 @@ data class TaskView(
     /** Its name now, so a list does not have to look one up per row. */
     val agentName: String?,
     val modelId: Long?,
+    /** The level it thinks at throughout, `default` where nobody chose one; null for a task from before this. Issue #149. */
+    val reasoningEffort: String? = null,
     val status: TaskStatus,
     /** Where the event log is. The page reads it with `llmSessionEvents`. */
     val sessionId: Long?,
@@ -578,6 +585,10 @@ data class TaskView(
     val turnsSpent: Int,
     val turnsAllowed: Int,
     val workedSeconds: Int,
+    /** Over every run of the task, or null where the earlier ones were not kept. Issue #147. */
+    val workedSecondsInAll: Int? = null,
+    /** How often it was asked to carry on after it had ended. */
+    val timesCarriedOn: Int = 0,
     val secondsAllowed: Int,
     val waitingUntil: String?,
     /** When it began waiting for a free place, while it is Queued for one. Issue #41. */

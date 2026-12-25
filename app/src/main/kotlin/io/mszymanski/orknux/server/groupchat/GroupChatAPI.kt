@@ -88,13 +88,7 @@ class GroupChatAPI(
     /** The thread, each message with the reactions on it and, on one that opened a thread, how many replies it holds. */
     @QueryMapping
     fun groupChatMessages(@Argument id: Long): List<GroupChatMessageView> {
-        val group = chats.requireMember(id)
-        val reacted = chats.reactions(group).groupBy { it.messageIndex }
-        val thread = chats.thread(group)
-        val replies = thread.filterNot { it.deleted }.mapNotNull { it.parentIndex }.groupingBy { it }.eachCount()
-        return thread.map {
-            GroupChatMessageView.of(it, if (it.deleted) emptyList() else reacted[it.index].orEmpty().map(GroupChatReactionView::of), replies[it.index] ?: 0)
-        }
+        return chats.views(chats.requireMember(id))
     }
 
     /** Messages in a group chat whose text or author name matches [query] (case-insensitive), newest first. */
@@ -178,6 +172,13 @@ class GroupChatAPI(
     fun groupChatReads(@Argument id: Long): List<GroupChatReadView> {
         val group = chats.requireMember(id)
         return chats.reads(group)
+    }
+
+    /** How far the caller has read each thread of a channel: what says which replies are new to them. */
+    @QueryMapping
+    fun groupChatThreadReads(@Argument id: Long): GroupChatThreadReadsView {
+        val group = chats.requireMember(id)
+        return chats.threadReads(group, chats.currentUser())
     }
 
     @QueryMapping
@@ -389,14 +390,21 @@ class GroupChatAPI(
         val group = chats.requireMember(id)
         val said = chats.sayAsPerson(id, chats.currentUser(), text, replyTo = replyTo, attachmentIds = attachmentIds.orEmpty(), inThread = parentIndex)
         val view = GroupChatMessageView.of(said)
-        hub.post(id, "message", view)
-        // The author of what was quoted is told as a mention tells; an agent among them is woken by heard().
-        chats.notifyQuoted(group, said)
-        // @all and @online: each person reached is told as a direct mention tells them; agents only where the channel says.
-        chats.notifyGroupMention(group, said)
-        chats.notifyMentioned(group, said)
-        // A reply in a thread: those who wrote in it are told the conversation went on.
-        chats.notifyThread(group, said)
+        /*
+         * Told before the message is drawn anywhere: a page clears the notifications of what it shows, once, the
+         * moment it shows it - and one written after that stayed unread for good. Issue #128.
+         */
+        try {
+            // The author of what was quoted is told as a mention tells; an agent among them is woken by heard().
+            chats.notifyQuoted(group, said)
+            // @all and @online: each person reached is told as a direct mention tells them; agents only where the channel says.
+            chats.notifyGroupMention(group, said)
+            chats.notifyMentioned(group, said)
+            // A reply in a thread: those who wrote in it are told the conversation went on.
+            chats.notifyThread(group, said)
+        } finally {
+            hub.post(id, "message", view)
+        }
         answering.heard(id, said)
         return view
     }
@@ -450,6 +458,14 @@ class GroupChatAPI(
         val group = chats.requireMember(id)
         chats.markRead(group, chats.currentUser())
         return describe(group, unread = 0)
+    }
+
+    /** Not transactional here: the row is written under the channel's lock, in a transaction of its own. */
+    @MutationMapping
+    fun markGroupChatThreadRead(@Argument id: Long, @Argument parentIndex: Int, @Argument through: Int): Boolean {
+        val group = chats.requireMember(id)
+        chats.readThread(group, chats.currentUser(), parentIndex, through)
+        return true
     }
 
     @MutationMapping
@@ -551,6 +567,14 @@ data class GroupChatMemberView(
     val replies: GroupChatReplies?,
     val mention: String,
 )
+
+/** What says which replies in a channel's threads are new to one person: those from [from] on, past what they read of each thread. */
+data class GroupChatThreadReadsView(val from: Int, val threads: List<GroupChatThreadReadView>)
+
+data class GroupChatThreadReadView(val parentIndex: Int, val index: Int)
+
+/** What the `thread_read` frame carries, to [username]'s own pages. */
+data class GroupChatThreadReadFrame(val username: String, val parentIndex: Int, val index: Int)
 
 /**
  * How far one member has read, and when they got there; also what the `read`

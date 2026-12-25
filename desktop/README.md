@@ -36,8 +36,10 @@ The main process (`src/main.js`) is what `docker/one/entrypoint.sh` and
    tab can be dragged into another window or outside all windows to open it in
    a window of its own. Web, mail and
    phone links to anywhere else go to the system's browser or mail program;
-   any other kind is refused and said so (`src/links.js`). The window remembers
-   its size and position.
+   any other kind is refused and said so (`src/links.js`). The windows come
+   back at the next start as they were left - place, size, panes, tabs and
+   pages - for the same server and the same person (`src/arrangement.js`);
+   `scripts/windows-restored-check.js` starts the app over and over to prove it.
    **Open in Orknux** from the file manager (`src/opened.js`, `src/open-with.js`):
    files on a start's command line - Explorer's right-click entry, which the app
    writes under HKCU on every start, or Open With on Linux, from the package's

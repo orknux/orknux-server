@@ -48,7 +48,7 @@ function tabShowing(windows, url) {
   const wanted = pageOf(url);
   if (wanted === null) return null;
   for (const tabs of windows) {
-    const tab = tabs.list.find((each) => !each.splash && pageOf(each.contents.getURL()) === wanted);
+    const tab = tabs.list.find((each) => !each.splash && pageOf(addressOf(each)) === wanted);
     if (tab !== undefined) return { tabs, tab };
   }
   return null;
@@ -142,4 +142,9 @@ class Notices {
   }
 }
 
-module.exports = { Notices, appUserModelId, noticeOf, pageOf, tabShowing, openOnScreen, grouped, GROUP_MILLIS };
+/** Where a tab is: its page's address, or the one it opens when it is first shown (tabs.js). */
+function addressOf(tab) {
+  return tab.later ?? tab.contents.getURL();
+}
+
+module.exports = { addressOf, Notices, appUserModelId, noticeOf, pageOf, tabShowing, openOnScreen, grouped, GROUP_MILLIS };

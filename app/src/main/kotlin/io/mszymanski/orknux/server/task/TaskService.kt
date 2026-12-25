@@ -1,8 +1,10 @@
 package io.mszymanski.orknux.server.task
 
+import io.mszymanski.orknux.connector.model.LlmModelView
 import io.mszymanski.orknux.connector.model.ModelKind
 import io.mszymanski.orknux.server.workspace.WorkspaceRepository
 import io.mszymanski.orknux.connector.model.ModelService
+import io.mszymanski.orknux.server.agent.Agent
 import io.mszymanski.orknux.server.agent.AgentRepository
 import io.mszymanski.orknux.server.llm.LlmSessionRecorder
 import org.springframework.data.repository.findByIdOrNull
@@ -44,6 +46,8 @@ data class NewTask(
     val agentId: Long,
     /** Null takes the agent's own model, which is nearly always what is wanted. */
     val modelId: Long? = null,
+    /** How hard it thinks throughout; null and [Task.DEFAULT_EFFORT] take the agent's own level, then the model's. Issue #149. */
+    val reasoningEffort: String? = null,
     /** What it came from, where something started it. The link back, and the audience. */
     val issueId: Long? = null,
     /** Whoever asked for it, by username. They hear about it. */
@@ -93,6 +97,28 @@ class TaskService(
         if (issueId == null) block() else synchronized(issueLocks.computeIfAbsent(issueId) { Any() }) { block() }
 
     /**
+     * The level a task runs at, from start to end: the one [asked] for, else its
+     * agent's, else its model's. Issue #149.
+     *
+     * Refused in words that name the levels there are: a model server may take a
+     * word it does not know as the most thinking there is, and say nothing.
+     */
+    private fun effortFor(asked: String?, agent: Agent, model: LlmModelView): String {
+        val wanted = asked?.trim()?.ifEmpty { null }?.takeIf { !it.equals(Task.DEFAULT_EFFORT, ignoreCase = true) }
+        if (wanted != null) {
+            return model.reasoningEfforts.firstOrNull { it.equals(wanted, ignoreCase = true) }
+                ?: throw TaskNotRunnableException(
+                    if (model.reasoningEfforts.isEmpty()) {
+                        "${model.name} has no thinking levels to choose from; ask for ${Task.DEFAULT_EFFORT}"
+                    } else {
+                        "$wanted is not a thinking level of ${model.name}: choose ${model.reasoningEfforts.joinToString(", ")} or ${Task.DEFAULT_EFFORT}"
+                    },
+                )
+        }
+        return agent.reasoningEffort?.takeIf { it in model.reasoningEfforts } ?: model.reasoningEffort ?: Task.DEFAULT_EFFORT
+    }
+
+    /**
      * Records the task, opens its log and sets it going.
      *
      * The session is opened and the prompt written into it before anything is
@@ -128,6 +154,8 @@ class TaskService(
         if (!model.enabled) throw TaskNotRunnableException("${model.name} is switched off")
         if (model.kind != ModelKind.CHAT) throw TaskNotRunnableException("${model.name} does not answer questions")
 
+        val effort = effortFor(input.reasoningEffort, agent, model)
+
         input.issueId?.let { issueId ->
             tasks.findByIssueIdOrderByCreatedAtDescIdDesc(issueId).firstOrNull { !it.status.over }?.let { running ->
                 throw IssueAlreadyHasRunningTaskException(running)
@@ -141,6 +169,7 @@ class TaskService(
                 prompt = prompt,
                 agentId = agent.id,
                 modelId = modelId,
+                reasoningEffort = effort,
                 issueId = input.issueId,
                 createdBy = input.createdBy,
                 turnsAllowed = turnsFor(input.workspaceId),
@@ -325,6 +354,8 @@ class TaskService(
     private fun carryOn(task: Task) {
         task.status = TaskStatus.RUNNING
         task.turnsSpent = 0
+        task.workedBeforeSeconds = task.workedBeforeSeconds?.plus(task.workedSeconds)
+        task.timesCarriedOn += 1
         task.workedSeconds = 0
         task.turnsAllowed = turnsFor(task.workspaceId)
         task.secondsAllowed = properties.workingTime.toSeconds()

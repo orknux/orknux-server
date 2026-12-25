@@ -261,6 +261,71 @@ class ChatReasoningEffortTest(
         assertThat(requireNotNull(sessions.findByIdOrNull(chatId)).reasoningEffort).isNull()
     }
 
+    /**
+     * The levels listed on the model's page are the ones there are, wherever one
+     * is chosen; without a list its provider's own stand. Issue #149.
+     */
+    @Test
+    fun `the levels listed for a model are the only ones offered and taken`() {
+        val modelId = completionsModel("LLAMA_CPP", serveCompletions())
+        val agentId = agent("Reviewer", modelId)
+        val chatId = chat(agentId)
+        fun listed(levels: String, effort: String = "null") = graphQlTester.document(
+            """mutation { updateModel(id: $modelId, input: { name: "Listed", modelId: "listed", reasoningEffort: $effort, reasoningLevels: $levels }) {
+                 reasoningEffort reasoningLevels reasoningEfforts } }""",
+        ).execute()
+
+        listed("""["low", " high ", "max", "low"]""", effort = "\"medium\"").errors().verify()
+            .path("updateModel.reasoningLevels").entityList(String::class.java).containsExactly("low", "high", "max")
+            .path("updateModel.reasoningEfforts").entityList(String::class.java).containsExactly("low", "high", "max")
+            // One it is set to and the list lacks is kept, for the page to say so.
+            .path("updateModel.reasoningEffort").entity(String::class.java).isEqualTo("medium")
+
+        graphQlTester.document("""{ chatSession(id: $chatId) { reasoningEfforts } }""")
+            .execute().errors().verify()
+            .path("chatSession.reasoningEfforts").entityList(String::class.java).containsExactly("low", "high", "max")
+        graphQlTester.document("""mutation { setChatReasoningEffort(id: $chatId, effort: "medium") { id } }""")
+            .execute().errors().satisfy { errors ->
+                assertThat(errors.first().extensions?.get("code")).isEqualTo("ModelParameterValueInvalid")
+                assertThat(errors.first().message).contains("low, high, max")
+            }
+        graphQlTester.document("""mutation { setChatReasoningEffort(id: $chatId, effort: "max") { id } }""").execute().errors().verify()
+        assertThat(completionsEffort(send(chatId))).isEqualTo("max")
+
+        // An interface from before the list sends none, and leaves it as it was.
+        graphQlTester.document("""mutation { updateModel(id: $modelId, input: { name: "Listed", modelId: "listed" }) { reasoningLevels } }""")
+            .execute().errors().verify()
+            .path("updateModel.reasoningLevels").entityList(String::class.java).containsExactly("low", "high", "max")
+
+        listed("""["very high"]""").errors().satisfy { errors ->
+            assertThat(errors.first().extensions?.get("code")).isEqualTo("ModelReasoningLevelInvalid")
+        }
+        listed("[]").errors().verify()
+            .path("updateModel.reasoningLevels").entityList(String::class.java).hasSize(0)
+            .path("updateModel.reasoningEfforts").entityList(String::class.java)
+            .containsExactly("none", "minimal", "low", "medium", "high", "xhigh", "max")
+    }
+
+    /**
+     * Orknux's own short calls ask for the least thinking, or none. A server
+     * that takes a word it does not know as the most got `minimal` from them;
+     * with a list, the least on it is what they ask for.
+     */
+    @Test
+    fun `a short call asks for the least level listed`() {
+        val held = io.mszymanski.orknux.connector.model.LlmModel(providerId = 1, name = "GLM", modelId = "glm")
+        val everything = listOf("none", "minimal", "low")
+        assertThat(io.mszymanski.orknux.connector.model.Brief(50, noThinking = true).applied(held, everything).reasoningEffort).isEqualTo("none")
+
+        held.reasoningLevelsText = "low,high,max"
+        assertThat(io.mszymanski.orknux.connector.model.Brief(50).applied(held, everything).reasoningEffort).isEqualTo("low")
+        assertThat(io.mszymanski.orknux.connector.model.Brief(50, noThinking = true).applied(held, everything).reasoningEffort).isEqualTo("low")
+
+        held.reasoningLevelsText = "none,low,high"
+        assertThat(io.mszymanski.orknux.connector.model.Brief(50).applied(held, everything).reasoningEffort).isEqualTo("low")
+        assertThat(io.mszymanski.orknux.connector.model.Brief(50, noThinking = true).applied(held, everything).reasoningEffort).isEqualTo("none")
+    }
+
     @Test
     fun `a word the model does not take is refused`() {
         val chatId = chat(agent("Reviewer", azureModel(serveResponses())))

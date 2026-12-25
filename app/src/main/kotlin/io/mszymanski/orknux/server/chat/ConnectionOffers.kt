@@ -99,6 +99,8 @@ class ConnectionOffers(
     /** The Integrations page's own door: creating through it is creating as that page does. */
     @param:org.springframework.context.annotation.Lazy
     private val integrations: io.mszymanski.orknux.server.integration.WorkspaceConnectionAPI,
+    /** The kinds of connection the loaded plugins bring, which an agent may offer by their id. */
+    private val pluginKinds: io.mszymanski.orknux.server.plugin.PluginConnectionTypes,
     private val mapper: ObjectMapper,
 ) {
 
@@ -120,7 +122,14 @@ class ConnectionOffers(
         val credentials: List<String>,
         val why: String,
         val how: String?,
+        /** The plugin's kind of connection this is, as `key/name`; [type] is HTTP then, as such a connection is stored. */
+        val pluginType: String? = null,
+        /** What the plugin calls that kind, kept with the offer: the plugin may be gone when it is read. */
+        val pluginLabel: String? = null,
     ) {
+        /** What the kind is called in a sentence. */
+        val kind: String get() = pluginLabel ?: pluginType ?: label(type)
+
         /**
          * As the request's items: one per field, its kind saying which part of
          * the proposal it is. Written by hand and read by hand ([of]), since a
@@ -128,6 +137,7 @@ class ConnectionOffers(
          */
         fun items(): List<InteractionItem> = buildList {
             add(InteractionItem(ITEM_TYPE, ITEM_TYPE, type.name))
+            pluginType?.let { add(InteractionItem(pluginLabel ?: it, ITEM_PLUGIN_TYPE, it)) }
             add(InteractionItem(ITEM_NAME, ITEM_NAME, name))
             address?.let { add(InteractionItem(ITEM_ADDRESS, ITEM_ADDRESS, it)) }
             description?.let { add(InteractionItem(ITEM_DESCRIPTION, ITEM_DESCRIPTION, it)) }
@@ -152,6 +162,8 @@ class ConnectionOffers(
                     credentials = items.filter { it.kind == ITEM_CREDENTIAL }.map { it.name },
                     why = one(ITEM_WHY).orEmpty(),
                     how = one(ITEM_HOW),
+                    pluginType = one(ITEM_PLUGIN_TYPE),
+                    pluginLabel = items.firstOrNull { it.kind == ITEM_PLUGIN_TYPE }?.name,
                 )
             }
         }
@@ -183,7 +195,7 @@ class ConnectionOffers(
             kind = KIND,
             subjectId = agent.id,
             askedBy = agent.name,
-            question = "${agent.name} offers to set up the ${label(proposal.type)} connection ${proposal.name}: ${proposal.why}",
+            question = "${agent.name} offers to set up the ${proposal.kind} connection ${proposal.name}: ${proposal.why}",
             // None: the card's own form answers it, and an interface that predates the card offers Dismiss alone.
             options = emptyList(),
             items = proposal.items(),
@@ -231,25 +243,37 @@ class ConnectionOffers(
         args.properties().map { it.key }.firstOrNull { it !in PARAMETERS && credentialLike(it) }?.let {
             throw Refused(NEVER_A_SECRET)
         }
-        val typed = text(args, TYPE)?.uppercase()?.replace(' ', '_')
-            ?: throw Refused("Say which $TYPE of connection: ${ConnectionType.entries.joinToString(", ") { it.name }}")
-        val type = runCatching { ConnectionType.valueOf(if (typed == "WEBHOOK") "HTTP" else typed) }.getOrNull()
-            ?: throw Refused("$typed is not a kind of connection; the kinds are ${ConnectionType.entries.joinToString(", ") { it.name }}")
+        val said = text(args, TYPE) ?: throw Refused("Say which $TYPE of connection: ${kinds()}")
+        val builtIn = said.uppercase().replace(' ', '_').let { typed ->
+            runCatching { ConnectionType.valueOf(if (typed == "WEBHOOK") "HTTP" else typed) }.getOrNull()
+        }
+        // A plugin's kind is stored as an HTTP connection wearing its id, so it is read as one from here on.
+        val plugin = if (builtIn == null) pluginKind(said) else null
+        val type = builtIn ?: ConnectionType.HTTP
+        val kind = plugin?.label ?: label(type)
         val name = text(args, NAME)?.take(NAME_LENGTH) ?: throw Refused("Suggest a $NAME for the connection")
         val why = text(args, WHY) ?: throw Refused("Say in $WHY what you need the connection for - the person reads it before deciding")
 
         val address = text(args, ADDRESS)?.let { given -> checkedAddress(type, given) }
-        if (address == null && type in ADDRESSED) {
-            throw Refused("A ${label(type)} connection needs an $ADDRESS: " + if (type == ConnectionType.HTTP) "the API's base URL" else "the server's host name")
+        if (address == null && type in ADDRESSED && plugin?.defaultUrl == null) {
+            throw Refused("${withArticle(kind).replaceFirstChar { it.uppercase() }} connection needs an $ADDRESS: " + if (type == ConnectionType.HTTP) "the API's base URL" else "the server's host name")
         }
 
         val settings = linkedMapOf<String, String>()
         args.path(SETTINGS_ARGUMENT).takeIf { it.isObject }?.properties()?.forEach { (key, value) ->
+            // A plain value the plugin declares, by the plugin's own name for it: only what is in it can be a credential.
+            val fields = plugin?.fields.orEmpty().map { it.name }
+            if (key in fields) {
+                val given = if (value.isString) value.stringValue().trim() else value.toString()
+                if (looksLikeSecret(given)) throw Refused(NEVER_A_SECRET)
+                settings[key] = given.take(VALUE_LENGTH)
+                return@forEach
+            }
             if (credentialLike(key)) throw Refused(NEVER_A_SECRET)
-            val allowed = SETTINGS[type].orEmpty()
+            val allowed = SETTINGS[type].orEmpty() + fields
             if (key !in allowed) {
                 throw Refused(
-                    "$key is not a setting of a ${label(type)} connection; " +
+                    "$key is not a setting of ${withArticle(kind)} connection; " +
                         (if (allowed.isEmpty()) "it takes none" else "its settings are ${allowed.joinToString(", ")}"),
                 )
             }
@@ -299,8 +323,31 @@ class ConnectionOffers(
         val description = text(args, DESCRIPTION)?.take(VALUE_LENGTH)
         val how = text(args, HOW)?.take(HOW_LENGTH)
         listOfNotNull(name, why, description, how).firstOrNull(::looksLikeSecret)?.let { throw Refused(NEVER_A_SECRET) }
-        return Proposal(type, name, address, description, settings, headers, credentials, why.take(HOW_LENGTH), how)
+        return Proposal(
+            type, name, address, description, settings, headers, credentials, why.take(HOW_LENGTH), how,
+            pluginType = plugin?.id, pluginLabel = plugin?.label,
+        )
     }
+
+    /**
+     * The kind of connection a loaded plugin brings that [said] names: its id
+     * (`key/name`), or its own name or label where only one plugin has it.
+     */
+    private fun pluginKind(said: String): io.mszymanski.orknux.server.plugin.PluginConnectionTypeView {
+        val all = pluginKinds.all()
+        all.firstOrNull { it.id.equals(said, ignoreCase = true) }?.let { return it }
+        val named = all.filter { it.name.equals(said, ignoreCase = true) || it.label.equals(said, ignoreCase = true) }
+        return when (named.size) {
+            1 -> named.single()
+            0 -> throw Refused("$said is not a kind of connection; the kinds are ${kinds()}")
+            else -> throw Refused("More than one plugin has a kind called $said; name it by its id: ${named.joinToString(", ") { it.id }}")
+        }
+    }
+
+    /** Every kind that can be offered here: the built-in ones, then the loaded plugins' by id. */
+    private fun kinds(): String = (
+        ConnectionType.entries.map { it.name } + pluginKinds.all().map { if (it.label == it.id) it.id else "${it.id} (${it.label})" }
+    ).joinToString(", ")
 
     /** One setting's value, written as text and checked against what the form would take. */
     private fun setting(key: String, value: JsonNode): String {
@@ -354,12 +401,18 @@ class ConnectionOffers(
         if (input.workspaceId != request.workspaceId) {
             throw ConnectionOfferInvalidException("The connection is made in the workspace the offer was made in")
         }
-        val created = integrations.createWorkspaceConnection(input)
+        // An interface that predates plugins' kinds on the card sends none, and would make the plain HTTP connection
+        // the plugin then refuses.
+        val offered = Proposal.of(InteractionItems.decode(request.items))
+        val created = integrations.createWorkspaceConnection(
+            if (input.pluginType == null && offered?.pluginType != null) input.copy(pluginType = offered.pluginType) else input,
+        )
 
         val agent = request.subjectId?.let { agents.findByIdOrNull(it) }
         val granted = agent != null && mayGrant(agent)
         if (agent != null && granted && created.id !in agent.connections) {
             // What it is about to stop being: a grant is a change to the agent like any save on its page.
+            val wasRevisionId = frames.currentRevisionId(agent.id)
             revisions.saved(agent)
             agent.connections.add(created.id)
             val was = agent.lastModifiedAt
@@ -367,7 +420,7 @@ class ConnectionOffers(
             agent.lastModifiedBy = by
             agents.save(agent)
             // The conversation keeps its frame, and is told of the grant in its next turn; see GrantRequestTools.accept.
-            frames.absorb(request.llmSessionId, agent.id, was, agent.lastModifiedAt)
+            frames.absorb(request.llmSessionId, agent.id, was, agent.lastModifiedAt, wasRevisionId)
             auditRecorder.record(
                 agent.workspaceId,
                 WorkspaceAuditCategory.AGENT,
@@ -380,7 +433,7 @@ class ConnectionOffers(
             request.llmSessionId,
             SessionEventKind.ANSWER,
             buildString {
-                append("$by created the connection you offered: ${created.name} (${created.type.name}, id ${created.id}).")
+                append("$by created the connection you offered: ${created.name} (${created.pluginType ?: created.type.name}, id ${created.id}).")
                 if (granted) {
                     append(" It is granted to you: where a tool takes a connection, pass id ${created.id}")
                     if (created.agentHttpPaths) {
@@ -501,6 +554,7 @@ class ConnectionOffers(
         private val ADDRESSED = setOf(ConnectionType.HTTP, ConnectionType.SMTP, ConnectionType.IMAP, ConnectionType.SMPP)
 
         private const val ITEM_TYPE = "type"
+        private const val ITEM_PLUGIN_TYPE = "pluginType"
         private const val ITEM_NAME = "name"
         private const val ITEM_ADDRESS = "address"
         private const val ITEM_DESCRIPTION = "description"
@@ -556,6 +610,8 @@ class ConnectionOffers(
         /** Whether [text] holds something written the way a credential is. */
         fun looksLikeSecret(text: String): Boolean = SECRET_SHAPES.any { it.containsMatchIn(text) }
 
+        private fun withArticle(kind: String): String = if (kind.first().lowercaseChar() in "aeiou") "an $kind" else "a $kind"
+
         /** What a kind is called in a sentence. */
         fun label(type: ConnectionType): String = when (type) {
             ConnectionType.HTTP -> "HTTP endpoint"
@@ -578,7 +634,7 @@ class ConnectionOffers(
             fun encoded(value: String) = URLEncoder.encode(value, StandardCharsets.UTF_8).replace("+", "%20")
             val query = listOfNotNull(
                 "connection" to "new",
-                "type" to proposal.type.name,
+                "type" to (proposal.pluginType ?: proposal.type.name),
                 "name" to proposal.name,
                 proposal.address?.let { "url" to it },
                 proposal.description?.let { "description" to it },
@@ -600,9 +656,11 @@ class ConnectionOffers(
                 ToolParameterSpec(
                     name = TYPE,
                     description = "The kind of connection: HTTP (an API or any HTTP endpoint), SLACK, SMTP (sending " +
-                        "mail), IMAP (reading a mailbox), SMPP (text messages), REDDIT or TEAMS.",
+                        "mail), IMAP (reading a mailbox), SMPP (text messages), REDDIT or TEAMS - or a kind a loaded " +
+                        "plugin brings, by its id (plugin/kind). Where a plugin's tool needs the connection, offer " +
+                        "the plugin's own kind: its tools refuse a plain HTTP one. A kind there is none of is " +
+                        "answered with the ones there are.",
                     required = true,
-                    schema = mapOf("type" to "string", "enum" to ConnectionType.entries.map { it.name }),
                 ),
                 ToolParameterSpec(name = NAME, description = "A name for it, such as \"GitHub\"; the person may change it.", required = true),
                 ToolParameterSpec(
@@ -617,7 +675,7 @@ class ConnectionOffers(
                         "BEARER_TOKEN, BASIC; BEARER_TOKEN where a credential is named), httpPaths (true lets you call " +
                         "it at a path through the HTTP tools), httpMethods (such as [\"GET\"]). SMTP and SMPP: port, " +
                         "security (NONE, STARTTLS, TLS), username, from. IMAP: port, security, username, folder. " +
-                        "REDDIT: clientId. TEAMS: clientId, tenantId.",
+                        "REDDIT: clientId. TEAMS: clientId, tenantId. A plugin's kind: HTTP's, and the fields it declares.",
                     schema = mapOf("type" to "object"),
                 ),
                 ToolParameterSpec(
@@ -681,6 +739,9 @@ data class ConnectionOfferView(
     val mayGrant: Boolean,
     val integrationsUrl: String,
     val connectionId: Long?,
+    /** The plugin's kind it is made as, as `key/name`, and what the plugin calls it; null for a built-in kind. */
+    val pluginType: String? = null,
+    val pluginLabel: String? = null,
 )
 
 /** The card's half: the offer read off its request, and Create. */
@@ -716,6 +777,8 @@ class ConnectionOfferAPI(
             integrationsUrl = ConnectionOffers.integrationsPath(row.workspaceId, proposal),
             connectionId = row.chosen?.takeIf { it.startsWith(ConnectionOffers.CREATED) }
                 ?.removePrefix(ConnectionOffers.CREATED)?.toLongOrNull(),
+            pluginType = proposal.pluginType,
+            pluginLabel = proposal.pluginLabel,
         )
     }
 

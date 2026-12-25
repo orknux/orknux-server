@@ -516,6 +516,8 @@ class AgentAPI(
         val carriedOver = effort != null && effort == effortWas && agent.modelId != previousModel
         agent.reasoningEffort = when {
             effort == null -> null
+            // Untouched, it is kept: the model's list may have changed since, and that is no reason to refuse a new name (#149).
+            effort == effortWas && !carriedOver -> effort
             carriedOver -> agent.modelId?.let { runCatching { models.heldReasoningEffort(it, effort) }.getOrNull() }
             else -> agent.modelId?.let { models.heldReasoningEffort(it, effort) } ?: effort
         }
@@ -1320,6 +1322,7 @@ class AgentAPI(
         )
         if (held?.mark == mark) return view
 
+        val wasRevisionId = frames.currentRevisionId(agent.id)
         revisions.saved(agent)
         if (mark == null) {
             agent.recipeMarks.removeIf { it.boxRef == box.id && it.recipeId == recipeId }
@@ -1332,7 +1335,7 @@ class AgentAPI(
         agent.lastModifiedAt = OffsetDateTime.now()
         agent.lastModifiedBy = currentUser()
         agents.save(agent)
-        frames.absorbEverywhere(agent.id, was, agent.lastModifiedAt)
+        frames.absorbEverywhere(agent.id, was, agent.lastModifiedAt, wasRevisionId)
         auditRecorder.record(
             agent.workspaceId,
             WorkspaceAuditCategory.AGENT,

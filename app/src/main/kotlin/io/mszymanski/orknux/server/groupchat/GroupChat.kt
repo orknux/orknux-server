@@ -164,11 +164,48 @@ class GroupChatMember(
 
     @Column(name = "read_at")
     var readAt: OffsetDateTime? = null,
+
+    /**
+     * Where a person's threads begin to count, as a place in the channel: a
+     * reply there or after it is new to them until they open its thread
+     * ([GroupChatThreadRead]). V787. Replies from before they joined, and from
+     * before this was kept, are not.
+     */
+    @Column(name = "threads_from", nullable = false)
+    val threadsFrom: Int = 0,
 ) {
     /** The newest message read, by its place in the thread, or null where none is known to be. */
     val readThrough: Int?
         get() = readIndex ?: if (userId != null && seen > 0) seen - 1 else null
 }
+
+/**
+ * How far one person has read one thread of a channel. Beside
+ * [GroupChatMember.readIndex] and not in it: that covers the channel, and
+ * looking at the channel is not opening a thread. No row where they never
+ * opened it.
+ */
+@Entity
+@Table(name = "group_chat_thread_read")
+class GroupChatThreadRead(
+    @Id
+    @GeneratedValue(strategy = GenerationType.IDENTITY)
+    val id: Long? = null,
+
+    @Column(name = "group_chat_id", nullable = false)
+    val groupChatId: Long,
+
+    @Column(name = "user_id", nullable = false, length = 120)
+    val userId: String,
+
+    /** The place of the message that opened the thread. */
+    @Column(name = "root_index", nullable = false)
+    val rootIndex: Int,
+
+    /** The place of the newest message of it they have read. */
+    @Column(name = "read_index", nullable = false)
+    var readIndex: Int,
+)
 
 /**
  * Who said one message of a group chat's thread.
@@ -426,6 +463,14 @@ interface GroupChatRepository : JpaRepository<GroupChat, Long> {
     )
     fun of(workspaceId: Long, userId: String): List<GroupChat>
 
+    /** The channels the agent [agentId] is in, in one workspace, most recently spoken in first. */
+    @Query(
+        "select g from GroupChat g where g.workspaceId = :workspaceId and g.directPair is null and exists " +
+            "(select m.id from GroupChatMember m where m.groupChatId = g.id and m.agentId = :agentId) " +
+            "order by coalesce(g.lastMessageAt, g.createdAt) desc, g.id desc",
+    )
+    fun ofAgent(workspaceId: Long, agentId: Long): List<GroupChat>
+
     /** The direct conversations [userId] is one of the two people in and has not hidden, most recently spoken in first. */
     @Query(
         "select g from GroupChat g where g.workspaceId = :workspaceId and g.directPair is not null and exists " +
@@ -449,6 +494,11 @@ interface GroupChatMemberRepository : JpaRepository<GroupChatMember, Long> {
 
     /** Every channel or conversation [userId] is in, whatever its workspace. */
     fun findByUserId(userId: String): List<GroupChatMember>
+}
+
+interface GroupChatThreadReadRepository : JpaRepository<GroupChatThreadRead, Long> {
+    fun findByGroupChatIdAndUserIdOrderByRootIndexAsc(groupChatId: Long, userId: String): List<GroupChatThreadRead>
+    fun findByGroupChatIdAndUserIdAndRootIndex(groupChatId: Long, userId: String, rootIndex: Int): GroupChatThreadRead?
 }
 
 interface GroupChatNoticeRepository : JpaRepository<GroupChatNotice, Long> {

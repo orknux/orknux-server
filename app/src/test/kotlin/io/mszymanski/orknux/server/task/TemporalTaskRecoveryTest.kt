@@ -112,6 +112,183 @@ class TemporalTaskRecoveryTest {
         assertThat(turns.taken).describedAs("the lost turn and the one after it").isEqualTo(2)
     }
 
+    /**
+     * A turn that outlives the step timeout is not run twice. Task 88 on
+     * 2026-12-22: Temporal wrote its turn off at the timeout, the workflow took
+     * the turn again, and the first copy - still inside a model call - went on
+     * beside the second for half an hour, past two Stops. Here the first turn
+     * would hang on for ten seconds against a one-second timeout: it has to be
+     * hung up, and the turn taken again must not begin until it has ended.
+     * Issue #129.
+     */
+    @Test
+    fun `a turn past the step timeout is hung up and the next begins only once it has ended`() {
+        val hangups = TaskHangups { 30L }
+        val running = java.util.concurrent.atomic.AtomicInteger()
+        val most = java.util.concurrent.atomic.AtomicInteger()
+        val taken = java.util.concurrent.atomic.AtomicInteger()
+        val firstHungUp = java.util.concurrent.atomic.AtomicBoolean()
+        val loop = org.mockito.Mockito.mock(TaskLoop::class.java)
+        org.mockito.Mockito.`when`(loop.advance(TASK)).thenAnswer {
+            val turn = taken.incrementAndGet()
+            val hangup = hangups.open(TASK)
+            most.accumulateAndGet(running.incrementAndGet(), ::maxOf)
+            try {
+                if (turn == 1) {
+                    // A model call that does not come back by itself; only a hang-up ends it.
+                    val until = System.nanoTime() + java.time.Duration.ofSeconds(10).toNanos()
+                    while (!hangup.hungUp && System.nanoTime() < until) Thread.sleep(20)
+                    firstHungUp.set(hangup.hungUp)
+                    TaskTurn.Working
+                } else {
+                    TaskTurn.Over
+                }
+            } finally {
+                running.decrementAndGet()
+                hangups.close(TASK, hangup)
+            }
+        }
+        val recovery = object : io.mszymanski.orknux.workflow.execution.StepRecovery {
+            override fun stepHeartbeatSeconds(): Long = 0
+            override fun stepTimeoutSeconds(): Long = 1
+            override fun restartAttempts(): Int = 1
+        }
+        val worker = environment.newWorker(QUEUE)
+        val engine = TemporalTaskEngine(
+            client = environment.workflowClient,
+            temporal = TemporalProperties(taskQueue = QUEUE),
+            properties = TaskProperties(),
+            activities = TaskActivitiesImpl(loop, recovery, hangups),
+            recovery = recovery,
+        )
+        engine.register(worker)
+        environment.start()
+
+        engine.begin(TASK)
+        environment.workflowClient
+            .newUntypedWorkflowStub(TemporalTaskEngine.temporalWorkflowId(TASK))
+            .getResult(Void::class.java)
+
+        assertThat(firstHungUp.get()).describedAs("the turn past its timeout was hung up").isTrue()
+        assertThat(most.get()).describedAs("turns of the task running at once").isEqualTo(1)
+        assertThat(taken.get()).describedAs("the turn written off and the one after it").isEqualTo(2)
+        // The turn taken again says so in the task's log.
+        org.mockito.Mockito.verify(loop, org.mockito.Mockito.times(1)).retried(TASK, TaskWorkflowImpl.RETRIED_TIMEOUT)
+    }
+
+    /**
+     * The timeout can run out while a turn is still preparing its prompt,
+     * before its rounds listen for a hang-up. The activity holds the task from
+     * its first line, so the turn taken again still waits for it, and the late
+     * turn finds itself hung up as soon as its rounds begin. ChatGPT's review
+     * of #129.
+     */
+    @Test
+    fun `a turn still preparing when its time runs out is waited for too`() {
+        val hangups = TaskHangups { 30L }
+        val running = java.util.concurrent.atomic.AtomicInteger()
+        val most = java.util.concurrent.atomic.AtomicInteger()
+        val taken = java.util.concurrent.atomic.AtomicInteger()
+        val lateFoundHungUp = java.util.concurrent.atomic.AtomicBoolean()
+        val loop = org.mockito.Mockito.mock(TaskLoop::class.java)
+        org.mockito.Mockito.`when`(loop.advance(TASK)).thenAnswer {
+            val turn = taken.incrementAndGet()
+            most.accumulateAndGet(running.incrementAndGet(), ::maxOf)
+            try {
+                // Preparing: deaf to any hang-up, past the one-second timeout.
+                if (turn == 1) Thread.sleep(2_500)
+                val hangup = hangups.open(TASK)
+                try {
+                    if (turn == 1) {
+                        lateFoundHungUp.set(hangup.hungUp)
+                        TaskTurn.Working
+                    } else {
+                        TaskTurn.Over
+                    }
+                } finally {
+                    hangups.close(TASK, hangup)
+                }
+            } finally {
+                running.decrementAndGet()
+            }
+        }
+        val recovery = object : io.mszymanski.orknux.workflow.execution.StepRecovery {
+            override fun stepHeartbeatSeconds(): Long = 0
+            override fun stepTimeoutSeconds(): Long = 1
+            override fun restartAttempts(): Int = 1
+        }
+        val worker = environment.newWorker(QUEUE)
+        val engine = TemporalTaskEngine(
+            client = environment.workflowClient,
+            temporal = TemporalProperties(taskQueue = QUEUE),
+            properties = TaskProperties(),
+            activities = TaskActivitiesImpl(loop, recovery, hangups),
+            recovery = recovery,
+        )
+        engine.register(worker)
+        environment.start()
+
+        engine.begin(TASK)
+        environment.workflowClient
+            .newUntypedWorkflowStub(TemporalTaskEngine.temporalWorkflowId(TASK))
+            .getResult(Void::class.java)
+
+        assertThat(lateFoundHungUp.get()).describedAs("the late turn's rounds began hung up").isTrue()
+        assertThat(most.get()).describedAs("turns of the task running at once").isEqualTo(1)
+        assertThat(taken.get()).isEqualTo(2)
+    }
+
+    /** Only the turn's own time running out is a timeout; a missed heartbeat is a worker lost. ChatGPT's review of #129. */
+    @Test
+    fun `a missed heartbeat is not called a timeout`() {
+        fun timedOut(type: io.temporal.api.enums.v1.TimeoutType) = io.temporal.failure.TimeoutFailure("timed out", null, type)
+
+        assertThat(TaskWorkflowImpl.retriedAfter(timedOut(io.temporal.api.enums.v1.TimeoutType.TIMEOUT_TYPE_START_TO_CLOSE)))
+            .isEqualTo(TaskWorkflowImpl.RETRIED_TIMEOUT)
+        assertThat(TaskWorkflowImpl.retriedAfter(timedOut(io.temporal.api.enums.v1.TimeoutType.TIMEOUT_TYPE_HEARTBEAT)))
+            .isEqualTo(TaskWorkflowImpl.RETRIED_FAILURE)
+        assertThat(TaskWorkflowImpl.retriedAfter(timedOut(io.temporal.api.enums.v1.TimeoutType.TIMEOUT_TYPE_SCHEDULE_TO_CLOSE)))
+            .isEqualTo(TaskWorkflowImpl.RETRIED_FAILURE)
+        assertThat(TaskWorkflowImpl.retriedAfter(IllegalStateException("gone"))).isEqualTo(TaskWorkflowImpl.RETRIED_FAILURE)
+        assertThat(TaskWorkflowImpl.retriedAfter(null)).isEqualTo(TaskWorkflowImpl.RETRIED_FAILURE)
+    }
+
+    /** A turn that failed rather than ran out of time is noted as that, not as a timeout. ChatGPT's review of #129. */
+    @Test
+    fun `a turn taken again after a failure says it failed, not that it timed out`() {
+        val hangups = TaskHangups { 30L }
+        val taken = java.util.concurrent.atomic.AtomicInteger()
+        val loop = org.mockito.Mockito.mock(TaskLoop::class.java)
+        org.mockito.Mockito.`when`(loop.advance(TASK)).thenAnswer {
+            if (taken.incrementAndGet() == 1) throw IllegalStateException("the model provider went away")
+            TaskTurn.Over
+        }
+        val recovery = object : io.mszymanski.orknux.workflow.execution.StepRecovery {
+            override fun stepHeartbeatSeconds(): Long = 0
+            override fun stepTimeoutSeconds(): Long = 30
+            override fun restartAttempts(): Int = 1
+        }
+        val worker = environment.newWorker(QUEUE)
+        val engine = TemporalTaskEngine(
+            client = environment.workflowClient,
+            temporal = TemporalProperties(taskQueue = QUEUE),
+            properties = TaskProperties(),
+            activities = TaskActivitiesImpl(loop, recovery, hangups),
+            recovery = recovery,
+        )
+        engine.register(worker)
+        environment.start()
+
+        engine.begin(TASK)
+        environment.workflowClient
+            .newUntypedWorkflowStub(TemporalTaskEngine.temporalWorkflowId(TASK))
+            .getResult(Void::class.java)
+
+        assertThat(taken.get()).isEqualTo(2)
+        org.mockito.Mockito.verify(loop, org.mockito.Mockito.times(1)).retried(TASK, TaskWorkflowImpl.RETRIED_FAILURE)
+        org.mockito.Mockito.verify(loop, org.mockito.Mockito.never()).retried(TASK, TaskWorkflowImpl.RETRIED_TIMEOUT)
+    }
+
     /** Fails the first turn the way a worker that died does, and ends on the second. */
     private class LosesFirstTurn : TaskActivities {
         var taken = 0

@@ -304,6 +304,7 @@ internal val MODEL_FIELDS: List<FileField<LlmModel, *>> = listOf(
     FileField("maxOutput", { it.maxOutput }, { m, v -> m.maxOutput = v }, WHOLE_OR_NULL),
     FileField("parallelToolCalls", { it.parallelToolCalls }, { m, v -> m.parallelToolCalls = v }, YES_NO_OR_NULL),
     FileField("reasoningEffort", { it.reasoningEffort }, { m, v -> m.reasoningEffort = v }, TEXT_OR_NULL),
+    FileField("reasoningLevels", { it.reasoningLevelsText }, { m, v -> m.reasoningLevelsText = v }, TEXT_OR_NULL),
     FileField("temperature", { it.temperature }, { m, v -> m.temperature = v }, NUMBER_OR_NULL),
     FileField("topP", { it.topP }, { m, v -> m.topP = v }, NUMBER_OR_NULL),
     FileField("topK", { it.topK }, { m, v -> m.topK = v }, WHOLE_OR_NULL),

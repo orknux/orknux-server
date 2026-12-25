@@ -396,6 +396,7 @@ class AgentConversation(
         agent: Agent,
         modelId: Long,
         stamp: Long,
+        revisionId: Long,
         start: Carrying,
         lent: List<ToolSpec>,
         briefedTurns: List<ChatTurn>,
@@ -427,6 +428,7 @@ class AgentConversation(
             agentId = agent.id ?: -1L,
             modelId = modelId,
             agentStamp = stamp,
+            agentRevisionId = revisionId,
             system = system,
             tools = array,
             hunting = start.hunting,
@@ -772,21 +774,23 @@ class AgentConversation(
          * conversation counts as unedited, and is said instead.
          */
         val stamp = io.mszymanski.orknux.server.llm.SessionFrames.stampOf(agent.lastModifiedAt)
+        val revisionId = permissions.currentRevisionId(agent.id)
         val held0 = into?.let { frames.read(it) }?.takeIf { it.agentId == (agent.id ?: -1L) && it.modelId == modelId }
         /*
          * Or edited since only in what it holds - a tool, a connection, a model
          * to create agents with - from its page or anywhere else: the frame is
-         * kept, its stamp moved, and the change said in one notice with the
-         * rest of what changed. See [PermissionChanges].
+         * kept, its stamp and revision moved, and the change said in one notice
+         * with the rest of what changed. See [PermissionChanges].
          */
-        val regranted = held0?.takeIf { it.agentStamp != stamp }?.let { permissions.since(agent, it.agentStamp) }
+        val unchanged = held0 != null && held0.agentStamp == stamp && held0.agentRevisionId == revisionId
+        val regranted = held0?.takeIf { !unchanged }?.let { permissions.since(agent, it.agentStamp, it.agentRevisionId) }
         val kept0 = when {
             held0 == null -> null
-            held0.agentStamp == stamp -> held0
-            regranted != null -> held0.copy(agentStamp = stamp).also { moved -> into?.let { frames.write(it, moved) } }
+            unchanged -> held0
+            regranted != null -> held0.copy(agentStamp = stamp, agentRevisionId = revisionId).also { moved -> into?.let { frames.write(it, moved) } }
             else -> null
         }
-        var frame = kept0 ?: framed(agent, modelId, stamp, start, lent, briefedTurns, found, heldNow, loading)
+        var frame = kept0 ?: framed(agent, modelId, stamp, revisionId, start, lent, briefedTurns, found, heldNow, loading)
             .also { made -> into?.let { frames.write(it, made) } }
         /*
          * What was loaded in earlier turns joins the array now, at the start of

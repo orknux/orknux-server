@@ -428,7 +428,7 @@ allows, the variable is ignored and the default applies.
 | `ORKNUX_TUNING_GOAL_REVIEW_CHARS` | How much of a goal's work its reviewer reads, in characters. | `20000` |
 | `ORKNUX_TUNING_EMBEDDED_SKILLS_CHARACTERS` | How much of the skills marked Embedded one agent's system turn holds, in characters. | `20000` |
 | `ORKNUX_TUNING_GROUP_CHAT_AGENT_REPLIES` | How many times agents in a group chat may answer each other, in times. | `3` |
-| `ORKNUX_TUNING_GROUP_CHAT_ACK_SECONDS` | How long an agent works in a group chat before it is said to be on it, in seconds. | `8` |
+| `ORKNUX_TUNING_GROUP_CHAT_ACK_SECONDS` | How long an agent works in a group chat before it is said to be on it, in seconds; `0` says nothing. | `0` |
 | `ORKNUX_TUNING_GROUP_CHAT_CONTEXT_MESSAGES` | How much of a group chat an agent reads, in items. | `60` |
 | `ORKNUX_TUNING_GROUP_CHAT_FOLLOW_WAITING` | How far a page following a group chat may fall behind, in items. | `5000` |
 | `ORKNUX_TUNING_AGENT_WAIT_LONGEST_SECONDS` | The longest agent_wait may wait, in seconds. | `300` |
@@ -598,6 +598,7 @@ allows, the variable is ignored and the default applies.
 | `ORKNUX_TUNING_TASK_MODEL_RETRIES` | How many times a task tries its model again after it could not be reached, in times; 0 ends the task at the first. | `6` |
 | `ORKNUX_TUNING_TASK_REPEAT_LIMIT` | How many identical plain-text turns without tool use, notes or human messages pause a task, in times; 0 disables the guard. | `3` |
 | `ORKNUX_TUNING_TASK_MODEL_RETRY_LONGEST_SECONDS` | The longest a task waits before trying its model again, in seconds. | `300` |
+| `ORKNUX_TUNING_TASK_TURN_HANDOVER_SECONDS` | How long a task's turn taken again waits for the one it replaces to stop, in seconds. | `60` |
 | `ORKNUX_TUNING_TASKS_AT_ONCE` | How many tasks may be taking a turn at once, in items; 0 is no limit beyond Agent turns at once. A task past it waits as Queued. | `0` |
 | `ORKNUX_TUNING_BOX_OPEN_WAIT_SECONDS` | How long opening a box session waits in line for a full box before the agent is told to try later, in seconds; 0 never waits. Keep it under `ORKNUX_TEMPORAL_STEP_TIMEOUT_SECONDS`. | `1200` |
 | `ORKNUX_TUNING_BOX_OPEN_RETRY_SECONDS` | How often a full box is asked again for a session by whoever is first in line, in seconds. | `5` |
