@@ -610,7 +610,7 @@ class TaskBoxSessions(
               fi
               if [ -n "${'$'}worktree" ] && [ "${'$'}worktree" != "none" ]; then
                 git -C "${'$'}target" fetch "${'$'}bundle" "refs/orknux-handover/worktree:refs/orknux-handover/worktree" >/dev/null 2>&1
-                git -C "${'$'}target" checkout "${'$'}worktree" -- . >/dev/null 2>&1
+                git -C "${'$'}target" checkout --no-overlay "${'$'}worktree" -- . >/dev/null 2>&1
                 if [ -n "${'$'}head" ] && [ "${'$'}head" != "none" ]; then
                   git -C "${'$'}target" reset --mixed HEAD >/dev/null 2>&1
                 fi

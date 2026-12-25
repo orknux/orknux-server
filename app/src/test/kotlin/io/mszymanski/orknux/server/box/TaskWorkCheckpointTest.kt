@@ -369,9 +369,11 @@ class TaskWorkCheckpointTest(
                     git config user.name "Test" &&
                     git checkout -b fix/restart &&
                     echo "checkpointed-work" > work.txt &&
-                    git add work.txt &&
+                    echo "remove-me" > obsolete.txt &&
+                    git add work.txt obsolete.txt &&
                     git commit -m "mid-task commit" &&
                     git remote add origin "$bare" &&
+                    rm obsolete.txt &&
                     echo "uncommitted-edit" >> work.txt &&
                     printf 'untracked-note\n' > extra.txt &&
                     printf '\211PNG\r\n\032\n\000\001\002\377bin' > pic.bin &&
@@ -468,6 +470,7 @@ class TaskWorkCheckpointTest(
                     printf 'HEAD=%s\n' "$(git rev-parse HEAD)"
                     printf 'WORK=%s\n' "$(tr '\n' '|' < work.txt)"
                     printf 'EXTRA=%s\n' "$(cat extra.txt)"
+                    printf 'OBSOLETE_EXISTS=%s\n' "$([ -e obsolete.txt ] && echo yes || echo no)"
                     printf 'BIN_HEX=%s\n' "$(od -An -tx1 -v pic.bin | tr -d ' \n')"
                 """.trimIndent(),
             ),
@@ -477,6 +480,7 @@ class TaskWorkCheckpointTest(
         assertThat(out).contains("HEAD=$expectedSha")
         assertThat(out).contains("WORK=checkpointed-work|uncommitted-edit|")
         assertThat(out).contains("EXTRA=untracked-note")
+        assertThat(out).contains("OBSOLETE_EXISTS=no")
         assertThat(out).contains("BIN_HEX=89504e470d0a1a0a000102ff62696e")
 
         // Opening another box session does NOT duplicate automatic restoration for the same checkpoint.
