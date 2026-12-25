@@ -86,6 +86,8 @@ type Query {
     myNotifications(limit: Int): [Notification!]!
     "How many are waiting, which is all the bell needs to know."
     myNotificationCount: Int!
+    "Authoritative unread counts by category across every workspace you can see, without the 50-item feed cap (#96)."
+    myNotificationCounts: NotificationCounts!
     "What an issue can be assigned to here: people, agents and models together."
     issueAssignees(workspaceId: ID!, search: String): [Assignee!]!
     """
@@ -10813,6 +10815,17 @@ enum NotificationKind {
     TASK_FINISHED
     "An agent told the person it works for something, with notify_person; `says` is the message and `link` its conversation."
     NOTE
+}
+
+"Authoritative unread notification counts by category across all visible workspaces (#96)."
+type NotificationCounts {
+    total: Int!
+    chatMentions: Int!
+    "Standalone unread channel/direct messages across all visible workspaces (excluding already-read messages whose mention notification is still unread)."
+    chatMessages: Int!
+    "Distinct union of unread channel/direct messages and unread chat mention notifications across all visible workspaces."
+    chatMessagesOrMentions: Int!
+    issuesAndTasks: Int!
 }
 
 """
