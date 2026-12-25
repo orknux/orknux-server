@@ -184,11 +184,17 @@ class TaskAPI(
      * this application is the same check asked once.
      */
     @MutationMapping
-    @Transactional
     fun startIssueTask(@Argument issueId: Long): TaskView {
-        val issue = issues.findByIdOrNull(issueId) ?: throw IssueNotFoundException(issueId)
-        access.requireVisible(issue.workspaceId)
-        return describe(fromIssues.start(issue, whoever()))
+        val who = whoever()
+        return service.withIssueLock(issueId) {
+            requireNotNull(
+                writing.execute {
+                    val issue = issues.findByIdOrNull(issueId) ?: throw IssueNotFoundException(issueId)
+                    access.requireVisible(issue.workspaceId)
+                    describe(fromIssues.start(issue, who))
+                },
+            )
+        }
     }
 
     /**

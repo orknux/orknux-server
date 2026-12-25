@@ -44,7 +44,7 @@ class CrossEntryTaskDedupTest(
     @Autowired val agents: AgentRepository,
     @Autowired val issues: IssueRepository,
     @Autowired val tasks: TaskRepository,
-    @Autowired val starter: IssueTaskStarter,
+    @Autowired val taskApi: TaskAPI,
     @Autowired val tools: OrknuxTools,
     @Autowired val mapper: ObjectMapper,
 ) {
@@ -104,8 +104,9 @@ class CrossEntryTaskDedupTest(
     }
 
     @Test
-    fun `simultaneous IssueTaskStarter and orknux_start_task start exactly one task`() {
+    fun `simultaneous startIssueTask mutation and orknux_start_task start exactly one task`() {
         val (wsId, agent, issue) = seedIssue()
+        val issueId = requireNotNull(issue.id)
         val scope = OrknuxScope(workspaceId = wsId, mayWrite = true, actor = "alice")
         val args = mapper.writeValueAsString(
             mapOf(
@@ -125,7 +126,7 @@ class CrossEntryTaskDedupTest(
                     asAdmin {
                         ready.countDown()
                         go.await(5, TimeUnit.SECONDS)
-                        runCatching { starter.start(issue, "alice") }
+                        runCatching { taskApi.startIssueTask(issueId) }
                     }
                 },
             )
