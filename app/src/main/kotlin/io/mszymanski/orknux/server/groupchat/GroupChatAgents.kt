@@ -598,9 +598,15 @@ class GroupChatAgents(
         val said = synchronized(turn) {
             if (turn.finished) return null
             turn.posted = true
-            chats.sayAsAgent(groupId, agent, text, replyTo = turn.asked, inThread = turn.under).also { hub.post(groupId, "message", GroupChatMessageView.of(it)) }
+            chats.sayAsAgent(groupId, agent, text, replyTo = turn.asked, inThread = turn.under).also { said ->
+                // Told before it is drawn, as in [told].
+                try {
+                    chats.group(groupId)?.let { chats.notifyGroupMention(it, said) }
+                } finally {
+                    hub.post(groupId, "message", GroupChatMessageView.of(said))
+                }
+            }
         }
-        chats.group(groupId)?.let { chats.notifyGroupMention(it, said) }
         heard(groupId, said)
         return said
     }
@@ -614,7 +620,17 @@ class GroupChatAgents(
 
     /** What an agent said, on every open page, to the people it concerns, and to the agents it names. */
     private fun told(groupId: Long, said: GroupSaid) {
-        hub.post(groupId, "message", GroupChatMessageView.of(said))
+        // The people first and the pages after: a page clears the notifications of what it shows as it shows it (#128).
+        try {
+            tell(groupId, said)
+        } finally {
+            hub.post(groupId, "message", GroupChatMessageView.of(said))
+        }
+        heard(groupId, said)
+    }
+
+    /** The people [said] concerns, told in their bell and wherever else they chose. */
+    private fun tell(groupId: Long, said: GroupSaid) {
         // An agent that writes @all or @online notifies the people it reaches, as a person's does.
         chats.group(groupId)?.let {
             chats.notifyMentioned(it, said)
@@ -625,7 +641,6 @@ class GroupChatAgents(
             chats.notifyGroupMention(it, said)
             chats.notifyThread(it, said)
         }
-        heard(groupId, said)
     }
 
     /**

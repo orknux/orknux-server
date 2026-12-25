@@ -390,14 +390,21 @@ class GroupChatAPI(
         val group = chats.requireMember(id)
         val said = chats.sayAsPerson(id, chats.currentUser(), text, replyTo = replyTo, attachmentIds = attachmentIds.orEmpty(), inThread = parentIndex)
         val view = GroupChatMessageView.of(said)
-        hub.post(id, "message", view)
-        // The author of what was quoted is told as a mention tells; an agent among them is woken by heard().
-        chats.notifyQuoted(group, said)
-        // @all and @online: each person reached is told as a direct mention tells them; agents only where the channel says.
-        chats.notifyGroupMention(group, said)
-        chats.notifyMentioned(group, said)
-        // A reply in a thread: those who wrote in it are told the conversation went on.
-        chats.notifyThread(group, said)
+        /*
+         * Told before the message is drawn anywhere: a page clears the notifications of what it shows, once, the
+         * moment it shows it - and one written after that stayed unread for good. Issue #128.
+         */
+        try {
+            // The author of what was quoted is told as a mention tells; an agent among them is woken by heard().
+            chats.notifyQuoted(group, said)
+            // @all and @online: each person reached is told as a direct mention tells them; agents only where the channel says.
+            chats.notifyGroupMention(group, said)
+            chats.notifyMentioned(group, said)
+            // A reply in a thread: those who wrote in it are told the conversation went on.
+            chats.notifyThread(group, said)
+        } finally {
+            hub.post(id, "message", view)
+        }
         answering.heard(id, said)
         return view
     }

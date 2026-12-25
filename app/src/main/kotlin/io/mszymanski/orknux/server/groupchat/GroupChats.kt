@@ -940,7 +940,8 @@ class GroupChats(
 
     /** The group chat read up to now by [user]. */
     fun markRead(group: GroupChat, user: String) {
-        val member = members.findByGroupChatIdAndUserId(requireNotNull(group.id), user) ?: return
+        val groupId = requireNotNull(group.id)
+        val member = members.findByGroupChatIdAndUserId(groupId, user) ?: return
         val length = history.findByConversationId(group.conversationId).size
         if (member.seen != length) {
             member.seen = length

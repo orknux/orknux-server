@@ -337,6 +337,7 @@ jobs:
         # that container reaches it: Docker's own bridge.
         env:
           ORKNUX_STUB_HOST: 172.17.0.1
+          ORKNUX_DISPOSABLE_DB: '1'
         run: node scripts/suite/run.mjs --ci --jobs 2
 
       # Reports matter most when the job failed, which is when the step above

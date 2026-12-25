@@ -38,6 +38,8 @@ have failed.
 
 ### 🐛 Fixed
 
+- A notification is cleared once its person has seen what caused it: the message in a channel, the reply in its thread, the issue or its comment. They stayed in the bell until all were marked read. A channel in front of somebody in one window no longer sends a desktop notice from another.
+- Boards: a card can be dropped at any height of a column, not only right below its last card; the sideways scrollbar is at the very bottom of the window, where it no longer covers a card; and the card that is open no longer looks like a selected one.
 - Dictation keeps to one language: it wrote words of another language into a sentence, and cut words at the ends of its pieces, because each piece was too short to tell the language by. Pieces are longer now and end in a pause.
 - **Tables in a narrow window:** a table whose columns do not fit now scrolls sideways inside its own card at any window width. Between about 900 and 1300 pixels Admin → Boxes had no box names to press and its Edit was cut off, and Models, Triggers, Actions, Sessions and others lost their last columns.
 - **A message and an agent's calls drawn twice in a chat:** something said in voice mode while the page was already showing an answer being written, or sent just as the server started a turn, had the page read that turn twice. It was stored, and reached the agent, once.

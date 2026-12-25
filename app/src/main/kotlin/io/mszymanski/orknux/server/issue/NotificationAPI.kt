@@ -11,6 +11,9 @@ import org.springframework.security.core.context.SecurityContextHolder
 import org.springframework.data.repository.findByIdOrNull
 import org.springframework.stereotype.Controller
 import org.springframework.transaction.annotation.Transactional
+import java.time.Duration
+import java.time.Instant
+import java.util.concurrent.ConcurrentHashMap
 
 /**
  * What has happened that concerns whoever is reading, across every workspace
@@ -157,11 +160,83 @@ class NotificationAPI(
         return true
     }
 
+    /** Marks unread notifications for a viewed issue, task, or seen channel messages as read (#85, #128). */
+    @MutationMapping
+    @Transactional
+    fun readMyNotificationsFor(
+        @Argument workspaceId: Long,
+        @Argument issueNumber: Int?,
+        @Argument taskId: Long?,
+        @Argument groupChatId: Long?,
+        @Argument upToIndex: Int?,
+        @Argument messageIndices: List<Int>?,
+        @Argument seenCommentIds: List<Long>?,
+    ): Int {
+        val me = whoever() ?: return 0
+        if (workspaces.findByIdOrNull(workspaceId)?.let { access.canSee(it) } != true) return 0
+        var cleared = 0
+        if (issueNumber != null) cleared += desk.markIssueSeen(workspaceId, me, issueNumber, seenCommentIds?.toSet())
+        if (taskId != null) cleared += desk.markTaskSeen(workspaceId, me, taskId)
+        if (groupChatId != null) {
+            cleared += when {
+                messageIndices != null -> desk.markChannelMessagesSeen(workspaceId, me, groupChatId, messageIndices)
+                upToIndex != null -> desk.markChannelSeen(workspaceId, me, groupChatId, upToIndex)
+                else -> 0
+            }
+        }
+        return cleared
+    }
+
+    /** Records or clears active focus on [groupChatId] for a specific [clientId] of the signed-in user so one client leaving never cancels another focused client (#85). */
+    @MutationMapping
+    fun setMyChannelFocus(
+        @Argument groupChatId: Long,
+        @Argument focused: Boolean,
+        @Argument clientId: String?,
+    ): Boolean {
+        val me = whoever()?.lowercase() ?: return false
+        val key = clientId?.trim()?.takeIf { it.isNotEmpty() } ?: "default"
+        val byChannel = focusedChannels.computeIfAbsent(me) { ConcurrentHashMap() }
+        byChannel.compute(groupChatId) { _, existing ->
+            if (focused) {
+                val clients = existing ?: ConcurrentHashMap()
+                clients[key] = Instant.now()
+                clients
+            } else {
+                existing?.remove(key)
+                if (existing == null || existing.isEmpty()) null else existing
+            }
+        }
+        return true
+    }
+
+    /** Channel IDs currently focused on any active client of the signed-in user (#85). */
+    @QueryMapping
+    fun myFocusedChannels(): List<Long> {
+        val me = whoever()?.lowercase() ?: return emptyList()
+        val byChannel = focusedChannels[me] ?: return emptyList()
+        val cutoff = Instant.now().minus(FOCUS_TTL)
+        val active = mutableListOf<Long>()
+        for (channelId in byChannel.keys) {
+            val remaining = byChannel.computeIfPresent(channelId) { _, clients ->
+                clients.entries.removeIf { it.value.isBefore(cutoff) }
+                if (clients.isEmpty()) null else clients
+            }
+            if (remaining != null) {
+                active.add(channelId)
+            }
+        }
+        return active
+    }
+
     private fun whoever(): String? = SecurityContextHolder.getContext().authentication?.name
 
     private companion object {
         /** A bell is not a list to page through; past this, open the tracker. */
         const val MANY = 50
+        /** How long a focused-channel heartbeat remains valid before expiring if a tab closes abruptly. */
+        val FOCUS_TTL: Duration = Duration.ofSeconds(30)
+        private val focusedChannels = ConcurrentHashMap<String, ConcurrentHashMap<Long, ConcurrentHashMap<String, Instant>>>()
     }
 }
 
