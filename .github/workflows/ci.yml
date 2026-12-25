@@ -24,6 +24,23 @@ env:
   IMAGE_NAME_ONE: orknux-one
 
 jobs:
+  # Fast collision & hygiene gate (#109): fails in seconds on duplicate
+  # OrknuxTools names, colliding Flyway migration numbers, duplicate test class
+  # names, stray committed screenshots, or unresolved conflict markers before
+  # spending minutes compiling and running both database suites.
+  preflight:
+    name: Preflight collision guard
+    runs-on: ubuntu-latest
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Run collision guard and its regression tests
+        run: |
+          python3 scripts/ci-guard.py
+          python3 scripts/test-ci-guard.py
+          bash -n scripts/box-preflight.sh
+
   # Both engines, side by side.
   #
   # There are two databases and until now CI ran one of them. The other is the
@@ -41,6 +58,7 @@ jobs:
   build:
     name: Build and test (${{ matrix.engine }})
     runs-on: ubuntu-latest
+    needs: preflight
 
     strategy:
       fail-fast: false

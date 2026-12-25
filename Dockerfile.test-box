@@ -1,0 +1,35 @@
+# syntax=docker/dockerfile:1
+
+# Pre-baked dev/test box image for agent tasks and local verification (#109).
+#
+# Tasks repeatedly burned turns discovering missing git, curl, DejaVu fonts,
+# fontconfig, Node/npm, or an uninitialized orknux-ui submodule. This image
+# bakes the full server + UI build and test toolchain and verifies it at build
+# time via box-preflight.
+FROM maven:3.9-eclipse-temurin-25
+
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends \
+        ca-certificates \
+        curl \
+        fontconfig \
+        fonts-dejavu-core \
+        git \
+        gnupg \
+        python3 \
+    && mkdir -p /etc/apt/keyrings \
+    && curl -fsSL https://deb.nodesource.com/gpgkey/nodesource-repo.gpg.key \
+        | gpg --dearmor -o /etc/apt/keyrings/nodesource.gpg \
+    && echo "deb [signed-by=/etc/apt/keyrings/nodesource.gpg] https://deb.nodesource.com/node_22.x nodistro main" \
+        > /etc/apt/sources.list.d/nodesource.list \
+    && apt-get update \
+    && apt-get install -y --no-install-recommends nodejs \
+    && fc-cache -f \
+    && rm -rf /var/lib/apt/lists/*
+
+COPY scripts/box-preflight.sh /usr/local/bin/box-preflight
+RUN sed -i 's/\r$//' /usr/local/bin/box-preflight \
+    && chmod +x /usr/local/bin/box-preflight \
+    && /usr/local/bin/box-preflight --with-ui
+
+WORKDIR /workspace
