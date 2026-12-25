@@ -59,8 +59,8 @@ class GroupChatAuthorAtOnceTest(
         chats.sayAsPerson(id, "alice", "hello")
 
         assertThat(between).hasSize(1)
-        // Either nothing is there yet, or all of it is.
-        assertThat(between.single()).allSatisfy { said -> assertThat(said.userId).isEqualTo("alice") }
+        // Because history.saveAll joins the enclosing transaction (#90), nothing is visible until it commits.
+        assertThat(between.single()).isEmpty()
         assertThat(chats.thread(groups.findById(id).get()).map { it.userId to it.content }).containsExactly("alice" to "hello")
     }
 }

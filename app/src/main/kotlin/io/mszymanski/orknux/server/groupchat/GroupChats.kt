@@ -861,12 +861,11 @@ class GroupChats(
                     val message = if (userId != null) UserMessage(text) else AssistantMessage(text)
                     val now = OffsetDateTime.now()
                     /*
-                     * Who said it is written before what was said. The message store has a transaction manager of its
-                     * own and commits on the connection it is handed, so what was written before it is there the
-                     * instant the message is, and what is written after it is not: a reader in between got a message
-                     * that nobody had said.
+                     * Who said it and what was said commit together in this transaction: [ChatMemoryConfig] wires
+                     * the message store onto the application's transaction manager so `history.saveAll` joins
+                     * `writing` instead of committing early on its own connection. Issue #90.
                      */
-                    val line = lines.saveAndFlush(
+                    val line = lines.save(
                         answered ?: GroupChatLine(
                             groupChatId = groupId, messageIndex = thread.size, userId = userId, agentId = agentId,
                             authorName = name.take(TITLE_LENGTH), saidAt = now,
