@@ -105,6 +105,8 @@ class BoxTools(
     private val holders: BoxHolders,
     /** What a session is given to push with; see [BoxGitProxy]. */
     private val gitProxy: BoxGitProxy,
+    /** The embedded local box, so dead sessions from a previous server run are reconciled immediately. */
+    private val local: LocalBox,
 ) {
 
     /** Offered while the agent holds any box label. */
@@ -598,6 +600,11 @@ class BoxTools(
         )
     }
 
+    private fun localHolds(row: BoxSession): Boolean {
+        val since = local.runningSince() ?: return false
+        return !since.truncatedTo(java.time.temporal.ChronoUnit.SECONDS).isAfter(row.createdAt)
+    }
+
     private fun listSessions(agent: Agent, args: JsonNode, sessionId: Long?): String {
         val conversation = sessionId ?: throw Refused("This call has no conversation, so it has no box sessions")
         val closed = args.bool("include_closed") ?: false
@@ -606,6 +613,10 @@ class BoxTools(
         return answer(
             mapOf(
                 "sessions" to rows.mapNotNull { row ->
+                    if (row.open && ((row.boxKind == BoxKind.LOCAL && !localHolds(row)) || boxes.byId(row.boxRef) == null)) {
+                        remember(row, "stopped")
+                        return@mapNotNull if (closed) described(row, null) else null
+                    }
                     val live = try {
                         clientFor(agent, row).session(row.remoteSessionId)
                     } catch (failed: BoxCallException) {
@@ -714,12 +725,30 @@ class BoxTools(
             }
         }
         touch(held)
-        holders.branchSeen(held.row, held.client, command ?: argv?.joinToString(" "), request.cwd)
+        val commandLine = command ?: argv?.joinToString(" ")
+        holders.branchSeen(held.row, held.client, commandLine, request.cwd)
+        val pushVerification = verifyGitPush(held.row, held.client, commandLine, request.cwd, ran)
         // The names the command was given, so a model reads the one that is set rather than guessing its case.
         val given = handed.named.sorted()
         return answer(
             executed(held.row, ran) +
                 (if (given.isEmpty()) emptyMap() else mapOf("environment" to given)) +
+                (
+                    if (pushVerification == null) {
+                        emptyMap()
+                    } else {
+                        buildMap {
+                            put("pushVerification", pushVerification)
+                            if (pushVerification["verified"] == false) {
+                                put(
+                                    "warning",
+                                    "git push exited 0 but remote verification failed (${pushVerification["reason"]}). " +
+                                        "Do not treat or report this push as succeeded.",
+                                )
+                            }
+                        }
+                    }
+                    ) +
                 (
                     if (!stop.happened) {
                         emptyMap()
@@ -1432,9 +1461,89 @@ class BoxTools(
     private fun remember(row: BoxSession, status: String) {
         row.status = status
         if (status !in OPEN_STATUSES && row.closedAt == null) row.closedAt = OffsetDateTime.now()
-        if (status !in OPEN_STATUSES) history.forget(row)
+        if (status !in OPEN_STATUSES) {
+            exposed.closed(row)
+            history.forget(row)
+            holders.forget(row)
+        }
         row.lastUsedAt = OffsetDateTime.now()
         sessions.save(row)
+    }
+
+    /**
+     * After a `git push` that exited 0, verifies both that stdout/stderr did not
+     * contain a fatal auth/push rejection error and that the remote actually
+     * advertises the expected local HEAD commit SHA (issue #107).
+     */
+    private fun verifyGitPush(
+        row: BoxSession,
+        client: BoxClient,
+        commandLine: String?,
+        cwd: String?,
+        ran: ExecutionDto,
+    ): Map<String, Any?>? {
+        if (commandLine == null || !GIT_PUSH_PATTERN.containsMatchIn(commandLine)) return null
+        if (ran.status == "running" || ran.status == "timed_out" || ran.exitCode != 0) return null
+        val combined = buildString {
+            ran.stdout?.let { append(it).append('\n') }
+            ran.stderr?.let { append(it) }
+        }
+        val errorMatch = GIT_PUSH_ERROR_PATTERN.find(combined)
+        if (errorMatch != null) {
+            return mapOf(
+                "verified" to false,
+                "reason" to "git push exited 0 but printed an error (${errorMatch.value.trim()})",
+            )
+        }
+        val check = runCatching {
+            client.execute(
+                row.remoteSessionId,
+                ExecuteRequest(
+                    argv = listOf("sh", "-c", GIT_PUSH_VERIFY_SCRIPT),
+                    cwd = cwd,
+                    env = mapOf("GIT_TERMINAL_PROMPT" to "0"),
+                    timeoutSeconds = 15L,
+                    wait = true,
+                    waitSeconds = 15L,
+                    maxOutputBytes = 16_384,
+                ),
+            )
+        }.getOrNull() ?: return mapOf(
+            "verified" to false,
+            "reason" to "could not run remote SHA verification after git push",
+        )
+        val fields = check.stdout.orEmpty().lines()
+            .mapNotNull { line ->
+                val idx = line.indexOf('=')
+                if (idx <= 0) null else line.substring(0, idx).trim() to line.substring(idx + 1).trim()
+            }
+            .toMap()
+        val head = fields["head"].orEmpty()
+        val branch = fields["branch"].orEmpty()
+        val remote = fields["remote"].orEmpty()
+        val remoteSha = fields["remote_sha"].orEmpty()
+        if (head.isEmpty() || branch.isEmpty()) {
+            return mapOf(
+                "verified" to false,
+                "reason" to "could not resolve local git HEAD/branch for push verification (exit=${check.exitCode})",
+            )
+        }
+        if (remoteSha == head) {
+            return mapOf(
+                "verified" to true,
+                "commit" to head,
+                "branch" to branch,
+                "remote" to remote,
+            )
+        }
+        return mapOf(
+            "verified" to false,
+            "commit" to head,
+            "branch" to branch,
+            "remote" to remote,
+            "remoteCommit" to remoteSha.ifEmpty { null },
+            "reason" to "expected commit $head on $remote/$branch, but remote has ${remoteSha.ifEmpty { "nothing" }}",
+        )
     }
 
     private fun described(row: BoxSession, live: SessionDto?): Map<String, Any?> = buildMap {
@@ -1623,6 +1732,32 @@ class BoxTools(
 
         /** A mode orkbox's write takes; anything else a runtime reports is not handed back to it. */
         private val MODE = Regex("[0-7]{3,4}")
+
+        /** Matches a shell invocation containing `git ... push` so exit-0 pushes are verified against the remote. */
+        private val GIT_PUSH_PATTERN = Regex("""(^|[;&|\s])git(\s+-[^\s]+(\s+[^\s]+)?)*\s+push(\s|$)""")
+
+        /** Fatal git push / authentication failure markers that must never be treated as push success even on exit 0. */
+        private val GIT_PUSH_ERROR_PATTERN = Regex(
+            """(?i)(fatal:|authentication failed|could not read from remote repository|permission denied|!\s*\[(?:remote )?rejected\]|failed to push some refs|error:\s*failed to push)""",
+        )
+
+        /** Resolves HEAD, branch, remote, and remote ref SHA without prompting for credentials. */
+        private val GIT_PUSH_VERIFY_SCRIPT = """
+            head=${'$'}(git rev-parse HEAD 2>/dev/null || true)
+            branch=${'$'}(git symbolic-ref --short -q HEAD 2>/dev/null || true)
+            remote=""
+            if [ -n "${'$'}branch" ]; then
+              remote=${'$'}(git config "branch.${'$'}branch.remote" 2>/dev/null || true)
+            fi
+            if [ -z "${'$'}remote" ]; then
+              remote="origin"
+            fi
+            remote_sha=""
+            if [ -n "${'$'}branch" ]; then
+              remote_sha=${'$'}(GIT_TERMINAL_PROMPT=0 git ls-remote --heads "${'$'}remote" "${'$'}branch" 2>/dev/null | awk 'NR==1 {print ${'$'}1}')
+            fi
+            printf 'head=%s\nbranch=%s\nremote=%s\nremote_sha=%s\n' "${'$'}head" "${'$'}branch" "${'$'}remote" "${'$'}remote_sha"
+        """.trimIndent()
 
         /** What orkbox waits for at most, whatever it is asked. */
         const val MOST_WAIT_SECONDS = 3600L

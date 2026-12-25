@@ -4,6 +4,7 @@ import io.mszymanski.orknux.orkbox.model.ExecuteRequest
 import io.mszymanski.orknux.orkbox.model.SessionDto
 import io.mszymanski.orknux.orkbox.model.UpdateSessionRequest
 import io.mszymanski.orknux.server.llm.SessionFamily
+import io.mszymanski.orknux.server.llm.TemporaryFiles
 import io.mszymanski.orknux.server.task.Task
 import io.mszymanski.orknux.server.tuning.Tunable
 import io.mszymanski.orknux.server.tuning.Tuning
@@ -55,6 +56,7 @@ class TaskBoxSessions(
     private val holders: BoxHolders,
     private val tuning: Tuning,
     private val audit: WorkspaceAuditRecorder,
+    private val temporaryFiles: TemporaryFiles,
 ) {
 
     /**
@@ -102,6 +104,7 @@ class TaskBoxSessions(
             return null
         }
         val work = look(client, row)
+        val handover = if (!work.pushed && work.behind.isNotEmpty()) captureHandover(task, client, row, work.behind) else null
         val grace = Duration.ofSeconds(tuning[Tunable.BOX_UNPUSHED_KEPT_SECONDS].toLong())
         if (work.pushed || grace.isZero) {
             sessionLog.recordQuietly(row, client)
@@ -115,9 +118,14 @@ class TaskBoxSessions(
                     (if (work.pushed) "" else ", with work that was not pushed"),
                 TASK,
             )
-            return if (work.pushed) "$name was closed: ${work.said}." else "$name was closed and ${work.said} - that work is gone."
+            return when {
+                work.pushed -> "$name was closed: ${work.said}."
+                handover != null -> "$name was closed and ${work.said}; saved recoverable $handover."
+                else -> "$name was closed and ${work.said} - no handover artifact could be saved, so that work is gone."
+            }
         }
-        return "$name ${kept(client, row, live, grace)}: ${work.said}. Fetch or push that work before then."
+        val savedNote = handover?.let { " Saved recoverable $it." } ?: " Warning: no handover artifact could be saved."
+        return "$name ${kept(client, row, live, grace)}: ${work.said}.$savedNote Fetch or push that work before then."
     }
 
     /**
@@ -166,13 +174,19 @@ class TaskBoxSessions(
         if (ran.exitCode != 0 || END !in lines) {
             return Work(false, "whether its work was pushed could not be looked at (the look ${ran.exitCode?.let { "exited $it" } ?: "did not finish"})")
         }
-        val clones = lines.filter { it.startsWith("$MARK\t") }.map { it.split('\t') }.filter { it.size == 5 }.map {
-            Clone(it[1], it[2], it[3].trim().toIntOrNull() ?: 0, it[4].trim().toIntOrNull() ?: 0)
+        val clones = lines.filter { it.startsWith("$MARK\t") }.map { it.split('\t') }.filter { it.size >= 5 }.map {
+            Clone(
+                dir = it[1],
+                branch = it[2],
+                changed = it[3].trim().toIntOrNull() ?: 0,
+                ahead = it[4].trim().toIntOrNull() ?: 0,
+                head = it.getOrNull(5)?.trim().orEmpty(),
+            )
         }
-        if (clones.isEmpty()) return Work(true, "it held no git clone")
+        if (clones.isEmpty()) return Work(true, "it held no git clone", emptyList())
         val behind = clones.filter { it.changed > 0 || it.ahead > 0 }
         if (behind.isEmpty()) {
-            return Work(true, "its work was pushed (" + clones.joinToString(", ") { it.named } + ")")
+            return Work(true, "its work was pushed (" + clones.joinToString(", ") { it.named } + ")", emptyList())
         }
         return Work(
             false,
@@ -182,13 +196,71 @@ class TaskBoxSessions(
                     clone.changed.takeIf { it > 0 }?.let { "$it file${if (it == 1) "" else "s"} not committed" },
                 ).joinToString(", ")
             } + ")",
+            behind,
         )
     }
 
-    private class Work(val pushed: Boolean, val said: String)
+    /**
+     * Captures unpushed commits and uncommitted diffs from [behind] into a
+     * recoverable patch artifact stored on the task's session before box cleanup
+     * (issue #107). Returns a human-readable descriptor with the kept file key,
+     * or null when nothing could be persisted.
+     */
+    private fun captureHandover(task: Task, client: BoxClient, row: BoxSession, behind: List<Clone>): String? {
+        val conversation = task.sessionId ?: return null
+        val ran = try {
+            client.execute(
+                row.remoteSessionId,
+                ExecuteRequest(
+                    argv = listOf("sh", "-c", HANDOVER_SCRIPT),
+                    timeoutSeconds = LOOK_SECONDS,
+                    wait = true,
+                    waitSeconds = LOOK_SECONDS,
+                    maxOutputBytes = HANDOVER_BYTES,
+                ),
+            )
+        } catch (failed: BoxCallException) {
+            log.warn("Could not capture handover patch from box session {} of task {}", row.id, task.id, failed)
+            return null
+        }
+        val body = ran.stdout.orEmpty().trim()
+        if (body.isEmpty()) return null
+        val header = buildString {
+            append("# Orknux task #${task.id} handover checkpoint (box session ${row.id} on ${row.boxName})\n")
+            behind.forEach { clone ->
+                append("# clone=${clone.dir} branch=${clone.branch} head=${clone.head.ifEmpty { "none" }} ahead=${clone.ahead} changed=${clone.changed}\n")
+            }
+            append('\n')
+            append(body)
+            append('\n')
+        }
+        val bytes = header.toByteArray(Charsets.UTF_8)
+        return try {
+            val kept = temporaryFiles.keep(
+                sessionId = conversation,
+                workspaceId = task.workspaceId,
+                filename = "task-${task.id}-box-${row.id}-handover.patch",
+                declared = "text/plain",
+                input = bytes.inputStream(),
+                size = bytes.size.toLong(),
+                seconds = null,
+                by = TASK,
+            )
+            "handover artifact ${kept.key} (${kept.file.filename}, ${kept.file.size} bytes)"
+        } catch (failed: Exception) {
+            log.warn("Could not persist handover artifact for task {} box session {}", task.id, row.id, failed)
+            null
+        }
+    }
 
-    private class Clone(val dir: String, val branch: String, val changed: Int, val ahead: Int) {
-        val named: String get() = if (dir == ".") "branch $branch" else "$dir on branch $branch"
+    private class Work(val pushed: Boolean, val said: String, val behind: List<Clone> = emptyList())
+
+    private class Clone(val dir: String, val branch: String, val changed: Int, val ahead: Int, val head: String = "") {
+        val named: String
+            get() {
+                val sha = head.takeIf { it.isNotEmpty() && it != "none" }?.let { "@${it.take(8)}" }.orEmpty()
+                return if (dir == ".") "branch $branch$sha" else "$dir on branch $branch$sha"
+            }
     }
 
     companion object {
@@ -200,13 +272,14 @@ class TaskBoxSessions(
         private const val END = "orknux-work-end"
         private const val LOOK_SECONDS = 30L
         private const val LOOK_BYTES = 65_536
+        private const val HANDOVER_BYTES = 512 * 1024
         private val CLOCK: DateTimeFormatter = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm")
 
         /**
          * One line per clone - the workspace root and each directory under it:
-         * where, its branch, files changed, commits on a branch no remote has.
-         * The last line says the look ran to its end, so a shell that stopped
-         * half way is not read as "nothing to push".
+         * where, its branch, files changed, commits on a branch no remote has,
+         * and HEAD SHA. The last line says the look ran to its end, so a shell
+         * that stopped half way is not read as "nothing to push".
          */
         private val SCRIPT = """
             for d in . */; do
@@ -217,10 +290,36 @@ class TaskBoxSessions(
                 b=${'$'}(git symbolic-ref --short -q HEAD 2>/dev/null) || b=detached
                 c=${'$'}(git status --porcelain 2>/dev/null | wc -l)
                 a=${'$'}(git log --branches --not --remotes --oneline 2>/dev/null | wc -l)
-                printf '$MARK\t%s\t%s\t%s\t%s\n' "${'$'}d" "${'$'}b" "${'$'}c" "${'$'}a"
+                h=${'$'}(git rev-parse HEAD 2>/dev/null || echo none)
+                printf '$MARK\t%s\t%s\t%s\t%s\t%s\n' "${'$'}d" "${'$'}b" "${'$'}c" "${'$'}a" "${'$'}h"
               )
             done
             printf '$END\n'
+        """.trimIndent()
+
+        /** Emits unpushed commits (git format-patch) and uncommitted diffs (git diff HEAD) for recovery. */
+        private val HANDOVER_SCRIPT = """
+            for d in . */; do
+              d="${'$'}{d%/}"
+              [ -e "${'$'}d/.git" ] || continue
+              (
+                cd "${'$'}d" 2>/dev/null || exit 0
+                c=${'$'}(git status --porcelain 2>/dev/null | wc -l)
+                a=${'$'}(git log --branches --not --remotes --oneline 2>/dev/null | wc -l)
+                [ "${'$'}c" -gt 0 ] || [ "${'$'}a" -gt 0 ] || exit 0
+                b=${'$'}(git symbolic-ref --short -q HEAD 2>/dev/null) || b=detached
+                h=${'$'}(git rev-parse HEAD 2>/dev/null || echo none)
+                printf '=== %s (branch %s, HEAD %s) ===\n' "${'$'}d" "${'$'}b" "${'$'}h"
+                if [ "${'$'}a" -gt 0 ]; then
+                  git format-patch --stdout --branches --not --remotes 2>/dev/null || git log --branches --not --remotes -p 2>/dev/null || true
+                fi
+                if [ "${'$'}c" -gt 0 ]; then
+                  printf '--- uncommitted changes ---\n'
+                  git status --short 2>/dev/null || true
+                  git diff HEAD 2>/dev/null || git diff 2>/dev/null || true
+                fi
+              )
+            done
         """.trimIndent()
     }
 }
