@@ -19,6 +19,7 @@ have failed.
 
 ### ✨ Added
 
+- **The desktop apps open the windows you had:** after a restart or an update every window comes back on its monitor, at its size, with its tabs, its splits and the page in each. A monitor that is gone or smaller now gets its windows whole on one that is there. They are kept for the server and the person signed in, and as you go, so a crash or a restart of Windows loses nothing older than a second. A window you close while others are open stays closed. The first start of this version still opens one window, as nothing was kept before it.
 - **Dictate a message in a channel:** the microphone a chat has is now in a channel's message box and in a thread's. The words appear in the box while you speak, in a chat too, where they used to come only after the recording; you read them and press Send. The transcription model is asked about once a second while somebody speaks, which counts where it is paid by use. It is there where the workspace has a transcription model.
 - **Boxes from an agent's tools:** `orknux_boxes` lists the boxes with the address each is called at and, for one that cannot be reached, why - refused, timed out, its token refused; `orknux_test_box` calls an address as a box; `orknux_update_box` moves a box to another port or path on the same host. Administrators only; the token is never answered, never sent to another host, and `orknux_update_box` starts switched off on every agent.
 

@@ -5,7 +5,7 @@
 function copyableUrl(tab) {
   if (!tab || tab.splash) return null;
   if (typeof tab.contents?.isDestroyed === 'function' && tab.contents.isDestroyed()) return null;
-  const url = typeof tab.contents?.getURL === 'function' ? tab.contents.getURL() : '';
+  const url = tab.later ?? (typeof tab.contents?.getURL === 'function' ? tab.contents.getURL() : '');
   return /^https?:\/\//i.test(url) ? url : null;
 }
 
