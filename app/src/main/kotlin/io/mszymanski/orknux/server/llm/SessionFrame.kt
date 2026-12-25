@@ -187,21 +187,28 @@ class SessionFrames(
             .onFailure { log.warn("The frame of session {} could not be dropped", session, it) }
     }
 
+    /** Highest recorded revision id for [agentId] right now, or 0 when none exists yet (#118). */
+    fun currentRevisionId(agentId: Long?): Long =
+        if (agentId == null) 0L else revisions.latestId(ComponentRevisionKind.AGENT, agentId) ?: 0L
+
     /**
      * Takes an edit of the agent made from inside [session] into its frame - a
      * grant a person accepted in the conversation - so the next turn keeps the
      * frame and says what changed rather than making it again: the grant is the
      * conversation's own doing, and reading the whole of it again for one is
      * what the frame is for not doing. Only where the frame was of the agent as
-     * it stood before the grant: one edited elsewhere meanwhile is still made again.
+     * it stood before the grant (both stamp and revision id match): one edited
+     * elsewhere meanwhile — even within the same second — is still made again (#118).
      */
-    fun absorb(session: Long?, agentId: Long?, was: OffsetDateTime, stamp: OffsetDateTime) {
+    fun absorb(session: Long?, agentId: Long?, was: OffsetDateTime, stamp: OffsetDateTime, wasRevisionId: Long) {
         if (session == null || agentId == null) return
         runCatching {
             writing.executeWithoutResult {
-                frames.findByIdOrNull(session)?.takeIf { it.agentId == agentId && it.agentStamp == stampOf(was) }?.let { row ->
+                frames.findByIdOrNull(session)?.takeIf {
+                    it.agentId == agentId && it.agentStamp == stampOf(was) && it.agentRevisionId == wasRevisionId
+                }?.let { row ->
                     row.agentStamp = stampOf(stamp)
-                    row.agentRevisionId = revisions.latestId(ComponentRevisionKind.AGENT, agentId) ?: 0L
+                    row.agentRevisionId = currentRevisionId(agentId)
                     frames.save(row)
                 }
             }
@@ -216,18 +223,21 @@ class SessionFrames(
      * and appended as a message ([io.mszymanski.orknux.server.chat.ConversationFrame]),
      * so a mark set while a long conversation runs costs one message there
      * rather than the whole prompt read again. A frame of the agent as it was
-     * edited before that, elsewhere, is still made again.
+     * edited before that, elsewhere — even within the same second — is still
+     * made again (#118).
      */
-    fun absorbEverywhere(agentId: Long?, was: OffsetDateTime, stamp: OffsetDateTime) {
+    fun absorbEverywhere(agentId: Long?, was: OffsetDateTime, stamp: OffsetDateTime, wasRevisionId: Long) {
         if (agentId == null) return
         runCatching {
             writing.executeWithoutResult {
-                val latest = revisions.latestId(ComponentRevisionKind.AGENT, agentId) ?: 0L
-                frames.findByAgentIdAndAgentStamp(agentId, stampOf(was)).forEach { row ->
-                    row.agentStamp = stampOf(stamp)
-                    row.agentRevisionId = latest
-                    frames.save(row)
-                }
+                val latest = currentRevisionId(agentId)
+                frames.findByAgentIdAndAgentStamp(agentId, stampOf(was))
+                    .filter { it.agentRevisionId == wasRevisionId }
+                    .forEach { row ->
+                        row.agentStamp = stampOf(stamp)
+                        row.agentRevisionId = latest
+                        frames.save(row)
+                    }
             }
         }.onFailure { log.warn("A change to agent {} could not be taken into its frames", agentId, it) }
     }

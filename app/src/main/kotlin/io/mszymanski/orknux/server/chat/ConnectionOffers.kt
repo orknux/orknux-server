@@ -360,6 +360,7 @@ class ConnectionOffers(
         val granted = agent != null && mayGrant(agent)
         if (agent != null && granted && created.id !in agent.connections) {
             // What it is about to stop being: a grant is a change to the agent like any save on its page.
+            val wasRevisionId = frames.currentRevisionId(agent.id)
             revisions.saved(agent)
             agent.connections.add(created.id)
             val was = agent.lastModifiedAt
@@ -367,7 +368,7 @@ class ConnectionOffers(
             agent.lastModifiedBy = by
             agents.save(agent)
             // The conversation keeps its frame, and is told of the grant in its next turn; see GrantRequestTools.accept.
-            frames.absorb(request.llmSessionId, agent.id, was, agent.lastModifiedAt)
+            frames.absorb(request.llmSessionId, agent.id, was, agent.lastModifiedAt, wasRevisionId)
             auditRecorder.record(
                 agent.workspaceId,
                 WorkspaceAuditCategory.AGENT,

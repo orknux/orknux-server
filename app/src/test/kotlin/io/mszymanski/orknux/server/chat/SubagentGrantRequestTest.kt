@@ -14,6 +14,8 @@ import io.mszymanski.orknux.server.interaction.InteractionRequestRepository
 import io.mszymanski.orknux.server.llm.LlmSessionEventRepository
 import io.mszymanski.orknux.server.llm.LlmSessionRecorder
 import io.mszymanski.orknux.server.llm.SessionEventRepository
+import io.mszymanski.orknux.server.llm.SessionFrames
+import io.mszymanski.orknux.server.revision.ComponentRevisionRecorder
 import io.mszymanski.orknux.server.revision.ComponentRevisionRepository
 import io.mszymanski.orknux.server.workspace.Workspace
 import io.mszymanski.orknux.server.workspace.WorkspaceAuditRepository
@@ -37,6 +39,8 @@ import tools.jackson.databind.ObjectMapper
 import java.net.InetAddress
 import java.net.InetSocketAddress
 import java.nio.charset.StandardCharsets
+import java.time.OffsetDateTime
+import java.time.ZoneOffset
 import java.util.concurrent.CopyOnWriteArrayList
 
 /**
@@ -68,6 +72,8 @@ class SubagentGrantRequestTest(
     @Autowired val mapper: ObjectMapper,
     @Autowired val chats: ChatSessionRepository,
     @Autowired val permissions: PermissionChanges,
+    @Autowired val frames: SessionFrames,
+    @Autowired val revisionRecorder: ComponentRevisionRecorder,
 ) {
 
     private var workspaceId = 0L
@@ -246,18 +252,20 @@ class SubagentGrantRequestTest(
         val stub = graphQlTester.document(
             """mutation { createModel(input: { providerId: $providerId, name: "Haiku", modelId: "stub", kind: CHAT }) { id } }""",
         ).execute().path("createModel.id").entity(Long::class.java).get()
+        val sameSec = OffsetDateTime.of(2026, 12, 25, 1, 0, 0, 0, ZoneOffset.UTC)
         val builder = graphQlTester.document(
             """mutation { createAgent(input: { workspaceId: $workspaceId, name: "Builder", type: LLM }) { id } }""",
         ).execute().path("createAgent.id").entity(Long::class.java).get()
+        // Pin createAgent and updateAgent(modelId) into the exact same epoch second deterministically (#118).
+        agents.save(agents.findByIdOrNull(builder)!!.apply { lastModifiedAt = sameSec.plusNanos(100_000_000) })
         graphQlTester.document("""mutation { updateAgent(id: $builder, input: { name: "Builder", modelId: $stub }) { id } }""").execute()
+        agents.save(agents.findByIdOrNull(builder)!!.apply { lastModifiedAt = sameSec.plusNanos(200_000_000) })
         val chatId = graphQlTester.document(
             """mutation { startChat(input: { workspaceId: $workspaceId, title: "Helpers" }) { id } }""",
         ).execute().path("startChat.id").entity(Long::class.java).get()
         graphQlTester.document("""mutation { chooseChatAgent(id: $chatId, agentId: $builder) { agentId } }""").execute()
 
         send(chatId, "hello")
-        // The frame's stamp is in seconds: the save has to land in a later one to be an edit at all.
-        Thread.sleep(1_100)
         // Keep modelId intact so this is strictly a permissions-only save (omitting modelId clears it and rebuilds the frame).
         graphQlTester.document(
             """mutation { updateAgent(id: $builder, input: { name: "Builder", modelId: $stub, creatableModelIds: [$stub], agentIds: [${reviewer.id}] }) { id } }""",
@@ -279,7 +287,6 @@ class SubagentGrantRequestTest(
             .doesNotContain("Removed")
 
         // A save that also changes a non-permission field (clearing modelId) must still rebuild the frame (#118).
-        Thread.sleep(1_100)
         graphQlTester.document(
             """mutation { updateAgent(id: $builder, input: { name: "Builder", creatableModelIds: [$stub], agentIds: [${reviewer.id}] }) { id } }""",
         ).execute().errors().verify()
@@ -292,6 +299,7 @@ class SubagentGrantRequestTest(
 
     @Test
     fun `an instruction edit in the same second after framing followed by a permissions edit still rebuilds the frame`() {
+        val sameSec = OffsetDateTime.of(2026, 12, 25, 2, 0, 0, 0, ZoneOffset.UTC)
         val providerId = graphQlTester.document(
             """mutation { createModelProvider(input: {
                  workspaceId: $workspaceId, name: "Stub2", endpoint: "${serve()}", secret: "sk-test"
@@ -306,19 +314,21 @@ class SubagentGrantRequestTest(
         graphQlTester.document(
             """mutation { updateAgent(id: $builder, input: { name: "BuilderPrompt", modelId: $stub, systemPrompt: "OLD_INSTRUCTIONS_MARKER" }) { id } }""",
         ).execute().errors().verify()
+        // Pin state A to sameSec + 100ms before framing Turn 1.
+        agents.save(agents.findByIdOrNull(builder)!!.apply { lastModifiedAt = sameSec.plusNanos(100_000_000) })
         val chatId = graphQlTester.document(
             """mutation { startChat(input: { workspaceId: $workspaceId, title: "PromptEdit" }) { id } }""",
         ).execute().path("startChat.id").entity(Long::class.java).get()
         graphQlTester.document("""mutation { chooseChatAgent(id: $chatId, agentId: $builder) { agentId } }""").execute()
 
-        // Turn 1 frames the conversation on state A (OLD_INSTRUCTIONS_MARKER).
+        // Turn 1 frames the conversation on state A (OLD_INSTRUCTIONS_MARKER, sameSec).
         send(chatId, "turn one")
-        // Immediately (within the same epoch second) edit systemPrompt to state B (NEW_INSTRUCTIONS_MARKER).
+        // Edit systemPrompt to state B (displaces A with savedAt = sameSec + 100ms) and pin B to sameSec + 200ms.
         graphQlTester.document(
             """mutation { updateAgent(id: $builder, input: { name: "BuilderPrompt", modelId: $stub, systemPrompt: "NEW_INSTRUCTIONS_MARKER" }) { id } }""",
         ).execute().errors().verify()
-        // In the next second, apply a permissions-only edit to state C.
-        Thread.sleep(1_100)
+        agents.save(agents.findByIdOrNull(builder)!!.apply { lastModifiedAt = sameSec.plusNanos(200_000_000) })
+        // Permissions-only edit to state C (displaces B with savedAt = sameSec + 200ms, same second as A!).
         graphQlTester.document(
             """mutation { updateAgent(id: $builder, input: { name: "BuilderPrompt", modelId: $stub, systemPrompt: "NEW_INSTRUCTIONS_MARKER", creatableModelIds: [$stub] }) { id } }""",
         ).execute().errors().verify()
@@ -332,6 +342,57 @@ class SubagentGrantRequestTest(
         assertThat(second.first().path("content").asString())
             .contains("NEW_INSTRUCTIONS_MARKER")
             .doesNotContain("OLD_INSTRUCTIONS_MARKER")
+    }
+
+    @Test
+    fun `absorbEverywhere does not advance a frame across a same-second instruction edit`() {
+        val sameSec = OffsetDateTime.of(2026, 12, 25, 3, 0, 0, 0, ZoneOffset.UTC)
+        val providerId = graphQlTester.document(
+            """mutation { createModelProvider(input: {
+                 workspaceId: $workspaceId, name: "Stub3", endpoint: "${serve()}", secret: "sk-test"
+               }) { id } }""",
+        ).execute().path("createModelProvider.id").entity(Long::class.java).get()
+        val stub = graphQlTester.document(
+            """mutation { createModel(input: { providerId: $providerId, name: "Haiku3", modelId: "stub", kind: CHAT }) { id } }""",
+        ).execute().path("createModel.id").entity(Long::class.java).get()
+        val builder = graphQlTester.document(
+            """mutation { createAgent(input: { workspaceId: $workspaceId, name: "BuilderAbsorb", type: LLM, systemPrompt: "OLD_ABSORB_MARKER" }) { id } }""",
+        ).execute().path("createAgent.id").entity(Long::class.java).get()
+        graphQlTester.document(
+            """mutation { updateAgent(id: $builder, input: { name: "BuilderAbsorb", modelId: $stub, systemPrompt: "OLD_ABSORB_MARKER" }) { id } }""",
+        ).execute().errors().verify()
+        agents.save(agents.findByIdOrNull(builder)!!.apply { lastModifiedAt = sameSec.plusNanos(100_000_000) })
+        val chatId = graphQlTester.document(
+            """mutation { startChat(input: { workspaceId: $workspaceId, title: "AbsorbEdit" }) { id } }""",
+        ).execute().path("startChat.id").entity(Long::class.java).get()
+        graphQlTester.document("""mutation { chooseChatAgent(id: $chatId, agentId: $builder) { agentId } }""").execute()
+
+        // Turn 1 frames the conversation on state A (OLD_ABSORB_MARKER, sameSec).
+        send(chatId, "turn one")
+        // Instruction edit to state B within the exact same epoch second.
+        graphQlTester.document(
+            """mutation { updateAgent(id: $builder, input: { name: "BuilderAbsorb", modelId: $stub, systemPrompt: "NEW_ABSORB_MARKER" }) { id } }""",
+        ).execute().errors().verify()
+        val atB = sameSec.plusNanos(200_000_000)
+        val liveB = agents.save(agents.findByIdOrNull(builder)!!.apply { lastModifiedAt = atB })
+
+        // Now a recipe-mark change runs absorbEverywhere starting from B (same epoch second as A, newer revisionId).
+        val wasRev = frames.currentRevisionId(builder)
+        revisionRecorder.saved(liveB)
+        val atC = sameSec.plusSeconds(2)
+        liveB.lastModifiedAt = atC
+        agents.save(liveB)
+        frames.absorbEverywhere(builder, atB, atC, wasRev)
+
+        // Turn 2 must NOT treat A's stale frame as unchanged — it must rebuild with NEW_ABSORB_MARKER (#118).
+        send(chatId, "turn two")
+        val turns = received.filter { mapper.readTree(it).has("tools") }
+        assertThat(turns).hasSize(2)
+        val (first, second) = turns.map { mapper.readTree(it).path("messages").values().toList() }
+        assertThat(first.first().path("content").asString()).contains("OLD_ABSORB_MARKER")
+        assertThat(second.first().path("content").asString())
+            .contains("NEW_ABSORB_MARKER")
+            .doesNotContain("OLD_ABSORB_MARKER")
     }
 
     @Test

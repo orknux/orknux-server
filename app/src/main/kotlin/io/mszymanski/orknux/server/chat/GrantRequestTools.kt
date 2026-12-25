@@ -655,6 +655,7 @@ class GrantRequestTools(
      */
     private fun write(agent: Agent, granting: List<Grantable>, by: String, session: Long?, where: String) {
         // What it is about to stop being: a grant is a change to the agent like any save on its page.
+        val wasRevisionId = frames.currentRevisionId(agent.id)
         revisions.saved(agent)
         granting.forEach { one ->
             when (one.kind) {
@@ -687,7 +688,7 @@ class GrantRequestTools(
          * have the provider read the whole conversation again - 167,792
          * tokens, and minutes, in the session that showed it.
          */
-        frames.absorb(session, agent.id, was, agent.lastModifiedAt)
+        frames.absorb(session, agent.id, was, agent.lastModifiedAt, wasRevisionId)
         val toolsGranted = granting.filter { it.kind !in LOOSE_KINDS }
         if (toolsGranted.isNotEmpty()) {
             auditRecorder.record(
