@@ -647,7 +647,7 @@ class PluginParameters(
         if (usable.isEmpty()) {
             return if (agent) {
                 "You have been granted no ${kind}connection; one has to be granted to you under this agent's " +
-                    "Connections setting first."
+                    "Connections setting first." + offering(accepts, held)
             } else {
                 "This workspace has no ${kind}connection; one has to be added on its Connections page first."
             }
@@ -656,6 +656,18 @@ class PluginParameters(
             "${one.id} (${one.name}${one.description?.let { " - $it" }.orEmpty()})"
         } + "."
         return if (agent) "The ${kind}connections you have been granted: $listed" else "This workspace's ${kind}connections: $listed"
+    }
+
+    /**
+     * How an agent gets the plugin's kind where it has none: offered as that
+     * kind, since a plain HTTP connection to the same address is refused - and
+     * one that was made as plain HTTP is put right by changing its type.
+     */
+    private fun offering(accepts: Accepts, held: List<WorkspaceConnectionView>): String {
+        val kind = accepts.ownKinds.singleOrNull() ?: return ""
+        val plain = held.any { it.pluginType == null && it.type == io.mszymanski.orknux.connector.connection.ConnectionType.HTTP }
+        return " To have the person set one up, offer it with ${io.mszymanski.orknux.server.chat.ConnectionOffers.OFFER} as type \"$kind\"." +
+            if (plain) " A connection made as plain HTTP becomes one when its Type is changed to ${accepts.label ?: kind} on its settings page." else ""
     }
 
     private fun kindOf(connection: WorkspaceConnectionView): String {

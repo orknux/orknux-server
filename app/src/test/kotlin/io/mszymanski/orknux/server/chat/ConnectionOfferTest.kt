@@ -50,6 +50,9 @@ class ConnectionOfferTest(
     @Autowired val jdbc: JdbcTemplate,
     @Autowired val briefing: AgentBriefing,
     @Autowired val mapper: ObjectMapper,
+    @Autowired val upload: io.mszymanski.orknux.server.plugin.PluginUploadAPI,
+    @Autowired val plugins: io.mszymanski.orknux.server.plugin.PluginRepository,
+    @Autowired val parameters: io.mszymanski.orknux.server.plugin.PluginParameters,
 ) {
 
     private var workspaceId = 0L
@@ -80,6 +83,7 @@ class ConnectionOfferTest(
     @AfterEach
     fun clean() {
         requests.deleteAll()
+        plugins.deleteAll()
         connections.deleteAll()
         inbox.deleteAll()
         lines.deleteAll()
@@ -233,6 +237,63 @@ class ConnectionOfferTest(
         assertThat(connections.findAll()).isEmpty()
         assertThat(requests.findAll().single().chosen).isNull()
         assertThat(told()).isEmpty()
+    }
+
+    /** A plugin whose tools need a kind of connection of its own, with an address of its own and one plain field. */
+    private fun loadCards() = upload.upload(
+        org.springframework.mock.web.MockMultipartFile(
+            "file", "cards.js", "text/javascript",
+            """
+            export default class Cards extends OrknuxPlugin {
+              id() { return 'cards'; }
+              apiVersion() { return 1; }
+              connectionTypes() {
+                return [{
+                  name: 'ankiconnect', label: 'AnkiConnect', defaultUrl: 'http://localhost:8765',
+                  fields: [{ name: 'profile', label: 'Profile' }],
+                }];
+              }
+            }
+            """.trimIndent().toByteArray(),
+        ),
+        null, null,
+    )
+
+    @Test
+    fun `a plugin's own kind of connection is offered, and created as that kind`() {
+        // Not loaded, there is no such kind, and the ones there are get named.
+        val anki = mapOf("type" to "cards/ankiconnect", "name" to "Anki", "why" to "To find your cards.", "settings" to mapOf("profile" to "Home"))
+        assertThat(offer(anki).path("error").stringValue()).contains("cards/ankiconnect is not a kind of connection").contains("HTTP")
+
+        loadCards()
+        assertThat(offer(github + ("type" to "FTP")).path("error").stringValue()).contains("cards/ankiconnect (AnkiConnect)")
+        assertThat(offer(anki + ("settings" to mapOf("deck" to "x"))).path("error").stringValue())
+            .contains("deck is not a setting of an AnkiConnect connection").contains("profile")
+
+        // By its label as well as by its id, and with no address, since it has one of its own.
+        val answer = offer(anki + ("type" to "AnkiConnect"))
+        assertThat(answer.path("error").isMissingNode).describedAs(answer.toString()).isTrue()
+        val id = offered()
+        graphQlTester.document(
+            "{ sessionRequests(sessionId: $conversation) { question connectionOffer { type pluginType pluginLabel address integrationsUrl settings { name value } } } }",
+        ).execute()
+            .path("sessionRequests[0].question").entity(String::class.java).satisfies { assertThat(it).contains("the AnkiConnect connection Anki") }
+            .path("sessionRequests[0].connectionOffer.type").entity(String::class.java).isEqualTo("HTTP")
+            .path("sessionRequests[0].connectionOffer.pluginType").entity(String::class.java).isEqualTo("cards/ankiconnect")
+            .path("sessionRequests[0].connectionOffer.pluginLabel").entity(String::class.java).isEqualTo("AnkiConnect")
+            .path("sessionRequests[0].connectionOffer.address").valueIsNull()
+            .path("sessionRequests[0].connectionOffer.integrationsUrl").entity(String::class.java)
+            .satisfies { assertThat(it).contains("type=cards%2Fankiconnect") }
+            .path("sessionRequests[0].connectionOffer.settings[*].value").entityList(String::class.java).contains("Home")
+
+        // An interface from before this sends no kind; the offer's stands, or the plugin would refuse what was made.
+        graphQlTester.document(
+            "mutation { createOfferedConnection(id: $id, input: { workspaceId: $workspaceId, name: \"Anki\", type: HTTP, authType: NONE }) { outcome } }",
+        ).execute().path("createOfferedConnection.outcome").entity(String::class.java).isEqualTo("Created Anki - granted to Helper")
+        val made = connections.findAll().single()
+        assertThat(made.pluginType).isEqualTo("cards/ankiconnect")
+        assertThat(made.url).isEqualTo("http://localhost:8765")
+        assertThat(told().single()).contains("Anki (cards/ankiconnect, id ${made.id})")
     }
 
     @Test
