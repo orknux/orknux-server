@@ -232,6 +232,27 @@ class GroupChats(
     }
 
     /**
+     * Unread message index ranges (`seen until total`) per channel/direct chat for [user] in [workspaceId] (#96).
+     * Used by [io.mszymanski.orknux.server.issue.NotificationAPI.myNotificationCounts] to compute the exact
+     * distinct union of unread messages and unread mention notifications without double-counting.
+     */
+    fun unreadRanges(workspaceId: Long, user: String): Map<Long, IntRange> {
+        val held = groupsOf(workspaceId, user) + directOf(workspaceId, user)
+        if (held.isEmpty()) return emptyMap()
+        val seen = members.findByGroupChatIdInAndUserId(held.mapNotNull { it.id }, user).associate { it.groupChatId to it.seen }
+        val result = HashMap<Long, IntRange>(held.size)
+        for (group in held) {
+            val id = group.id ?: continue
+            val total = history.findByConversationId(group.conversationId).size
+            val start = (seen[id] ?: 0).coerceAtLeast(0)
+            if (total > start) {
+                result[id] = start until total
+            }
+        }
+        return result
+    }
+
+    /**
      * The people who may be put in a group chat of [workspace]: everybody a
      * role lets into it, less those it has removed. The same reading of
      * membership the workspace's own Members list makes; somebody let in by a

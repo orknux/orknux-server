@@ -245,6 +245,8 @@ class OrknuxTools(
     private val setupTools: WorkspaceSetupTools,
     /** Plugins and libraries, read and installed, and a plugin's parameters here; see [InstallationSetupTools]. */
     private val installationTools: InstallationSetupTools,
+    /** Installation-wide Admin Settings, read and updated by administrators; see [InstallationSettingsTools]. */
+    private val installationSettingsTools: InstallationSettingsTools,
     /** The installation's boxes, read and moved to another port; see [BoxAdminTools]. */
     private val boxAdminTools: BoxAdminTools,
     /** Reading and drawing wireframes; see [WireframeTools]. Issue #655. */
@@ -364,7 +366,10 @@ class OrknuxTools(
     private fun issueLink(workspaceId: Long, number: Int) = link("/workspace/$workspaceId/issues/$number")
 
     /** What to offer, which depends on whether this caller may start anything. */
-    fun specs(scope: OrknuxScope): List<ToolSpec> = everySpec(scope).filter { spec -> switchedOff(spec.name) == null }
+    fun specs(scope: OrknuxScope): List<ToolSpec> =
+        everySpec(scope).filter { spec ->
+            switchedOff(spec.name) == null && (!installationSettingsTools.handles(spec.name) || access.isAdmin())
+        }
 
     /**
      * The orknux_* tools that serve each module, whether it is on or off: what
@@ -376,7 +381,7 @@ class OrknuxTools(
             .groupBy({ it.first }, { it.second })
 
     private fun everySpec(scope: OrknuxScope): List<ToolSpec> =
-        (ownSpecs(scope) + buildTools.specs(scope) + projectBoardTools.specs(scope) + automationTools.specs(scope) + wireframeTools.specs(scope) + diagramTools.specs(scope) + skillTools.specs(scope) + claudeMemoryTools.specs(scope) + documentTools.specs(scope) + sheetTools.specs(scope) + fileTools.specs(scope) + taskTools.specs(scope) + manualTools.specs() + feedTools.specs(scope) + setupTools.specs(scope) + installationTools.specs(scope) + boxAdminTools.specs(scope) + channelTools.specs(scope) + chatMcpTools.specs(scope))
+        (ownSpecs(scope) + buildTools.specs(scope) + projectBoardTools.specs(scope) + automationTools.specs(scope) + wireframeTools.specs(scope) + diagramTools.specs(scope) + skillTools.specs(scope) + claudeMemoryTools.specs(scope) + documentTools.specs(scope) + sheetTools.specs(scope) + fileTools.specs(scope) + taskTools.specs(scope) + manualTools.specs() + feedTools.specs(scope) + setupTools.specs(scope) + installationTools.specs(scope) + installationSettingsTools.specs(scope) + boxAdminTools.specs(scope) + channelTools.specs(scope) + chatMcpTools.specs(scope))
 
     /**
      * The module a tool serves, where that module is switched off in Admin ->
@@ -1465,6 +1470,8 @@ class OrknuxTools(
                 access.actingIn(scope.workspaceId, scope.actor) { setupTools.run(scope, name, arguments) }
             } else if (installationTools.handles(name)) {
                 access.actingIn(scope.workspaceId, scope.actor) { installationTools.run(scope, name, arguments) }
+            } else if (installationSettingsTools.handles(name)) {
+                access.actingIn(scope.workspaceId, scope.actor) { installationSettingsTools.run(scope, name, arguments) }
             } else if (boxAdminTools.handles(name)) {
                 access.actingIn(scope.workspaceId, scope.actor) { boxAdminTools.run(scope, name, arguments) }
             } else if (sheetTools.handles(name)) {
@@ -3159,7 +3166,8 @@ class OrknuxTools(
          * box's token is sent (V786).
          */
         val STARTS_HIDDEN: Set<String> = DiagramTools.STARTS_HIDDEN + CREATE_CONNECTION + WorkspaceSetupTools.CREATE_MODEL_PROVIDER +
-            WorkspaceSetupTools.CREATE_MCP_SERVER + InstallationSetupTools.INSTALL_PLUGIN + InstallationSetupTools.INSTALL_LIBRARY + BoxAdminTools.UPDATE_BOX +
+            WorkspaceSetupTools.CREATE_MCP_SERVER + InstallationSetupTools.INSTALL_PLUGIN + InstallationSetupTools.INSTALL_LIBRARY +
+            InstallationSettingsTools.SET_SETTINGS + BoxAdminTools.UPDATE_BOX +
             ProjectBoardTools.STARTS_HIDDEN + AutomationTools.STARTS_HIDDEN
         const val UPDATE_AGENT = "orknux_update_agent"
 

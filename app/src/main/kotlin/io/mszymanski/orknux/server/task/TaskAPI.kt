@@ -289,6 +289,35 @@ class TaskAPI(
         return describe(stopped)
     }
 
+    /** Sets progress on any active (queued, running, or waiting) task in a visible workspace (#94). */
+    @Transactional
+    fun setTaskProgress(id: Long, percent: Int, remainingMinutes: Int?, note: String?): TaskView {
+        val task = tasks.findByIdOrNull(id) ?: throw TaskNotFoundException(id)
+        access.requireVisible(task.workspaceId)
+        require(percent in 0..100) { "Percent must be between 0 and 100." }
+        require(remainingMinutes == null || remainingMinutes >= 0) { "Remaining must be a non-negative number of minutes." }
+        val cleanNote = note?.trim()?.takeIf { it.isNotEmpty() }
+        require(cleanNote == null || (cleanNote.length <= 200 && !cleanNote.contains('\n') && !cleanNote.contains('\r'))) {
+            "The note must be one short line of at most 200 characters."
+        }
+        val activeStatuses = listOf(TaskStatus.QUEUED, TaskStatus.RUNNING, TaskStatus.WAITING)
+        if (task.status !in activeStatuses) {
+            throw IllegalStateException("Task #$id is already ${task.status}, so progress was not updated.")
+        }
+        val now = java.time.OffsetDateTime.now()
+        val finish = remainingMinutes?.let { now.plusMinutes(it.toLong()) }
+        val saved = tasks.publishProgressForStatuses(id, activeStatuses, percent, cleanNote, now, finish)
+        if (saved == 0) {
+            throw IllegalStateException("Task #$id is no longer active, so progress was not updated.")
+        }
+        task.progressPercent = percent
+        task.progressNote = cleanNote
+        task.progressAt = now
+        task.expectedFinishAt = finish
+        auditRecorder.record(task.workspaceId, WorkspaceAuditCategory.TASK, "Task ${task.title} progress set to $percent%")
+        return describe(task)
+    }
+
     /**
      * Deletes one task that is over: its row, its requests, grants, messages and
      * pictures, and its transcript (the LLM session it ran in).
