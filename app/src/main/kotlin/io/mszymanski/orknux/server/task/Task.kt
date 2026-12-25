@@ -471,6 +471,17 @@ interface TaskRepository : JpaRepository<Task, Long>, org.springframework.data.j
         @Param("at") at: OffsetDateTime, @Param("finish") finish: OffsetDateTime,
     ): Int
 
+    /** Sets progress on any non-terminal task via MCP (#94). */
+    @org.springframework.data.jpa.repository.Modifying
+    @org.springframework.transaction.annotation.Transactional
+    @Query("""update Task t set t.progressPercent = :percent, t.progressNote = :note,
+        t.progressAt = :at, t.expectedFinishAt = :finish where t.id = :id and t.status in :statuses""")
+    fun publishProgressForStatuses(
+        @Param("id") id: Long, @Param("statuses") statuses: Collection<TaskStatus>,
+        @Param("percent") percent: Int, @Param("note") note: String?,
+        @Param("at") at: OffsetDateTime, @Param("finish") finish: OffsetDateTime?,
+    ): Int
+
     @org.springframework.data.jpa.repository.Modifying
     @org.springframework.transaction.annotation.Transactional
     @Query("update Task t set t.progressPercent = 100, t.expectedFinishAt = null where t.id = :id")
