@@ -16,15 +16,17 @@ ENV_OUT="${ENV_OUT:-${GITHUB_ENV:-/dev/null}}"
 SKIP_GREENMAIL="${SKIP_GREENMAIL:-0}"
 IMAP_PORT="${IMAP_PORT:-3143}"
 IMAP_CONTAINER="${IMAP_CONTAINER:-imap-stub}"
+STUB_TIMEOUT_S="${STUB_TIMEOUT_S:-15}"
 
 # (env_var script_name port)
+# Note: image-stub.py currently binds 127.0.0.1 in the pinned orknux-ui
+# submodule and will be added here alongside its 0.0.0.0 fix + submodule bump.
 STUBS=(
   "ORKNUX_FLAG_STUB flag-stub.py 18201"
   "ORKNUX_SLOW_CHAT_STUB slow-chat-stub.py 18202"
   "ORKNUX_STOP_MIDTURN_STUB stop-midturn-stub.py 18203"
   "ORKNUX_ACK_STUB ack-stub.py 18204"
   "ORKNUX_GROUP_STUB group-stub.py 18205"
-  "ORKNUX_IMAGE_STUB image-stub.py 18206"
   "ORKNUX_DECISION_STUB decision-stub.py 18207"
   "ORKNUX_GOAL_STUB goal-stub.py 18208"
   "ORKNUX_PROGRESS_STUB task-progress-stub.py 18209"
@@ -34,15 +36,17 @@ STUBS=(
 )
 
 wait_tcp() {
-  local port="$1"
-  local timeout_s="$2"
-  python3 - "$port" "$timeout_s" <<'PY'
+  local host="$1"
+  local port="$2"
+  local timeout_s="$3"
+  python3 - "$host" "$port" "$timeout_s" <<'PY'
 import socket, sys, time
-port = int(sys.argv[1])
-deadline = time.monotonic() + float(sys.argv[2])
+host = sys.argv[1]
+port = int(sys.argv[2])
+deadline = time.monotonic() + float(sys.argv[3])
 while time.monotonic() < deadline:
     try:
-        with socket.create_connection(("127.0.0.1", port), timeout=0.5):
+        with socket.create_connection((host, port), timeout=0.5):
             sys.exit(0)
     except OSError:
         time.sleep(0.2)
@@ -80,15 +84,16 @@ for entry in "${STUBS[@]}"; do
   read -r env_var script port <<< "$entry"
   script_path="${SUITE_DIR}/${script}"
   if [ ! -f "$script_path" ]; then
-    echo "skipping missing stub: ${script_path}"
-    continue
+    echo "::error::Missing required stub: ${script_path}" >&2
+    stop_all
+    exit 1
   fi
   log_file="${STATE_DIR}/${script}.log"
   python3 "$script_path" "$port" >"$log_file" 2>&1 &
   pid=$!
   echo "$pid" >> "$STATE_DIR/pids"
-  if ! wait_tcp "$port" 15; then
-    echo "::error::Stub ${script} failed to listen on port ${port}" >&2
+  if ! wait_tcp "$STUB_HOST" "$port" "$STUB_TIMEOUT_S"; then
+    echo "::error::Stub ${script} not reachable at ${STUB_HOST}:${port}" >&2
     cat "$log_file" >&2 || true
     stop_all
     exit 1
@@ -110,8 +115,8 @@ if [ "$SKIP_GREENMAIL" != "1" ]; then
     -p "${IMAP_PORT}:3143" \
     -e GREENMAIL_OPTS='-Dgreenmail.setup.test.imap -Dgreenmail.hostname=0.0.0.0 -Dgreenmail.users=reader:app-password -Dgreenmail.verbose' \
     greenmail/standalone:2.1.8 >/dev/null
-  if ! wait_tcp "$IMAP_PORT" 60; then
-    echo "::error::GreenMail failed to listen on port ${IMAP_PORT}" >&2
+  if ! wait_tcp "$STUB_HOST" "$IMAP_PORT" 60; then
+    echo "::error::GreenMail not reachable at ${STUB_HOST}:${IMAP_PORT}" >&2
     docker logs "$IMAP_CONTAINER" 2>&1 | tail -40 >&2 || true
     stop_all
     exit 1
