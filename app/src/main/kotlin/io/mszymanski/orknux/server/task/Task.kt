@@ -737,7 +737,7 @@ class TaskRequestNotFoundException(val id: Long) : RuntimeException("No task req
 class TaskRequestSettledException :
     RuntimeException("That has already been decided, and the task has moved on")
 
-class TaskNotRunnableException(val what: String) : RuntimeException(what), Refusal {
+open class TaskNotRunnableException(val what: String) : RuntimeException(what), Refusal {
 
     override val arguments get() = mapOf("what" to what)
 }

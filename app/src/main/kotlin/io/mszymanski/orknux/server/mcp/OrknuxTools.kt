@@ -2751,14 +2751,29 @@ class OrknuxTools(
             }
         }
 
-        val started = access.actingIn(scope.workspaceId, scope.actor) {
-            taskApi.startTask(
-                io.mszymanski.orknux.server.task.StartTaskInput(
-                    workspaceId = scope.workspaceId,
-                    prompt = prompt,
-                    title = text(arguments, "title"),
-                    agentId = requireNotNull(agent.id),
-                    issueId = issueId,
+        val started = try {
+            access.actingIn(scope.workspaceId, scope.actor) {
+                taskApi.startTask(
+                    io.mszymanski.orknux.server.task.StartTaskInput(
+                        workspaceId = scope.workspaceId,
+                        prompt = prompt,
+                        title = text(arguments, "title"),
+                        agentId = requireNotNull(agent.id),
+                        issueId = issueId,
+                    ),
+                )
+            }
+        } catch (already: io.mszymanski.orknux.server.task.IssueAlreadyHasRunningTaskException) {
+            val running = already.running
+            return mapper.writeValueAsString(
+                mapOf(
+                    "alreadyRunning" to true,
+                    "started" to null,
+                    "task" to running.id,
+                    "title" to running.title,
+                    "status" to running.status.name,
+                    "url" to taskLink(scope.workspaceId, running.id),
+                    "note" to "This issue already has a task working on it, so no second one was started. Say so and link this one.",
                 ),
             )
         }

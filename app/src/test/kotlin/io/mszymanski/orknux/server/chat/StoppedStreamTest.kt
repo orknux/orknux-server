@@ -19,6 +19,8 @@ import org.springframework.security.test.context.support.WithMockUser
 import java.net.InetAddress
 import java.net.InetSocketAddress
 import java.nio.charset.StandardCharsets
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
 
 /**
@@ -43,6 +45,7 @@ class StoppedStreamTest(
 
     private var server: HttpServer? = null
     private val calls = AtomicInteger(0)
+    private var streamOpened = CountDownLatch(1)
 
     /** Whether the stub says nothing at all after its headers, as a local server does while it reads a long prompt. */
     @Volatile
@@ -67,20 +70,33 @@ class StoppedStreamTest(
     }
 
     private fun stopsCleanly() {
+        streamOpened = CountDownLatch(1)
         val workspaceId = requireNotNull(workspaces.save(Workspace(name = "stopped-stream-${System.nanoTime()}")).id)
         val (modelId, agentId) = agent(workspaceId)
         val session = recorder.open(workspaceId, "chat", "stopped-${System.nanoTime()}")
         val hangup = Hangup()
-        Thread { Thread.sleep(800); hangup.hangUp() }.start()
+        val stopper = Thread {
+            if (streamOpened.await(10, TimeUnit.SECONDS)) {
+                hangup.hangUp()
+            }
+        }
+        stopper.isDaemon = true
+        stopper.start()
 
         val started = System.nanoTime()
         val answer = conversation.answer(modelId, agentId, listOf(ChatTurn("user", "Count to a thousand.")), into = session, hangup = hangup, watch = object : RoundWatch {})
+        stopper.join(5_000)
 
+        assertThat(streamOpened.count).describedAs("stream opened before Stop fired").isZero()
         assertThat(answer).describedAs(answer.toString()).isInstanceOf(ChatCompletion.Failed::class.java)
         assertThat((answer as ChatCompletion.Failed).reason).isEqualTo("Nobody was left to read the answer")
         assertThat((System.nanoTime() - started) / 1_000_000).isLessThan(8_000)
         assertThat(calls.get()).describedAs("the round is not asked again").isEqualTo(1)
-        assertThat(lines.findAll().filter { it.sessionId == session }.mapNotNull { it.content })
+        val recorded = lines.findAll().filter { it.sessionId == session }.mapNotNull { it.content }
+        assertThat(recorded)
+            .describedAs("visible stopped notice is recorded in the session")
+            .anyMatch { "Nobody was left to read the answer" in it }
+        assertThat(recorded)
             .noneMatch { "could not be reached" in it || "asked again" in it }
     }
 
@@ -100,6 +116,7 @@ class StoppedStreamTest(
                     """"choices":[{"index":0,"delta":{"role":"assistant","content":null},"finish_reason":null}]}"""
                 exchange.responseBody.write("data: $opening\n\n".toByteArray(StandardCharsets.UTF_8))
                 exchange.responseBody.flush()
+                streamOpened.countDown()
                 // The Stop's close of the answer comes back to the reader as a broken read, as it did on prod
                 // ("Stream closed"); a connection dropped mid-stream is the same read breaking, and is what this
                 // server can do. Thrown rather than closed, so no end of the stream is written.
@@ -112,6 +129,7 @@ class StoppedStreamTest(
                         """"choices":[{"index":0,"delta":{"role":"assistant","content":"One"},"finish_reason":null}]}"""
                     out.write("data: $chunk\n\n".toByteArray(StandardCharsets.UTF_8))
                     out.flush()
+                    streamOpened.countDown()
                     // Held open far past the test, unless the reader goes away first.
                     repeat(150) {
                         Thread.sleep(100)

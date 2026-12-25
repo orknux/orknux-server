@@ -9,6 +9,13 @@ import org.springframework.data.repository.findByIdOrNull
 import org.springframework.stereotype.Service
 import org.springframework.transaction.annotation.Transactional
 import java.time.OffsetDateTime
+import java.util.concurrent.ConcurrentHashMap
+
+/** Thrown when a second task is started for an issue that already has one running. Issue #110. */
+class IssueAlreadyHasRunningTaskException(
+    val running: Task,
+    message: String = "This issue already has a task working on it",
+) : TaskNotRunnableException(message)
 
 /**
  * What is being asked of an agent, as anything that starts a task supplies it.
@@ -78,6 +85,13 @@ class TaskService(
     private val outcomes: IssueTaskOutcome,
 ) {
 
+    /** Serialises task starts targeting the same issue across entry points (button, API, MCP tool). Issue #110. */
+    private val issueLocks = ConcurrentHashMap<Long, Any>()
+
+    /** Runs [block] under the per-issue lock when [issueId] is set, so concurrent starts commit before the next checks. */
+    fun <T> withIssueLock(issueId: Long?, block: () -> T): T =
+        if (issueId == null) block() else synchronized(issueLocks.computeIfAbsent(issueId) { Any() }) { block() }
+
     /**
      * Records the task, opens its log and sets it going.
      *
@@ -113,6 +127,12 @@ class TaskService(
             ?: throw TaskNotRunnableException("That model is not one this workspace can reach")
         if (!model.enabled) throw TaskNotRunnableException("${model.name} is switched off")
         if (model.kind != ModelKind.CHAT) throw TaskNotRunnableException("${model.name} does not answer questions")
+
+        input.issueId?.let { issueId ->
+            tasks.findByIssueIdOrderByCreatedAtDescIdDesc(issueId).firstOrNull { !it.status.over }?.let { running ->
+                throw IssueAlreadyHasRunningTaskException(running)
+            }
+        }
 
         val task = tasks.save(
             Task(
