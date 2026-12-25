@@ -457,6 +457,21 @@ class ChannelMcpToolsTest(
     }
 
     @Test
+    fun `an agent taken out of a channel that is then deleted hears that it is gone and nothing else`() {
+        val id = create("Design", people = listOf("bob"), agents = listOf(mapOf("agent" to "Echo")))
+        rpc(ChannelMcpTools.SEND, mapOf("channel" to id, "message" to "Morning all"))
+        val waiting = echoWaits(id, after = 0, seconds = 10)
+        val member = requireNotNull(members.findByGroupChatIdAndAgentId(id, echoId)?.id)
+        call(ChannelMcpTools.REMOVE_MEMBER, mapOf("channel" to id, "member" to member))
+        rpc(ChannelMcpTools.REACT, mapOf("channel" to id, "message" to 0, "emoji" to "\ud83d\udc4d"))
+        graph.document("""mutation { deleteGroupChat(id: $id) }""").execute().errors().verify()
+
+        val heard = waiting.get(15, java.util.concurrent.TimeUnit.SECONDS)
+        assertThat(heard.path("deleted").asBoolean()).isTrue()
+        assertThat(heard.propertyNames()).containsExactlyInAnyOrder("channel", "deleted")
+    }
+
+    @Test
     fun `an agent's wait tells of a reaction with no message beside it`() {
         val id = create("Design", people = listOf("bob"), agents = listOf(mapOf("agent" to "Echo")))
         rpc(ChannelMcpTools.SEND, mapOf("channel" to id, "message" to "Morning all"))

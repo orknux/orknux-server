@@ -339,7 +339,8 @@ class ChannelMcpTools(
                 if (name == WAIT) {
                     val seconds = waitSeconds(args) ?: return refuse("wait_seconds is between 0 and $MAX_WAIT seconds")
                     arrived = listen(id, after.toLong(), seconds) { it.event !in WORK_EVENTS }
-                    if (chats.group(id) == null) return json(mapOf("channel" to id, "deleted" to true, "arrived" to arrived))
+                    // Nothing it heard goes with this: with the channel gone, who was in it to the end cannot be asked.
+                    if (chats.group(id) == null) return json(mapOf("channel" to id, "deleted" to true))
                     // Who is in it is asked again: one taken out while it waited has no more claim on what was said
                     // since - nor on what was heard - than one that never was in it, and leaves no receipt.
                     reader = chats.membersOf(id).firstOrNull { it.agentId == agentId }
