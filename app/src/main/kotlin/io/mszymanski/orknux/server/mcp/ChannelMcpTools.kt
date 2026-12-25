@@ -334,14 +334,20 @@ class ChannelMcpTools(
                 val unreadOnly = name == READ && (boolean(args, "unread_only") ?: false)
                 val after = if (unreadOnly) stood else (number(args, "after")?.toInt() ?: if (name == READ) -1 else return refuse("Give the after cursor a read or a wait returned"))
                 val limit = (number(args, "limit") ?: SOME.toLong()).coerceIn(1, MOST.toLong()).toInt()
+                var arrived: List<Map<String, Any?>>? = null
+                var reader = member
                 if (name == WAIT) {
                     val seconds = waitSeconds(args) ?: return refuse("wait_seconds is between 0 and $MAX_WAIT seconds")
-                    bell.waitFor(id, seconds) { if ((chats.lastIndex(id) ?: -1) > after) true else null }
-                    if (chats.group(id) == null) return json(mapOf("channel" to id, "deleted" to true))
+                    arrived = listen(id, after.toLong(), seconds) { it.event !in WORK_EVENTS }
+                    if (chats.group(id) == null) return json(mapOf("channel" to id, "deleted" to true, "arrived" to arrived))
+                    // Who is in it is asked again: one taken out while it waited has no more claim on what was said
+                    // since - nor on what was heard - than one that never was in it, and leaves no receipt.
+                    reader = chats.membersOf(id).firstOrNull { it.agentId == agentId }
+                        ?: return refuse("You are not a member of ${group.title} any more: you were taken out of it while you waited")
                 }
                 val newer = chats.views(group).filter { it.index > after }
                 val page = newer.takeLast(limit)
-                page.lastOrNull()?.let { chats.read(member, it.index) }
+                page.lastOrNull()?.let { chats.read(reader, it.index) }
                 json(
                     mapOf(
                         "channel" to mapOf("id" to id, "name" to group.title, "url" to link("/chat/group/$id")),
@@ -349,7 +355,7 @@ class ChannelMcpTools(
                         "next" to (page.lastOrNull()?.index ?: after),
                         "more" to (newer.size > page.size),
                         "working" to working(id),
-                    ),
+                    ) + (arrived?.let { mapOf("arrived" to it) } ?: emptyMap()),
                 )
             }
             SEARCH -> {
@@ -688,12 +694,21 @@ class ChannelMcpTools(
         val id = requireNotNull(group.id)
         val after = number(args, "after") ?: return refuse("Give the after cursor a read or a wait returned")
         val seconds = waitSeconds(args) ?: return refuse("wait_seconds is between 0 and $MAX_WAIT seconds")
+        val arrived = listen(id, after, seconds)
+        if (chats.group(id) == null) return json(mapOf("channel" to id, "deleted" to true, "arrived" to arrived))
+        return heard(id, arrived, api.groupChatMessages(id).filter { it.index > after }, after, seconds)
+    }
+
+    /**
+     * What happens in channel [id] until a message past [after] is said, it is deleted, or [seconds] are over;
+     * nothing where such a message is there already. Whether the caller may still hear it is the caller's to ask.
+     */
+    private fun listen(id: Long, after: Long, seconds: Long, told: (GroupChatEvent) -> Boolean = { true }): List<Map<String, Any?>> {
         val frames = hub.follow(id)
         try {
             // Something new already, while the caller was not looking: answer at once rather than sit out
             // the wait for a frame that has passed.
-            val already = api.groupChatMessages(id).filter { it.index > after }
-            if (already.isNotEmpty()) return heard(id, emptyList(), already, after, seconds)
+            if ((chats.lastIndex(id) ?: -1) > after) return emptyList()
             val arrived = mutableListOf<Map<String, Any?>>()
             val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(seconds)
             while (true) {
@@ -711,12 +726,10 @@ class ChannelMcpTools(
                 }
                 val at = (frame.payload as? GroupChatMessageView)?.index
                 if (at != null && at <= after) continue
-                arrived += frameOf(frame)
+                if (told(frame)) arrived += frameOf(frame)
                 if (frame.event == "message") break
             }
-            val gone = chats.group(id) == null
-            if (gone) return json(mapOf("channel" to id, "deleted" to true, "arrived" to arrived))
-            return heard(id, arrived, api.groupChatMessages(id).filter { it.index > after }, after, seconds)
+            return arrived
         } finally {
             hub.leave(id, frames)
         }
@@ -891,6 +904,9 @@ class ChannelMcpTools(
         const val CREATE = "orknux_channel_create"
         const val ADD_MEMBER = "orknux_channel_add_member"
         const val REMOVE_MEMBER = "orknux_channel_remove_member"
+
+        /** Agents starting, thinking and stopping: a page draws it live, and to an agent waiting it is noise - its own turn most of all. */
+        private val WORK_EVENTS = setOf("working", "work", "reading", "queued", "idle", "passed", "read")
 
         /** Which calls change a channel, and so need a conversation that may write. */
         val WRITES = setOf(SEND, REACT, MARK_READ, CREATE, ADD_MEMBER, REMOVE_MEMBER)

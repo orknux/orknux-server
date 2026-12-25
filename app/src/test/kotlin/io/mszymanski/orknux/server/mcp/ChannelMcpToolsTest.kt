@@ -74,6 +74,7 @@ class ChannelMcpToolsTest(
     @Autowired val audit: WorkspaceAuditRepository,
     @Autowired val switches: ModuleSwitches,
     @Autowired val mapper: ObjectMapper,
+    @Autowired val hub: io.mszymanski.orknux.server.groupchat.GroupChatHub,
 ) {
     private var workspaceId = 0L
     private var modelId = 0L
@@ -426,6 +427,45 @@ class ChannelMcpToolsTest(
         assertThat(asEcho(ChannelMcpTools.WAIT, mapOf("channel" to id, "after" to 1, "wait_seconds" to 5)).path("messages").values()
             .map { it.path("text").stringValue() }).containsExactly("Thanks")
         assertThat(asEcho(ChannelMcpTools.WAIT, mapOf("channel" to id, "after" to 2, "wait_seconds" to 1)).path("messages").size()).isZero()
+    }
+
+    /** [asEcho] waiting on a thread of its own, begun by the time this returns. */
+    private fun echoWaits(id: Long, after: Int, seconds: Int): java.util.concurrent.CompletableFuture<JsonNode> {
+        val waiting = java.util.concurrent.CompletableFuture.supplyAsync {
+            asEcho(ChannelMcpTools.WAIT, mapOf("channel" to id, "after" to after, "wait_seconds" to seconds))
+        }
+        val until = System.nanoTime() + 5_000_000_000
+        while (hub.following(id) == 0 && System.nanoTime() < until) Thread.sleep(10)
+        assertThat(hub.following(id)).describedAs("the wait has begun").isEqualTo(1)
+        return waiting
+    }
+
+    @Test
+    fun `an agent taken out of a channel while it waits is told so, hears nothing said since, and leaves no receipt`() {
+        val id = create("Design", people = listOf("bob"), agents = listOf(mapOf("agent" to "Echo")))
+        rpc(ChannelMcpTools.SEND, mapOf("channel" to id, "message" to "Morning all"))
+        asEcho(ChannelMcpTools.READ, mapOf("channel" to id))
+        val waiting = echoWaits(id, after = 0, seconds = 10)
+        val member = requireNotNull(members.findByGroupChatIdAndAgentId(id, echoId)?.id)
+        call(ChannelMcpTools.REMOVE_MEMBER, mapOf("channel" to id, "member" to member))
+        rpc(ChannelMcpTools.SEND, mapOf("channel" to id, "message" to "Now it is gone"))
+
+        val heard = waiting.get(15, java.util.concurrent.TimeUnit.SECONDS)
+        assertThat(heard.path("error").stringValue()).contains("not a member of Design any more")
+        assertThat(heard.toString()).doesNotContain("Now it is gone")
+        assertThat(members.findByGroupChatIdAndAgentId(id, echoId)).isNull()
+    }
+
+    @Test
+    fun `an agent's wait tells of a reaction with no message beside it`() {
+        val id = create("Design", people = listOf("bob"), agents = listOf(mapOf("agent" to "Echo")))
+        rpc(ChannelMcpTools.SEND, mapOf("channel" to id, "message" to "Morning all"))
+        val waiting = echoWaits(id, after = 0, seconds = 2)
+        rpc(ChannelMcpTools.REACT, mapOf("channel" to id, "message" to 0, "emoji" to "\ud83d\udc4d"))
+
+        val heard = waiting.get(15, java.util.concurrent.TimeUnit.SECONDS)
+        assertThat(heard.path("arrived").values().map { it.path("event").stringValue() }).contains("reaction")
+        assertThat(heard.path("messages").size()).isZero()
     }
 
     @Test
