@@ -15,7 +15,7 @@ STATE_DIR="${STATE_DIR:-/tmp/orknux-browser-stubs}"
 ENV_OUT="${ENV_OUT:-${GITHUB_ENV:-/dev/null}}"
 SKIP_GREENMAIL="${SKIP_GREENMAIL:-0}"
 IMAP_PORT="${IMAP_PORT:-3143}"
-IMAP_CONTAINER="${IMAP_CONTAINER:-imap-stub}"
+IMAP_CONTAINER="${IMAP_CONTAINER:-imap-stub-$$-$(date +%s)}"
 STUB_TIMEOUT_S="${STUB_TIMEOUT_S:-15}"
 
 # (env_var script_name port)
@@ -61,8 +61,11 @@ stop_all() {
     done < "$STATE_DIR/pids"
     rm -f "$STATE_DIR/pids"
   fi
-  if [ "$SKIP_GREENMAIL" != "1" ] && command -v docker >/dev/null 2>&1; then
-    docker rm -f "$IMAP_CONTAINER" >/dev/null 2>&1 || true
+  if [ -f "$STATE_DIR/imap_container_id" ] && command -v docker >/dev/null 2>&1; then
+    local cid
+    cid="$(cat "$STATE_DIR/imap_container_id")"
+    [ -n "$cid" ] && docker rm -f "$cid" >/dev/null 2>&1 || true
+    rm -f "$STATE_DIR/imap_container_id"
   fi
 }
 
@@ -110,19 +113,19 @@ for entry in "${STUBS[@]}"; do
 done
 
 if [ "$SKIP_GREENMAIL" != "1" ]; then
-  docker rm -f "$IMAP_CONTAINER" >/dev/null 2>&1 || true
-  docker run -d --name "$IMAP_CONTAINER" \
+  cid="$(docker run -d --name "$IMAP_CONTAINER" \
     -p "${IMAP_PORT}:3143" \
     -e GREENMAIL_OPTS='-Dgreenmail.setup.test.imap -Dgreenmail.hostname=0.0.0.0 -Dgreenmail.users=reader:app-password -Dgreenmail.verbose' \
-    greenmail/standalone:2.1.8 >/dev/null
+    greenmail/standalone:2.1.8)"
+  echo "$cid" > "$STATE_DIR/imap_container_id"
   if ! wait_tcp "$STUB_HOST" "$IMAP_PORT" 60; then
     echo "::error::GreenMail not reachable at ${STUB_HOST}:${IMAP_PORT}" >&2
-    docker logs "$IMAP_CONTAINER" 2>&1 | tail -40 >&2 || true
+    docker logs "$cid" 2>&1 | tail -40 >&2 || true
     stop_all
     exit 1
   fi
   echo "ORKNUX_IMAP_STUB=${STUB_HOST}:${IMAP_PORT}" >> "$ENV_OUT"
-  echo "started greenmail/standalone:2.1.8 on :${IMAP_PORT} (ORKNUX_IMAP_STUB=${STUB_HOST}:${IMAP_PORT})"
+  echo "started greenmail/standalone:2.1.8 (${cid}) on :${IMAP_PORT} (ORKNUX_IMAP_STUB=${STUB_HOST}:${IMAP_PORT})"
 fi
 
 echo "ready: ${started} python stubs"

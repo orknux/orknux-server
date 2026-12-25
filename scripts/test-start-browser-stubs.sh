@@ -73,5 +73,56 @@ else
   check "$([ "$has_unreach" -ge 1 ] && echo 1 || echo 0)" "loopback-only stub fails advertised-address readiness probe"
 fi
 
+# 4. Pre-existing GreenMail container isolation: mock docker in PATH and verify
+# that (a) startup failure before docker run never removes any pre-existing
+# container, and (b) normal start + stop removes ONLY the container ID created
+# by this run, leaving pre-existing containers untouched.
+MOCK_BIN="$TMP/mock-bin"
+mkdir -p "$MOCK_BIN"
+DOCKER_LOG="$TMP/docker.log"
+: > "$DOCKER_LOG"
+cat > "$MOCK_BIN/docker" <<EOF
+#!/usr/bin/env bash
+echo "\$*" >> "$DOCKER_LOG"
+if [ "\$1" = "run" ]; then
+  echo "created-cid-12345"
+fi
+EOF
+chmod +x "$MOCK_BIN/docker"
+
+# 4a. Failure before container creation must not call docker rm at all.
+STATE_DOCKER_FAIL="$TMP/state-docker-fail"
+if PATH="$MOCK_BIN:$PATH" SUITE_DIR="$PARTIAL_DIR" ORKNUX_STUB_HOST="127.0.0.2" SKIP_GREENMAIL=0 ENV_OUT="$TMP/dfail.env" STATE_DIR="$STATE_DOCKER_FAIL" bash "$SCRIPT" start >"$TMP/dfail.log" 2>&1; then
+  check 0 "docker failure test unexpectedly succeeded"
+else
+  rm_calls="$(grep -c '^rm ' "$DOCKER_LOG" || true)"
+  check "$([ "$rm_calls" -eq 0 ] && echo 1 || echo 0)" "startup failure before GreenMail creation does not remove pre-existing containers (rm calls=$rm_calls)"
+fi
+
+# 4b. Normal start + stop removes ONLY the created container ID (created-cid-12345).
+: > "$DOCKER_LOG"
+# Stand up a temporary TCP listener on port 18343 so wait_tcp for GreenMail succeeds.
+python3 -c '
+import socket, time
+s = socket.socket()
+s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+s.bind(("0.0.0.0", 18343))
+s.listen(5)
+time.sleep(15)
+' &
+FAKE_IMAP_PID=$!
+sleep 0.3
+STATE_DOCKER_OK="$TMP/state-docker-ok"
+if PATH="$MOCK_BIN:$PATH" SUITE_DIR="$SUITE_DIR" ORKNUX_STUB_HOST="127.0.0.2" SKIP_GREENMAIL=0 IMAP_PORT=18343 ENV_OUT="$TMP/dok.env" STATE_DIR="$STATE_DOCKER_OK" bash "$SCRIPT" start >"$TMP/dok.log" 2>&1; then
+  PATH="$MOCK_BIN:$PATH" SKIP_GREENMAIL=0 STATE_DIR="$STATE_DOCKER_OK" bash "$SCRIPT" stop
+  rm_created="$(grep -c '^rm -f created-cid-12345$' "$DOCKER_LOG" || true)"
+  rm_total="$(grep -c '^rm ' "$DOCKER_LOG" || true)"
+  check "$([ "$rm_created" -eq 1 ] && [ "$rm_total" -eq 1 ] && echo 1 || echo 0)" "normal start+stop removes only the created container ID (rm_created=$rm_created, rm_total=$rm_total)"
+else
+  PATH="$MOCK_BIN:$PATH" SKIP_GREENMAIL=0 STATE_DIR="$STATE_DOCKER_OK" bash "$SCRIPT" stop || true
+  check 0 "normal start with mock docker failed: $(cat "$TMP/dok.log")"
+fi
+kill "$FAKE_IMAP_PID" 2>/dev/null || true
+
 echo "Summary: $pass passed, $fail failed"
 [ "$fail" -eq 0 ]
