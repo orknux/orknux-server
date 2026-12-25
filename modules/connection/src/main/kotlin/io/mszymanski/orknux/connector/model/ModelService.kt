@@ -97,15 +97,13 @@ class ModelService(
     /**
      * The reasoning efforts [modelId] may be asked for, as its provider spells
      * them; empty for a model whose provider takes none, a model that is not a
-     * chat model, and a model that is gone. The same answer the model page is
-     * drawn from ([ChatParameters]), so a chat cannot offer a word its model's
-     * page would refuse.
+     * chat model, and a model that is gone. The levels listed on the model's
+     * page come first; without any, its provider's list. See [ChatParameters.efforts].
      */
     fun reasoningEfforts(modelId: Long): List<String> {
         val model = models.findByIdOrNull(modelId) ?: return emptyList()
         val provider = providers.findByIdOrNull(model.providerId) ?: return emptyList()
-        return ChatParameters.forModel(provider, model.kind)
-            .firstOrNull { it.name == ChatParameters.REASONING_EFFORT }?.choices.orEmpty()
+        return ChatParameters.efforts(provider, model)
     }
 
     /**
@@ -116,7 +114,20 @@ class ModelService(
     fun heldReasoningEffort(modelId: Long, given: String?): String? {
         val model = models.findByIdOrNull(modelId) ?: throw ModelNotFoundException(modelId)
         val provider = providers.findByIdOrNull(model.providerId) ?: throw ModelNotFoundException(modelId)
-        return ChatParameters.held(provider, model.kind, ChatParameters.REASONING_EFFORT, given)
+        return ChatParameters.heldEffort(provider, model, given)
+    }
+
+    /**
+     * The model's own level: one of [levels], or a word its provider's list has.
+     * The second is allowed beside a list that lacks it, and so is the one it
+     * [held] already: the page says it is not on the list, and saving the list
+     * must not be refused over it.
+     */
+    private fun heldDefault(provider: ModelProvider, kind: ModelKind, given: String?, levels: List<String>, held: String? = null): String? {
+        val value = given?.trim()?.ifEmpty { null } ?: return null
+        val known = value == held || levels.any { it.trim() == value }
+        if (known && kind == ModelKind.CHAT && ChatParameters.takes(provider, ChatParameters.REASONING_EFFORT)) return value
+        return ChatParameters.held(provider, kind, ChatParameters.REASONING_EFFORT, value)
     }
 
     /** A provider as the form describes it, not yet saved: what a create saves and a draft check probes. */
@@ -415,7 +426,8 @@ class ModelService(
                 maxOutput = input.maxOutput,
                 parallelToolCalls = input.parallelToolCalls,
                 // Each held to what the provider takes: see ChatParameters.
-                reasoningEffort = ChatParameters.held(provider, kind, ChatParameters.REASONING_EFFORT, input.reasoningEffort),
+                reasoningEffort = heldDefault(provider, kind, input.reasoningEffort, input.reasoningLevels.orEmpty()),
+                reasoningLevelsText = ChatParameters.heldLevels(provider, kind, input.reasoningLevels),
                 temperature = ChatParameters.held(
                     provider, kind, ChatParameters.TEMPERATURE, sampled(input.temperature, "temperature", 0.0, 2.0),
                 ),
@@ -489,7 +501,10 @@ class ModelService(
         // Each held to the provider it is arriving at: a move to one that does
         // not take a setting is refused rather than carried silently.
         val kind = model.kind
-        model.reasoningEffort = ChatParameters.held(provider, kind, ChatParameters.REASONING_EFFORT, input.reasoningEffort)
+        // Left out - an interface from before the list - keeps it, and a move to a provider that takes no effort drops it.
+        val levels = input.reasoningLevels ?: model.reasoningLevels.takeIf { ChatParameters.takes(provider, ChatParameters.REASONING_EFFORT) }
+        model.reasoningEffort = heldDefault(provider, kind, input.reasoningEffort, levels.orEmpty(), model.reasoningEffort)
+        model.reasoningLevelsText = ChatParameters.heldLevels(provider, kind, levels)
         model.temperature = ChatParameters.held(
             provider, kind, ChatParameters.TEMPERATURE, sampled(input.temperature, "temperature", 0.0, 2.0),
         )
@@ -964,6 +979,8 @@ data class CreateModelInput(
     val parallelToolCalls: Boolean? = null,
     /** How hard a reasoning model thinks; null sends nothing. Only where [ChatParameters] declares it. */
     val reasoningEffort: String? = null,
+    /** The levels it has, least thinking first; empty clears the list, null leaves it as it is. Issue #149. */
+    val reasoningLevels: List<String>? = null,
     /** How the model picks its words; null sends nothing. Issue #533. */
     val temperature: Double? = null,
     val topP: Double? = null,
@@ -1004,6 +1021,8 @@ data class UpdateModelInput(
     val parallelToolCalls: Boolean? = null,
     /** How hard a reasoning model thinks; null sends nothing. Only where [ChatParameters] declares it. */
     val reasoningEffort: String? = null,
+    /** The levels it has, least thinking first; empty clears the list, null leaves it as it is. Issue #149. */
+    val reasoningLevels: List<String>? = null,
     /** How the model picks its words; null sends nothing. Issue #533. */
     val temperature: Double? = null,
     val topP: Double? = null,
@@ -1185,6 +1204,10 @@ data class LlmModelView(
     val parallelToolCalls: Boolean?,
     /** How hard a reasoning model thinks; null sends nothing. */
     val reasoningEffort: String?,
+    /** The levels listed on its page, least first; empty where nobody listed any. Issue #149. */
+    val reasoningLevels: List<String> = emptyList(),
+    /** The levels it can be asked for: the listed ones, else its provider's own. Empty where it takes none. */
+    val reasoningEfforts: List<String> = emptyList(),
     val temperature: Double?,
     val topP: Double?,
     val topK: Int?,
@@ -1233,6 +1256,8 @@ data class LlmModelView(
         maxOutput = model.maxOutput,
         parallelToolCalls = model.parallelToolCalls,
         reasoningEffort = model.reasoningEffort,
+        reasoningLevels = model.reasoningLevels,
+        reasoningEfforts = ChatParameters.efforts(provider, model),
         temperature = model.temperature,
         topP = model.topP,
         topK = model.topK,

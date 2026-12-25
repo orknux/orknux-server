@@ -354,6 +354,11 @@ class ModelAPI(
             val what = updated.reasoningEffort?.let { "set to $it" } ?: "cleared"
             auditRecorder.record(model.workspaceId, WorkspaceAuditCategory.MODEL, "Model ${updated.name} reasoning effort $what")
         }
+        val relisted = model.reasoningLevels != updated.reasoningLevels
+        if (relisted) {
+            val what = updated.reasoningLevels.takeIf { it.isNotEmpty() }?.let { "set to ${it.joinToString(", ")}" } ?: "cleared"
+            auditRecorder.record(model.workspaceId, WorkspaceAuditCategory.MODEL, "Model ${updated.name} thinking levels $what")
+        }
         val watches = model.takesVideo != updated.takesVideo
         if (watches) {
             val what = if (updated.takesVideo) "takes video" else "no longer takes video"
@@ -364,7 +369,7 @@ class ModelAPI(
             val what = if (updated.takesAudio) "takes audio" else "no longer takes audio"
             auditRecorder.record(model.workspaceId, WorkspaceAuditCategory.MODEL, "Model ${updated.name} $what")
         }
-        if (!renamed && !moved && !rethought && !watches && !hears) {
+        if (!renamed && !moved && !rethought && !relisted && !watches && !hears) {
             auditRecorder.record(model.workspaceId, WorkspaceAuditCategory.MODEL, "Model ${updated.name} updated")
         }
         return updated

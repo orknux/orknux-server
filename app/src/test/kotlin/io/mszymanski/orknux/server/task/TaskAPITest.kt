@@ -54,6 +54,7 @@ class TaskAPITest(
     @Autowired val audit: WorkspaceAuditRepository,
     @Autowired val orknuxTools: io.mszymanski.orknux.server.mcp.OrknuxTools,
     @Autowired val issues: io.mszymanski.orknux.server.issue.IssueRepository,
+    @Autowired val worker: TaskWorker,
 ) {
 
     private var workspaceId: Long = 0
@@ -119,7 +120,7 @@ class TaskAPITest(
         val answer = orknuxTools.run(
             scope,
             "orknux_start_task",
-            """{ "agent": "$agentName", "prompt": "Write up the outage. Keep it short.", "title": "Outage write-up" }""",
+            """{ "agent": "$agentName", "prompt": "Write up the outage. Keep it short.", "title": "Outage write-up", "thinking": "default" }""",
         )
 
         val started = tasks.findAll().single()
@@ -134,6 +135,53 @@ class TaskAPITest(
         assertThat(orknuxTools.run(scope, "orknux_start_task", """{ "agent": "Nobody", "prompt": "x" }"""))
             .contains("no agent called Nobody")
         assertThat(tasks.findAll()).hasSize(1)
+    }
+
+    /**
+     * How hard a task's model thinks is chosen when it is started, kept to its
+     * end, and not to be left out by an agent that starts one. Issue #149.
+     */
+    @Test
+    fun `a task runs at the level it was started at, and an agent has to say which`() {
+        val listed = models.findById(modelId).orElseThrow().also { it.reasoningLevelsText = "low,high,max" }
+        models.save(listed)
+        val worker = agents.findById(agentId).orElseThrow()
+        val scope = io.mszymanski.orknux.server.mcp.OrknuxScope(workspaceId = workspaceId, mayWrite = true)
+        fun start(thinking: String) = orknuxTools.run(
+            scope, "orknux_start_task", """{ "agent": "${worker.name}", "prompt": "Rebase it" $thinking }""",
+        )
+
+        // The levels are where an agent looks before it starts one, and in the refusal of one that did not.
+        assertThat(orknuxTools.run(scope, "orknux_agents", "{}")).contains(""""thinkingLevels":["low","high","max"]""")
+        assertThat(orknuxTools.run(scope, "orknux_models", "{}")).contains(""""thinkingLevels":["low","high","max"]""")
+        assertThat(start("")).contains("How hard should ${worker.name} think?").contains("low, high, max, or default")
+        assertThat(start(""", "thinking": "medium" """)).contains("medium is not a thinking level of Stub").contains("low, high, max or default")
+        assertThat(tasks.findAll()).isEmpty()
+
+        assertThat(start(""", "thinking": "Max" """)).contains(""""thinking":"max"""")
+        val hard = tasks.findAll().single()
+        assertThat(hard.reasoningEffort).isEqualTo("max")
+        assertThat(this.worker.of(hard).agent.reasoningEffort).isEqualTo("max")
+
+        // Default is the agent's own level as it is now, and a change to the agent afterwards is not the task's.
+        worker.reasoningEffort = "low"
+        agents.save(worker)
+        start(""", "thinking": "default" """)
+        val routine = tasks.findAll().single { it.id != hard.id }
+        assertThat(routine.reasoningEffort).isEqualTo("low")
+        worker.reasoningEffort = "high"
+        agents.save(worker)
+        assertThat(this.worker.of(routine).agent.reasoningEffort).isEqualTo("low")
+
+        // A person may leave it out, and nobody having chosen one is `default`: the model's own.
+        worker.reasoningEffort = null
+        agents.save(worker)
+        graphQlTester.document(
+            """mutation { startTask(input: { workspaceId: $workspaceId, agentId: $agentId, prompt: "Go" }) { reasoningEffort } }""",
+        ).execute().errors().verify().path("startTask.reasoningEffort").entity(String::class.java).isEqualTo("default")
+        graphQlTester.document(
+            """mutation { startTask(input: { workspaceId: $workspaceId, agentId: $agentId, prompt: "Go", reasoningEffort: "medium" }) { id } }""",
+        ).execute().errors().expect { it.message?.contains("not a thinking level") == true }.verify()
     }
 
     /**
@@ -152,7 +200,7 @@ class TaskAPITest(
             ).id,
         )
         val scope = io.mszymanski.orknux.server.mcp.OrknuxScope(workspaceId = workspaceId, mayWrite = true)
-        val start = """{ "agent": "$agentName", "prompt": "Rebase #20", "issue": "20" }"""
+        val start = """{ "agent": "$agentName", "prompt": "Rebase #20", "issue": "20", "thinking": "default" }"""
 
         // Held as running directly: a started one would be picked up by a worker and may end before this looks.
         val running = tasks.save(

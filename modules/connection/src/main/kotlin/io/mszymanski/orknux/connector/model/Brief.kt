@@ -31,7 +31,11 @@ data class Brief(val maxOutput: Int, val leastReasoning: Boolean = true, val noT
      */
     fun applied(model: LlmModel, efforts: List<String> = emptyList()): LlmModel = model.copied(model.providerId, model.name).also { copy ->
         copy.maxOutput = model.maxOutput?.coerceAtMost(maxOutput) ?: maxOutput
+        val listed = model.reasoningLevels
         when {
+            // Somebody said which levels the model has, so only those are sent: another word may well be taken as the most (#149).
+            listed.isNotEmpty() && noThinking && NO_EFFORT in listed -> copy.reasoningEffort = NO_EFFORT
+            listed.isNotEmpty() && (noThinking || leastReasoning) -> copy.reasoningEffort = listed.firstOrNull { it != NO_EFFORT } ?: NO_EFFORT
             noThinking && NO_EFFORT in efforts -> copy.reasoningEffort = NO_EFFORT
             leastReasoning && model.reasoningEffort != null -> copy.reasoningEffort = LEAST_EFFORT
         }

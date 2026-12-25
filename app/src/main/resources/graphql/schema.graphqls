@@ -2003,7 +2003,7 @@ type Mutation {
     is closed, and where it already has a task that has not finished - pressing
     it twice must not set two agents on one issue.
     """
-    startIssueTask(issueId: ID!): Task!
+    startIssueTask(issueId: ID!, reasoningEffort: String): Task!
     """
     Gives a parked task the one thing it asked for, and lets it carry on.
 
@@ -4623,6 +4623,12 @@ type Task {
     progressAt: String
     "Estimated finish instant, as an ISO-8601 offset date-time."
     expectedFinishAt: String
+    """
+    How hard its model thinks, chosen when it was started and the same for the
+    whole task: a level, or `default` where nobody chose one and the model's
+    own applies. Null for a task from before this was kept. Issue #149.
+    """
+    reasoningEffort: String
     "How many times the model has been asked, and how many it may be."
     turnsSpent: Int!
     turnsAllowed: Int!
@@ -4819,6 +4825,11 @@ input StartTaskInput {
     modelId: ID
     "What it came from. It is the link back, and it decides who else hears about it."
     issueId: ID
+    """
+    How hard the model thinks, for the whole task: one of its reasoningEfforts.
+    Absent, or `default`, is the agent's own level, then the model's. Issue #149.
+    """
+    reasoningEffort: String
 }
 
 """
@@ -6624,6 +6635,16 @@ type Model {
     "How hard a reasoning model thinks: minimal, low, medium or high. Null sends nothing. Only where chatModelParameters lists it."
     reasoningEffort: String
     """
+    The thinking levels somebody listed for this model on its page, least
+    thinking first; empty where nobody did. Issue #149.
+    """
+    reasoningLevels: [String!]!
+    """
+    The levels it can be asked for, wherever one is chosen: the listed ones, or
+    its provider's own list where nobody listed any. Empty where it takes none.
+    """
+    reasoningEfforts: [String!]!
+    """
     How the model picks its words; each null sends nothing and leaves the
     server's own default. Top-k, min-p and the repeat penalty are for servers
     that take them - llama.cpp, Ollama, vLLM. Issue #533.
@@ -6848,6 +6869,12 @@ input CreateModelInput {
     parallelToolCalls: Boolean
     "How hard a reasoning model thinks; null sends nothing. Refused where chatModelParameters does not list it."
     reasoningEffort: String
+    """
+    The thinking levels this model has, least thinking first, each one word of
+    up to 16 characters. They are then the only ones offered for it. Empty
+    clears the list; absent leaves it as it is. Issue #149.
+    """
+    reasoningLevels: [String!]
     "How the model picks its words; null sends nothing. Issue #533."
     temperature: Float
     topP: Float
@@ -6887,6 +6914,12 @@ input UpdateModelInput {
     parallelToolCalls: Boolean
     "How hard a reasoning model thinks; null sends nothing. Refused where chatModelParameters does not list it."
     reasoningEffort: String
+    """
+    The thinking levels this model has, least thinking first, each one word of
+    up to 16 characters. They are then the only ones offered for it. Empty
+    clears the list; absent leaves it as it is. Issue #149.
+    """
+    reasoningLevels: [String!]
     "How the model picks its words; null sends nothing. Issue #533."
     temperature: Float
     topP: Float

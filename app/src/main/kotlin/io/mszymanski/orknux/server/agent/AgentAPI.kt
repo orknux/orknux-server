@@ -516,6 +516,8 @@ class AgentAPI(
         val carriedOver = effort != null && effort == effortWas && agent.modelId != previousModel
         agent.reasoningEffort = when {
             effort == null -> null
+            // Untouched, it is kept: the model's list may have changed since, and that is no reason to refuse a new name (#149).
+            effort == effortWas && !carriedOver -> effort
             carriedOver -> agent.modelId?.let { runCatching { models.heldReasoningEffort(it, effort) }.getOrNull() }
             else -> agent.modelId?.let { models.heldReasoningEffort(it, effort) } ?: effort
         }

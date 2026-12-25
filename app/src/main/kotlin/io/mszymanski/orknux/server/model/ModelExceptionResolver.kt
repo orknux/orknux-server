@@ -40,6 +40,7 @@ class ModelExceptionResolver : DataFetcherExceptionResolverAdapter() {
             is ModelKindNotOfferedException,
             is ModelParameterNotTakenException,
             is ModelParameterValueInvalidException,
+            is io.mszymanski.orknux.connector.model.ModelReasoningLevelInvalidException,
             is ProviderChatApiNotTakenException,
             is io.mszymanski.orknux.connector.model.ModelProviderToolCapInvalidException,
             is io.mszymanski.orknux.connector.model.ModelAnswerLimitInvalidException,
