@@ -143,6 +143,22 @@ class TaskMcpTools(
                 summary = "Stops a task",
             ),
         )
+        add(
+            ToolSpec(
+                name = SET_PROGRESS,
+                description =
+                    "Sets progress on any active (QUEUED, RUNNING, or WAITING) task in this workspace (#94). " +
+                        "Updates the task's progress percentage, optional estimated remaining minutes, and optional " +
+                        "short one-line note.",
+                parameters = listOf(
+                    ToolParameterSpec("task", "The task's id.", required = true),
+                    ToolParameterSpec("percent", "Progress percentage as a whole number from 0 to 100.", required = true, mapOf("type" to "integer")),
+                    ToolParameterSpec("remaining", "Optional estimated remaining minutes as a non-negative whole number.", required = false, mapOf("type" to "integer")),
+                    ToolParameterSpec("note", "Optional short one-line progress note (at most 200 characters).", required = false),
+                ),
+                summary = "Sets progress on any active task",
+            ),
+        )
     }
 
     fun run(scope: OrknuxScope, name: String, arguments: String): String {
@@ -156,6 +172,7 @@ class TaskMcpTools(
             ANSWER -> withTask(scope, asked) { answer(it, asked) }
             SAY -> withTask(scope, asked) { say(it, asked) }
             STOP -> withTask(scope, asked) { described(taskApi.stopTask(it.id)) }
+            SET_PROGRESS -> withTask(scope, asked) { setProgress(it, asked) }
             else -> refuse("There is no tool called $name")
         }
     }
@@ -284,6 +301,44 @@ class TaskMcpTools(
         return described(taskApi.sendTaskMessage(task.id, said))
     }
 
+    private fun setProgress(task: TaskView, asked: JsonNode): String {
+        val percent = exactInt(asked, "percent")
+            ?: return refuse("Pass percent as a whole number from 0 to 100.")
+        if (percent !in 0..100) return refuse("Percent must be between 0 and 100.")
+        val remainingNode = asked.path("remaining")
+        val remaining = if (remainingNode.isMissingNode || remainingNode.isNull) {
+            null
+        } else {
+            exactInt(asked, "remaining")?.takeIf { it >= 0 }
+                ?: return refuse("Pass remaining as a non-negative whole number of minutes.")
+        }
+        val noteNode = asked.path("note")
+        if (!noteNode.isMissingNode && !noteNode.isNull && !noteNode.isTextual) {
+            return refuse("The note must be one short line of text.")
+        }
+        val note = if (noteNode.isTextual) noteNode.stringValue().trim().takeIf { it.isNotEmpty() } else null
+        if (note != null && (note.length > 200 || note.contains('\n') || note.contains('\r'))) {
+            return refuse("The note must be one short line of at most 200 characters.")
+        }
+        val updated = try {
+            taskApi.setTaskProgress(task.id, percent, remaining, note)
+        } catch (cause: IllegalStateException) {
+            return refuse(cause.message ?: "Task #${task.id} progress was not updated.")
+        } catch (cause: IllegalArgumentException) {
+            return refuse(cause.message ?: "Invalid task progress arguments.")
+        }
+        return described(updated)
+    }
+
+    private fun exactInt(asked: JsonNode, field: String): Int? {
+        val node = asked.path(field)
+        return when {
+            node.isIntegralNumber -> node.asText().toIntOrNull()
+            node.isTextual -> node.stringValue()?.trim()?.toIntOrNull()
+            else -> null
+        }
+    }
+
     /** The task, once it is one this scope may see: its own workspace's and one the caller can read. */
     private fun withTask(scope: OrknuxScope, asked: JsonNode, then: (TaskView) -> String): String {
         val id = whole(asked, "task") ?: return refuse("Which task? Give its id.")
@@ -308,6 +363,10 @@ class TaskMcpTools(
                 "turns" to "${task.turnsSpent} of ${task.turnsAllowed}",
                 "endedBecause" to task.endedBecause,
                 "outcome" to task.outcome?.take(OUTCOME),
+                "progressPercent" to task.progressPercent,
+                "progressNote" to task.progressNote,
+                "progressAt" to task.progressAt,
+                "expectedFinishAt" to task.expectedFinishAt,
                 "waitingOn" to open?.let { waiting(task, it) },
                 "requests" to task.requests.map(::request),
                 "grants" to task.grants.map { mapOf("capability" to it.capability.name, "subject" to it.subject, "grantedBy" to it.grantedBy) },
@@ -366,8 +425,9 @@ class TaskMcpTools(
         const val ANSWER = "orknux_answer_task_request"
         const val SAY = "orknux_say_to_task"
         const val STOP = "orknux_stop_task"
+        const val SET_PROGRESS = "orknux_set_task_progress"
 
-        private val NAMES = setOf(TASKS, TASK, START_ISSUE_TASK, ANSWER, SAY, STOP)
+        private val NAMES = setOf(TASKS, TASK, START_ISSUE_TASK, ANSWER, SAY, STOP, SET_PROGRESS)
 
         private const val APPROVING = "approve"
         private const val REFUSING = "refuse"

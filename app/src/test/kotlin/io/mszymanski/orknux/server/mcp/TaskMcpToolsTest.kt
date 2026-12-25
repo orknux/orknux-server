@@ -305,6 +305,48 @@ class TaskMcpToolsTest(
         assertThat(call(TaskMcpTools.STOP, """{"task": $taskId}""").path("status").stringValue()).isEqualTo("STOPPED")
     }
 
+    @Test
+    fun `mcp can set progress on any active task and refuses invalid values or terminal tasks`() {
+        val taskId = parked("Long build")
+
+        val updated = call(
+            TaskMcpTools.SET_PROGRESS,
+            """{"task": $taskId, "percent": 45, "remaining": 12, "note": "  Compiling module 2  "}""",
+        )
+
+        assertThat(updated.path("progressPercent").asInt()).isEqualTo(45)
+        assertThat(updated.path("progressNote").stringValue()).isEqualTo("Compiling module 2")
+        assertThat(updated.path("progressAt").stringValue()).isNotBlank()
+        assertThat(updated.path("expectedFinishAt").stringValue()).isNotBlank()
+        val stored = tasks.findById(taskId).orElseThrow()
+        assertThat(stored.progressPercent).isEqualTo(45)
+        assertThat(stored.progressNote).isEqualTo("Compiling module 2")
+        assertThat(stored.expectedFinishAt).isNotNull()
+        assertThat(auditLines()).contains("Task Long build progress set to 45%")
+
+        // Reading the task back via orknux_task reflects the updated progress.
+        val readBack = call(TaskMcpTools.TASK, """{"task": $taskId}""")
+        assertThat(readBack.path("progressPercent").asInt()).isEqualTo(45)
+        assertThat(readBack.path("progressNote").stringValue()).isEqualTo("Compiling module 2")
+
+        // Omitting optional remaining and note clears them.
+        val minimal = call(TaskMcpTools.SET_PROGRESS, """{"task": $taskId, "percent": 80}""")
+        assertThat(minimal.path("progressPercent").asInt()).isEqualTo(80)
+        assertThat(minimal.path("progressNote").isNull).isTrue()
+        assertThat(minimal.path("expectedFinishAt").isNull).isTrue()
+
+        // Validation refusals.
+        assertThat(call(TaskMcpTools.SET_PROGRESS, """{"task": $taskId, "percent": 101}""").path("error").stringValue()).contains("0 and 100")
+        assertThat(call(TaskMcpTools.SET_PROGRESS, """{"task": $taskId, "percent": -1}""").path("error").stringValue()).contains("0 and 100")
+        assertThat(call(TaskMcpTools.SET_PROGRESS, """{"task": $taskId, "percent": 50, "remaining": -5}""").path("error").stringValue()).contains("non-negative")
+        assertThat(call(TaskMcpTools.SET_PROGRESS, """{"task": $taskId, "percent": 50, "note": "line1\nline2"}""").path("error").stringValue()).contains("200")
+        assertThat(call(TaskMcpTools.SET_PROGRESS, """{"task": $taskId, "percent": 50}""", as_ = OrknuxScope(workspaceId = workspaceId, mayWrite = false)).path("error").stringValue()).contains("not change")
+
+        // Terminal task refusal.
+        call(TaskMcpTools.STOP, """{"task": $taskId}""")
+        assertThat(call(TaskMcpTools.SET_PROGRESS, """{"task": $taskId, "percent": 90}""").path("error").stringValue()).contains("STOPPED")
+    }
+
     /**
      * Start by AI is the button's own path: the task is the issue's, linked
      * back to it, started by the agent the issue is assigned to, with the
