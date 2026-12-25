@@ -195,6 +195,18 @@ class Task(
     @Column(name = "model_id")
     var modelId: Long? = null,
 
+    /**
+     * How hard it thinks, for the whole task: a level of its model's, or
+     * [DEFAULT_EFFORT] where neither whoever started it nor its agent chose one.
+     * Null for a task from before this, which reads its agent's as it did.
+     *
+     * Settled at the start and never changed: on some models - GLM is one - the
+     * level is the first line of the prompt, so another one in the middle makes
+     * the server read the whole conversation again. Issue #149.
+     */
+    @Column(name = "reasoning_effort", length = 16)
+    val reasoningEffort: String? = null,
+
     @Enumerated(EnumType.STRING)
     @Column(nullable = false, length = 16)
     var status: TaskStatus = TaskStatus.QUEUED,
@@ -320,6 +332,9 @@ class Task(
     companion object {
         /** Matches the column, and the issue title beside it in the news. */
         const val TITLE_LENGTH = 200
+
+        /** What a delegating agent says for the agent's own level, and what a task holds where there is none. */
+        const val DEFAULT_EFFORT = "default"
     }
 }
 

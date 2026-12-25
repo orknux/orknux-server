@@ -207,6 +207,43 @@ object ChatParameters {
         return value
     }
 
+    /**
+     * The reasoning efforts [model] has: the ones listed on its page, or its
+     * provider's own list where nobody listed any. Empty where its provider
+     * takes no effort at all. Issue #149.
+     */
+    fun efforts(provider: ModelProvider, model: LlmModel): List<String> {
+        val spec = forModel(provider, model.kind).firstOrNull { it.name == REASONING_EFFORT } ?: return emptyList()
+        return model.reasoningLevels.ifEmpty { spec.choices }
+    }
+
+    /** An effort chosen for [model], as [held] keeps any word - against the levels it has. */
+    fun heldEffort(provider: ModelProvider, model: LlmModel, given: String?): String? {
+        val value = given?.trim()?.ifEmpty { null } ?: return null
+        taken(provider, model.kind, REASONING_EFFORT)
+        val levels = efforts(provider, model)
+        if (value !in levels) throw ModelParameterValueInvalidException(REASONING_EFFORT, value, levels)
+        return value
+    }
+
+    /**
+     * The levels typed on a model's page, as they are stored: trimmed, each
+     * once, in the order given, null where there are none. Refused where the
+     * provider takes no effort, and for a word that could not be one.
+     */
+    fun heldLevels(provider: ModelProvider, kind: ModelKind, given: List<String>?): String? {
+        val levels = given.orEmpty().map { it.trim() }.filter { it.isNotEmpty() }.distinct()
+        if (levels.isEmpty()) return null
+        taken(provider, kind, REASONING_EFFORT)
+        levels.firstOrNull { !LEVEL.matches(it) }?.let { throw ModelReasoningLevelInvalidException(it) }
+        if (levels.size > MOST_LEVELS) throw ModelReasoningLevelInvalidException(levels.drop(MOST_LEVELS).first())
+        return levels.joinToString(",")
+    }
+
+    /** As long as the column a chosen one is kept in, and nothing a list separated by commas could not hold. */
+    private val LEVEL = Regex("[A-Za-z0-9_.-]{1,16}")
+    private const val MOST_LEVELS = 12
+
     /** A number as it is stored: null stays null, and a value is refused where the provider does not take it. */
     fun <T : Number> held(provider: ModelProvider, kind: ModelKind, parameter: String, given: T?): T? {
         if (given == null) return null
@@ -255,6 +292,10 @@ object ChatParameters {
 /** A provider-specific setting given to a model whose provider does not take it. */
 class ModelParameterNotTakenException(parameter: String, type: ProviderType) :
     RuntimeException("This $type provider's chat models do not take $parameter; leave it unset")
+
+/** A thinking level listed for a model that is not one word, or one more than a model may have. */
+class ModelReasoningLevelInvalidException(level: String) :
+    RuntimeException("$level cannot be a thinking level: a model has at most 12, each one word of up to 16 letters, digits, dots, dashes or underscores")
 
 /** A provider-specific setting given a word its provider does not take for it. */
 class ModelParameterValueInvalidException(parameter: String, value: String, choices: List<String>) :

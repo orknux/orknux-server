@@ -677,6 +677,10 @@ class ModelProvider(
     }
 }
 
+/** The levels somebody listed for this model, least thinking first; empty where nobody did. See [LlmModel.reasoningLevelsText]. */
+val LlmModel.reasoningLevels: List<String>
+    get() = reasoningLevelsText?.split(',')?.filter(String::isNotBlank).orEmpty()
+
 /**
  * A copy of this model under a provider and a name: every setting it carries,
  * nothing it has recorded. Shared by a workspace copy and a single model's
@@ -691,6 +695,7 @@ fun LlmModel.copied(providerId: Long, name: String): LlmModel = LlmModel(
         maxOutput = maxOutput,
         parallelToolCalls = parallelToolCalls,
         reasoningEffort = reasoningEffort,
+        reasoningLevelsText = reasoningLevelsText,
         temperature = temperature,
         topP = topP,
         topK = topK,
@@ -808,6 +813,20 @@ class LlmModel(
      */
     @Column(name = "reasoning_effort", length = 16)
     var reasoningEffort: String? = null,
+
+    /**
+     * The levels this model has, as somebody listed them on its page - from the
+     * least thinking to the most, separated by commas - or null where nobody
+     * did and its provider's own list stands. Read it as [reasoningLevels].
+     * Issue #149.
+     *
+     * A model server does not say which it knows, and one it does not is not
+     * always refused: GLM 5.3 Flash knows low, high and max, and takes every
+     * other word, `medium` and `none` too, as max. Listed here, they are the
+     * only ones offered or sent, wherever a level is chosen.
+     */
+    @Column(name = "reasoning_levels", length = 255)
+    var reasoningLevelsText: String? = null,
 
     /*
      * How the model picks its words. Issue #533.

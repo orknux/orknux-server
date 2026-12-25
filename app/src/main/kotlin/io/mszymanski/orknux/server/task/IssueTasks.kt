@@ -199,7 +199,7 @@ class IssueTaskStarter(
      * unpressable - they are here because a button is a courtesy and a check is
      * a rule, and the second window is the case where the two differ.
      */
-    fun start(issue: Issue, by: String): Task = service.withIssueLock(issue.id) {
+    fun start(issue: Issue, by: String, reasoningEffort: String? = null): Task = service.withIssueLock(issue.id) {
         requireNotNull(
             writing.execute {
                 val agentId = agentOn(issue)
@@ -219,6 +219,7 @@ class IssueTaskStarter(
                         prompt = IssueTaskPrompt.of(issue),
                         title = IssueTaskPrompt.titleOf(issue),
                         agentId = agentId,
+                        reasoningEffort = reasoningEffort,
                         issueId = issue.id,
                         createdBy = by,
                     ),

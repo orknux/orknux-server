@@ -107,7 +107,12 @@ class TaskWorker(
             memoryShare = agent?.memoryShare,
             maxRounds = agent?.maxRounds,
             maxSubagentsAtOnce = agent?.maxSubagentsAtOnce,
-            reasoningEffort = agent?.reasoningEffort,
+            // The task's own, settled when it was started; a task from before that was kept takes the agent's.
+            reasoningEffort = when (val chosen = task.reasoningEffort) {
+                null -> agent?.reasoningEffort
+                Task.DEFAULT_EFFORT -> null
+                else -> chosen
+            },
             chattiness = agent?.chattiness ?: Chattiness.MEDIUM,
             maxTools = agent?.maxTools,
             orknuxAccess = agent?.orknuxAccess == true || TaskCapability.ORKNUX in held,

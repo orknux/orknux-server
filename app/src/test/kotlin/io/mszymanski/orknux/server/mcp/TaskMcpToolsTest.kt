@@ -366,7 +366,7 @@ class TaskMcpToolsTest(
         assertThat(tasks.findAll()).isEmpty()
 
         call("orknux_update_issue", """{"issue": 1, "assignee": "Worker"}""")
-        val started = call(TaskMcpTools.START_ISSUE_TASK, """{"issue": "#1"}""")
+        val started = call(TaskMcpTools.START_ISSUE_TASK, """{"issue": "#1", "thinking": "default"}""")
 
         val task = tasks.findAll().single()
         assertThat(started.path("id").asLong()).isEqualTo(task.id)
@@ -390,11 +390,11 @@ class TaskMcpToolsTest(
 
         // A task of the issue's own is already waiting.
         parked("Already going", issueId = issue.id)
-        assertThat(call(TaskMcpTools.START_ISSUE_TASK, """{"issue": 1}""").path("error").stringValue())
+        assertThat(call(TaskMcpTools.START_ISSUE_TASK, """{"issue": 1, "thinking": "default"}""").path("error").stringValue())
             .contains("Issue #1 already has a task working on it")
 
         call("orknux_set_issue_status", """{"issue": 1, "status": "CLOSED"}""")
-        assertThat(call(TaskMcpTools.START_ISSUE_TASK, """{"issue": 1}""").path("error").stringValue())
+        assertThat(call(TaskMcpTools.START_ISSUE_TASK, """{"issue": 1, "thinking": "default"}""").path("error").stringValue())
             .contains("Issue #1 is closed")
         assertThat(tasks.findAll()).hasSize(1)
     }
