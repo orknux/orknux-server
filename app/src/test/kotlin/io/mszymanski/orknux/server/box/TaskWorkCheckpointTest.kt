@@ -483,7 +483,19 @@ class TaskWorkCheckpointTest(
         assertThat(out).contains("OBSOLETE_EXISTS=no")
         assertThat(out).contains("BIN_HEX=89504e470d0a1a0a000102ff62696e")
 
-        // Opening another box session does NOT duplicate automatic restoration for the same checkpoint.
+        // Committing in the still-live resumed box creates a new live checkpoint whose source session is open;
+        // opening a second box must NOT restore that live session's checkpoint (nor re-restore the dead one).
+        val liveCommit = call(
+            BoxTools.EXEC,
+            mapOf(
+                "session" to resumedSessionId,
+                "cwd" to "app",
+                "command" to """echo "after-resume" >> work.txt && git add work.txt && git -c user.name=Test -c user.email=test@orknux.invalid commit -m "post-resume"""",
+            ),
+        )
+        assertThat(liveCommit.path("exitCode").asInt()).isEqualTo(0)
+        assertThat(liveCommit.path("checkpoint").path("key").stringValue()).startsWith(TemporaryFiles.KEY_PREFIX)
+
         val secondOpen = call(BoxTools.OPEN, mapOf("box" to "local"))
         assertThat(secondOpen.has("restoredCheckpoint")).isFalse()
 

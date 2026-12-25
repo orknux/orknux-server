@@ -203,10 +203,27 @@ class TaskBoxSessions(
      */
     fun restoreLatestCheckpointOnRestart(conversation: Long, client: BoxClient, row: BoxSession): RestoredCheckpoint? {
         reconcileDeadLocal(conversation)
-        val hasStoppedPrior = sessions.findByLlmSessionIdInOrderByCreatedAtDescIdDesc(family.of(conversation))
-            .any { it.id != row.id && !it.open }
-        if (!hasStoppedPrior) return null
-        val checkpoint = latestCheckpoint(conversation) ?: return null
+        val stoppedIds = sessions.findByLlmSessionIdInOrderByCreatedAtDescIdDesc(family.of(conversation))
+            .filter { it.id != row.id && !it.open }
+            .mapNotNull { it.id }
+            .toSet()
+        if (stoppedIds.isEmpty()) return null
+        val checkpoint = temporaryFiles.held(conversation)
+            .filter { file ->
+                val sourceBoxId = CHECKPOINT_BOX_ID.find(file.filename)?.groupValues?.get(1)?.toLongOrNull()
+                sourceBoxId != null && sourceBoxId in stoppedIds
+            }
+            .maxByOrNull { it.createdAt }
+            ?.let { file ->
+                val id = file.id ?: return@let null
+                HandoverCheckpoint(
+                    key = "${TemporaryFiles.KEY_PREFIX}$id",
+                    filename = file.filename,
+                    size = file.size,
+                    commits = emptyMap(),
+                )
+            }
+            ?: return null
         val dedupKey = "$conversation:${checkpoint.key}"
         val rowId = row.id ?: 0L
         if (restoredOnce.putIfAbsent(dedupKey, rowId) != null) return null
@@ -481,6 +498,7 @@ class TaskBoxSessions(
         private const val HANDOVER_END = "orknux-handover-end"
         private const val RESTORE_MARK = "orknux-restored"
         private const val RESTORE_END = "orknux-restored-end"
+        private val CHECKPOINT_BOX_ID = Regex("""-box-(\d+)-handover\.tar\.gz$""")
         private const val LOOK_SECONDS = 30L
         private const val LOOK_BYTES = 65_536
         private val CLOCK: DateTimeFormatter = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm")
