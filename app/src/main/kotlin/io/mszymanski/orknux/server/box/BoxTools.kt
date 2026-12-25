@@ -107,6 +107,8 @@ class BoxTools(
     private val gitProxy: BoxGitProxy,
     /** The embedded local box, so dead sessions from a previous server run are reconciled immediately. */
     private val local: LocalBox,
+    /** Persists validated live handover checkpoints while a box session is still running (#107). */
+    private val taskBoxSessions: TaskBoxSessions,
 ) {
 
     /** Offered while the agent holds any box label. */
@@ -728,6 +730,7 @@ class BoxTools(
         val commandLine = command ?: argv?.joinToString(" ")
         holders.branchSeen(held.row, held.client, commandLine, request.cwd)
         val pushVerification = verifyGitPush(held.row, held.client, commandLine, request.cwd, ran)
+        val liveCheckpoint = maybeCheckpointLive(held.row, held.client, commandLine, ran, pushVerification)
         // The names the command was given, so a model reads the one that is set rather than guessing its case.
         val given = handed.named.sorted()
         return answer(
@@ -747,6 +750,20 @@ class BoxTools(
                                 )
                             }
                         }
+                    }
+                    ) +
+                (
+                    if (liveCheckpoint == null) {
+                        emptyMap()
+                    } else {
+                        mapOf(
+                            "checkpoint" to mapOf(
+                                "key" to liveCheckpoint.key,
+                                "filename" to liveCheckpoint.filename,
+                                "bytes" to liveCheckpoint.size,
+                                "commits" to liveCheckpoint.commits,
+                            ),
+                        )
                     }
                     ) +
                 (
@@ -1471,9 +1488,29 @@ class BoxTools(
     }
 
     /**
+     * Persists a live handover checkpoint while the box is still running after a
+     * `git commit` succeeds or a `git push` fails/cannot be verified (issue #107),
+     * so a mid-task server or box restart can recover the exact commit.
+     */
+    private fun maybeCheckpointLive(
+        row: BoxSession,
+        client: BoxClient,
+        commandLine: String?,
+        ran: ExecutionDto,
+        pushVerification: Map<String, Any?>?,
+    ): TaskBoxSessions.HandoverCheckpoint? {
+        if (commandLine == null || ran.status == "running" || ran.status == "timed_out") return null
+        val committed = GIT_COMMIT_PATTERN.containsMatchIn(commandLine) && ran.exitCode == 0
+        val failedPush = GIT_PUSH_PATTERN.containsMatchIn(commandLine) &&
+            (ran.exitCode != 0 || pushVerification?.get("verified") == false)
+        if (!committed && !failedPush) return null
+        return runCatching { taskBoxSessions.checkpointLive(row, client) }.getOrNull()
+    }
+
+    /**
      * After a `git push` that exited 0, verifies both that stdout/stderr did not
-     * contain a fatal auth/push rejection error and that the remote actually
-     * advertises the expected local HEAD commit SHA (issue #107).
+     * contain a fatal auth/push rejection error and that the actual destination
+     * remote and refspec(s) advertise the expected source commit SHA (issue #107).
      */
     private fun verifyGitPush(
         row: BoxSession,
@@ -1484,6 +1521,8 @@ class BoxTools(
     ): Map<String, Any?>? {
         if (commandLine == null || !GIT_PUSH_PATTERN.containsMatchIn(commandLine)) return null
         if (ran.status == "running" || ran.status == "timed_out" || ran.exitCode != 0) return null
+        val parsed = parseGitPushTargets(commandLine) ?: return null
+        if (parsed.dryRun) return null
         val combined = buildString {
             ran.stdout?.let { append(it).append('\n') }
             ran.stderr?.let { append(it) }
@@ -1495,55 +1534,174 @@ class BoxTools(
                 "reason" to "git push exited 0 but printed an error (${errorMatch.value.trim()})",
             )
         }
-        val check = runCatching {
-            client.execute(
-                row.remoteSessionId,
-                ExecuteRequest(
-                    argv = listOf("sh", "-c", GIT_PUSH_VERIFY_SCRIPT),
-                    cwd = cwd,
-                    env = mapOf("GIT_TERMINAL_PROMPT" to "0"),
-                    timeoutSeconds = 15L,
-                    wait = true,
-                    waitSeconds = 15L,
-                    maxOutputBytes = 16_384,
-                ),
-            )
-        }.getOrNull() ?: return mapOf(
-            "verified" to false,
-            "reason" to "could not run remote SHA verification after git push",
-        )
-        val fields = check.stdout.orEmpty().lines()
-            .mapNotNull { line ->
-                val idx = line.indexOf('=')
-                if (idx <= 0) null else line.substring(0, idx).trim() to line.substring(idx + 1).trim()
-            }
-            .toMap()
-        val head = fields["head"].orEmpty()
-        val branch = fields["branch"].orEmpty()
-        val remote = fields["remote"].orEmpty()
-        val remoteSha = fields["remote_sha"].orEmpty()
-        if (head.isEmpty() || branch.isEmpty()) {
+        if (parsed.unsupportedReason != null) {
             return mapOf(
                 "verified" to false,
-                "reason" to "could not resolve local git HEAD/branch for push verification (exit=${check.exitCode})",
+                "reason" to parsed.unsupportedReason,
             )
         }
-        if (remoteSha == head) {
-            return mapOf(
+        val targets = parsed.refspecs.ifEmpty { listOf(PushRefspec(src = null, dst = null)) }
+        var lastVerified: Map<String, Any?>? = null
+        for (spec in targets) {
+            val check = runCatching {
+                client.execute(
+                    row.remoteSessionId,
+                    ExecuteRequest(
+                        argv = listOf("sh", "-c", GIT_PUSH_VERIFY_SCRIPT),
+                        cwd = cwd,
+                        env = buildMap {
+                            put("GIT_TERMINAL_PROMPT", "0")
+                            parsed.remote?.let { put("ORKNUX_PUSH_REMOTE", it) }
+                            spec.src?.let { put("ORKNUX_PUSH_SRC", it) }
+                            spec.dst?.let { put("ORKNUX_PUSH_DST", it) }
+                        },
+                        timeoutSeconds = 15L,
+                        wait = true,
+                        waitSeconds = 15L,
+                        maxOutputBytes = 16_384,
+                    ),
+                )
+            }.getOrNull() ?: return mapOf(
+                "verified" to false,
+                "reason" to "could not run remote SHA verification after git push",
+            )
+            val fields = check.stdout.orEmpty().lines()
+                .mapNotNull { line ->
+                    val idx = line.indexOf('=')
+                    if (idx <= 0) null else line.substring(0, idx).trim() to line.substring(idx + 1).trim()
+                }
+                .toMap()
+            val expectedSha = fields["expected_sha"].orEmpty()
+            val dstRef = fields["dst_ref"].orEmpty()
+            val remote = fields["remote"].orEmpty()
+            val remoteSha = fields["remote_sha"].orEmpty()
+            if (expectedSha.length != 40 || dstRef.isEmpty() || remote.isEmpty()) {
+                return mapOf(
+                    "verified" to false,
+                    "remote" to remote.ifEmpty { null },
+                    "ref" to dstRef.ifEmpty { null },
+                    "reason" to "could not establish destination remote/ref and source commit SHA for push verification (remote=$remote, ref=$dstRef, sha=$expectedSha)",
+                )
+            }
+            if (remoteSha != expectedSha) {
+                return mapOf(
+                    "verified" to false,
+                    "commit" to expectedSha,
+                    "ref" to dstRef,
+                    "branch" to dstRef.removePrefix("refs/heads/"),
+                    "remote" to remote,
+                    "remoteCommit" to remoteSha.ifEmpty { null },
+                    "reason" to "expected commit $expectedSha on $remote $dstRef, but remote has ${remoteSha.ifEmpty { "nothing" }}",
+                )
+            }
+            lastVerified = mapOf(
                 "verified" to true,
-                "commit" to head,
-                "branch" to branch,
+                "commit" to expectedSha,
+                "ref" to dstRef,
+                "branch" to dstRef.removePrefix("refs/heads/"),
                 "remote" to remote,
             )
         }
-        return mapOf(
-            "verified" to false,
-            "commit" to head,
-            "branch" to branch,
-            "remote" to remote,
-            "remoteCommit" to remoteSha.ifEmpty { null },
-            "reason" to "expected commit $head on $remote/$branch, but remote has ${remoteSha.ifEmpty { "nothing" }}",
-        )
+        return lastVerified
+    }
+
+    private data class PushRefspec(val src: String?, val dst: String?)
+    private data class ParsedGitPush(
+        val remote: String?,
+        val refspecs: List<PushRefspec>,
+        val dryRun: Boolean = false,
+        val unsupportedReason: String? = null,
+    )
+
+    /** Parses the explicit destination remote and refspec(s) from the `git ... push` segment of [commandLine]. */
+    private fun parseGitPushTargets(commandLine: String): ParsedGitPush? {
+        val match = GIT_PUSH_PATTERN.find(commandLine) ?: return null
+        val tail = commandLine.substring(match.range.last + 1)
+            .split(Regex("""[;\n|&]"""), limit = 2)
+            .first()
+            .trim()
+        val tokens = splitShellTokens(tail)
+        var remote: String? = null
+        val refspecs = mutableListOf<PushRefspec>()
+        var dryRun = false
+        var unsupported: String? = null
+        var i = 0
+        var afterDoubleDash = false
+        while (i < tokens.size) {
+            val tok = tokens[i]
+            if (!afterDoubleDash && tok == "--") {
+                afterDoubleDash = true
+                i++
+                continue
+            }
+            if (!afterDoubleDash && tok.startsWith("-")) {
+                when {
+                    tok == "-n" || tok == "--dry-run" -> dryRun = true
+                    tok == "--all" || tok == "--branches" || tok == "--mirror" || tok == "--tags" || tok == "-d" || tok == "--delete" ->
+                        unsupported = "cannot deterministically verify non-single-ref push flag '$tok'"
+                    tok.startsWith("--repo=") -> remote = tok.substringAfter("--repo=").ifBlank { null }
+                    tok == "--repo" -> {
+                        remote = tokens.getOrNull(i + 1)
+                        i++
+                    }
+                    tok == "-o" || tok == "--push-option" || tok == "--receive-pack" || tok == "--exec" || tok == "--signed" || tok == "--force-with-lease" || tok == "--force-if-includes" -> {
+                        if (tok == "-o" || tok == "--push-option" || tok == "--receive-pack" || tok == "--exec") i++
+                    }
+                }
+                i++
+                continue
+            }
+            if (remote == null) {
+                remote = tok
+            } else {
+                val cleaned = tok.removePrefix("+")
+                if (cleaned.contains(':')) {
+                    val src = cleaned.substringBefore(':').ifBlank { null }
+                    val dst = cleaned.substringAfter(':').ifBlank { null }
+                    if (src == null || dst == null) {
+                        unsupported = "cannot verify deletion or empty refspec '$tok'"
+                    } else {
+                        refspecs += PushRefspec(src = src, dst = dst)
+                    }
+                } else {
+                    refspecs += PushRefspec(src = cleaned, dst = cleaned)
+                }
+            }
+            i++
+        }
+        return ParsedGitPush(remote = remote, refspecs = refspecs, dryRun = dryRun, unsupportedReason = unsupported)
+    }
+
+    private fun splitShellTokens(text: String): List<String> {
+        val out = mutableListOf<String>()
+        val cur = StringBuilder()
+        var quote: Char? = null
+        var escaped = false
+        for (ch in text) {
+            if (escaped) {
+                cur.append(ch)
+                escaped = false
+                continue
+            }
+            if (ch == '\\' && quote != '\'') {
+                escaped = true
+                continue
+            }
+            if (quote != null) {
+                if (ch == quote) quote = null else cur.append(ch)
+                continue
+            }
+            when (ch) {
+                '\'', '"' -> quote = ch
+                ' ', '\t' -> if (cur.isNotEmpty()) {
+                    out += cur.toString()
+                    cur.setLength(0)
+                }
+                else -> cur.append(ch)
+            }
+        }
+        if (cur.isNotEmpty()) out += cur.toString()
+        return out
     }
 
     private fun described(row: BoxSession, live: SessionDto?): Map<String, Any?> = buildMap {
@@ -1736,27 +1894,40 @@ class BoxTools(
         /** Matches a shell invocation containing `git ... push` so exit-0 pushes are verified against the remote. */
         private val GIT_PUSH_PATTERN = Regex("""(^|[;&|\s])git(\s+-[^\s]+(\s+[^\s]+)?)*\s+push(\s|$)""")
 
+        /** Matches a shell invocation containing `git ... commit` so live checkpoints are persisted while the box is up. */
+        private val GIT_COMMIT_PATTERN = Regex("""(^|[;&|\s])git(\s+-[^\s]+(\s+[^\s]+)?)*\s+commit(\s|$)""")
+
         /** Fatal git push / authentication failure markers that must never be treated as push success even on exit 0. */
         private val GIT_PUSH_ERROR_PATTERN = Regex(
             """(?i)(fatal:|authentication failed|could not read from remote repository|permission denied|!\s*\[(?:remote )?rejected\]|failed to push some refs|error:\s*failed to push)""",
         )
 
-        /** Resolves HEAD, branch, remote, and remote ref SHA without prompting for credentials. */
+        /** Resolves expected source SHA, destination remote, destination ref, and remote SHA without prompting. */
         private val GIT_PUSH_VERIFY_SCRIPT = """
-            head=${'$'}(git rev-parse HEAD 2>/dev/null || true)
             branch=${'$'}(git symbolic-ref --short -q HEAD 2>/dev/null || true)
-            remote=""
-            if [ -n "${'$'}branch" ]; then
-              remote=${'$'}(git config "branch.${'$'}branch.remote" 2>/dev/null || true)
+            src="${'$'}{ORKNUX_PUSH_SRC:-HEAD}"
+            expected_sha=${'$'}(git rev-parse --verify "${'$'}{src}^{commit}" 2>/dev/null || true)
+            remote="${'$'}{ORKNUX_PUSH_REMOTE:-}"
+            if [ -z "${'$'}remote" ] && [ -n "${'$'}branch" ]; then
+              remote=${'$'}(git config "branch.${'$'}branch.pushRemote" 2>/dev/null || git config remote.pushDefault 2>/dev/null || git config "branch.${'$'}branch.remote" 2>/dev/null || true)
             fi
             if [ -z "${'$'}remote" ]; then
               remote="origin"
             fi
-            remote_sha=""
-            if [ -n "${'$'}branch" ]; then
-              remote_sha=${'$'}(GIT_TERMINAL_PROMPT=0 git ls-remote --heads "${'$'}remote" "${'$'}branch" 2>/dev/null | awk 'NR==1 {print ${'$'}1}')
+            dst="${'$'}{ORKNUX_PUSH_DST:-${'$'}branch}"
+            dst_ref=""
+            if [ -n "${'$'}dst" ]; then
+              case "${'$'}dst" in
+                refs/*) dst_ref="${'$'}dst" ;;
+                HEAD) [ -n "${'$'}branch" ] && dst_ref="refs/heads/${'$'}branch" ;;
+                *) dst_ref="refs/heads/${'$'}dst" ;;
+              esac
             fi
-            printf 'head=%s\nbranch=%s\nremote=%s\nremote_sha=%s\n' "${'$'}head" "${'$'}branch" "${'$'}remote" "${'$'}remote_sha"
+            remote_sha=""
+            if [ -n "${'$'}remote" ] && [ -n "${'$'}dst_ref" ]; then
+              remote_sha=${'$'}(GIT_TERMINAL_PROMPT=0 git ls-remote "${'$'}remote" "${'$'}dst_ref" 2>/dev/null | awk 'NR==1 {print ${'$'}1}')
+            fi
+            printf 'expected_sha=%s\ndst_ref=%s\nremote=%s\nremote_sha=%s\n' "${'$'}expected_sha" "${'$'}dst_ref" "${'$'}remote" "${'$'}remote_sha"
         """.trimIndent()
 
         /** What orkbox waits for at most, whatever it is asked. */

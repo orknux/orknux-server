@@ -99,12 +99,20 @@ class TaskBoxSessions(
             }
         }
         if (client == null || live == null || live.status !in OPEN_STATUSES) {
-            // The box is gone, was restarted, or had stopped it itself: only the record is left to put right.
+            // The box is gone, was restarted, or had stopped it itself: put the record right,
+            // and surface any live checkpoint already persisted on the task's session.
             closed(row, live?.status ?: "stopped")
-            return null
+            val existing = existingCheckpoint(task.sessionId, row.id)
+            return existing?.let {
+                "$name was already stopped before task end; last live handover checkpoint is preserved as ${it.key} (${it.filename}, ${it.size} bytes)."
+            }
         }
         val work = look(client, row)
-        val handover = if (!work.pushed && work.behind.isNotEmpty()) captureHandover(task, client, row, work.behind) else null
+        val handover = if (!work.pushed && work.behind.isNotEmpty()) {
+            captureHandover(task.id, task.workspaceId, task.sessionId, client, row, work.behind, replaceExisting = true)
+        } else {
+            null
+        }
         val grace = Duration.ofSeconds(tuning[Tunable.BOX_UNPUSHED_KEPT_SECONDS].toLong())
         if (work.pushed || grace.isZero) {
             sessionLog.recordQuietly(row, client)
@@ -120,12 +128,55 @@ class TaskBoxSessions(
             )
             return when {
                 work.pushed -> "$name was closed: ${work.said}."
-                handover != null -> "$name was closed and ${work.said}; saved recoverable $handover."
-                else -> "$name was closed and ${work.said} - no handover artifact could be saved, so that work is gone."
+                handover != null -> "$name was closed and ${work.said}; saved recoverable ${handover.described}."
+                else -> "$name was closed and ${work.said} - no complete handover artifact could be saved, so that work is gone."
             }
         }
-        val savedNote = handover?.let { " Saved recoverable $it." } ?: " Warning: no handover artifact could be saved."
+        val savedNote = handover?.let { " Saved recoverable ${it.described}." } ?: " Warning: no complete handover artifact could be saved."
         return "$name ${kept(client, row, live, grace)}: ${work.said}.$savedNote Fetch or push that work before then."
+    }
+
+    /**
+     * Persists a validated handover bundle while [row] is still live (e.g. after
+     * `git commit` or a failed `git push`), so a mid-task server/box restart can
+     * recover the exact commit and working tree (issue #107).
+     */
+    fun checkpointLive(row: BoxSession, client: BoxClient): HandoverCheckpoint? {
+        val work = look(client, row)
+        if (work.clones.isEmpty()) return null
+        val targets = work.behind.ifEmpty { work.clones }
+        return captureHandover(null, row.workspaceId, row.llmSessionId, client, row, targets, replaceExisting = true)
+    }
+
+    /**
+     * Imports a previously persisted handover checkpoint archive ([key]) into
+     * [targetDir] inside [row] so a resumed task can recover the exact commit
+     * and working tree from its git bundle.
+     */
+    fun restoreCheckpoint(conversation: Long, key: String, client: BoxClient, row: BoxSession, targetDir: String = ".orknux-restored"): Boolean {
+        val id = TemporaryFiles.idOf(key) ?: return false
+        val file = temporaryFiles.live(id)?.takeIf { it.sessionId == conversation } ?: return false
+        val bytes = temporaryFiles.content(file).open().use { it.readBytes() }
+        if (bytes.isEmpty()) return false
+        client.importArchive(row.remoteSessionId, targetDir, bytes)
+        return true
+    }
+
+    /** Returns the most recent live checkpoint persisted for [boxSessionId] on [conversation], if any. */
+    fun existingCheckpoint(conversation: Long?, boxSessionId: Long?): HandoverCheckpoint? {
+        if (conversation == null || boxSessionId == null) return null
+        val suffix = "-box-$boxSessionId-handover.tar.gz"
+        val file = temporaryFiles.held(conversation)
+            .filter { it.filename.endsWith(suffix) }
+            .maxByOrNull { it.createdAt }
+            ?: return null
+        val id = file.id ?: return null
+        return HandoverCheckpoint(
+            key = "${TemporaryFiles.KEY_PREFIX}$id",
+            filename = file.filename,
+            size = file.size,
+            commits = emptyMap(),
+        )
     }
 
     /**
@@ -183,10 +234,10 @@ class TaskBoxSessions(
                 head = it.getOrNull(5)?.trim().orEmpty(),
             )
         }
-        if (clones.isEmpty()) return Work(true, "it held no git clone", emptyList())
+        if (clones.isEmpty()) return Work(true, "it held no git clone", emptyList(), emptyList())
         val behind = clones.filter { it.changed > 0 || it.ahead > 0 }
         if (behind.isEmpty()) {
-            return Work(true, "its work was pushed (" + clones.joinToString(", ") { it.named } + ")", emptyList())
+            return Work(true, "its work was pushed (" + clones.joinToString(", ") { it.named } + ")", emptyList(), clones)
         }
         return Work(
             false,
@@ -197,65 +248,123 @@ class TaskBoxSessions(
                 ).joinToString(", ")
             } + ")",
             behind,
+            clones,
         )
     }
 
     /**
-     * Captures unpushed commits and uncommitted diffs from [behind] into a
-     * recoverable patch artifact stored on the task's session before box cleanup
-     * (issue #107). Returns a human-readable descriptor with the kept file key,
-     * or null when nothing could be persisted.
+     * Captures complete, lossless git bundles (including all commits, binary files,
+     * and untracked files via a temporary index snapshot commit) into a `.tar.gz`
+     * archive exported via [BoxClient.exportArchive], validates completion and size
+     * against [TemporaryFiles.mostBytes], and persists it on [conversation] (issue #107).
+     *
+     * Never reports an incomplete, failed, or oversized capture as recoverable.
      */
-    private fun captureHandover(task: Task, client: BoxClient, row: BoxSession, behind: List<Clone>): String? {
-        val conversation = task.sessionId ?: return null
-        val ran = try {
-            client.execute(
-                row.remoteSessionId,
-                ExecuteRequest(
-                    argv = listOf("sh", "-c", HANDOVER_SCRIPT),
-                    timeoutSeconds = LOOK_SECONDS,
-                    wait = true,
-                    waitSeconds = LOOK_SECONDS,
-                    maxOutputBytes = HANDOVER_BYTES,
-                ),
-            )
-        } catch (failed: BoxCallException) {
-            log.warn("Could not capture handover patch from box session {} of task {}", row.id, task.id, failed)
-            return null
-        }
-        val body = ran.stdout.orEmpty().trim()
-        if (body.isEmpty()) return null
-        val header = buildString {
-            append("# Orknux task #${task.id} handover checkpoint (box session ${row.id} on ${row.boxName})\n")
-            behind.forEach { clone ->
-                append("# clone=${clone.dir} branch=${clone.branch} head=${clone.head.ifEmpty { "none" }} ahead=${clone.ahead} changed=${clone.changed}\n")
+    internal fun captureHandover(
+        taskId: Long?,
+        workspaceId: Long,
+        conversation: Long?,
+        client: BoxClient,
+        row: BoxSession,
+        targets: List<Clone>,
+        replaceExisting: Boolean = false,
+        maxBytesOverride: Long? = null,
+    ): HandoverCheckpoint? {
+        if (conversation == null || targets.isEmpty()) return null
+        val maxBytes = (maxBytesOverride ?: temporaryFiles.mostBytes()).coerceAtLeast(1L)
+        val nonce = java.util.UUID.randomUUID().toString().take(8)
+        val outDir = ".orknux-handover-$nonce"
+        try {
+            val ran = try {
+                client.execute(
+                    row.remoteSessionId,
+                    ExecuteRequest(
+                        argv = listOf("sh", "-c", HANDOVER_BUNDLE_SCRIPT),
+                        env = mapOf("ORKNUX_HANDOVER_DIR" to outDir),
+                        timeoutSeconds = LOOK_SECONDS,
+                        wait = true,
+                        waitSeconds = LOOK_SECONDS,
+                        maxOutputBytes = LOOK_BYTES,
+                    ),
+                )
+            } catch (failed: BoxCallException) {
+                log.warn("Could not build handover bundle in box session {} of task {}", row.id, taskId, failed)
+                return null
             }
-            append('\n')
-            append(body)
-            append('\n')
-        }
-        val bytes = header.toByteArray(Charsets.UTF_8)
-        return try {
-            val kept = temporaryFiles.keep(
-                sessionId = conversation,
-                workspaceId = task.workspaceId,
-                filename = "task-${task.id}-box-${row.id}-handover.patch",
-                declared = "text/plain",
-                input = bytes.inputStream(),
-                size = bytes.size.toLong(),
-                seconds = null,
-                by = TASK,
-            )
-            "handover artifact ${kept.key} (${kept.file.filename}, ${kept.file.size} bytes)"
-        } catch (failed: Exception) {
-            log.warn("Could not persist handover artifact for task {} box session {}", task.id, row.id, failed)
-            null
+            val lines = ran.stdout.orEmpty().lines().map { it.trim() }
+            if (ran.exitCode != 0 || HANDOVER_END !in lines) {
+                log.warn(
+                    "Handover bundle capture did not complete cleanly in box session {} (exit={}, stderr={})",
+                    row.id,
+                    ran.exitCode,
+                    ran.stderr.orEmpty().take(300),
+                )
+                return null
+            }
+            val archive = try {
+                client.exportArchive(row.remoteSessionId, outDir, maxBytes)
+            } catch (failed: Exception) {
+                log.warn("Handover archive export failed or exceeded {} bytes in box session {}: {}", maxBytes, row.id, failed.message)
+                return null
+            }
+            if (archive.isEmpty() || archive.size.toLong() > maxBytes) {
+                log.warn("Handover archive empty or oversized ({} > {}) in box session {}", archive.size, maxBytes, row.id)
+                return null
+            }
+            val filename = if (taskId != null) {
+                "task-$taskId-box-${row.id}-handover.tar.gz"
+            } else {
+                "checkpoint-box-${row.id}-handover.tar.gz"
+            }
+            if (replaceExisting && row.id != null) {
+                val suffix = "-box-${row.id}-handover.tar.gz"
+                temporaryFiles.held(conversation)
+                    .filter { it.filename.endsWith(suffix) }
+                    .forEach { old -> old.id?.let { temporaryFiles.forget(conversation, "${TemporaryFiles.KEY_PREFIX}$it") } }
+            }
+            return try {
+                val kept = temporaryFiles.keep(
+                    sessionId = conversation,
+                    workspaceId = workspaceId,
+                    filename = filename,
+                    declared = "application/gzip",
+                    input = archive.inputStream(),
+                    size = archive.size.toLong(),
+                    seconds = null,
+                    by = TASK,
+                )
+                HandoverCheckpoint(
+                    key = kept.key,
+                    filename = kept.file.filename,
+                    size = kept.file.size,
+                    commits = targets.associate { it.dir to it.head },
+                )
+            } catch (failed: Exception) {
+                log.warn("Could not persist handover archive for task {} box session {}", taskId, row.id, failed)
+                null
+            }
+        } finally {
+            runCatching { client.delete(row.remoteSessionId, outDir, recursive = true) }
         }
     }
 
-    private class Work(val pushed: Boolean, val said: String, val behind: List<Clone> = emptyList())
+    data class HandoverCheckpoint(
+        val key: String,
+        val filename: String,
+        val size: Long,
+        val commits: Map<String, String>,
+    ) {
+        val described: String get() = "handover artifact $key ($filename, $size bytes)"
+    }
 
-    private class Clone(val dir: String, val branch: String, val changed: Int, val ahead: Int, val head: String = "") {
+    internal class Work(
+        val pushed: Boolean,
+        val said: String,
+        val behind: List<Clone> = emptyList(),
+        val clones: List<Clone> = emptyList(),
+    )
+
+    internal class Clone(val dir: String, val branch: String, val changed: Int, val ahead: Int, val head: String = "") {
         val named: String
             get() {
                 val sha = head.takeIf { it.isNotEmpty() && it != "none" }?.let { "@${it.take(8)}" }.orEmpty()
@@ -270,9 +379,9 @@ class TaskBoxSessions(
         private const val TASK = "task"
         private const val MARK = "orknux-work"
         private const val END = "orknux-work-end"
+        private const val HANDOVER_END = "orknux-handover-end"
         private const val LOOK_SECONDS = 30L
         private const val LOOK_BYTES = 65_536
-        private const val HANDOVER_BYTES = 512 * 1024
         private val CLOCK: DateTimeFormatter = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm")
 
         /**
@@ -284,6 +393,7 @@ class TaskBoxSessions(
         private val SCRIPT = """
             for d in . */; do
               d="${'$'}{d%/}"
+              case "${'$'}d" in .orknux-handover-*|.orknux-restored*) continue ;; esac
               [ -e "${'$'}d/.git" ] || continue
               (
                 cd "${'$'}d" 2>/dev/null || exit 0
@@ -297,29 +407,62 @@ class TaskBoxSessions(
             printf '$END\n'
         """.trimIndent()
 
-        /** Emits unpushed commits (git format-patch) and uncommitted diffs (git diff HEAD) for recovery. */
-        private val HANDOVER_SCRIPT = """
+        /**
+         * Builds a complete, verified git bundle for each clone (preserving all
+         * commits, binary files, and untracked files via a temporary index and
+         * snapshot commit without touching the user's real index or worktree).
+         * Prints HANDOVER_END only when every clone's bundle succeeds and passes
+         * `git bundle verify`.
+         */
+        private val HANDOVER_BUNDLE_SCRIPT = """
+            set -eu
+            root=${'$'}(pwd)
+            out="${'$'}root/${'$'}ORKNUX_HANDOVER_DIR"
+            mkdir -p "${'$'}out"
+            manifest="${'$'}out/manifest.txt"
+            : > "${'$'}manifest"
+            idx=0
             for d in . */; do
               d="${'$'}{d%/}"
+              case "${'$'}d" in .orknux-handover-*|.orknux-restored*) continue ;; esac
               [ -e "${'$'}d/.git" ] || continue
+              idx=${'$'}((idx + 1))
               (
-                cd "${'$'}d" 2>/dev/null || exit 0
+                cd "${'$'}d"
+                b=${'$'}(git symbolic-ref --short -q HEAD 2>/dev/null || echo detached)
+                h=${'$'}(git rev-parse HEAD 2>/dev/null || echo none)
                 c=${'$'}(git status --porcelain 2>/dev/null | wc -l)
                 a=${'$'}(git log --branches --not --remotes --oneline 2>/dev/null | wc -l)
-                [ "${'$'}c" -gt 0 ] || [ "${'$'}a" -gt 0 ] || exit 0
-                b=${'$'}(git symbolic-ref --short -q HEAD 2>/dev/null) || b=detached
-                h=${'$'}(git rev-parse HEAD 2>/dev/null || echo none)
-                printf '=== %s (branch %s, HEAD %s) ===\n' "${'$'}d" "${'$'}b" "${'$'}h"
-                if [ "${'$'}a" -gt 0 ]; then
-                  git format-patch --stdout --branches --not --remotes 2>/dev/null || git log --branches --not --remotes -p 2>/dev/null || true
-                fi
+                snap="none"
+                tmp_ref="refs/orknux-handover/worktree"
+                tmp_idx="${'$'}out/.tmp-idx-${'$'}idx"
+                cleanup_ref() {
+                  git update-ref -d "${'$'}tmp_ref" 2>/dev/null || true
+                  rm -f "${'$'}tmp_idx"
+                }
+                trap cleanup_ref EXIT
                 if [ "${'$'}c" -gt 0 ]; then
-                  printf '--- uncommitted changes ---\n'
-                  git status --short 2>/dev/null || true
-                  git diff HEAD 2>/dev/null || git diff 2>/dev/null || true
+                  [ -f .git/index ] && cp .git/index "${'$'}tmp_idx" || rm -f "${'$'}tmp_idx"
+                  GIT_INDEX_FILE="${'$'}tmp_idx" git add -A
+                  tree=${'$'}(GIT_INDEX_FILE="${'$'}tmp_idx" git write-tree)
+                  if [ "${'$'}h" != "none" ]; then
+                    snap=${'$'}(GIT_AUTHOR_NAME="Orknux Handover" GIT_AUTHOR_EMAIL="handover@orknux.invalid" GIT_COMMITTER_NAME="Orknux Handover" GIT_COMMITTER_EMAIL="handover@orknux.invalid" git commit-tree "${'$'}tree" -p "${'$'}h" -m "orknux-handover-worktree")
+                  else
+                    snap=${'$'}(GIT_AUTHOR_NAME="Orknux Handover" GIT_AUTHOR_EMAIL="handover@orknux.invalid" GIT_COMMITTER_NAME="Orknux Handover" GIT_COMMITTER_EMAIL="handover@orknux.invalid" git commit-tree "${'$'}tree" -m "orknux-handover-worktree")
+                  fi
+                  git update-ref "${'$'}tmp_ref" "${'$'}snap"
                 fi
+                safe=${'$'}(printf '%s' "${'$'}d" | tr -c 'A-Za-z0-9._-' '_')
+                [ "${'$'}safe" = "." ] && safe="root"
+                bundle="${'$'}out/${'$'}idx-${'$'}safe.bundle"
+                git bundle create "${'$'}bundle" --all >/dev/null 2>&1
+                git bundle verify "${'$'}bundle" >/dev/null 2>&1
+                printf 'clone=%s\tbranch=%s\thead=%s\tworktree=%s\tahead=%s\tchanged=%s\tbundle=%s\n' \
+                  "${'$'}d" "${'$'}b" "${'$'}h" "${'$'}snap" "${'$'}a" "${'$'}c" "${'$'}idx-${'$'}safe.bundle" >> "${'$'}manifest"
               )
             done
+            [ -s "${'$'}manifest" ]
+            printf '$HANDOVER_END\n'
         """.trimIndent()
     }
 }

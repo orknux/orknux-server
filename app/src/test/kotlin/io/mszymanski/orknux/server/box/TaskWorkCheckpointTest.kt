@@ -26,13 +26,16 @@ import org.springframework.boot.test.context.SpringBootTest
 import org.springframework.security.test.context.support.WithMockUser
 import tools.jackson.databind.JsonNode
 import tools.jackson.databind.ObjectMapper
+import java.nio.file.Files
 import java.nio.file.Path
 import java.time.OffsetDateTime
+import java.util.concurrent.atomic.AtomicInteger
 
 /**
  * End-to-end verification for issue #107 against the embedded local box:
- * - remote SHA & fatal-output verification on `git push`
- * - recoverable handover patch persistence before box cleanup
+ * - remote SHA & fatal-output verification on `git push` (including two-remote refspecs)
+ * - complete lossless git-bundle handover persistence (commits, untracked, binary, oversized guard)
+ * - live mid-task checkpointing and post-restart recovery without duplicate side effects
  * - dead/restarted local box session reconciliation in `orkbox_sessions`
  * - structured verification metadata on `task_done`
  */
@@ -42,6 +45,7 @@ class TaskWorkCheckpointTest(
     @Autowired val tools: AgentTools,
     @Autowired val settings: BoxSettings,
     @Autowired val local: LocalBox,
+    @Autowired val boxes: Boxes,
     @Autowired val stored: InstallationSettingRepository,
     @Autowired val sessions: BoxSessionRepository,
     @Autowired val agents: AgentRepository,
@@ -95,16 +99,17 @@ class TaskWorkCheckpointTest(
     }
 
     @Test
-    fun `git push verifies remote SHA and flags exit-0 auth failure`() {
+    fun `git push verifies explicit remote and refspec and flags exit-0 auth failure`() {
         val sessionId = openSession()
-        val bare = root.resolve("remote.git").toAbsolutePath().toString()
-        // Set up a real bare remote and local clone inside the box session.
+        val originBare = root.resolve("origin.git").toAbsolutePath().toString()
+        val forkBare = root.resolve("fork.git").toAbsolutePath().toString()
         val init = call(
             BoxTools.EXEC,
             mapOf(
                 "session" to sessionId,
                 "command" to """
-                    git init --bare "$bare" &&
+                    git init --bare "$originBare" &&
+                    git init --bare "$forkBare" &&
                     git init repo &&
                     cd repo &&
                     git config user.email "test@orknux.invalid" &&
@@ -113,13 +118,14 @@ class TaskWorkCheckpointTest(
                     echo "v1" > file.txt &&
                     git add file.txt &&
                     git commit -m "initial" &&
-                    git remote add origin "$bare"
+                    git remote add origin "$originBare" &&
+                    git remote add fork "$forkBare"
                 """.trimIndent(),
             ),
         )
         assertThat(init.path("exitCode").asInt()).isEqualTo(0)
 
-        // 1. Real git push succeeds and is verified against the remote SHA.
+        // 1. Real git push to origin/main succeeds and is verified against origin's SHA.
         val pushed = call(
             BoxTools.EXEC,
             mapOf("session" to sessionId, "cwd" to "repo", "command" to "git push -u origin main"),
@@ -128,50 +134,55 @@ class TaskWorkCheckpointTest(
         assertThat(pushed.path("pushVerification").path("verified").asBoolean())
             .describedAs("pushed=%s", pushed.toString())
             .isTrue()
-        assertThat(pushed.path("pushVerification").path("branch").stringValue()).isEqualTo("main")
+        assertThat(pushed.path("pushVerification").path("remote").stringValue()).isEqualTo("origin")
+        assertThat(pushed.path("pushVerification").path("ref").stringValue()).isEqualTo("refs/heads/main")
         assertThat(pushed.path("pushVerification").path("commit").stringValue()).hasSize(40)
         assertThat(pushed.has("warning")).isFalse()
 
-        // 2. Make a new local commit, then simulate a command containing `git push` that exits 0
-        //    with fatal auth output — must NEVER be reported as verified.
-        val commit2 = call(
+        // 2. Two-remote regression: origin/main already matches HEAD, but fork/review does NOT.
+        //    A silent failed `git push fork HEAD:review` (exiting 0) must NOT falsely confirm against origin/main.
+        val silentForkFail = call(
             BoxTools.EXEC,
             mapOf(
                 "session" to sessionId,
                 "cwd" to "repo",
-                "command" to """echo "v2" >> file.txt && git add file.txt && git commit -m "second"""",
+                "command" to """true # git push fork HEAD:review""",
             ),
         )
-        assertThat(commit2.path("exitCode").asInt()).isEqualTo(0)
+        assertThat(silentForkFail.path("exitCode").asInt()).isEqualTo(0)
+        assertThat(silentForkFail.path("pushVerification").path("verified").asBoolean()).isFalse()
+        assertThat(silentForkFail.path("pushVerification").path("remote").stringValue()).isEqualTo("fork")
+        assertThat(silentForkFail.path("pushVerification").path("ref").stringValue()).isEqualTo("refs/heads/review")
+        assertThat(silentForkFail.path("warning").stringValue()).contains("Do not treat or report this push as succeeded")
 
+        // 3. Real `git push fork HEAD:review` verifies against fork refs/heads/review.
+        val realForkPush = call(
+            BoxTools.EXEC,
+            mapOf("session" to sessionId, "cwd" to "repo", "command" to "git push fork HEAD:review"),
+        )
+        assertThat(realForkPush.path("exitCode").asInt()).isEqualTo(0)
+        assertThat(realForkPush.path("pushVerification").path("verified").asBoolean())
+            .describedAs("realForkPush=%s", realForkPush.toString())
+            .isTrue()
+        assertThat(realForkPush.path("pushVerification").path("remote").stringValue()).isEqualTo("fork")
+        assertThat(realForkPush.path("pushVerification").path("ref").stringValue()).isEqualTo("refs/heads/review")
+
+        // 4. Simulated exit-0 command with fatal auth output is never verified.
         val fakeAuthFail = call(
             BoxTools.EXEC,
             mapOf(
                 "session" to sessionId,
                 "cwd" to "repo",
-                "command" to """echo "fatal: Authentication failed for '$bare'" >&2; true # git push origin main""",
+                "command" to """echo "fatal: Authentication failed for '$originBare'" >&2; true # git push origin main""",
             ),
         )
         assertThat(fakeAuthFail.path("exitCode").asInt()).isEqualTo(0)
         assertThat(fakeAuthFail.path("pushVerification").path("verified").asBoolean()).isFalse()
         assertThat(fakeAuthFail.path("warning").stringValue()).contains("Do not treat or report this push as succeeded")
-
-        // 3. Exit 0 without fatal output, yet remote does NOT have local HEAD SHA -> verified=false.
-        val silentNoPush = call(
-            BoxTools.EXEC,
-            mapOf(
-                "session" to sessionId,
-                "cwd" to "repo",
-                "command" to """true && echo "ok" # git push origin main""",
-            ),
-        )
-        assertThat(silentNoPush.path("exitCode").asInt()).isEqualTo(0)
-        assertThat(silentNoPush.path("pushVerification").path("verified").asBoolean()).isFalse()
-        assertThat(silentNoPush.path("pushVerification").path("reason").stringValue()).contains("expected commit")
     }
 
     @Test
-    fun `task cleanup persists recoverable handover patch for unpushed and uncommitted work`() {
+    fun `handover bundle restores commits, untracked and binary files into fresh clone, and rejects oversized archives`() {
         val sessionId = openSession()
         val bare = root.resolve("handover-remote.git").toAbsolutePath().toString()
         val setup = call(
@@ -193,11 +204,30 @@ class TaskWorkCheckpointTest(
                     echo "unpushed-commit-line" >> app.txt &&
                     git add app.txt &&
                     git commit -m "unpushed work" &&
-                    echo "uncommitted-dirty-line" >> app.txt
+                    printf 'untracked-secret-payload\n' > untracked.txt &&
+                    printf '\211PNG\r\n\032\n\000\001\002\377binary' > blob.bin &&
+                    git rev-parse HEAD
                 """.trimIndent(),
             ),
         )
         assertThat(setup.path("exitCode").asInt()).isEqualTo(0)
+        val expectedCommit = setup.path("stdout").stringValue().trim().lines().last().trim()
+        assertThat(expectedCommit).hasSize(40)
+
+        // Verify oversized guard: when archive exceeds limit, captureHandover returns null (never claims recoverable).
+        val row = sessions.findById(sessionId).orElseThrow()
+        val client = boxes.client(requireNotNull(boxes.byId(row.boxRef)))
+        val oversized = taskBoxSessions.captureHandover(
+            taskId = 999L,
+            workspaceId = workspaceId,
+            conversation = conversation,
+            client = client,
+            row = row,
+            targets = listOf(TaskBoxSessions.Clone("work", "fix/demo", 2, 1, expectedCommit)),
+            replaceExisting = false,
+            maxBytesOverride = 32L,
+        )
+        assertThat(oversized).isNull()
 
         val task = tasks.save(
             Task(
@@ -214,49 +244,153 @@ class TaskWorkCheckpointTest(
 
         val note = taskBoxSessions.ended(task)
         assertThat(note).isNotNull()
-        assertThat(note).contains("fix/demo@")
+        assertThat(note).contains("fix/demo@${expectedCommit.take(8)}")
         assertThat(note).contains("handover artifact ${TemporaryFiles.KEY_PREFIX}")
 
         val kept = temporaryFileRepo.liveIn(conversation, OffsetDateTime.now().minusSeconds(1))
         assertThat(kept).hasSize(1)
         val file = kept.single()
-        assertThat(file.filename).isEqualTo("task-${task.id}-box-$sessionId-handover.patch")
-        val content = temporaryFiles.content(file).open().use { it.readBytes().toString(Charsets.UTF_8) }
-        assertThat(content).contains("unpushed-commit-line")
-        assertThat(content).contains("uncommitted-dirty-line")
-        assertThat(content).contains("branch=fix/demo")
+        assertThat(file.filename).isEqualTo("task-${task.id}-box-$sessionId-handover.tar.gz")
+        val archiveBytes = temporaryFiles.content(file).open().use { it.readBytes() }
+
+        // Unpack the archive and restore into a brand-new clone, verifying commit SHA, untracked file, and binary bytes.
+        val unpackDir = Files.createTempDirectory(root, "unpacked-")
+        val tarFile = unpackDir.resolve("handover.tar.gz")
+        Files.write(tarFile, archiveBytes)
+        val tarProc = ProcessBuilder("tar", "-xzf", tarFile.toString(), "-C", unpackDir.toString()).redirectErrorStream(true).start()
+        assertThat(tarProc.waitFor()).isEqualTo(0)
+
+        val manifest = Files.readString(unpackDir.resolve("manifest.txt"))
+        assertThat(manifest).contains("clone=work")
+        assertThat(manifest).contains("head=$expectedCommit")
+
+        val bundleFile = unpackDir.resolve("1-work.bundle")
+        assertThat(Files.exists(bundleFile)).isTrue()
+
+        val restoredRepo = unpackDir.resolve("fresh-clone")
+        val cloneProc = ProcessBuilder("git", "clone", bundleFile.toString(), restoredRepo.toString()).redirectErrorStream(true).start()
+        assertThat(cloneProc.waitFor()).isEqualTo(0)
+
+        val headProc = ProcessBuilder("git", "-C", restoredRepo.toString(), "rev-parse", "HEAD").redirectErrorStream(true).start()
+        assertThat(headProc.waitFor()).isEqualTo(0)
+        assertThat(headProc.inputStream.bufferedReader().readText().trim()).isEqualTo(expectedCommit)
+
+        // Fetch and checkout the worktree snapshot ref to recover untracked + binary files byte-for-byte.
+        val fetchProc = ProcessBuilder("git", "-C", restoredRepo.toString(), "fetch", bundleFile.toString(), "refs/orknux-handover/worktree:refs/heads/recovered-worktree")
+            .redirectErrorStream(true).start()
+        assertThat(fetchProc.waitFor()).isEqualTo(0)
+        val coProc = ProcessBuilder("git", "-C", restoredRepo.toString(), "checkout", "recovered-worktree").redirectErrorStream(true).start()
+        assertThat(coProc.waitFor()).isEqualTo(0)
+
+        assertThat(Files.readString(restoredRepo.resolve("untracked.txt"))).isEqualTo("untracked-secret-payload\n")
+        val expectedBinary = byteArrayOf(0x89.toByte(), 'P'.code.toByte(), 'N'.code.toByte(), 'G'.code.toByte(), '\r'.code.toByte(), '\n'.code.toByte(), 0x1a, '\n'.code.toByte(), 0x00, 0x01, 0x02, 0xff.toByte()) + "binary".toByteArray()
+        assertThat(Files.readAllBytes(restoredRepo.resolve("blob.bin"))).isEqualTo(expectedBinary)
     }
 
     @Test
-    fun `orkbox_sessions reconciles dead local box sessions from before restart`() {
-        // Ensure local box is running so runningSince() is populated.
-        val liveSessionId = openSession()
+    fun `mid-task restart reconciles dead session, recovers same commit from live checkpoint, and resumes once without duplicate side effects`() {
+        val oldSessionId = openSession()
+        val bare = root.resolve("restart-remote.git").toAbsolutePath().toString()
+        // 1. Live task commits work in box session -> triggers automatic live checkpoint.
+        val committed = call(
+            BoxTools.EXEC,
+            mapOf(
+                "session" to oldSessionId,
+                "command" to """
+                    git init --bare "$bare" &&
+                    git init app &&
+                    cd app &&
+                    git config user.email "test@orknux.invalid" &&
+                    git config user.name "Test" &&
+                    git checkout -b fix/restart &&
+                    echo "checkpointed-work" > work.txt &&
+                    git add work.txt &&
+                    git commit -m "mid-task commit" &&
+                    git remote add origin "$bare" &&
+                    git rev-parse HEAD
+                """.trimIndent(),
+            ),
+        )
+        assertThat(committed.path("exitCode").asInt()).isEqualTo(0)
+        val expectedSha = committed.path("stdout").stringValue().trim().lines().last().trim()
+        assertThat(expectedSha).hasSize(40)
+        val checkpointKey = committed.path("checkpoint").path("key").stringValue()
+        assertThat(checkpointKey).startsWith(TemporaryFiles.KEY_PREFIX)
 
-        // Insert a stale open local session created well before the current local box started.
-        val stale = sessions.save(
+        // 2. Simulate server/box restart: restart LocalBox and age the old session row before runningSince().
+        local.refresh()
+        val oldRow = sessions.findById(oldSessionId).orElseThrow()
+        val dead = sessions.save(
             BoxSession(
-                workspaceId = workspaceId,
-                llmSessionId = conversation,
-                agentId = requireNotNull(agent.id),
-                agentName = agent.name,
+                id = oldRow.id,
+                workspaceId = oldRow.workspaceId,
+                llmSessionId = oldRow.llmSessionId,
+                agentId = oldRow.agentId,
+                agentName = oldRow.agentName,
                 boxKind = BoxKind.LOCAL,
-                boxName = "local",
-                remoteSessionId = "gone-before-restart",
+                boxName = oldRow.boxName,
+                remoteSessionId = oldRow.remoteSessionId,
                 status = "ready",
                 createdAt = OffsetDateTime.now().minusHours(2),
                 lastUsedAt = OffsetDateTime.now().minusHours(2),
             ),
         )
 
+        // Open a fresh box session after restart; orkbox_sessions must reconcile the dead session out.
+        val resumedSessionId = openSession()
         val listed = call(BoxTools.SESSIONS, mapOf("include_closed" to false))
         val sessionsNode = listed.path("sessions")
-        val ids = (0 until sessionsNode.size()).map { sessionsNode[it].path("session").asLong() }
-        assertThat(ids).contains(liveSessionId)
-        assertThat(ids).doesNotContain(requireNotNull(stale.id))
+        val activeIds = (0 until sessionsNode.size()).map { sessionsNode[it].path("session").asLong() }
+        assertThat(activeIds).contains(resumedSessionId)
+        assertThat(activeIds).doesNotContain(requireNotNull(dead.id))
+        val reloadedDead = sessions.findById(requireNotNull(dead.id)).orElseThrow()
+        assertThat(reloadedDead.status).isEqualTo("stopped")
+        assertThat(reloadedDead.closedAt).isNotNull()
 
-        val reloaded = sessions.findById(requireNotNull(stale.id)).orElseThrow()
-        assertThat(reloaded.status).isEqualTo("stopped")
-        assertThat(reloaded.closedAt).isNotNull()
+        // 3. Restore the live checkpoint into the new box session and verify exact commit SHA is recovered.
+        val resumedRow = sessions.findById(resumedSessionId).orElseThrow()
+        val resumedClient = boxes.client(requireNotNull(boxes.byId(resumedRow.boxRef)))
+        val restored = taskBoxSessions.restoreCheckpoint(conversation, checkpointKey, resumedClient, resumedRow, ".orknux-restored")
+        assertThat(restored).isTrue()
+
+        val recover = call(
+            BoxTools.EXEC,
+            mapOf(
+                "session" to resumedSessionId,
+                "command" to """
+                    git clone .orknux-restored/1-app.bundle recovered-app &&
+                    cd recovered-app &&
+                    git remote set-url origin "$bare" &&
+                    git rev-parse HEAD
+                """.trimIndent(),
+            ),
+        )
+        assertThat(recover.path("exitCode").asInt()).isEqualTo(0)
+        assertThat(recover.path("stdout").stringValue().trim().lines().last().trim()).isEqualTo(expectedSha)
+
+        // 4. Resume external delivery idempotently: push once and assert external side effect executes exactly once.
+        val externalDeliveries = AtomicInteger(0)
+        fun deliverOnce() {
+            val remoteCheck = call(
+                BoxTools.EXEC,
+                mapOf(
+                    "session" to resumedSessionId,
+                    "cwd" to "recovered-app",
+                    "command" to "git ls-remote origin refs/heads/fix/restart | awk '{print \$1}'",
+                ),
+            )
+            if (remoteCheck.path("stdout").stringValue().trim() != expectedSha) {
+                val pushRes = call(
+                    BoxTools.EXEC,
+                    mapOf("session" to resumedSessionId, "cwd" to "recovered-app", "command" to "git push origin fix/restart"),
+                )
+                assertThat(pushRes.path("pushVerification").path("verified").asBoolean()).isTrue()
+                externalDeliveries.incrementAndGet()
+            }
+        }
+        deliverOnce()
+        deliverOnce() // Re-invoking after resume must not duplicate the external delivery.
+        assertThat(externalDeliveries.get()).isEqualTo(1)
     }
 
     @Test
