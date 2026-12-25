@@ -207,11 +207,11 @@ interface ComponentRevisionRepository : JpaRepository<ComponentRevision, Long> {
     fun idsRecordedBefore(before: OffsetDateTime): List<Long>
 
     /**
-     * The first state a component was saved away from within [from, until):
-     * what it was as it stood at a moment - an agent as a conversation was
-     * framed on it, see [io.mszymanski.orknux.server.chat.PermissionChanges].
+     * The latest state a component was saved away from within [from, until):
+     * what it was as it stood at the end of edits in that second - an agent as
+     * a conversation was framed on it, see [io.mszymanski.orknux.server.chat.PermissionChanges].
      */
-    fun findFirstByKindAndComponentIdAndSavedAtGreaterThanEqualAndSavedAtLessThanOrderByRecordedAtAscIdAsc(
+    fun findFirstByKindAndComponentIdAndSavedAtGreaterThanEqualAndSavedAtLessThanOrderBySavedAtDescRecordedAtDescIdDesc(
         kind: ComponentRevisionKind,
         componentId: Long,
         from: OffsetDateTime,

@@ -258,8 +258,9 @@ class SubagentGrantRequestTest(
         send(chatId, "hello")
         // The frame's stamp is in seconds: the save has to land in a later one to be an edit at all.
         Thread.sleep(1_100)
+        // Keep modelId intact so this is strictly a permissions-only save (omitting modelId clears it and rebuilds the frame).
         graphQlTester.document(
-            """mutation { updateAgent(id: $builder, input: { name: "Builder", creatableModelIds: [$stub], agentIds: [${reviewer.id}] }) { id } }""",
+            """mutation { updateAgent(id: $builder, input: { name: "Builder", modelId: $stub, creatableModelIds: [$stub], agentIds: [${reviewer.id}] }) { id } }""",
         ).execute().errors().verify()
         send(chatId, "you can use haiku now")
 
@@ -276,6 +277,17 @@ class SubagentGrantRequestTest(
             .contains("agents to ask (${AgentRunTools.ASK}): Reviewer")
             .contains(TemporaryAgentTools.CREATE)
             .doesNotContain("Removed")
+
+        // A save that also changes a non-permission field (clearing modelId) must still rebuild the frame (#118).
+        Thread.sleep(1_100)
+        graphQlTester.document(
+            """mutation { updateAgent(id: $builder, input: { name: "Builder", creatableModelIds: [$stub], agentIds: [${reviewer.id}] }) { id } }""",
+        ).execute().errors().verify()
+        send(chatId, "model cleared")
+        val afterModelClear = received.filter { mapper.readTree(it).has("tools") }
+        assertThat(afterModelClear).hasSize(3)
+        val third = mapper.readTree(afterModelClear[2]).path("messages").values().toList()
+        assertThat(third.first().path("content").asString()).contains(TemporaryAgentTools.CREATE)
     }
 
     @Test

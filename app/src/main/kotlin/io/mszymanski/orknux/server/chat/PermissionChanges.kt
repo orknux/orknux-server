@@ -55,7 +55,7 @@ class PermissionChanges(
         val id = agent.id ?: return null
         if (agent.temporary) return null
         val from = Instant.ofEpochSecond(stamp).atOffset(ZoneOffset.UTC)
-        val then = revisions.findFirstByKindAndComponentIdAndSavedAtGreaterThanEqualAndSavedAtLessThanOrderByRecordedAtAscIdAsc(
+        val then = revisions.findFirstByKindAndComponentIdAndSavedAtGreaterThanEqualAndSavedAtLessThanOrderBySavedAtDescRecordedAtDescIdDesc(
             ComponentRevisionKind.AGENT, id, from, from.plusSeconds(1),
         ) ?: return null
         between(mapper.readTree(then.snapshot), mapper.readTree(ComponentSnapshot.of(agent, mapper)))
