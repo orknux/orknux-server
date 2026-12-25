@@ -39,9 +39,19 @@ class NotificationAPI(
 
     @QueryMapping
     @Transactional(readOnly = true)
-    fun myNotifications(@Argument limit: Int?): List<NotificationView> {
+    fun myNotifications(@Argument limit: Int?, @Argument unread: Boolean? = null): List<NotificationView> {
         val me = whoever() ?: return emptyList()
         val mine = workspaces.findAll().filter { access.canSee(it) }.mapNotNull { it.id }
+
+        // Exactly what the count counts, however old: among the newest fifty of everything, an unread one that fifty
+        // read ones came after was counted and never listed (#128).
+        if (unread == true) {
+            return mine
+                .flatMap { desk.waiting(it, NewsReader(AssigneeKind.USER, me)) }
+                .sortedByDescending { it.id ?: 0 }
+                .take((limit ?: MANY_UNREAD).coerceIn(1, MANY_UNREAD))
+                .map { NotificationView(it, true) }
+        }
 
         /*
          * Across every workspace rather than the one on screen. A comment on an
@@ -234,6 +244,9 @@ class NotificationAPI(
     private companion object {
         /** A bell is not a list to page through; past this, open the tracker. */
         const val MANY = 50
+
+        /** The unread ones are all worth listing; this only keeps a year away from its account from being one answer. */
+        const val MANY_UNREAD = 500
         /** How long a focused-channel heartbeat remains valid before expiring if a tab closes abruptly. */
         val FOCUS_TTL: Duration = Duration.ofSeconds(30)
         private val focusedChannels = ConcurrentHashMap<String, ConcurrentHashMap<Long, ConcurrentHashMap<String, Instant>>>()

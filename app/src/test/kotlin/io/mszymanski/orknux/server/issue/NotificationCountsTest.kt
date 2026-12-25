@@ -111,6 +111,11 @@ class NotificationCountsTest(
 
         val result = graphQlTester.document("query { myNotificationCounts { total chatMentions chatMessagesOrMentions issuesAndTasks } }").execute()
         result.path("myNotificationCounts.total").entity(Int::class.java).isEqualTo(2)
+        // And the two that are counted can be listed, though neither is among the newest fifty (#128).
+        graphQlTester.document("{ myNotifications(limit: 50) { unread } }").execute()
+            .path("myNotifications[*].unread").entityList(Boolean::class.java).get().let { assertThat(it).hasSize(50).containsOnly(false) }
+        graphQlTester.document("{ myNotifications(unread: true) { says unread } }").execute()
+            .path("myNotifications[*].unread").entityList(Boolean::class.java).get().let { assertThat(it).containsExactly(true, true) }
         result.path("myNotificationCounts.chatMentions").entity(Int::class.java).isEqualTo(1)
         result.path("myNotificationCounts.chatMessagesOrMentions").entity(Int::class.java).isEqualTo(1)
         result.path("myNotificationCounts.issuesAndTasks").entity(Int::class.java).isEqualTo(1)

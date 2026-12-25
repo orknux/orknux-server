@@ -33,6 +33,7 @@ have failed.
 
 ### 🐛 Fixed
 
+- The number on a chat's **Notifications** tab and the list under it agree: the list left out news about issues and tasks, and unread ones older than the newest fifty, and reading one drew all of them as read.
 - A finished task's **Delete** stood past the end of its row in a narrow window.
 - A channel could be marked read before the messages it had missed while hidden were there.
 - A notification is cleared once its person has seen what caused it: the message in a channel, the reply in its thread, the issue or its comment. They stayed in the bell until all were marked read. A channel in front of somebody in one window no longer sends a desktop notice from another.
