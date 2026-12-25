@@ -232,17 +232,6 @@ class TaskLoop(
     }
 
     /**
-     * Tells the agent, once, that the server restarted since it last spoke.
-     *
-     * A task that is RUNNING and whose log has not been written to since this
-     * process came up is one a restart cut off: the turn it was on is lost, and
-     * so may be every box session it opened - a box lives in the process or the
-     * container the server held, and `session not found` is what it will meet.
-     * Said in the log as a turn from the machinery, so it is the newest thing the
-     * model reads. Writing it moves the log's last line past the start, which is
-     * what makes it once. Issue #28.
-     */
-    /**
      * Says in the task's log that this turn is one taken again: the one before
      * it ran past the step timeout, or its worker went, and was stopped first.
      * Otherwise the log shows a turn starting over with nothing to say why - and
@@ -254,13 +243,33 @@ class TaskLoop(
         log.info("Task {} takes a turn again after the last one was written off ({})", taskId, after)
     }
 
-    private fun restarted(task: Task) {
+    /**
+     * Tells the agent, once, that the server restarted since it last spoke.
+     *
+     * A task that is RUNNING and whose log has not been written to since this
+     * process came up is one a restart cut off: the turn it was on is lost, and
+     * so may be every box session it opened - a box lives in the process or the
+     * container the server held, and `session not found` is what it will meet.
+     * Said in the log as a turn from the machinery, so it is the newest thing the
+     * model reads. Writing it moves the log's last line past the start, which is
+     * what makes it once. Issue #28.
+     */
+    internal fun restarted(task: Task) {
         val up = shutdown.startedAt
         val session = task.sessionId ?: return
         val last = sessionRows.findByIdOrNull(session)?.lastEventAt ?: return
         if (!last.isBefore(up)) return
-        sessions.userSaid(session, TASK, RESTARTED)
-        log.info("Task {} was cut off by a restart and carries on", task.id)
+        boxSessions.reconcileDeadLocal(session)
+        val checkpoint = boxSessions.latestCheckpoint(session)
+        val notice = if (checkpoint != null) {
+            "$RESTARTED A live handover checkpoint (${checkpoint.key}, ${checkpoint.filename}) was preserved before the restart; " +
+                "opening a new box session with orkbox_open will automatically restore your committed work once. " +
+                "Verify what was already pushed or delivered before repeating any external side effect."
+        } else {
+            RESTARTED
+        }
+        sessions.userSaid(session, TASK, notice)
+        log.info("Task {} was cut off by a restart and carries on (checkpoint={})", task.id, checkpoint?.key)
     }
 
     /**
