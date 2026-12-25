@@ -264,6 +264,8 @@ jobs:
             echo "ORKNUX_USER=admin"
             echo "ORKNUX_PASSWORD=$(docker exec orknux-one-suite cat /var/lib/orknux/admin-password)"
             echo "ORKNUX_UI_URL=${{ env.BASE }}"
+            # This installation goes with the job, so the checks that leave accounts behind may run.
+            echo "ORKNUX_DISPOSABLE_DB=1"
           } >> "$GITHUB_ENV"
 
       - uses: actions/setup-node@v4
@@ -335,6 +337,7 @@ jobs:
         # that container reaches it: Docker's own bridge.
         env:
           ORKNUX_STUB_HOST: 172.17.0.1
+          ORKNUX_DISPOSABLE_DB: '1'
         run: node scripts/suite/run.mjs --ci --jobs 2
 
       # Reports matter most when the job failed, which is when the step above

@@ -15,6 +15,40 @@ released together, under one version, and a reader who has to hold two
 changelogs side by side to work out what a release contains is a reader we
 have failed.
 
+## 1.8.2
+
+### ✨ Added
+
+- **Dictate a message in a channel:** the microphone a chat has is now in a channel's message box and in a thread's. The words appear in the box while you speak, in a chat too, where they used to come only after the recording; you read them and press Send. The transcription model is asked about once a second while somebody speaks, which counts where it is paid by use. It is there where the workspace has a transcription model.
+- **Boxes from an agent's tools:** `orknux_boxes` lists the boxes with the address each is called at and, for one that cannot be reached, why - refused, timed out, its token refused; `orknux_test_box` calls an address as a box; `orknux_update_box` moves a box to another port or path on the same host. Administrators only; the token is never answered, never sent to another host, and `orknux_update_box` starts switched off on every agent.
+- **Move several issues on a board at once:** Shift+click selects them, or the box on each card, or *Select all* in a column's menu. Drag any of them, or choose a column in the bar that appears.
+- **Limits from an agent's tools:** `orknux_settings` and `orknux_set_settings` read and change what is under Admin → Settings → Limits. Administrators only.
+- `orknux_tasks` lists and searches a workspace's tasks, and `orknux_set_task_progress` sets how far along one is.
+- An issue opened beside a board has **Share**, with a link to the issue's own page.
+
+### 🔧 Changed
+
+- **A task that repeats itself waits for you:** after three identical answers in a row with no tool called, it pauses and asks what to do, where it went on until its time ran out. The number is under Admin → Settings → Limits (`ORKNUX_TUNING_TASK_REPEAT_LIMIT`); 0 switches it off.
+- An agent can offer to set up a connection of a type a plugin brings, such as AnkiConnect, and the card in the chat creates it as that type. It could offer only the built-in types, and the plugin's tools refused the plain HTTP connection that made.
+- **A box that refuses its token is shown as down:** Admin → Boxes asked a remote box only whether it was up, so one refusing its token was drawn healthy while every session on it failed. It is now asked with its token too and says *The box refused the token*. Nothing to do on upgrade.
+- **Test connection on a box:** the button is in the bar at the foot of the page, left of Discard, with what the test found beside it - as on a model provider, a connection and an MCP server.
+- **No more automatic "On it - I am working on this" in a channel:** "is working" already says it. An agent still says what it took on when it has something to say. To have the server's line back, set *How long an agent works in a group chat before it is said to be on it* under Admin → Settings → Limits (`ORKNUX_TUNING_GROUP_CHAT_ACK_SECONDS`), which was 8 seconds; a value you set yourself is kept.
+- **A long channel opens quickly.** Every message was drawn before the first could be read, about two seconds at 2,000 messages. It now opens on the newest, and older ones are drawn as you scroll up.
+- **React in a thread is at a message's bottom right corner**, as in the channel. At its top it was out of sight once you had read a long message to its end.
+- A thread's message box grows with what you write and can be dragged taller, and its messages stand closer together.
+- **+ Add issue** on a board is at the top of its column, above the cards.
+- A tool call whose arguments do not fit the tool is refused with what is wrong, before anything runs.
+
+### 🐛 Fixed
+
+- **Tables in a narrow window:** a table whose columns do not fit now scrolls sideways inside its own card at any window width. Between about 900 and 1300 pixels Admin → Boxes had no box names to press and its Edit was cut off, and Models, Triggers, Actions, Sessions and others lost their last columns.
+- A chat message was lost when the connection broke while it was being sent. If the server did not get it, it is put back in the box.
+- Typing and deleting in a long thread was slow.
+- The caret jumped to the start of the box after you added somebody to a channel by naming them with @.
+- A long link in your own message ran out of its bubble and was cut off.
+- `orknux_open_issue` and `orknux_update_issue` ignored labels and observers given as a list, and said nothing.
+- Diagrams are drawn with PlantUML 1.2026.10, the current version, with Orknux's own style kept.
+
 ## 1.8.1
 
 ### 🔧 Changed
