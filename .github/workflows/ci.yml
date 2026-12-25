@@ -424,6 +424,7 @@ jobs:
       - name: Start scripted stubs and GreenMail
         env:
           ORKNUX_STUB_HOST: 172.17.0.1
+          STATE_DIR: /tmp/orknux-browser-stubs-${{ github.run_id }}-${{ github.run_attempt }}
         run: bash scripts/start-browser-stubs.sh start
 
       # 4 parallel shards x `--jobs 2` (= 8 effective browser lanes across 4
@@ -468,6 +469,8 @@ jobs:
 
       - name: Stop scripted stubs and GreenMail
         if: always()
+        env:
+          STATE_DIR: /tmp/orknux-browser-stubs-${{ github.run_id }}-${{ github.run_attempt }}
         run: bash scripts/start-browser-stubs.sh stop
 
       # Reports matter most when the job failed, which is when the step above
