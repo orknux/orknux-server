@@ -82,8 +82,11 @@ type Query {
         limit: Int
     ): IssueHistory
 
-    "What has happened that concerns you, newest first, across every workspace you can see."
-    myNotifications(limit: Int): [Notification!]!
+    """
+    What has happened that concerns you, newest first, across every workspace you can see: the newest 50 at most.
+    With [unread] true only what you have not read, however old, up to 500 - what myNotificationCount counts.
+    """
+    myNotifications(limit: Int, unread: Boolean): [Notification!]!
     "How many are waiting, which is all the bell needs to know."
     myNotificationCount: Int!
     "Authoritative unread counts by category across every workspace you can see, without the 50-item feed cap (#96)."
