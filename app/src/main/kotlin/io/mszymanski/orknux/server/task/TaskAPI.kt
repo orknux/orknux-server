@@ -20,7 +20,9 @@ import org.springframework.graphql.data.method.annotation.QueryMapping
 import org.springframework.security.core.context.SecurityContextHolder
 import org.springframework.stereotype.Component
 import org.springframework.stereotype.Controller
+import org.springframework.transaction.PlatformTransactionManager
 import org.springframework.transaction.annotation.Transactional
+import org.springframework.transaction.support.TransactionTemplate
 import java.time.format.DateTimeFormatter
 
 /**
@@ -48,7 +50,9 @@ class TaskAPI(
     private val auditRecorder: WorkspaceAuditRecorder,
     private val views: TaskViews,
     private val pauses: TaskPauses,
+    transactions: PlatformTransactionManager,
 ) {
+    private val writing = TransactionTemplate(transactions)
 
     /**
      * The columns this list can be put in the order of. Issue #358.
@@ -138,26 +142,32 @@ class TaskAPI(
      * entry, in that order, because a module has no notion of who is asking.
      */
     @MutationMapping
-    @Transactional
     fun startTask(@Argument input: StartTaskInput): TaskView {
         access.requireVisible(input.workspaceId)
-        val task = service.start(
-            NewTask(
-                workspaceId = input.workspaceId,
-                prompt = input.prompt,
-                title = input.title,
-                agentId = input.agentId,
-                modelId = input.modelId,
-                issueId = input.issueId,
-                createdBy = whoever(),
-            ),
-        )
-        auditRecorder.record(
-            input.workspaceId,
-            WorkspaceAuditCategory.TASK,
-            "Task ${task.title} started",
-        )
-        return describe(task)
+        val who = whoever()
+        return service.withIssueLock(input.issueId) {
+            requireNotNull(
+                writing.execute {
+                    val task = service.start(
+                        NewTask(
+                            workspaceId = input.workspaceId,
+                            prompt = input.prompt,
+                            title = input.title,
+                            agentId = input.agentId,
+                            modelId = input.modelId,
+                            issueId = input.issueId,
+                            createdBy = who,
+                        ),
+                    )
+                    auditRecorder.record(
+                        input.workspaceId,
+                        WorkspaceAuditCategory.TASK,
+                        "Task ${task.title} started",
+                    )
+                    describe(task)
+                },
+            )
+        }
     }
 
     /**
