@@ -15,11 +15,31 @@ released together, under one version, and a reader who has to hold two
 changelogs side by side to work out what a release contains is a reader we
 have failed.
 
-## 1.8.2
+## 1.8.3
 
 ### ✨ Added
 
 - **The desktop apps open the windows you had:** after a restart or an update every window comes back on its monitor, at its size, with its tabs, its splits and the page in each. A monitor that is gone or smaller now gets its windows whole on one that is there. They are kept for the server and the person signed in, and as you go, so a crash or a restart of Windows loses nothing older than a second. A window you close while others are open stays closed. The first start of this version still opens one window, as nothing was kept before it.
+- **Quote a message in a thread:** *Reply* beside a message in a thread quotes it above your answer, as in the channel, and pressing the quote goes to what it answers.
+- **Share a document, a sheet or a wireframe:** *Share* in its editor copies the link to it.
+
+### 🔧 Changed
+
+- **A wide board's sideways scrollbar is always in view**, at the very bottom of the window, however long its columns are.
+- **A task's work outlives its box:** committed work that was not pushed is kept before the box is cleaned up or lost in a restart, and put back into the next box the task opens. A push made from a box is checked against what the remote really has.
+
+### 🐛 Fixed
+
+- **Pages stopped loading with several chats or channels open:** a browser keeps six connections to one server, and every open tab held one. Tabs you are not looking at now give theirs up, and catch up when you return to them.
+- A message written to a chat could be saved although the change it belonged to was undone.
+- Boards: a card can be dropped at any height of a column, not only right below its last card, and the card that is open no longer looks like a selected one.
+- A long message being dictated scrolls with the words, unless you scrolled up to read or edit.
+- A finished task's **Delete** stood past the end of its row in a narrow window.
+
+## 1.8.2
+
+### ✨ Added
+
 - **Dictate a message in a channel:** the microphone a chat has is now in a channel's message box and in a thread's. The words appear in the box while you speak, in a chat too, where they used to come only after the recording; you read them and press Send. The transcription model is asked about once a second while somebody speaks, which counts where it is paid by use. It is there where the workspace has a transcription model.
 - **Boxes from an agent's tools:** `orknux_boxes` lists the boxes with the address each is called at and, for one that cannot be reached, why - refused, timed out, its token refused; `orknux_test_box` calls an address as a box; `orknux_update_box` moves a box to another port or path on the same host. Administrators only; the token is never answered, never sent to another host, and `orknux_update_box` starts switched off on every agent.
 - **Move several issues on a board at once:** Shift+click selects them, or the box on each card, or *Select all* in a column's menu. Drag any of them, or choose a column in the bar that appears.
