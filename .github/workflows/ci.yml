@@ -321,6 +321,15 @@ jobs:
           key: browser-suite-timings-${{ github.run_id }}
           restore-keys: browser-suite-timings-
 
+      # Start the scripted model stubs (`scripts/suite/*-stub.py`) and the
+      # GreenMail IMAP container so checks that depend on them can run in CI
+      # instead of staying `ci: false` and going stale (issue #111).
+      - name: Start scripted stubs and GreenMail
+        env:
+          ORKNUX_STUB_HOST: 172.17.0.1
+          STATE_DIR: /tmp/orknux-browser-stubs-${{ github.run_id }}-${{ github.run_attempt }}
+        run: bash scripts/start-browser-stubs.sh start
+
       # `--jobs 2` rather than one at a time. Each worker takes the next check
       # off a shared queue and runs it against its own copy of the fixture, so
       # the cheap ones still go first and no worker is left holding the long
@@ -336,6 +345,12 @@ jobs:
         env:
           ORKNUX_STUB_HOST: 172.17.0.1
         run: node scripts/suite/run.mjs --ci --jobs 2
+
+      - name: Stop scripted stubs and GreenMail
+        if: always()
+        env:
+          STATE_DIR: /tmp/orknux-browser-stubs-${{ github.run_id }}-${{ github.run_attempt }}
+        run: bash scripts/start-browser-stubs.sh stop
 
       # Reports matter most when the job failed, which is when the step above
       # stopped it - the same reason the server's suite uploads its own.
