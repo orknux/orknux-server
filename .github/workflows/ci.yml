@@ -198,10 +198,71 @@ jobs:
   # administrator on the way up, and serves the bundle and the API on one port.
   # So "from nothing" is `docker run`, and the fixture the checks need is built
   # through the API by the same seed the manual's screenshots use.
-  browser:
-    name: Browser suite
+  # Resolve timings and changed files ONCE before fanning out to 4 shards (#112).
+  # Every shard downloads this single immutable snapshot so a cache miss on one
+  # runner can never cause shards to compute disagreeing LPT partitions and omit
+  # a check.
+  browser-prep:
+    name: Prepare browser suite plan
     runs-on: ubuntu-latest
     needs: build
+
+    permissions:
+      contents: read
+
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: true
+          fetch-depth: 0
+
+      - name: Restore shared timings snapshot
+        uses: actions/cache/restore@v4
+        with:
+          path: orknux-ui/scripts/suite/results/timings.json
+          key: browser-suite-timings-${{ github.run_id }}
+          restore-keys: browser-suite-timings-
+
+      - name: Build immutable plan snapshot (timings + changed files)
+        run: |
+          mkdir -p browser-plan
+          if [ -f orknux-ui/scripts/suite/results/timings.json ]; then
+            cp orknux-ui/scripts/suite/results/timings.json browser-plan/timings.json
+          else
+            printf '{}\n' > browser-plan/timings.json
+          fi
+          # Fetch full orknux-ui history best-effort so old submodule pins can be diffed.
+          git -C orknux-ui fetch --unshallow >/dev/null 2>&1 || true
+          BASE_ARG=""
+          BEFORE_ARG=""
+          if [ "${{ github.event_name }}" = "pull_request" ] && [ -n "${{ github.base_ref }}" ]; then
+            git fetch --no-tags origin "${{ github.base_ref }}" >/dev/null 2>&1 || true
+            BASE_ARG="origin/${{ github.base_ref }}"
+          elif [ -n "${{ github.event.before }}" ]; then
+            BEFORE_ARG="${{ github.event.before }}"
+          fi
+          python3 scripts/browser-plan-helpers.py changed-files \
+            --base-ref "$BASE_ARG" \
+            --before-sha "$BEFORE_ARG" \
+            --output browser-plan/changed-files.txt
+          python3 scripts/test-browser-plan-helpers.py
+
+      - name: Upload immutable plan snapshot
+        uses: actions/upload-artifact@v4
+        with:
+          name: browser-suite-plan
+          path: browser-plan/
+          retention-days: 1
+
+  browser:
+    name: Browser suite (${{ matrix.shard }}/4)
+    runs-on: ubuntu-latest
+    needs: [build, browser-prep]
+
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3, 4]
 
     permissions:
       contents: read
@@ -211,6 +272,7 @@ jobs:
       # and a port clash reads as an interface that does not work.
       PORT: '18099'
       BASE: http://localhost:18099
+      SHARD_TOTAL: '4'
 
     steps:
       - uses: actions/checkout@v4
@@ -218,6 +280,12 @@ jobs:
         # checks themselves live in it.
         with:
           submodules: true
+
+      - name: Download immutable plan snapshot
+        uses: actions/download-artifact@v4
+        with:
+          name: browser-suite-plan
+          path: browser-plan
 
       - name: Build the all-in-one image
         run: docker build -f Dockerfile.one -t orknux-one:suite .
@@ -312,23 +380,31 @@ jobs:
         working-directory: orknux-ui
         run: node scripts/suite/fixture.mjs >> "$GITHUB_ENV"
 
-      # What the checks took last time, so the runner can put the cheap ones
-      # first and a broken build says so early rather than forty minutes in.
-      # Restored best-effort: with no cache the run is in declaration order,
-      # which is exactly what it was before. Issue #308.
-      - name: What the checks cost last time
-        uses: actions/cache@v4
-        with:
-          path: orknux-ui/scripts/suite/results/timings.json
-          key: browser-suite-timings-${{ github.run_id }}
-          restore-keys: browser-suite-timings-
+      # Place the immutable upstream timings snapshot where run.mjs reads it,
+      # so all 4 shards compute the exact same deterministic LPT partition.
+      - name: Install shared timings snapshot
+        run: |
+          mkdir -p orknux-ui/scripts/suite/results
+          cp browser-plan/timings.json orknux-ui/scripts/suite/results/timings.json
 
-      # `--jobs 2` rather than one at a time. Each worker takes the next check
-      # off a shared queue and runs it against its own copy of the fixture, so
-      # the cheap ones still go first and no worker is left holding the long
-      # tail. The two checks that change something the whole installation shares
-      # - chat switched off, and alice reading Polish - are marked `alone` in
-      # suite.mjs and the runner drains the other worker before starting them.
+      # Per-check progress from a previous (possibly cancelled) run on this
+      # branch/commit, so a rerun skips checks already passed on the same SHA
+      # and a new push runs unseen checks ahead of already-verified ones (#112).
+      - name: Restore shard progress
+        uses: actions/cache/restore@v4
+        with:
+          path: orknux-ui/scripts/suite/results/progress.json
+          key: browser-suite-progress-s${{ matrix.shard }}-${{ github.ref_name }}-${{ github.sha }}-${{ github.run_id }}
+          restore-keys: |
+            browser-suite-progress-s${{ matrix.shard }}-${{ github.ref_name }}-${{ github.sha }}-
+            browser-suite-progress-s${{ matrix.shard }}-${{ github.ref_name }}-
+
+      # 4 parallel shards x `--jobs 2` (= 8 effective browser lanes across 4
+      # runners, keeping each 7GB runner at 2 Chromium workers so it never swaps).
+      # When the pinned orknux-ui submodule includes scripts/suite/plan.mjs
+      # (#112), each shard runs its LPT-balanced slice with changed-first
+      # ordering and incremental progress; on older pins shard 1 runs the full
+      # suite and shards 2..4 exit cleanly without duplicating work.
       - name: Run the browser suite
         working-directory: orknux-ui
         # A check that stands something in for a service the server calls - a
@@ -338,17 +414,42 @@ jobs:
         env:
           ORKNUX_STUB_HOST: 172.17.0.1
           ORKNUX_DISPOSABLE_DB: '1'
-        run: node scripts/suite/run.mjs --ci --jobs 2
+        run: |
+          if [ -f scripts/suite/plan.mjs ]; then
+            node scripts/suite/run.mjs --ci --jobs 2 \
+              --shard "${{ matrix.shard }}/${{ env.SHARD_TOTAL }}" \
+              --changed-files "${{ github.workspace }}/browser-plan/changed-files.txt" \
+              --progress scripts/suite/results/progress.json \
+              --progress-key "${{ github.sha }}" \
+              --skip-passed \
+              --unseen-first
+          elif [ "${{ matrix.shard }}" = "1" ]; then
+            node scripts/suite/run.mjs --ci --jobs 2
+          else
+            echo "orknux-ui submodule does not yet have scripts/suite/plan.mjs; shard ${{ matrix.shard }} skipped."
+          fi
+
+      # Persist incremental progress even when the run fails or is cancelled by
+      # a newer push (#112).
+      - name: Save shard progress
+        uses: actions/cache/save@v4
+        if: always() && hashFiles('orknux-ui/scripts/suite/results/progress.json') != ''
+        continue-on-error: true
+        with:
+          path: orknux-ui/scripts/suite/results/progress.json
+          key: browser-suite-progress-s${{ matrix.shard }}-${{ github.ref_name }}-${{ github.sha }}-${{ github.run_id }}
 
       # Reports matter most when the job failed, which is when the step above
       # stopped it - the same reason the server's suite uploads its own.
+      # timings.json is uploaded too so browser-timings can merge all shards.
       - name: Publish the report
         uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: browser-suite-results
+          name: browser-suite-results-shard-${{ matrix.shard }}
           path: |
             orknux-ui/scripts/suite/results/*.xml
+            orknux-ui/scripts/suite/results/timings.json
             orknux-ui/scripts/suite/shots/*
           if-no-files-found: ignore
           retention-days: 7
@@ -357,6 +458,42 @@ jobs:
       - name: What the server said
         if: failure()
         run: docker logs orknux-one-suite 2>&1 | tail -100
+
+  # Merge updated per-shard timings.json back into one shared cache entry so
+  # the next run's LPT sharding has fresh durations across all 4 shards (#112).
+  browser-timings:
+    name: Save merged browser timings
+    runs-on: ubuntu-latest
+    needs: [browser-prep, browser]
+    if: always()
+
+    permissions:
+      contents: read
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Download plan snapshot and shard results
+        uses: actions/download-artifact@v4
+        continue-on-error: true
+        with:
+          path: collected
+
+      - name: Merge shard timings
+        run: |
+          mapfile -t SHARD_TIMINGS < <(find collected -path 'collected/browser-suite-results-shard-*' -name 'timings.json' | sort)
+          python3 scripts/browser-plan-helpers.py merge-timings \
+            --base collected/browser-suite-plan/timings.json \
+            --output orknux-ui/scripts/suite/results/timings.json \
+            "${SHARD_TIMINGS[@]}"
+
+      - name: Save merged timings cache
+        uses: actions/cache/save@v4
+        if: hashFiles('orknux-ui/scripts/suite/results/timings.json') != ''
+        continue-on-error: true
+        with:
+          path: orknux-ui/scripts/suite/results/timings.json
+          key: browser-suite-timings-${{ github.run_id }}
 
   publish:
     name: Publish image
