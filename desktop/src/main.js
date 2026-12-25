@@ -18,11 +18,12 @@ const { Log } = require('./logs');
 const { Server } = require('./server');
 const { PackageUpdate, installKind, refusalFor } = require('./package-update');
 const { Tabs } = require('./tabs');
-const { Notices, appUserModelId, tabShowing, pageOf, openOnScreen } = require('./notices');
+const { addressOf, Notices, appUserModelId, tabShowing, pageOf, openOnScreen } = require('./notices');
 const { Opened, filesOf } = require('./opened');
 const { registerOpenWith } = require('./open-with');
 const { classify, linkMenu, shortcut, stepped, tabKeys, windowKeys, DEFAULT_TAB_KEYS, DEFAULT_WINDOW_KEYS } = require('./links');
 const windowState = require('./window-state');
+const { Arrangement, placed, pageToKeep, isGettingIn } = require('./arrangement');
 const { isOutsideWindows, detachedBounds, otherWindowChoices: formatWindowChoices } = require('./windows');
 const look = require('./look');
 const manifest = require('../package.json');
@@ -90,6 +91,18 @@ let remote = null;
 let remoteTooOldForMenu = false;
 /** A newer package of this app, as the Updates page shows it; see package-update.js. */
 let packageUpdate = null;
+/** The windows as they were left, for the next start: arrangement.js. */
+const arrangement = new Arrangement(data);
+/** Who is signed in to the interface, or null while nobody is known to be. What is kept is kept for them. */
+let person = null;
+/** Windows left by somebody who is signed out now: opened if it is they who sign in, and let go of if it is not. */
+let waitingFor = null;
+/** Nothing is kept any more: the app is on its way out, and windows closing then are not windows closed. */
+let keptLast = false;
+let keeping = null;
+let askingWho = null;
+/** How long until a server that could not say who is signed in is asked again. */
+const ASK_AGAIN_MILLIS = 10_000;
 /** Active tab drag across windows: { source, tabId, dropped, cancelled, timer }. */
 let activeDrag = null;
 
@@ -198,6 +211,120 @@ function show(chosen) {
   window.focus();
 }
 
+/** What the windows are kept under: the server's address, or one word for the one this app runs, whose port changes. */
+function keptUnder() {
+  return remote ?? 'this computer';
+}
+
+/** Soon, and once for the many things that change together. */
+function keepWindows() {
+  if (keptLast) return;
+  clearTimeout(keeping);
+  keeping = setTimeout(keepWindowsNow, 400);
+}
+
+/** The window worked in last goes last, so that it is opened last and ends in front. */
+function keepWindowsNow() {
+  clearTimeout(keeping);
+  if (keptLast || home === null || person === null || waitingFor !== null) return;
+  // A session that ended sends its pages to the sign-in screen: where they were before that is what is worth having.
+  if ([...windows.values()].some((tabs) => tabs.list.some((tab) => isGettingIn(addressOf(tab))))) return;
+  const open = [...windows].filter(([window]) => !window.isDestroyed()).sort(([a], [b]) => (a.workedIn ?? 0) - (b.workedIn ?? 0));
+  arrangement.write(keptUnder(), person, open.map(([window, tabs]) => ({
+    ...window.getNormalBounds(),
+    maximized: window.isMaximized(),
+    ...tabs.kept(pageToKeep),
+  })));
+}
+
+/** Kept a last time, before the windows start to go. */
+function keepWindowsForGood() {
+  keepWindowsNow();
+  keptLast = true;
+}
+
+/** Who the server says is signed in here, null for nobody, and undefined where it could not be asked. */
+async function whoIsIn() {
+  try {
+    const answer = await session.defaultSession.fetch(new URL('/api/session', home).href, { signal: AbortSignal.timeout(PROBE_MILLIS) });
+    if (answer.status === 200) return (await answer.json()).username ?? null;
+    return answer.status === 401 ? null : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+/**
+ * Opens the windows as they were left: the first of them in `into`, a window that shows nothing of anybody's yet,
+ * and each of the others in one of its own.
+ */
+function reopen(left, into) {
+  const main = screen.getPrimaryDisplay();
+  const areas = [main, ...screen.getAllDisplays().filter((one) => one.id !== main.id)].map((one) => one.workArea);
+  const address = (page) => new URL(page, home).href;
+  let last = null;
+  left.windows.forEach((held, index) => {
+    const bounds = placed(held, areas);
+    const window = index === 0 && into !== null ? into : createWindow(null, { bounds, held, address });
+    if (window === into) {
+      if (window.isMaximized()) window.unmaximize();
+      windows.get(window).restore(held, address);
+    }
+    // Said again once it is there: made on a screen of another scale than the main one, a window gets the wrong size.
+    window.setBounds(bounds);
+    if (held.maximized) window.maximize();
+    last = window;
+  });
+  if (last !== null) last.focus();
+  log.note(`opened ${left.windows.length} window(s) as they were left`);
+}
+
+/** Whoever is signed in has changed, or may have: a session cookie came or went. */
+async function lookWhoIsIn() {
+  const answered = await whoIsIn();
+  if (answered === undefined) {
+    // Restarting, or the network is away.
+    askAgainWhoIsIn(ASK_AGAIN_MILLIS);
+    return;
+  }
+  person = answered;
+  if (person === null) return;
+  const left = waitingFor;
+  waitingFor = null;
+  const [only, ...others] = windows.keys();
+  // Theirs, and nothing arranged since that opening them would take away.
+  if (left !== null && left.user === person && only !== undefined && others.length === 0 && windows.get(only).list.length === 1) reopen(left, only);
+  keepWindows();
+}
+
+/** Asked {@link lookWhoIsIn} in a while, once for the cookies that change together. */
+function askAgainWhoIsIn(millis) {
+  clearTimeout(askingWho);
+  askingWho = setTimeout(lookWhoIsIn, millis);
+}
+
+function watchWhoIsIn() {
+  const host = new URL(home).hostname;
+  session.defaultSession.cookies.on('changed', (_event, cookie) => {
+    if (cookie.domain.replace(/^\./, '') !== host) return;
+    // Nothing is kept until it is known whose it would be.
+    person = null;
+    askAgainWhoIsIn(500);
+  });
+}
+
+/** What was left for the person signed in, or null; kept for later where nobody is. Asked once the server answers. */
+async function leftBefore() {
+  const answered = await whoIsIn();
+  person = answered ?? null;
+  const left = arrangement.read(keptUnder());
+  watchWhoIsIn();
+  if (answered === undefined) askAgainWhoIsIn(ASK_AGAIN_MILLIS);
+  if (left === null || left.user === person) return left;
+  if (person === null) waitingFor = left;
+  return null;
+}
+
 async function start() {
   Menu.setApplicationMenu(null);
   session.defaultSession.setPermissionCheckHandler((wc, permission, origin, details) =>
@@ -224,8 +351,10 @@ async function start() {
     home = remote;
     title = `${APP_NAME} — ${new URL(remote).host}`;
     keepSignedIn(session.defaultSession, remote);
-    createWindow(chatsWaiting.length > 0 ? chatAddress(remote, chatsWaiting.shift()) : remote);
-    chatsWaiting.splice(0).forEach((id) => open(windows.get(first()), chatAddress(remote, id)));
+    const left = await leftBefore();
+    if (left !== null) reopen(left, null);
+    else createWindow(chatsWaiting.length > 0 ? chatAddress(remote, chatsWaiting.shift()) : remote);
+    chatsWaiting.splice(0).forEach((id) => open(windows.get(current()), chatAddress(remote, id)));
     registerOpenWith({ client: true, log, packaged: app.isPackaged });
     watchDownloads();
     createTray();
@@ -287,6 +416,13 @@ async function start() {
   }
   home = url;
   registerOpenWith({ client: false, log, packaged: app.isPackaged });
+  const left = await leftBefore();
+  if (left !== null && first() !== null) {
+    reopen(left, first());
+    chatsWaiting.splice(0).forEach((id) => open(windows.get(current()), chatAddress(url, id)));
+    if (smoke !== null) photograph();
+    return;
+  }
   // Files opened while the server started: the first batch's chat is what the splash becomes.
   const landing = chatsWaiting.length > 0 ? chatAddress(url, chatsWaiting.shift()) : url;
   // The splash's tab becomes the interface's - or a new one, if that was closed while the server started.
@@ -415,6 +551,9 @@ async function disconnect() {
   await session.defaultSession.fetch(`${remote}/api/session`, { method: 'DELETE', headers: { Origin: remote }, signal: AbortSignal.timeout(PROBE_MILLIS) }).catch(() => undefined);
   await session.defaultSession.clearStorageData({ origin: remote, storages: ['cookies'] }).catch(() => undefined);
   writeConnection(data, 'ask', remote);
+  // Signed out and away: what was open here is nobody's to find.
+  arrangement.forget();
+  keptLast = true;
   app.relaunch();
   quit();
 }
@@ -763,9 +902,10 @@ function watchDownloads() {
  *
  * The first window opens where the last one was closed; a later one at the size
  * of the window it came from, where the system puts it. Every window remembers
- * its place as it moves, so the next start opens where the last one moved was.
+ * its place as it moves, so a start with no windows to put back (arrangement.js)
+ * opens where the last one moved was. `held` is one of those that are.
  */
-function createWindow(url, { bounds = null, initialTab = null } = {}) {
+function createWindow(url, { bounds = null, initialTab = null, held = null, address = null } = {}) {
   const from = current();
   const state = bounds !== null
     ? { ...bounds, maximized: false }
@@ -802,10 +942,20 @@ function createWindow(url, { bounds = null, initialTab = null } = {}) {
     onDragStart: (what) => beginTabDrag(tabs, what),
     onDragEnd: (reason) => endTabDrag(tabs, reason),
     onCrossWindowDrop: (tabId, drop) => crossWindowDrop(tabs, tabId, drop),
+    onChange: keepWindows,
   });
+  ['resize', 'move', 'maximize', 'unmaximize'].forEach((event) => created.on(event, keepWindows));
+  created.on('focus', () => {
+    created.workedIn = Date.now();
+    keepWindows();
+  });
+  // Windows is shutting down or signing out, which ends this app without a before-quit.
+  created.on('query-session-end', keepWindowsNow);
+  created.on('session-end', keepWindowsForGood);
   windows.set(created, tabs);
   created.webContents.on('before-input-event', (event, input) => keys(tabs, event, input));
-  if (initialTab !== null) tabs.adopt(initialTab);
+  if (held !== null) tabs.restore(held, address);
+  else if (initialTab !== null) tabs.adopt(initialTab);
   else open(tabs, url);
 
   /*
@@ -838,6 +988,7 @@ function createWindow(url, { bounds = null, initialTab = null } = {}) {
   });
   created.on('closed', () => {
     windows.delete(created);
+    keepWindows();
     if (activeDrag?.source === tabs) {
       if (activeDrag.timer) clearTimeout(activeDrag.timer);
       activeDrag = null;
@@ -1083,6 +1234,7 @@ function fatal(title, detail) {
 }
 
 function quit() {
+  keepWindowsForGood();
   quitting = true;
   app.quit();
 }
@@ -1092,6 +1244,7 @@ function quit() {
  * by the process that opened it rather than by the end of one.
  */
 app.on('before-quit', (event) => {
+  keepWindowsForGood();
   quitting = true;
   if (isClient && remote !== null && !cookiesFlushed) {
     event.preventDefault();

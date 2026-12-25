@@ -18,6 +18,7 @@ const { tabMenuTemplate } = require('./tab-menu');
 const { Menu, WebContentsView } = require('electron');
 const { stepped } = require('./links');
 const { Layout, canCut, dropAt } = require('./split');
+const { addressOf } = require('./notices');
 
 /**
  * A strip's height in pixels. A layout choice rather than a behaviour, and said
@@ -56,6 +57,7 @@ class Tabs {
     onDragStart = null,
     onDragEnd = null,
     onCrossWindowDrop = null,
+    onChange = null,
   }) {
     this.win = win;
     this.webPreferences = webPreferences;
@@ -68,6 +70,10 @@ class Tabs {
     this.onDragStart = onDragStart;
     this.onDragEnd = onDragEnd;
     this.onCrossWindowDrop = onCrossWindowDrop;
+    /** Called after anything the strip shows has changed: which tabs there are, where, and on what page. */
+    this.onChange = onChange;
+    /** While a window is put back: its tabs are not shown, and so not loaded, one by one on the way. */
+    this.restoring = false;
     /** @type {Tab[]} every tab of the window; which pane holds which, and in what order, is the layout's */
     this.list = [];
     /** The tab being worked in: of the panes' active tabs, the one with the focus. */
@@ -78,7 +84,7 @@ class Tabs {
     /**
      * The pane "Open link on the side" last opened, which the next such link
      * loads into rather than cutting another. Per window and for as long as it
-     * lasts, as the rest of the layout is: nothing here outlives a restart.
+     * lasts: a restart brings the panes back, and not which of them this was.
      */
     this.sidePane = null;
 
@@ -141,13 +147,15 @@ class Tabs {
    * tab beside the page it was on, as a browser puts it - or last in `pane`,
    * or in the pane being worked in.
    *
-   * @param {{url?: string, file?: string, activate?: boolean, after?: Tab|null, pane?: string}} what
+   * One opened for `later` has its place and its title in the strip, and loads its page when it is first shown.
+   *
+   * @param {{url?: string, file?: string, activate?: boolean, after?: Tab|null, pane?: string, later?: boolean, title?: string}} what
    */
-  open({ url, file, query, activate = true, after = null, pane = null }) {
+  open({ url, file, query, activate = true, after = null, pane = null, later = false, title = 'Orknux' }) {
     const view = new WebContentsView({ webPreferences: this.webPreferences });
     view.setBackgroundColor('#09090b');
     /** @type {Tab} */
-    const tab = { id: ++nextTabId, view, contents: view.webContents, title: 'Orknux', committed: false, tabs: this };
+    const tab = { id: ++nextTabId, view, contents: view.webContents, title, committed: false, later: later ? url : null, tabs: this };
     this.list.push(tab);
     const beside = after === null ? null : this.layoutTree.paneOf(after.id);
     const into = beside ?? (pane === null ? null : this.layoutTree.pane(pane)) ?? this.focusedPane();
@@ -166,6 +174,9 @@ class Tabs {
       tab.fitted = undefined;
       tab.tabs?.layout();
     });
+    contents.on('did-navigate-in-page', (_event, _url, isMainFrame) => {
+      if (isMainFrame) tab.tabs?.onChange?.();
+    });
     // A press in another pane's page moves the work there, without anything to click in the strip.
     contents.on('focus', () => {
       const host = tab.tabs;
@@ -180,11 +191,42 @@ class Tabs {
     this.win.contentView.addChildView(view);
     // The overlay stays on top of whatever opens while a tab is being dragged.
     this.win.contentView.addChildView(this.overlay);
+    if (this.restoring) return tab;
     if (activate || this.active === null) this.select(tab);
     else this.refresh();
     if (file) contents.loadFile(file, query === undefined ? undefined : { query });
-    else contents.loadURL(url);
+    else if (!later) contents.loadURL(url);
     return tab;
+  }
+
+  /**
+   * The window as arrangement.js kept it, in place of the tabs it has: they go without being asked, so this is for a
+   * window that shows nothing of anybody's yet. `address` makes a kept page an address again.
+   */
+  restore({ layout, working }, address) {
+    const before = [...this.list];
+    before.forEach((tab) => this.detach(tab, { closeIfEmpty: false }));
+    this.restoring = true;
+    const all = [];
+    for (const { pane, held } of this.layoutTree.rebuild(layout)) {
+      const tabs = held.tabs.map(({ page, title }) => this.open({ url: address(page), title, pane: pane.id, later: true }));
+      pane.active = tabs[held.active].id;
+      all.push(...tabs);
+    }
+    this.restoring = false;
+    const shown = (tab) => tab !== undefined && this.layoutTree.paneOf(tab.id).active === tab.id;
+    this.select(shown(all[working]) ? all[working] : this.workingPlaces()[0]);
+    before.forEach((tab) => tab.contents.isDestroyed() || tab.contents.close());
+  }
+
+  /** What {@link restore} takes: every tab as `keep` says its address, or null for a window with none. */
+  kept(keep) {
+    const layout = this.layoutTree.saved((id) => {
+      const tab = this.find(id);
+      return { page: keep(addressOf(tab)), title: tab.title };
+    });
+    const order = this.layoutTree.panes().flatMap((pane) => pane.tabs);
+    return { layout, working: this.active === null ? 0 : order.indexOf(this.active.id) };
   }
 
   /** A new tab on the home page; nothing while the server is not yet there to show one. */
@@ -255,7 +297,7 @@ class Tabs {
   split(tab, zone) {
     const pane = this.layoutTree.paneOf(tab.id);
     if (pane === null) return;
-    const moved = pane.tabs.length > 1 ? tab : this.open({ url: tab.contents.getURL(), pane: pane.id });
+    const moved = pane.tabs.length > 1 ? tab : this.open({ url: addressOf(tab), pane: pane.id });
     this.layoutTree.move(moved.id, pane.id, zone);
     this.select(moved);
   }
@@ -401,6 +443,11 @@ class Tabs {
         if (tab === null) continue;
         tab.view.setBounds(bounds);
         tab.view.setVisible(id === pane.active);
+        if (id === pane.active && tab.later !== null && !this.restoring) {
+          const url = tab.later;
+          tab.later = null;
+          tab.contents.loadURL(url);
+        }
         this.fit(tab, bounds);
       }
     }
@@ -432,7 +479,8 @@ class Tabs {
 
   /** Hands the page what it draws: each pane's place and tabs, and the spaces between the panes. */
   draw() {
-    if (this.win.isDestroyed()) return;
+    if (this.win.isDestroyed() || this.restoring) return;
+    this.onChange?.();
     const { panes, dividers } = this.arranged();
     this.win.webContents.send('tabs', {
       panes: panes.map((rect) => {
@@ -528,6 +576,7 @@ class Tabs {
  * @property {import('electron').WebContents} contents
  * @property {string} title the page's own title, which is what the strip shows
  * @property {boolean} committed whether it has shown a page yet
+ * @property {string|null} later the page it loads when it is first shown, null once it has
  * @property {Tabs|null} tabs the window currently holding this tab
  */
 

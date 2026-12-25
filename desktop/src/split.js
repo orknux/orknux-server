@@ -171,6 +171,32 @@ class Layout {
     return { panes, dividers };
   }
 
+  /**
+   * The panes and their cuts as plain data, each tab as `keep` says it; an empty pane is null.
+   * What {@link rebuild} takes.
+   */
+  saved(keep, node = this.root) {
+    if (node.kind === 'pane') {
+      return node.tabs.length === 0 ? null : { kind: 'pane', tabs: node.tabs.map(keep), active: Math.max(0, node.tabs.indexOf(node.active)) };
+    }
+    return { kind: 'split', direction: node.direction, ratio: node.ratio, first: this.saved(keep, node.first), second: this.saved(keep, node.second) };
+  }
+
+  /** Cuts the window as `held` says, in place of what is here, and gives back each new pane with what was held for it. */
+  rebuild(held) {
+    const made = [];
+    const build = (node) => {
+      if (node.kind === 'pane') {
+        const pane = this.newPane();
+        made.push({ pane, held: node });
+        return pane;
+      }
+      return { kind: 'split', id: `split-${++this.serial}`, direction: node.direction, ratio: node.ratio, first: build(node.first), second: build(node.second) };
+    };
+    this.root = build(held);
+    return made;
+  }
+
   /** Moves the space between two panes to a point, no nearer either end than a pane may be cut. */
   resize(splitId, arranged, x, y) {
     const divider = arranged.dividers.find((one) => one.id === splitId);
