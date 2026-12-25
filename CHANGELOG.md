@@ -33,6 +33,7 @@ have failed.
 
 ### 🐛 Fixed
 
+- A dictated message is running text again, where a whisper.cpp server had put every sentence on a line of its own, one space too far right.
 - The number on a chat's **Notifications** tab and the list under it agree: the list left out news about issues and tasks, and unread ones older than the newest fifty, and reading one drew all of them as read.
 - A finished task's **Delete** stood past the end of its row in a narrow window.
 - A channel could be marked read before the messages it had missed while hidden were there.

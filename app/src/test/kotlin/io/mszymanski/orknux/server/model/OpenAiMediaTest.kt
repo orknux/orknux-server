@@ -171,6 +171,22 @@ class OpenAiMediaTest {
         assertThat(body).contains("audio/wav")
     }
 
+    @Test
+    fun `a transcript whisper cut into pieces reads as running text`() {
+        server.removeContext("/")
+        server.createContext("/") { exchange ->
+            exchange.requestBody.readBytes()
+            reply(exchange, "application/json", """{"text":" No, wait.\n What did you do.\n Delete it.\nA line of its own.\n"}""")
+        }
+
+        val heard = media().transcribe(
+            provider(), model(ModelKind.TRANSCRIPTION, "whisper-1"), "audio".toByteArray(), "spoken.wav", "audio/wav",
+        )
+
+        assertThat((heard as OpenAiMedia.Heard.Words).text.trim())
+            .isEqualTo("No, wait. What did you do. Delete it.\nA line of its own.")
+    }
+
     private fun media(): OpenAiMedia {
         val properties = ConnectionProperties()
         val router = ProxyRouter(ProxyRuleSource { emptyList() })
