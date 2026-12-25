@@ -91,9 +91,9 @@ class GroupChatAPI(
         val group = chats.requireMember(id)
         val reacted = chats.reactions(group).groupBy { it.messageIndex }
         val thread = chats.thread(group)
-        val replies = thread.filterNot { it.deleted }.mapNotNull { it.parentIndex }.groupingBy { it }.eachCount()
+        val replies = thread.mapNotNull { it.parentIndex }.groupingBy { it }.eachCount()
         return thread.map {
-            GroupChatMessageView.of(it, if (it.deleted) emptyList() else reacted[it.index].orEmpty().map(GroupChatReactionView::of), replies[it.index] ?: 0)
+            GroupChatMessageView.of(it, reacted[it.index].orEmpty().map(GroupChatReactionView::of), replies[it.index] ?: 0)
         }
     }
 
@@ -106,9 +106,9 @@ class GroupChatAPI(
         val cap = (limit ?: 50).coerceIn(1, 200)
         val reacted = chats.reactions(group).groupBy { it.messageIndex }
         val thread = chats.thread(group)
-        val replies = thread.filterNot { it.deleted }.mapNotNull { it.parentIndex }.groupingBy { it }.eachCount()
+        val replies = thread.mapNotNull { it.parentIndex }.groupingBy { it }.eachCount()
         return thread
-            .filter { !it.deleted && (it.content.lowercase().contains(needle) || it.authorName.lowercase().contains(needle)) }
+            .filter { it.content.lowercase().contains(needle) || it.authorName.lowercase().contains(needle) }
             .takeLast(cap)
             .reversed()
             .map {
@@ -401,39 +401,6 @@ class GroupChatAPI(
         return view
     }
 
-    /** Edits a message the caller wrote in a channel or direct chat and broadcasts `message_edited`. Issue #126. */
-    @MutationMapping
-    fun editGroupChatMessage(
-        @Argument id: Long,
-        @Argument index: Int,
-        @Argument text: String,
-    ): GroupChatMessageView {
-        pages.require(io.mszymanski.orknux.server.modules.OrknuxModule.GROUP_CHATS)
-        val group = chats.requireMember(id)
-        val updated = chats.editMessage(group, index, text, chats.currentUser())
-        val reactions = chats.reactionsOn(id, index).map(GroupChatReactionView::of)
-        val replyCount = chats.thread(group).count { !it.deleted && it.parentIndex == index }
-        val view = GroupChatMessageView.of(updated, reactions, replyCount)
-        hub.post(id, "message_edited", view)
-        return view
-    }
-
-    /** Deletes a message in a channel or direct chat (author or channel workspace admin) and broadcasts `message_deleted`. Issue #126. */
-    @MutationMapping
-    fun deleteGroupChatMessage(
-        @Argument id: Long,
-        @Argument index: Int,
-    ): GroupChatMessageView {
-        pages.require(io.mszymanski.orknux.server.modules.OrknuxModule.GROUP_CHATS)
-        val group = chats.requireMember(id)
-        val isAdmin = !group.direct && access.canAdminister(chats.workspaceOf(group))
-        val deleted = chats.deleteMessage(group, index, chats.currentUser(), isAdmin)
-        val replyCount = chats.thread(group).count { !it.deleted && it.parentIndex == index }
-        val view = GroupChatMessageView.of(deleted, emptyList(), replyCount)
-        hub.post(id, "message_deleted", view)
-        return view
-    }
-
     @MutationMapping
     @Transactional
     fun linkGroupChatToTracker(@Argument id: Long, @Argument linked: Boolean): GroupChatView {
@@ -494,7 +461,6 @@ class GroupChatAPI(
                 }
             },
             mayDelete = mayDelete(group),
-            mayModerate = !group.direct && access.canAdminister(chats.workspaceOf(group)),
             direct = group.direct,
             groupMentionsAskAgents = group.groupMentionsAskAgents,
             repliesWakeAgents = group.repliesWakeAgents,
@@ -528,8 +494,6 @@ data class GroupChatView(
     val unreadCount: Int,
     val members: List<GroupChatMemberView>,
     val mayDelete: Boolean,
-    /** Whether the caller may delete other members' messages in this channel. */
-    val mayModerate: Boolean = false,
     /** A direct conversation between two people, listed among Chats, rather than a channel. */
     val direct: Boolean = false,
     /** Whether @all and @online also ask the agents of the channel to answer. */
@@ -591,10 +555,6 @@ data class GroupChatMessageView(
      * a page counts a `message` frame carrying a [parentIndex] against that parent as it arrives.
      */
     val replyCount: Int = 0,
-    /** When this message was last edited, or null if never edited. Issue #126. */
-    val editedAt: String? = null,
-    /** Whether this message has been deleted (tombstoned with words wiped). Issue #126. */
-    val deleted: Boolean = false,
 ) {
     companion object {
         fun of(said: GroupSaid, reactions: List<GroupChatReactionView> = emptyList(), replyCount: Int = 0) = GroupChatMessageView(
@@ -611,8 +571,6 @@ data class GroupChatMessageView(
             reached = said.reached.map { GroupChatReachedView(if (it.username != null) GroupChatMemberKind.PERSON else GroupChatMemberKind.AGENT, it.username, it.agentId?.toString(), it.name) },
             parentIndex = said.parentIndex,
             replyCount = replyCount,
-            editedAt = said.editedAt?.format(DateTimeFormatter.ISO_OFFSET_DATE_TIME),
-            deleted = said.deleted,
         )
     }
 }

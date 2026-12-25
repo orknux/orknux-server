@@ -67,12 +67,6 @@ extend type Mutation {
     "Says something. The agents it wakes answer afterwards, and every page following the group chat hears both. With replyTo - the index of a message of this group chat - it answers that message by quoting it: the reference and a snapshot of its words are kept with it, and its author is told as a mention tells. With attachmentIds - files uploaded to this group chat - the message carries them: text may then be empty, and every member may fetch them. With parentIndex it is a reply in the thread of that message - a channel's only; a direct conversation refuses it. A reply in a thread may quote as well."
     sendGroupChatMessage(id: ID!, text: String!, replyTo: Int, attachmentIds: [ID!], parentIndex: Int): GroupChatMessage!
 
-    "Edits a message the caller wrote in a channel or direct chat. Every page following the conversation hears a message_edited frame. Issue #126."
-    editGroupChatMessage(id: ID!, index: Int!, text: String!): GroupChatMessage!
-
-    "Deletes a message in a channel or direct chat (soft-delete tombstone with words wiped). Allowed for the message's author, or a workspace administrator in a channel. Every page following the conversation hears a message_deleted frame. Issue #126."
-    deleteGroupChatMessage(id: ID!, index: Int!): GroupChatMessage!
-
     "Puts an emoji on a message of a group chat, or with on false takes the caller's own back; the message's reactions as they now are. Members only; every page following it hears a reaction frame."
     reactToGroupChatMessage(groupChatId: ID!, messageIndex: Int!, emoji: String!, on: Boolean!): [GroupChatReaction!]!
 
@@ -111,8 +105,6 @@ type GroupChat {
     members: [GroupChatMember!]!
     "Whether the caller may delete it: whoever started it, or a workspace administrator. Never for a direct conversation."
     mayDelete: Boolean!
-    "Whether the caller may delete other members' messages in this channel (workspace administrator in a channel; false in a direct conversation)."
-    mayModerate: Boolean!
     "A direct conversation between two people rather than a channel; its title is then the other person's name."
     direct: Boolean!
     "Whether @all and @online also ask the channel's agents to answer; off unless the channel says so."
@@ -191,10 +183,6 @@ type GroupChatMessage {
     parentIndex: Int
     "How many replies are in the thread this message opened; nought on a reply, which opens none."
     replyCount: Int!
-    "When this message was last edited, or null if it has never been edited."
-    editedAt: String
-    "Whether this message has been deleted (tombstoned with its words wiped)."
-    deleted: Boolean!
 }
 
 "The message a reply answers, as the card above it draws it: who said it, when, and what - as it was when answered, so an original edited afterwards does not rewrite what was answered."

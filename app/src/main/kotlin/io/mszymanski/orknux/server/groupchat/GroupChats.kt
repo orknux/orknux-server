@@ -50,10 +50,6 @@ data class GroupSaid(
      * is a line under another one; a line in a thread may quote too.
      */
     val parentIndex: Int? = null,
-    /** When this message was last edited, or null if it has never been edited. Issue #126. */
-    val editedAt: OffsetDateTime? = null,
-    /** Whether this message has been deleted (tombstoned with its words wiped). Issue #126. */
-    val deleted: Boolean = false,
 )
 
 /**
@@ -355,21 +351,18 @@ class GroupChats(
         val files = attached.findByGroupChatIdOrderByUploadedAtAsc(requireNotNull(group.id)).filter { it.messageIndex != null }.groupBy { it.messageIndex }
         return said.mapIndexed { at, message ->
             val line = who[at]
-            val gone = line?.deletedAt != null
             GroupSaid(
                 index = at,
-                content = if (gone) "" else message.text.orEmpty(),
+                content = message.text.orEmpty(),
                 userId = line?.userId,
                 agentId = line?.agentId,
                 authorName = line?.authorName ?: if (message.messageType == MessageType.USER) "somebody" else "an agent",
                 at = line?.saidAt,
                 quote = line?.let { quoteOf(it, said.size, who) },
-                attachments = if (gone) emptyList() else files[at].orEmpty(),
-                groupMention = if (gone) null else line?.groupMention?.let { word -> GroupMention.entries.firstOrNull { it.name == word } },
-                reached = if (gone) emptyList() else line?.groupReached?.let(::reachedFrom).orEmpty(),
+                attachments = files[at].orEmpty(),
+                groupMention = line?.groupMention?.let { word -> GroupMention.entries.firstOrNull { it.name == word } },
+                reached = line?.groupReached?.let(::reachedFrom).orEmpty(),
                 parentIndex = line?.parentIndex,
-                editedAt = if (gone) null else line?.editedAt,
-                deleted = gone,
             )
         }
     }
@@ -432,118 +425,6 @@ class GroupChats(
             at = line.quoteAt,
             deleted = gone,
         )
-    }
-
-    /**
-     * Edits the message at [index] of [group] written by [editor]. Refused for non-authors, deleted messages,
-     * or empty text when the message has no attachments. Issue #126.
-     */
-    fun editMessage(group: GroupChat, index: Int, text: String, editor: String): GroupSaid {
-        val groupId = requireNotNull(group.id)
-        val trimmed = text.trim()
-        return synchronized(locks.computeIfAbsent(groupId) { Any() }) {
-            requireNotNull(
-                writing.execute {
-                    val thread = history.findByConversationId(group.conversationId)
-                    if (index < 0 || index >= thread.size) throw GroupChatMessageNotFoundException(index)
-                    val line = lines.findByGroupChatIdAndMessageIndex(groupId, index)
-                        ?: throw GroupChatMessageNotEditableException()
-                    if (line.userId == null || !line.userId.equals(editor, ignoreCase = true)) {
-                        throw GroupChatMessageNotEditableException()
-                    }
-                    if (line.deletedAt != null) throw GroupChatMessageDeletedException()
-                    val files = attached.findByGroupChatIdOrderByUploadedAtAsc(groupId).filter { it.messageIndex == index }
-                    if (trimmed.isEmpty() && files.isEmpty()) throw GroupChatMessageEmptyException()
-                    val updated = thread.toMutableList()
-                    updated[index] = UserMessage(trimmed)
-                    history.saveAll(group.conversationId, updated)
-                    line.editedAt = OffsetDateTime.now()
-                    lines.save(line)
-                    val who = lines.findByGroupChatIdOrderByMessageIndexAsc(groupId).associateBy { it.messageIndex }
-                    GroupSaid(
-                        index = index,
-                        content = trimmed,
-                        userId = line.userId,
-                        agentId = line.agentId,
-                        authorName = line.authorName,
-                        at = line.saidAt,
-                        quote = quoteOf(line, thread.size, who),
-                        attachments = files,
-                        groupMention = line.groupMention?.let { word -> GroupMention.entries.firstOrNull { it.name == word } },
-                        reached = line.groupReached?.let(::reachedFrom).orEmpty(),
-                        parentIndex = line.parentIndex,
-                        editedAt = line.editedAt,
-                        deleted = false,
-                    )
-                },
-            )
-        }
-    }
-
-    /**
-     * Deletes the message at [index] of [group] (soft-delete tombstone with words, attachments, and reactions wiped).
-     * Allowed for the message's author, or for a workspace administrator in a channel ([isAdmin]). Issue #126.
-     */
-    fun deleteMessage(group: GroupChat, index: Int, actor: String, isAdmin: Boolean): GroupSaid {
-        val groupId = requireNotNull(group.id)
-        return synchronized(locks.computeIfAbsent(groupId) { Any() }) {
-            requireNotNull(
-                writing.execute {
-                    val thread = history.findByConversationId(group.conversationId)
-                    if (index < 0 || index >= thread.size) throw GroupChatMessageNotFoundException(index)
-                    val line = lines.findByGroupChatIdAndMessageIndex(groupId, index)
-                    val isAuthor = line?.userId != null && line.userId.equals(actor, ignoreCase = true)
-                    if (!isAuthor && !isAdmin) throw GroupChatMessageNotDeletableException()
-                    val now = OffsetDateTime.now()
-                    val target = if (line != null) {
-                        if (line.deletedAt == null) {
-                            line.deletedAt = now
-                            line.editedAt = null
-                            lines.save(line)
-                        }
-                        line
-                    } else {
-                        lines.save(
-                            GroupChatLine(
-                                groupChatId = groupId,
-                                messageIndex = index,
-                                authorName = if (thread[index].messageType == MessageType.USER) "somebody" else "an agent",
-                                saidAt = now,
-                                deletedAt = now,
-                            ),
-                        )
-                    }
-                    // Wipe the stored words so deleted content (such as an accidental secret) is removed from the DB.
-                    val updated = thread.toMutableList()
-                    updated[index] = if (thread[index].messageType == MessageType.USER) UserMessage("") else AssistantMessage("")
-                    history.saveAll(group.conversationId, updated)
-                    // Remove attachments and reactions on the deleted message.
-                    attached.findByGroupChatIdOrderByUploadedAtAsc(groupId).filter { file -> file.messageIndex == index }.also { gone ->
-                        gone.forEach { file -> store.remove(file.location) }
-                        if (gone.isNotEmpty()) attached.deleteAll(gone)
-                    }
-                    reactionRows.findByGroupChatIdAndMessageIndexOrderByIdAsc(groupId, index).also { gone ->
-                        if (gone.isNotEmpty()) reactionRows.deleteAll(gone)
-                    }
-                    val who = lines.findByGroupChatIdOrderByMessageIndexAsc(groupId).associateBy { it.messageIndex }
-                    GroupSaid(
-                        index = index,
-                        content = "",
-                        userId = target.userId,
-                        agentId = target.agentId,
-                        authorName = target.authorName,
-                        at = target.saidAt,
-                        quote = quoteOf(target, thread.size, who),
-                        attachments = emptyList(),
-                        groupMention = null,
-                        reached = emptyList(),
-                        parentIndex = target.parentIndex,
-                        editedAt = null,
-                        deleted = true,
-                    )
-                },
-            )
-        }
     }
 
     /**
@@ -971,7 +852,6 @@ class GroupChats(
         return synchronized(locks.computeIfAbsent(groupId) { Any() }) {
             writing.execute {
                 if (index < 0 || index >= history.findByConversationId(group.conversationId).size) throw GroupChatMessageNotFoundException(index)
-                if (lines.findByGroupChatIdAndMessageIndex(groupId, index)?.deletedAt != null) throw GroupChatMessageDeletedException()
                 val held = reactionRows.findByGroupChatIdAndMessageIndexOrderByIdAsc(groupId, index)
                     .firstOrNull { it.emoji == said && it.userId == member.userId && it.agentId == member.agentId }
                 when {

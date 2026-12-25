@@ -245,10 +245,6 @@ class GroupChatLine(
     @Column(name = "deleted_at")
     var deletedAt: OffsetDateTime? = null,
 
-    /** When this message was last edited, or null if it has never been edited. V785, issue #126. */
-    @Column(name = "edited_at")
-    var editedAt: OffsetDateTime? = null,
-
     /** Which group mention the message made - `ALL` or `ONLINE` - or null for one that made none. V767. */
     @Column(name = "group_mention", length = 8)
     val groupMention: String? = null,
@@ -526,18 +522,6 @@ class GroupChatMessageNotFoundException(val index: Int) :
     RuntimeException("There is no message $index in this group chat"), Refusal {
     override val arguments get() = mapOf("index" to index)
 }
-
-/** Only the person who wrote a message may edit it. Issue #126. */
-class GroupChatMessageNotEditableException :
-    RuntimeException("Only the author of a message may edit it")
-
-/** Only the person who wrote a message, or a workspace administrator in a channel, may delete it. Issue #126. */
-class GroupChatMessageNotDeletableException :
-    RuntimeException("Only the author of a message, or a workspace administrator, may delete it")
-
-/** A deleted message cannot be edited or reacted to. Issue #126. */
-class GroupChatMessageDeletedException :
-    RuntimeException("This message has been deleted")
 
 /** A reply in a direct conversation: threads are a channel's, and a direct conversation is read as one line of talk. */
 class DirectChatNoThreadsException :
