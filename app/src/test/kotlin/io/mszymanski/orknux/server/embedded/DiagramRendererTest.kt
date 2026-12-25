@@ -135,7 +135,8 @@ class DiagramRendererTest {
         System.getProperty("orknux.diagram.sample")?.let { java.io.File(it).writeText(housed) }
 
         val own = drawn(plain.replace("left to right direction", "left to right direction${n}skinparam rectangle {${n}BackgroundColor #ff0000${n}}"))
-        assertThat(own.lowercase()).contains("#ff0000").doesNotContain("#eef2ff")
+        // PlantUML 1.2026+ shortens #ff0000 to CSS shorthand #f00 (#123).
+        assertThat(own.lowercase()).containsAnyOf("#ff0000", "#f00").doesNotContain("#eef2ff")
     }
 
     /**
