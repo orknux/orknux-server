@@ -291,6 +291,50 @@ class SubagentGrantRequestTest(
     }
 
     @Test
+    fun `an instruction edit in the same second after framing followed by a permissions edit still rebuilds the frame`() {
+        val providerId = graphQlTester.document(
+            """mutation { createModelProvider(input: {
+                 workspaceId: $workspaceId, name: "Stub2", endpoint: "${serve()}", secret: "sk-test"
+               }) { id } }""",
+        ).execute().path("createModelProvider.id").entity(Long::class.java).get()
+        val stub = graphQlTester.document(
+            """mutation { createModel(input: { providerId: $providerId, name: "Haiku2", modelId: "stub", kind: CHAT }) { id } }""",
+        ).execute().path("createModel.id").entity(Long::class.java).get()
+        val builder = graphQlTester.document(
+            """mutation { createAgent(input: { workspaceId: $workspaceId, name: "BuilderPrompt", type: LLM, systemPrompt: "OLD_INSTRUCTIONS_MARKER" }) { id } }""",
+        ).execute().path("createAgent.id").entity(Long::class.java).get()
+        graphQlTester.document(
+            """mutation { updateAgent(id: $builder, input: { name: "BuilderPrompt", modelId: $stub, systemPrompt: "OLD_INSTRUCTIONS_MARKER" }) { id } }""",
+        ).execute().errors().verify()
+        val chatId = graphQlTester.document(
+            """mutation { startChat(input: { workspaceId: $workspaceId, title: "PromptEdit" }) { id } }""",
+        ).execute().path("startChat.id").entity(Long::class.java).get()
+        graphQlTester.document("""mutation { chooseChatAgent(id: $chatId, agentId: $builder) { agentId } }""").execute()
+
+        // Turn 1 frames the conversation on state A (OLD_INSTRUCTIONS_MARKER).
+        send(chatId, "turn one")
+        // Immediately (within the same epoch second) edit systemPrompt to state B (NEW_INSTRUCTIONS_MARKER).
+        graphQlTester.document(
+            """mutation { updateAgent(id: $builder, input: { name: "BuilderPrompt", modelId: $stub, systemPrompt: "NEW_INSTRUCTIONS_MARKER" }) { id } }""",
+        ).execute().errors().verify()
+        // In the next second, apply a permissions-only edit to state C.
+        Thread.sleep(1_100)
+        graphQlTester.document(
+            """mutation { updateAgent(id: $builder, input: { name: "BuilderPrompt", modelId: $stub, systemPrompt: "NEW_INSTRUCTIONS_MARKER", creatableModelIds: [$stub] }) { id } }""",
+        ).execute().errors().verify()
+
+        // Turn 2 must compare A -> C (not B -> C), detect the instruction change, and rebuild the system turn (#118).
+        send(chatId, "turn two")
+        val turns = received.filter { mapper.readTree(it).has("tools") }
+        assertThat(turns).hasSize(2)
+        val (first, second) = turns.map { mapper.readTree(it).path("messages").values().toList() }
+        assertThat(first.first().path("content").asString()).contains("OLD_INSTRUCTIONS_MARKER")
+        assertThat(second.first().path("content").asString())
+            .contains("NEW_INSTRUCTIONS_MARKER")
+            .doesNotContain("OLD_INSTRUCTIONS_MARKER")
+    }
+
+    @Test
     fun `the notice says what was removed and what to do, and a change beyond what it holds is not one`() {
         fun node(json: String) = mapper.readTree(json)
         val said = permissions.between(

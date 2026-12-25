@@ -2,6 +2,8 @@ package io.mszymanski.orknux.server.llm
 
 import io.mszymanski.orknux.connector.model.ToolParameterSpec
 import io.mszymanski.orknux.connector.model.ToolSpec
+import io.mszymanski.orknux.server.revision.ComponentRevisionKind
+import io.mszymanski.orknux.server.revision.ComponentRevisionRepository
 import jakarta.persistence.Column
 import jakarta.persistence.Entity
 import jakarta.persistence.Id
@@ -41,6 +43,13 @@ class LlmSessionFrame(
      */
     @Column(name = "agent_stamp", nullable = false)
     var agentStamp: Long,
+
+    /**
+     * Highest [io.mszymanski.orknux.server.revision.ComponentRevision.id] for this agent
+     * when the frame was made (0 when none existed yet), or null for legacy frames (#118).
+     */
+    @Column(name = "agent_revision_id")
+    var agentRevisionId: Long? = null,
 
     /** The system turn as sent, or null where the request had none. */
     @Column(name = "system_turn", columnDefinition = "text")
@@ -113,6 +122,7 @@ interface LlmSessionFrameRepository : JpaRepository<LlmSessionFrame, Long> {
 @Service
 class SessionFrames(
     private val frames: LlmSessionFrameRepository,
+    private val revisions: ComponentRevisionRepository,
     transactions: PlatformTransactionManager,
 ) {
 
@@ -123,6 +133,7 @@ class SessionFrames(
         val agentId: Long,
         val modelId: Long,
         val agentStamp: Long,
+        val agentRevisionId: Long? = null,
         val system: String?,
         val tools: List<ToolSpec>,
         val hunting: Boolean,
@@ -138,6 +149,7 @@ class SessionFrames(
                 agentId = row.agentId,
                 modelId = row.modelId,
                 agentStamp = row.agentStamp,
+                agentRevisionId = row.agentRevisionId,
                 system = row.systemTurn,
                 tools = decodeTools(row.tools),
                 hunting = row.hunting,
@@ -157,6 +169,7 @@ class SessionFrames(
                 row.agentId = frame.agentId
                 row.modelId = frame.modelId
                 row.agentStamp = frame.agentStamp
+                row.agentRevisionId = frame.agentRevisionId
                 row.systemTurn = frame.system
                 row.tools = encodeTools(frame.tools)
                 row.hunting = frame.hunting
@@ -188,6 +201,7 @@ class SessionFrames(
             writing.executeWithoutResult {
                 frames.findByIdOrNull(session)?.takeIf { it.agentId == agentId && it.agentStamp == stampOf(was) }?.let { row ->
                     row.agentStamp = stampOf(stamp)
+                    row.agentRevisionId = revisions.latestId(ComponentRevisionKind.AGENT, agentId) ?: 0L
                     frames.save(row)
                 }
             }
@@ -208,8 +222,10 @@ class SessionFrames(
         if (agentId == null) return
         runCatching {
             writing.executeWithoutResult {
+                val latest = revisions.latestId(ComponentRevisionKind.AGENT, agentId) ?: 0L
                 frames.findByAgentIdAndAgentStamp(agentId, stampOf(was)).forEach { row ->
                     row.agentStamp = stampOf(stamp)
+                    row.agentRevisionId = latest
                     frames.save(row)
                 }
             }
