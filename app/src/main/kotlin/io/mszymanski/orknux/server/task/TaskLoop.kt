@@ -241,13 +241,22 @@ class TaskLoop(
      * model reads. Writing it moves the log's last line past the start, which is
      * what makes it once. Issue #28.
      */
-    private fun restarted(task: Task) {
+    internal fun restarted(task: Task) {
         val up = shutdown.startedAt
         val session = task.sessionId ?: return
         val last = sessionRows.findByIdOrNull(session)?.lastEventAt ?: return
         if (!last.isBefore(up)) return
-        sessions.userSaid(session, TASK, RESTARTED)
-        log.info("Task {} was cut off by a restart and carries on", task.id)
+        boxSessions.reconcileDeadLocal(session)
+        val checkpoint = boxSessions.latestCheckpoint(session)
+        val notice = if (checkpoint != null) {
+            "$RESTARTED A live handover checkpoint (${checkpoint.key}, ${checkpoint.filename}) was preserved before the restart; " +
+                "opening a new box session with orkbox_open will automatically restore your committed work once. " +
+                "Verify what was already pushed or delivered before repeating any external side effect."
+        } else {
+            RESTARTED
+        }
+        sessions.userSaid(session, TASK, notice)
+        log.info("Task {} was cut off by a restart and carries on (checkpoint={})", task.id, checkpoint?.key)
     }
 
     /**

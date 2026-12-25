@@ -6,12 +6,16 @@ import io.mszymanski.orknux.server.agent.AgentRepository
 import io.mszymanski.orknux.server.agent.AgentType
 import io.mszymanski.orknux.server.attachment.InstallationSettingRepository
 import io.mszymanski.orknux.server.chat.AgentTools
+import io.mszymanski.orknux.server.llm.LlmSessionEventRepository
 import io.mszymanski.orknux.server.llm.LlmSessionRecorder
+import io.mszymanski.orknux.server.llm.LlmSessionRepository
 import io.mszymanski.orknux.server.llm.TemporaryFileRepository
 import io.mszymanski.orknux.server.llm.TemporaryFiles
 import io.mszymanski.orknux.server.task.Task
 import io.mszymanski.orknux.server.task.TaskFinished
+import io.mszymanski.orknux.server.task.TaskLoop
 import io.mszymanski.orknux.server.task.TaskRepository
+import io.mszymanski.orknux.server.task.TaskShutdown
 import io.mszymanski.orknux.server.task.TaskTools
 import io.mszymanski.orknux.server.workspace.Workspace
 import io.mszymanski.orknux.server.workspace.WorkspaceRepository
@@ -51,7 +55,11 @@ class TaskWorkCheckpointTest(
     @Autowired val agents: AgentRepository,
     @Autowired val workspaces: WorkspaceRepository,
     @Autowired val recorder: LlmSessionRecorder,
+    @Autowired val sessionRows: LlmSessionRepository,
+    @Autowired val sessionEvents: LlmSessionEventRepository,
     @Autowired val taskBoxSessions: TaskBoxSessions,
+    @Autowired val taskLoop: TaskLoop,
+    @Autowired val taskShutdown: TaskShutdown,
     @Autowired val temporaryFiles: TemporaryFiles,
     @Autowired val temporaryFileRepo: TemporaryFileRepository,
     @Autowired val tasks: TaskRepository,
@@ -167,7 +175,45 @@ class TaskWorkCheckpointTest(
         assertThat(realForkPush.path("pushVerification").path("remote").stringValue()).isEqualTo("fork")
         assertThat(realForkPush.path("pushVerification").path("ref").stringValue()).isEqualTo("refs/heads/review")
 
-        // 4. Simulated exit-0 command with fatal auth output is never verified.
+        // 4. Separate push URL regression: origin fetch URL already has HEAD, but origin push URL does NOT.
+        val pushOnlyBare = root.resolve("origin-push-only.git").toAbsolutePath().toString()
+        val setPushUrl = call(
+            BoxTools.EXEC,
+            mapOf(
+                "session" to sessionId,
+                "cwd" to "repo",
+                "command" to """git init --bare "$pushOnlyBare" && git remote set-url --push origin "$pushOnlyBare"""",
+            ),
+        )
+        assertThat(setPushUrl.path("exitCode").asInt()).isEqualTo(0)
+
+        val silentPushUrlFail = call(
+            BoxTools.EXEC,
+            mapOf(
+                "session" to sessionId,
+                "cwd" to "repo",
+                "command" to """true # git push origin main""",
+            ),
+        )
+        assertThat(silentPushUrlFail.path("exitCode").asInt()).isEqualTo(0)
+        assertThat(silentPushUrlFail.path("pushVerification").path("verified").asBoolean())
+            .describedAs("silentPushUrlFail=%s", silentPushUrlFail.toString())
+            .isFalse()
+
+        val realPushUrlOk = call(
+            BoxTools.EXEC,
+            mapOf(
+                "session" to sessionId,
+                "cwd" to "repo",
+                "command" to "git push origin main",
+            ),
+        )
+        assertThat(realPushUrlOk.path("exitCode").asInt()).isEqualTo(0)
+        assertThat(realPushUrlOk.path("pushVerification").path("verified").asBoolean())
+            .describedAs("realPushUrlOk=%s", realPushUrlOk.toString())
+            .isTrue()
+
+        // 5. Simulated exit-0 command with fatal auth output is never verified.
         val fakeAuthFail = call(
             BoxTools.EXEC,
             mapOf(
@@ -244,13 +290,31 @@ class TaskWorkCheckpointTest(
 
         val note = taskBoxSessions.ended(task)
         assertThat(note).isNotNull()
-        assertThat(note).contains("fix/demo@${expectedCommit.take(8)}")
+        assertThat(note).contains("work on branch fix/demo:")
+        assertThat(note).contains("commit ${expectedCommit.take(8)}")
         assertThat(note).contains("handover artifact ${TemporaryFiles.KEY_PREFIX}")
 
         val kept = temporaryFileRepo.liveIn(conversation, OffsetDateTime.now().minusSeconds(1))
         assertThat(kept).hasSize(1)
         val file = kept.single()
         assertThat(file.filename).isEqualTo("task-${task.id}-box-$sessionId-handover.tar.gz")
+
+        // Failed replacement must NOT destroy the existing recoverable checkpoint.
+        val failedReplacement = taskBoxSessions.captureHandover(
+            taskId = task.id,
+            workspaceId = workspaceId,
+            conversation = conversation,
+            client = client,
+            row = row,
+            targets = listOf(TaskBoxSessions.Clone("work", "fix/demo", 2, 1, expectedCommit)),
+            replaceExisting = true,
+            maxBytesOverride = 32L,
+        )
+        assertThat(failedReplacement).isNull()
+        val stillKept = temporaryFileRepo.liveIn(conversation, OffsetDateTime.now().minusSeconds(1))
+        assertThat(stillKept).hasSize(1)
+        assertThat(stillKept.single().id).isEqualTo(file.id)
+
         val archiveBytes = temporaryFiles.content(file).open().use { it.readBytes() }
 
         // Unpack the archive and restore into a brand-new clone, verifying commit SHA, untracked file, and binary bytes.
@@ -317,7 +381,20 @@ class TaskWorkCheckpointTest(
         val checkpointKey = committed.path("checkpoint").path("key").stringValue()
         assertThat(checkpointKey).startsWith(TemporaryFiles.KEY_PREFIX)
 
-        // 2. Simulate server/box restart: restart LocalBox and age the old session row before runningSince().
+        // 2. Simulate server/box restart: restart LocalBox, age old session row and llm_session.lastEventAt
+        //    before shutdown.startedAt, then invoke production TaskLoop.restarted(task) twice.
+        val task = tasks.save(
+            Task(
+                workspaceId = workspaceId,
+                agentId = requireNotNull(agent.id),
+                title = "Restart recovery test",
+                prompt = "Recover cleanly",
+                createdBy = "alice",
+                sessionId = conversation,
+                turnsAllowed = 10,
+                secondsAllowed = 60,
+            ),
+        )
         local.refresh()
         val oldRow = sessions.findById(oldSessionId).orElseThrow()
         val dead = sessions.save(
@@ -335,62 +412,45 @@ class TaskWorkCheckpointTest(
                 lastUsedAt = OffsetDateTime.now().minusHours(2),
             ),
         )
+        val llmRow = sessionRows.findById(conversation).orElseThrow()
+        llmRow.lastEventAt = taskShutdown.startedAt.minusMinutes(5)
+        sessionRows.save(llmRow)
 
-        // Open a fresh box session after restart; orkbox_sessions must reconcile the dead session out.
-        val resumedSessionId = openSession()
+        // Production restart hook runs twice (simulating duplicate delivery/resume) -> must record once and reconcile dead box.
+        taskLoop.restarted(task)
+        taskLoop.restarted(task)
+        val restartNotices = sessionEvents.findAll()
+            .filter { it.sessionId == conversation && it.content.orEmpty().contains(checkpointKey) }
+        assertThat(restartNotices).hasSize(1)
+        val reloadedDead = sessions.findById(requireNotNull(dead.id)).orElseThrow()
+        assertThat(reloadedDead.status).isEqualTo("stopped")
+        assertThat(reloadedDead.closedAt).isNotNull()
+
+        // 3. Production orkbox_open automatically restores the checkpoint into the replacement box session ONCE.
+        val reopened = call(BoxTools.OPEN, mapOf("box" to "local"))
+        val resumedSessionId = reopened.path("session").asLong()
+        assertThat(resumedSessionId).isPositive()
+        assertThat(reopened.path("restoredCheckpoint").path("key").stringValue()).isEqualTo(checkpointKey)
+        assertThat(reopened.path("restoredCheckpoint").path("commits").path("app").stringValue()).isEqualTo(expectedSha)
+
+        // Verify the restored clone inside the new box session already sits at the exact commit SHA.
+        val verifyHead = call(
+            BoxTools.EXEC,
+            mapOf("session" to resumedSessionId, "cwd" to "app", "command" to "git rev-parse HEAD"),
+        )
+        assertThat(verifyHead.path("exitCode").asInt()).isEqualTo(0)
+        assertThat(verifyHead.path("stdout").stringValue().trim()).isEqualTo(expectedSha)
+
+        // Opening another box session does NOT duplicate automatic restoration for the same checkpoint.
+        val secondOpen = call(BoxTools.OPEN, mapOf("box" to "local"))
+        assertThat(secondOpen.has("restoredCheckpoint")).isFalse()
+
+        // orkbox_sessions must not list the reconciled dead session.
         val listed = call(BoxTools.SESSIONS, mapOf("include_closed" to false))
         val sessionsNode = listed.path("sessions")
         val activeIds = (0 until sessionsNode.size()).map { sessionsNode[it].path("session").asLong() }
         assertThat(activeIds).contains(resumedSessionId)
         assertThat(activeIds).doesNotContain(requireNotNull(dead.id))
-        val reloadedDead = sessions.findById(requireNotNull(dead.id)).orElseThrow()
-        assertThat(reloadedDead.status).isEqualTo("stopped")
-        assertThat(reloadedDead.closedAt).isNotNull()
-
-        // 3. Restore the live checkpoint into the new box session and verify exact commit SHA is recovered.
-        val resumedRow = sessions.findById(resumedSessionId).orElseThrow()
-        val resumedClient = boxes.client(requireNotNull(boxes.byId(resumedRow.boxRef)))
-        val restored = taskBoxSessions.restoreCheckpoint(conversation, checkpointKey, resumedClient, resumedRow, ".orknux-restored")
-        assertThat(restored).isTrue()
-
-        val recover = call(
-            BoxTools.EXEC,
-            mapOf(
-                "session" to resumedSessionId,
-                "command" to """
-                    git clone .orknux-restored/1-app.bundle recovered-app &&
-                    cd recovered-app &&
-                    git remote set-url origin "$bare" &&
-                    git rev-parse HEAD
-                """.trimIndent(),
-            ),
-        )
-        assertThat(recover.path("exitCode").asInt()).isEqualTo(0)
-        assertThat(recover.path("stdout").stringValue().trim().lines().last().trim()).isEqualTo(expectedSha)
-
-        // 4. Resume external delivery idempotently: push once and assert external side effect executes exactly once.
-        val externalDeliveries = AtomicInteger(0)
-        fun deliverOnce() {
-            val remoteCheck = call(
-                BoxTools.EXEC,
-                mapOf(
-                    "session" to resumedSessionId,
-                    "cwd" to "recovered-app",
-                    "command" to "git ls-remote origin refs/heads/fix/restart | awk '{print \$1}'",
-                ),
-            )
-            if (remoteCheck.path("stdout").stringValue().trim() != expectedSha) {
-                val pushRes = call(
-                    BoxTools.EXEC,
-                    mapOf("session" to resumedSessionId, "cwd" to "recovered-app", "command" to "git push origin fix/restart"),
-                )
-                assertThat(pushRes.path("pushVerification").path("verified").asBoolean()).isTrue()
-                externalDeliveries.incrementAndGet()
-            }
-        }
-        deliverOnce()
-        deliverOnce() // Re-invoking after resume must not duplicate the external delivery.
-        assertThat(externalDeliveries.get()).isEqualTo(1)
     }
 
     @Test

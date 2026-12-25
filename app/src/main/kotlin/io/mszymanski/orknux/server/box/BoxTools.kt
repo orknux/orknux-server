@@ -350,10 +350,27 @@ class BoxTools(
         )
         sessionLog.recordQuietly(row, client)
         if (gitUrl != null && opened.status in OPEN_STATUSES) holders.branchSeen(row, client, "git clone", null)
+        // Production restart recovery (#107): when opening a replacement session in a conversation
+        // whose prior box session died with a live checkpoint, automatically restore it once.
+        val restoredCheckpoint = if (gitUrl == null && opened.status in OPEN_STATUSES && sessionId != null) {
+            runCatching { taskBoxSessions.restoreLatestCheckpointOnRestart(sessionId, client, row) }.getOrNull()
+        } else {
+            null
+        }
         // Handed over with the session whatever the agent did first, so a box's Always recipes are read before any command is.
         val always = recipes.alwaysOn(box.id, agent)
         return answer(
             described(row, opened) + buildMap {
+                if (restoredCheckpoint != null) {
+                    put(
+                        "restoredCheckpoint",
+                        mapOf(
+                            "key" to restoredCheckpoint.key,
+                            "filename" to restoredCheckpoint.filename,
+                            "commits" to restoredCheckpoint.commits,
+                        ),
+                    )
+                }
                 if (always.isNotEmpty() && opened.status != "failed") {
                     put("recipes", always.map { read(agent, it.recipe, box.id) + mapOf("id" to it.recipe.key, "name" to it.recipe.name) })
                     put(
@@ -1924,10 +1941,19 @@ class BoxTools(
               esac
             fi
             remote_sha=""
+            push_target=""
             if [ -n "${'$'}remote" ] && [ -n "${'$'}dst_ref" ]; then
-              remote_sha=${'$'}(GIT_TERMINAL_PROMPT=0 git ls-remote "${'$'}remote" "${'$'}dst_ref" 2>/dev/null | awk 'NR==1 {print ${'$'}1}')
+              push_target=${'$'}(git remote get-url --push "${'$'}remote" 2>/dev/null || true)
+              if [ -z "${'$'}push_target" ]; then
+                case "${'$'}remote" in
+                  *://*|/*|./*|../*|*:*/*) push_target="${'$'}remote" ;;
+                esac
+              fi
+              if [ -n "${'$'}push_target" ]; then
+                remote_sha=${'$'}(GIT_TERMINAL_PROMPT=0 git ls-remote "${'$'}push_target" "${'$'}dst_ref" 2>/dev/null | awk 'NR==1 {print ${'$'}1}')
+              fi
             fi
-            printf 'expected_sha=%s\ndst_ref=%s\nremote=%s\nremote_sha=%s\n' "${'$'}expected_sha" "${'$'}dst_ref" "${'$'}remote" "${'$'}remote_sha"
+            printf 'expected_sha=%s\ndst_ref=%s\nremote=%s\npush_target=%s\nremote_sha=%s\n' "${'$'}expected_sha" "${'$'}dst_ref" "${'$'}remote" "${'$'}push_target" "${'$'}remote_sha"
         """.trimIndent()
 
         /** What orkbox waits for at most, whatever it is asked. */

@@ -57,7 +57,11 @@ class TaskBoxSessions(
     private val tuning: Tuning,
     private val audit: WorkspaceAuditRecorder,
     private val temporaryFiles: TemporaryFiles,
+    private val local: LocalBox,
 ) {
+
+    /** Tracks checkpoints already automatically restored into a resumed conversation so recovery happens once. */
+    private val restoredOnce = java.util.concurrent.ConcurrentHashMap<String, Long>()
 
     /**
      * Closes, or sets to expire, every session [task]'s conversation still
@@ -129,7 +133,7 @@ class TaskBoxSessions(
             return when {
                 work.pushed -> "$name was closed: ${work.said}."
                 handover != null -> "$name was closed and ${work.said}; saved recoverable ${handover.described}."
-                else -> "$name was closed and ${work.said} - no complete handover artifact could be saved, so that work is gone."
+                else -> "$name was closed and ${work.said} - that work is gone. No complete handover artifact could be saved."
             }
         }
         val savedNote = handover?.let { " Saved recoverable ${it.described}." } ?: " Warning: no complete handover artifact could be saved."
@@ -160,6 +164,88 @@ class TaskBoxSessions(
         if (bytes.isEmpty()) return false
         client.importArchive(row.remoteSessionId, targetDir, bytes)
         return true
+    }
+
+    /**
+     * Reconciles any open local box sessions belonging to [conversation] that were
+     * created before the current [LocalBox] process started (server restart).
+     */
+    fun reconcileDeadLocal(conversation: Long): Int {
+        val since = local.runningSince()?.truncatedTo(java.time.temporal.ChronoUnit.SECONDS) ?: return 0
+        val stale = sessions.findByLlmSessionIdInOrderByCreatedAtDescIdDesc(family.of(conversation))
+            .filter { it.open && it.boxKind == BoxKind.LOCAL && since.isAfter(it.createdAt) }
+        stale.forEach { closed(it, "stopped") }
+        return stale.size
+    }
+
+    /** Returns the most recent live handover checkpoint persisted on [conversation], if any. */
+    fun latestCheckpoint(conversation: Long?): HandoverCheckpoint? {
+        if (conversation == null) return null
+        val file = temporaryFiles.held(conversation)
+            .filter { it.filename.endsWith("-handover.tar.gz") }
+            .maxByOrNull { it.createdAt }
+            ?: return null
+        val id = file.id ?: return null
+        return HandoverCheckpoint(
+            key = "${TemporaryFiles.KEY_PREFIX}$id",
+            filename = file.filename,
+            size = file.size,
+            commits = emptyMap(),
+        )
+    }
+
+    /**
+     * Production restart-recovery hook called by `orkbox_open`: when [conversation]
+     * has a stopped prior box session and a live handover checkpoint that has not yet
+     * been restored for this conversation, imports the archive into [row], clones
+     * each bundle into its original directory, and records the checkpoint as restored
+     * so repeated opens/resumes do not duplicate recovery.
+     */
+    fun restoreLatestCheckpointOnRestart(conversation: Long, client: BoxClient, row: BoxSession): RestoredCheckpoint? {
+        reconcileDeadLocal(conversation)
+        val hasStoppedPrior = sessions.findByLlmSessionIdInOrderByCreatedAtDescIdDesc(family.of(conversation))
+            .any { it.id != row.id && !it.open }
+        if (!hasStoppedPrior) return null
+        val checkpoint = latestCheckpoint(conversation) ?: return null
+        val dedupKey = "$conversation:${checkpoint.key}"
+        val rowId = row.id ?: 0L
+        if (restoredOnce.putIfAbsent(dedupKey, rowId) != null) return null
+        val ok = try {
+            if (!restoreCheckpoint(conversation, checkpoint.key, client, row, ".orknux-restored")) {
+                restoredOnce.remove(dedupKey, rowId)
+                return null
+            }
+            val unpack = client.execute(
+                row.remoteSessionId,
+                ExecuteRequest(
+                    argv = listOf("sh", "-c", RESTORE_BUNDLE_SCRIPT),
+                    timeoutSeconds = LOOK_SECONDS,
+                    wait = true,
+                    waitSeconds = LOOK_SECONDS,
+                    maxOutputBytes = LOOK_BYTES,
+                ),
+            )
+            val lines = unpack.stdout.orEmpty().lines().map { it.trim() }
+            if (unpack.exitCode != 0 || RESTORE_END !in lines) {
+                log.warn("Automatic checkpoint restore failed in box session {} (exit={}): {}", row.id, unpack.exitCode, unpack.stderr.orEmpty().take(300))
+                restoredOnce.remove(dedupKey, rowId)
+                return null
+            }
+            val restoredCommits = lines.filter { it.startsWith("$RESTORE_MARK\t") }
+                .map { it.split('\t') }
+                .filter { it.size >= 3 }
+                .associate { it[1] to it[2] }
+            RestoredCheckpoint(
+                key = checkpoint.key,
+                filename = checkpoint.filename,
+                commits = restoredCommits,
+            )
+        } catch (failed: Exception) {
+            restoredOnce.remove(dedupKey, rowId)
+            log.warn("Could not restore checkpoint {} into box session {}", checkpoint.key, row.id, failed)
+            null
+        }
+        return ok
     }
 
     /** Returns the most recent live checkpoint persisted for [boxSessionId] on [conversation], if any. */
@@ -316,13 +402,16 @@ class TaskBoxSessions(
             } else {
                 "checkpoint-box-${row.id}-handover.tar.gz"
             }
-            if (replaceExisting && row.id != null) {
+            val previousIds = if (replaceExisting && row.id != null) {
                 val suffix = "-box-${row.id}-handover.tar.gz"
                 temporaryFiles.held(conversation)
                     .filter { it.filename.endsWith(suffix) }
-                    .forEach { old -> old.id?.let { temporaryFiles.forget(conversation, "${TemporaryFiles.KEY_PREFIX}$it") } }
+                    .mapNotNull { it.id }
+            } else {
+                emptyList()
             }
             return try {
+                // Persist the replacement FIRST so a failed keep never destroys the last recoverable copy.
                 val kept = temporaryFiles.keep(
                     sessionId = conversation,
                     workspaceId = workspaceId,
@@ -333,6 +422,9 @@ class TaskBoxSessions(
                     seconds = null,
                     by = TASK,
                 )
+                previousIds.forEach { oldId ->
+                    runCatching { temporaryFiles.forget(conversation, "${TemporaryFiles.KEY_PREFIX}$oldId") }
+                }
                 HandoverCheckpoint(
                     key = kept.key,
                     filename = kept.file.filename,
@@ -354,8 +446,18 @@ class TaskBoxSessions(
         val size: Long,
         val commits: Map<String, String>,
     ) {
-        val described: String get() = "handover artifact $key ($filename, $size bytes)"
+        val described: String
+            get() {
+                val sha = commits.values.firstOrNull { it.length == 40 }?.let { ", commit ${it.take(8)}" }.orEmpty()
+                return "handover artifact $key ($filename, $size bytes$sha)"
+            }
     }
+
+    data class RestoredCheckpoint(
+        val key: String,
+        val filename: String,
+        val commits: Map<String, String>,
+    )
 
     internal class Work(
         val pushed: Boolean,
@@ -365,11 +467,8 @@ class TaskBoxSessions(
     )
 
     internal class Clone(val dir: String, val branch: String, val changed: Int, val ahead: Int, val head: String = "") {
-        val named: String
-            get() {
-                val sha = head.takeIf { it.isNotEmpty() && it != "none" }?.let { "@${it.take(8)}" }.orEmpty()
-                return if (dir == ".") "branch $branch$sha" else "$dir on branch $branch$sha"
-            }
+        val named: String get() = if (dir == ".") "branch $branch" else "$dir on branch $branch"
+        val headSuffix: String get() = head.takeIf { it.isNotEmpty() && it != "none" }?.let { " [commit ${it.take(8)}]" }.orEmpty()
     }
 
     companion object {
@@ -380,6 +479,8 @@ class TaskBoxSessions(
         private const val MARK = "orknux-work"
         private const val END = "orknux-work-end"
         private const val HANDOVER_END = "orknux-handover-end"
+        private const val RESTORE_MARK = "orknux-restored"
+        private const val RESTORE_END = "orknux-restored-end"
         private const val LOOK_SECONDS = 30L
         private const val LOOK_BYTES = 65_536
         private val CLOCK: DateTimeFormatter = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm")
@@ -463,6 +564,30 @@ class TaskBoxSessions(
             done
             [ -s "${'$'}manifest" ]
             printf '$HANDOVER_END\n'
+        """.trimIndent()
+
+        /** Restores each bundle listed in `.orknux-restored/manifest.txt` into its original clone directory. */
+        private val RESTORE_BUNDLE_SCRIPT = """
+            set -eu
+            manifest=".orknux-restored/manifest.txt"
+            [ -s "${'$'}manifest" ]
+            while IFS=${'$'}(printf '\t') read -r c_f b_f h_f w_f a_f ch_f bn_f; do
+              clone="${'$'}{c_f#clone=}"
+              branch="${'$'}{b_f#branch=}"
+              head="${'$'}{h_f#head=}"
+              worktree="${'$'}{w_f#worktree=}"
+              bundle=".orknux-restored/${'$'}{bn_f#bundle=}"
+              target="${'$'}clone"
+              [ "${'$'}target" = "." ] && target="restored-repo"
+              [ -e "${'$'}target" ] && continue
+              git clone "${'$'}bundle" "${'$'}target" >/dev/null 2>&1
+              if [ -n "${'$'}branch" ] && [ "${'$'}branch" != "detached" ]; then
+                git -C "${'$'}target" checkout -B "${'$'}branch" "${'$'}head" >/dev/null 2>&1 || true
+              fi
+              actual=${'$'}(git -C "${'$'}target" rev-parse HEAD 2>/dev/null || echo none)
+              printf '$RESTORE_MARK\t%s\t%s\n' "${'$'}target" "${'$'}actual"
+            done < "${'$'}manifest"
+            printf '$RESTORE_END\n'
         """.trimIndent()
     }
 }
