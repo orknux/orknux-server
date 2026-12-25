@@ -109,9 +109,55 @@ class NotificationCountsTest(
             )
         }
 
-        val result = graphQlTester.document("query { myNotificationCounts { total chatMentions issuesAndTasks } }").execute()
+        val result = graphQlTester.document("query { myNotificationCounts { total chatMentions chatMessagesOrMentions issuesAndTasks } }").execute()
         result.path("myNotificationCounts.total").entity(Int::class.java).isEqualTo(2)
         result.path("myNotificationCounts.chatMentions").entity(Int::class.java).isEqualTo(1)
+        result.path("myNotificationCounts.chatMessagesOrMentions").entity(Int::class.java).isEqualTo(1)
         result.path("myNotificationCounts.issuesAndTasks").entity(Int::class.java).isEqualTo(1)
+    }
+
+    @Test
+    fun `chatMessagesOrMentions computes exact distinct union within a channel and across workspaces`() {
+        val role = roles.findByName("counts-member")!!
+        val ws2 = workspaces.save(Workspace(name = "counts-ws-2").also { it.roles.add(role) })
+        val ws2Id = requireNotNull(ws2.id)
+
+        val ch1Id = graphQlTester.document(
+            "mutation (\$input: CreateGroupChatInput!) { createGroupChat(input: \$input) { id } }",
+        )
+            .variable("input", mapOf("workspaceId" to workspaceId.toString(), "title" to "ws1-room", "people" to listOf("bob")))
+            .execute()
+            .path("createGroupChat.id")
+            .entity(String::class.java)
+            .get()
+            .toLong()
+        val ch2Id = graphQlTester.document(
+            "mutation (\$input: CreateGroupChatInput!) { createGroupChat(input: \$input) { id } }",
+        )
+            .variable("input", mapOf("workspaceId" to ws2Id.toString(), "title" to "ws2-room", "people" to listOf("bob")))
+            .execute()
+            .path("createGroupChat.id")
+            .entity(String::class.java)
+            .get()
+            .toLong()
+        val ch1 = groups.findById(ch1Id).orElseThrow()
+        val ch2 = groups.findById(ch2Id).orElseThrow()
+
+        // 1 plain unread message in workspace 1 + 1 unread mention in workspace 2 -> distinct union is 2 (not 1!)
+        chats.sayAsPerson(ch1Id, "bob", "plain message in ws1")
+        val mWs2 = chats.sayAsPerson(ch2Id, "bob", "hey @alice mention in ws2")
+        chats.notifyMentioned(ch2, mWs2)
+
+        val crossWs = graphQlTester.document("query { myNotificationCounts { total chatMentions chatMessagesOrMentions issuesAndTasks } }").execute()
+        crossWs.path("myNotificationCounts.chatMentions").entity(Int::class.java).isEqualTo(1)
+        crossWs.path("myNotificationCounts.chatMessagesOrMentions").entity(Int::class.java).isEqualTo(2)
+
+        // Adding a mention in workspace 1 (same channel as the plain message) -> 3 distinct unread messages, 2 mentions (never double-counted!)
+        val mWs1 = chats.sayAsPerson(ch1Id, "bob", "hey @alice mention in ws1")
+        chats.notifyMentioned(ch1, mWs1)
+
+        val overlapping = graphQlTester.document("query { myNotificationCounts { total chatMentions chatMessagesOrMentions issuesAndTasks } }").execute()
+        overlapping.path("myNotificationCounts.chatMentions").entity(Int::class.java).isEqualTo(2)
+        overlapping.path("myNotificationCounts.chatMessagesOrMentions").entity(Int::class.java).isEqualTo(3)
     }
 }

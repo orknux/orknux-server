@@ -1,7 +1,9 @@
 package io.mszymanski.orknux.server.issue
 
+import io.mszymanski.orknux.server.groupchat.GroupChats
 import io.mszymanski.orknux.server.security.WorkspaceAccess
 import io.mszymanski.orknux.server.workspace.WorkspaceRepository
+import org.springframework.context.annotation.Lazy
 import org.springframework.graphql.data.method.annotation.Argument
 import org.springframework.graphql.data.method.annotation.MutationMapping
 import org.springframework.graphql.data.method.annotation.QueryMapping
@@ -29,6 +31,7 @@ class NotificationAPI(
     private val news: IssueNewsRepository,
     private val workspaces: WorkspaceRepository,
     private val access: WorkspaceAccess,
+    @param:Lazy private val groupChats: GroupChats,
 ) {
 
     @QueryMapping
@@ -77,23 +80,47 @@ class NotificationAPI(
     @QueryMapping
     @Transactional(readOnly = true)
     fun myNotificationCounts(): NotificationCountsView {
-        val me = whoever() ?: return NotificationCountsView(0, 0, 0)
+        val me = whoever() ?: return NotificationCountsView(0, 0, 0, 0)
         val reader = NewsReader(AssigneeKind.USER, me)
         var chatMentions = 0
+        var extraChatMentions = 0
+        var channelUnreadTotal = 0
         var issuesAndTasks = 0
         for (workspace in workspaces.findAll()) {
             if (!access.canSee(workspace)) continue
             val wsId = workspace.id ?: continue
+            val unreadRanges = groupChats.unreadRanges(wsId, me)
+            for (range in unreadRanges.values) {
+                channelUnreadTotal += (range.last - range.first + 1)
+            }
             for (item in desk.waiting(wsId, reader)) {
                 val isChat = (item.link?.startsWith("/chat") == true) || item.kind == IssueNewsKind.NOTE
-                if (isChat) chatMentions += 1 else issuesAndTasks += 1
+                if (isChat) {
+                    chatMentions += 1
+                    val covered = parseChannelMessageLink(item.link)?.let { (gid, idx) ->
+                        unreadRanges[gid]?.contains(idx) == true
+                    } ?: false
+                    if (!covered) extraChatMentions += 1
+                } else {
+                    issuesAndTasks += 1
+                }
             }
         }
         return NotificationCountsView(
             total = chatMentions + issuesAndTasks,
             chatMentions = chatMentions,
+            chatMessagesOrMentions = channelUnreadTotal + extraChatMentions,
             issuesAndTasks = issuesAndTasks,
         )
+    }
+
+    private fun parseChannelMessageLink(link: String?): Pair<Long, Int>? {
+        if (link == null || !link.startsWith("/chat/group/")) return null
+        val rest = link.removePrefix("/chat/group/")
+        val gid = rest.substringBefore('?').toLongOrNull() ?: return null
+        if (!rest.contains("?message=")) return null
+        val idx = rest.substringAfter("?message=").substringBefore('&').toIntOrNull() ?: return null
+        return gid to idx
     }
 
     /**
@@ -146,6 +173,7 @@ class NotificationAPI(
 data class NotificationCountsView(
     val total: Int,
     val chatMentions: Int,
+    val chatMessagesOrMentions: Int,
     val issuesAndTasks: Int,
 )
 
