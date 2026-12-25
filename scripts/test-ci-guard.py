@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import importlib.util
+import os
 import subprocess
 import sys
 import tempfile
@@ -181,6 +182,85 @@ class CiGuardTests(unittest.TestCase):
             self.assertIn(".shots/żółć.png", shots[0])
             self.assertEqual(len(conflicts), 3)
             self.assertTrue(all("src/żółć.kt" in c for c in conflicts))
+
+    def test_box_preflight_repo_checks_fail_closed(self) -> None:
+        preflight = SCRIPT_PATH.parent / "box-preflight.sh"
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            # Stub tools on PATH so this test isolates --repo verification on any host.
+            bin_dir = root / "bin"
+            bin_dir.mkdir()
+            for cmd, body in [
+                ("java", "#!/bin/sh\nexit 0\n"),
+                ("fc-list", "#!/bin/sh\necho 'DejaVu Sans'\n"),
+                ("node", "#!/bin/sh\nexit 0\n"),
+                ("npm", "#!/bin/sh\nexit 0\n"),
+            ]:
+                p = bin_dir / cmd
+                p.write_text(body, encoding="utf-8")
+                p.chmod(0o755)
+            env = {
+                **os.environ,
+                "PATH": f"{bin_dir}:{os.environ.get('PATH', '')}",
+                "GIT_AUTHOR_NAME": "Test",
+                "GIT_AUTHOR_EMAIL": "test@orknux.invalid",
+                "GIT_COMMITTER_NAME": "Test",
+                "GIT_COMMITTER_EMAIL": "test@orknux.invalid",
+                "GIT_ALLOW_PROTOCOL": "file",
+            }
+
+            # 1. Package-only directory (no .git / .gitmodules) must FAIL closed.
+            pkg_only = root / "pkg-only"
+            write_file(pkg_only, "orknux-ui/package.json", "{}\n")
+            r1 = subprocess.run(
+                ["bash", str(preflight), "--with-ui", "--repo", str(pkg_only)],
+                env=env,
+                capture_output=True,
+                text=True,
+            )
+            self.assertNotEqual(r1.returncode, 0, r1.stdout + r1.stderr)
+            self.assertIn(".gitmodules missing", r1.stderr)
+
+            # 2. Properly initialized submodule at pinned revision must PASS.
+            ui_remote = root / "ui-remote"
+            ui_remote.mkdir()
+            subprocess.run(["git", "init", "-q"], cwd=ui_remote, env=env, check=True)
+            write_file(ui_remote, "package.json", '{"name":"orknux-ui"}\n')
+            subprocess.run(["git", "add", "."], cwd=ui_remote, env=env, check=True)
+            subprocess.run(["git", "commit", "-qm", "ui v1"], cwd=ui_remote, env=env, check=True)
+
+            repo = root / "repo"
+            repo.mkdir()
+            subprocess.run(["git", "init", "-q"], cwd=repo, env=env, check=True)
+            subprocess.run(
+                ["git", "-c", "protocol.file.allow=always", "submodule", "add", "-q", str(ui_remote), "orknux-ui"],
+                cwd=repo,
+                env=env,
+                check=True,
+            )
+            subprocess.run(["git", "commit", "-qm", "pin ui"], cwd=repo, env=env, check=True)
+
+            r2 = subprocess.run(
+                ["bash", str(preflight), "--with-ui", "--repo", str(repo)],
+                env=env,
+                capture_output=True,
+                text=True,
+            )
+            self.assertEqual(r2.returncode, 0, r2.stdout + r2.stderr)
+            self.assertIn("box-preflight: OK", r2.stdout)
+
+            # 3. Mismatched submodule pin (+ status) must FAIL.
+            write_file(repo / "orknux-ui", "extra.txt", "drift\n")
+            subprocess.run(["git", "add", "extra.txt"], cwd=repo / "orknux-ui", env=env, check=True)
+            subprocess.run(["git", "commit", "-qm", "drift"], cwd=repo / "orknux-ui", env=env, check=True)
+            r3 = subprocess.run(
+                ["bash", str(preflight), "--with-ui", "--repo", str(repo)],
+                env=env,
+                capture_output=True,
+                text=True,
+            )
+            self.assertNotEqual(r3.returncode, 0, r3.stdout + r3.stderr)
+            self.assertIn("does not match pinned revision", r3.stderr)
 
     def test_cli_exits_zero_on_real_repo(self) -> None:
         repo_root = SCRIPT_PATH.parent.parent

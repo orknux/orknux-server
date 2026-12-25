@@ -1,0 +1,13 @@
+# Per-Dockerfile ignore for Dockerfile.test-box (#109).
+# Keeps .git and orknux-ui submodule metadata so box-preflight --repo /workspace
+# can verify the pinned orknux-ui submodule revision at image build time, while
+# still excluding build outputs and local IDE/runtime clutter.
+.idea
+**/target
+cp.txt
+compose.yaml
+logs
+plugins
+orknux-ui/node_modules
+orknux-ui/dist
+orknux-ui/*.tsbuildinfo

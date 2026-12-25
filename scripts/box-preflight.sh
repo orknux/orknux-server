@@ -69,7 +69,11 @@ fi
 if [ -n "$REPO_DIR" ]; then
   if [ ! -f "$REPO_DIR/orknux-ui/package.json" ]; then
     missing+=("initialized orknux-ui submodule at $REPO_DIR/orknux-ui (run: git submodule update --init orknux-ui)")
-  elif [ -f "$REPO_DIR/.gitmodules" ] && git -C "$REPO_DIR" rev-parse --is-inside-work-tree >/dev/null 2>&1; then
+  elif [ ! -f "$REPO_DIR/.gitmodules" ]; then
+    missing+=(".gitmodules missing in $REPO_DIR (cannot verify pinned orknux-ui submodule revision)")
+  elif ! git -C "$REPO_DIR" rev-parse --is-inside-work-tree >/dev/null 2>&1; then
+    missing+=("git metadata missing in $REPO_DIR (cannot verify pinned orknux-ui submodule revision)")
+  else
     sub_status="$(git -C "$REPO_DIR" submodule status orknux-ui 2>/dev/null || true)"
     case "$sub_status" in
       " "*)
