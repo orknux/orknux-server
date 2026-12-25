@@ -262,6 +262,65 @@ class CiGuardTests(unittest.TestCase):
             self.assertNotEqual(r3.returncode, 0, r3.stdout + r3.stderr)
             self.assertIn("does not match pinned revision", r3.stderr)
 
+    def test_scan_image_layers_rejects_unreadable_and_catches_compressed_sentinel(self) -> None:
+        import io
+        import json
+        import tarfile
+
+        scanner_path = SCRIPT_PATH.parent / "scan-image-layers.py"
+        spec = importlib.util.spec_from_file_location("scan_image_layers", scanner_path)
+        assert spec and spec.loader
+        scanner = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(scanner)
+
+        def make_layer(files: dict[str, bytes], mode: str = "w:gz") -> bytes:
+            buf = io.BytesIO()
+            with tarfile.open(fileobj=buf, mode=mode) as tf:
+                for name, data in files.items():
+                    info = tarfile.TarInfo(name=name)
+                    info.size = len(data)
+                    tf.addfile(info, io.BytesIO(data))
+            return buf.getvalue()
+
+        def make_saved_image(path: Path, layers: dict[str, bytes]) -> None:
+            manifest = [{"Config": "config.json", "Layers": list(layers.keys())}]
+            with tarfile.open(path, "w") as outer:
+                for name, data in [
+                    ("manifest.json", json.dumps(manifest).encode("utf-8")),
+                    ("config.json", b"{}"),
+                    *layers.items(),
+                ]:
+                    info = tarfile.TarInfo(name=name)
+                    info.size = len(data)
+                    outer.addfile(info, io.BytesIO(data))
+
+        sentinel = b"SENTINEL_TEST_VALUE"
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+
+            # 1. Clean compressed layer passes.
+            clean_tar = root / "clean.tar"
+            make_saved_image(clean_tar, {"blobs/sha256/layer1.tar.gz": make_layer({"workspace/ok.txt": b"clean"})})
+            hits, count = scanner.scan_saved_image(clean_tar, sentinel)
+            self.assertEqual(hits, [])
+            self.assertEqual(count, 1)
+
+            # 2. Sentinel inside a gzip-compressed layer is caught.
+            leaked_tar = root / "leaked.tar"
+            make_saved_image(
+                leaked_tar,
+                {"blobs/sha256/layer1.tar.gz": make_layer({"workspace/.git/config": b"token=" + sentinel})},
+            )
+            hits, count = scanner.scan_saved_image(leaked_tar, sentinel)
+            self.assertEqual(count, 1)
+            self.assertEqual(hits, ["blobs/sha256/layer1.tar.gz::workspace/.git/config"])
+
+            # 3. Unreadable / corrupt referenced layer fails hard instead of silently skipping.
+            corrupt_tar = root / "corrupt.tar"
+            make_saved_image(corrupt_tar, {"blobs/sha256/broken.tar.zst": b"not-a-valid-tar-stream"})
+            with self.assertRaisesRegex(ValueError, "unreadable layer"):
+                scanner.scan_saved_image(corrupt_tar, sentinel)
+
     def test_cli_exits_zero_on_real_repo(self) -> None:
         repo_root = SCRIPT_PATH.parent.parent
         res = subprocess.run(

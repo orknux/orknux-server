@@ -41,41 +41,7 @@ docker build -f "$TMPDIR_WORK/ctx/Dockerfile.test-box" -t "$IMAGE_TAG" "$TMPDIR_
 # Run preflight inside a fresh container.
 docker run --rm "$IMAGE_TAG" /usr/local/bin/box-preflight --with-ui --repo /workspace
 
-# Export every layer of the final image and verify the sentinel is absent from ALL layers.
+# Export the final image and scan every manifest-referenced layer and config.
 IMAGE_TAR="$TMPDIR_WORK/image.tar"
 docker save -o "$IMAGE_TAR" "$IMAGE_TAG"
-python3 - "$IMAGE_TAR" "$SENTINEL" <<'PY'
-import io
-import sys
-import tarfile
-
-image_tar, sentinel = sys.argv[1], sys.argv[2].encode("utf-8")
-
-def scan_tar(tf: tarfile.TarFile, prefix: str = "") -> list[str]:
-    hits = []
-    for member in tf.getmembers():
-        if not member.isfile():
-            continue
-        name = f"{prefix}{member.name}"
-        f = tf.extractfile(member)
-        if f is None:
-            continue
-        data = f.read()
-        if sentinel in data:
-            hits.append(name)
-        if member.name.endswith(".tar") or member.name.startswith("blobs/sha256/"):
-            try:
-                with tarfile.open(fileobj=io.BytesIO(data), mode="r:*") as nested:
-                    hits.extend(scan_tar(nested, prefix=f"{name}::"))
-            except tarfile.TarError:
-                pass
-    return hits
-
-with tarfile.open(image_tar, "r:*") as outer:
-    found = scan_tar(outer)
-
-if found:
-    print(f"FAIL: sentinel leaked into image layers: {found}", file=sys.stderr)
-    sys.exit(1)
-print("PASS: builder git config sentinel absent from all image layers.")
-PY
+python3 "$ROOT_DIR/scripts/scan-image-layers.py" "$IMAGE_TAR" "$SENTINEL"
