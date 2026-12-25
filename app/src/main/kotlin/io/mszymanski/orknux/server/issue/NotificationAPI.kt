@@ -80,7 +80,7 @@ class NotificationAPI(
     @QueryMapping
     @Transactional(readOnly = true)
     fun myNotificationCounts(): NotificationCountsView {
-        val me = whoever() ?: return NotificationCountsView(0, 0, 0, 0)
+        val me = whoever() ?: return NotificationCountsView(0, 0, 0, 0, 0)
         val reader = NewsReader(AssigneeKind.USER, me)
         var chatMentions = 0
         var extraChatMentions = 0
@@ -109,6 +109,7 @@ class NotificationAPI(
         return NotificationCountsView(
             total = chatMentions + issuesAndTasks,
             chatMentions = chatMentions,
+            chatMessages = channelUnreadTotal,
             chatMessagesOrMentions = channelUnreadTotal + extraChatMentions,
             issuesAndTasks = issuesAndTasks,
         )
@@ -173,6 +174,7 @@ class NotificationAPI(
 data class NotificationCountsView(
     val total: Int,
     val chatMentions: Int,
+    val chatMessages: Int,
     val chatMessagesOrMentions: Int,
     val issuesAndTasks: Int,
 )

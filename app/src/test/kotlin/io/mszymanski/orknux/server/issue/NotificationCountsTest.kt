@@ -156,8 +156,38 @@ class NotificationCountsTest(
         val mWs1 = chats.sayAsPerson(ch1Id, "bob", "hey @alice mention in ws1")
         chats.notifyMentioned(ch1, mWs1)
 
-        val overlapping = graphQlTester.document("query { myNotificationCounts { total chatMentions chatMessagesOrMentions issuesAndTasks } }").execute()
+        val overlapping = graphQlTester.document("query { myNotificationCounts { total chatMentions chatMessages chatMessagesOrMentions issuesAndTasks } }").execute()
         overlapping.path("myNotificationCounts.chatMentions").entity(Int::class.java).isEqualTo(2)
+        overlapping.path("myNotificationCounts.chatMessages").entity(Int::class.java).isEqualTo(3)
         overlapping.path("myNotificationCounts.chatMessagesOrMentions").entity(Int::class.java).isEqualTo(3)
+    }
+
+    @Test
+    fun `chatMessages excludes read channel messages even when their mention notification remains unread`() {
+        val chId = graphQlTester.document(
+            "mutation (\$input: CreateGroupChatInput!) { createGroupChat(input: \$input) { id } }",
+        )
+            .variable("input", mapOf("workspaceId" to workspaceId.toString(), "title" to "read-mention-room", "people" to listOf("bob")))
+            .execute()
+            .path("createGroupChat.id")
+            .entity(String::class.java)
+            .get()
+            .toLong()
+        val ch = groups.findById(chId).orElseThrow()
+
+        val mentioned = chats.sayAsPerson(chId, "bob", "hey @alice read this channel message")
+        chats.notifyMentioned(ch, mentioned)
+
+        // Alice reads the channel message itself, while the bell mention notification remains unread.
+        graphQlTester.document("mutation (\$id: ID!) { markGroupChatRead(id: \$id) { id } }")
+            .variable("id", chId.toString())
+            .execute()
+            .errors()
+            .verify()
+
+        val result = graphQlTester.document("query { myNotificationCounts { total chatMentions chatMessages chatMessagesOrMentions issuesAndTasks } }").execute()
+        result.path("myNotificationCounts.chatMessages").entity(Int::class.java).isEqualTo(0)
+        result.path("myNotificationCounts.chatMentions").entity(Int::class.java).isEqualTo(1)
+        result.path("myNotificationCounts.chatMessagesOrMentions").entity(Int::class.java).isEqualTo(1)
     }
 }

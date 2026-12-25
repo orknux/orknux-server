@@ -10821,6 +10821,8 @@ enum NotificationKind {
 type NotificationCounts {
     total: Int!
     chatMentions: Int!
+    "Standalone unread channel/direct messages across all visible workspaces (excluding already-read messages whose mention notification is still unread)."
+    chatMessages: Int!
     "Distinct union of unread channel/direct messages and unread chat mention notifications across all visible workspaces."
     chatMessagesOrMentions: Int!
     issuesAndTasks: Int!
