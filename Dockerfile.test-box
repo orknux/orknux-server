@@ -2,10 +2,28 @@
 
 # Pre-baked dev/test box image for agent tasks and local verification (#109).
 #
-# Tasks repeatedly burned turns discovering missing git, curl, DejaVu fonts,
-# fontconfig, Node/npm, or an uninitialized orknux-ui submodule. This image
-# bakes the full server + UI build and test toolchain and verifies it at build
-# time via box-preflight.
+# Stage 1 creates a credential-free checkout at the exact HEAD and pinned
+# orknux-ui submodule revision so the builder's .git/config, remote URLs, or
+# credentials never enter any layer of the final image.
+FROM alpine/git AS src
+
+COPY . /src
+
+RUN set -eu \
+    && git config --global --add safe.directory /src \
+    && git config --global --add safe.directory /src/orknux-ui \
+    && ui_pin="$(git -C /src ls-tree HEAD orknux-ui | awk '$2 == "commit" { print $3 }')" \
+    && test -n "$ui_pin" \
+    && git -c protocol.file.allow=always clone --no-hardlinks --depth 1 "file:///src" /clean \
+    && git -C /clean config submodule.orknux-ui.url "file:///src/orknux-ui" \
+    && git -C /clean -c protocol.file.allow=always submodule update --init --depth 1 orknux-ui \
+    && git -C /clean checkout --detach HEAD \
+    && git -C /clean/orknux-ui checkout --detach "$ui_pin" \
+    && git -C /clean remote remove origin \
+    && git -C /clean submodule sync -- orknux-ui \
+    && rm -rf /clean/.git/logs /clean/.git/modules/orknux-ui/logs
+
+# Stage 2: the dev/test box toolchain with only the sanitized checkout copied in.
 FROM maven:3.9-eclipse-temurin-25
 
 RUN apt-get update \
@@ -33,11 +51,7 @@ RUN sed -i 's/\r$//' /usr/local/bin/box-preflight \
 
 WORKDIR /workspace
 
-# Pre-bake the repository checkout with its initialized orknux-ui submodule
-# (build context must have `git submodule update --init orknux-ui` checked out,
-# matching Dockerfile). Verify toolchain, fonts, Node/npm, and pinned orknux-ui
-# submodule revision at image build time so fresh test boxes start ready.
-COPY . /workspace
+COPY --from=src /clean /workspace
 RUN git config --global --add safe.directory /workspace \
     && git config --global --add safe.directory /workspace/orknux-ui \
     && /usr/local/bin/box-preflight --with-ui --repo /workspace

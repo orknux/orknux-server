@@ -40,6 +40,7 @@ jobs:
           python3 scripts/ci-guard.py
           python3 scripts/test-ci-guard.py
           bash -n scripts/box-preflight.sh
+          bash -n scripts/verify-test-box-image.sh
 
   # Both engines, side by side.
   #
