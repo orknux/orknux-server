@@ -433,6 +433,29 @@ class TaskAPITest(
             .path("sendTaskMessage.messages[0].readAt").valueIsNull()
     }
 
+    /**
+     * Carried on, a task's clock starts again - its limit is measured with it -
+     * and what it had worked is kept beside it: from its first start to its last
+     * end is no answer, as the days it lay finished are in there. Issue #147.
+     */
+    @Test
+    fun `a task carried on says how long it worked in all, and how often it was`() {
+        val taskId = parked("Needs access").toLong()
+        fun end(worked: Long) = tasks.save(tasks.findById(taskId).orElseThrow().also { it.status = TaskStatus.DONE; it.workedSeconds = worked })
+        fun carryOn() = graphQlTester.document(
+            """mutation { sendTaskMessage(id: $taskId, said: "One more thing.") { workedSeconds workedSecondsInAll timesCarriedOn } }""",
+        ).execute().path("sendTaskMessage").entity(Map::class.java).get()
+
+        end(600)
+        assertThat(carryOn()).isEqualTo(mapOf("workedSeconds" to 0, "workedSecondsInAll" to 600, "timesCarriedOn" to 1))
+        end(120)
+        assertThat(carryOn()).isEqualTo(mapOf("workedSeconds" to 0, "workedSecondsInAll" to 720, "timesCarriedOn" to 2))
+
+        // Carried on before this was kept: not known, and not made up from what is left of it.
+        end(60).also { it.workedBeforeSeconds = null; tasks.save(it) }
+        assertThat(carryOn()).isEqualTo(mapOf("workedSeconds" to 0, "workedSecondsInAll" to null, "timesCarriedOn" to 3))
+    }
+
     /** A running task is stopped deliberately, not as a side effect of tidying up. */
     @Test
     fun `a task is stopped before it can be removed`() {

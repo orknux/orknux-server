@@ -30,6 +30,7 @@ import java.util.concurrent.atomic.AtomicBoolean
  * - `reading` - an agent is deciding whether a person's message is for it,
  *   before it writes or passes; `working` or `passed` ends it;
  * - `read` - somebody's read receipt moved, as `GroupChatRead`;
+ * - `thread_read` - the reader's own reading of a thread moved, on another page of theirs: `{ username, parentIndex, index }`;
  * - `queued` - the agents waiting to answer behind the one working, in order,
  *   whenever that list changes, as `{ agents: [{ agentId, name }] }`;
  * - `working` / `idle` - an agent began a turn, and ended it;
@@ -112,6 +113,8 @@ class GroupChatStreamAPI(
                             runCatching { stream.send("removed", mapOf<String, Any>()) }
                             break
                         }
+                        // Which threads somebody opened is theirs alone to know.
+                        if ((next.payload as? GroupChatThreadReadFrame)?.let { it.username != reader } == true) continue
                         if (runCatching { stream.send(next.event, next.payload) }.isFailure) break
                         if (next.event == "deleted") break
                     }

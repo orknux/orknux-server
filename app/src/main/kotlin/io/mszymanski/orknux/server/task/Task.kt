@@ -280,6 +280,18 @@ class Task(
     var workedSeconds: Long = 0,
 
     /**
+     * What [workedSeconds] came to in the runs before this one: it starts again
+     * each time the task is asked to carry on. Null where that is not known - a
+     * task carried on before this was kept (V788).
+     */
+    @Column(name = "worked_before_seconds")
+    var workedBeforeSeconds: Long? = 0,
+
+    /** How often it was asked to carry on after it had ended. */
+    @Column(name = "times_carried_on", nullable = false)
+    var timesCarriedOn: Int = 0,
+
+    /**
      * Copied from the installation's settings when the task was made, so a
      * later change to them does not move the goalposts under a running task.
      *

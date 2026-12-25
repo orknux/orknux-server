@@ -325,6 +325,8 @@ class TaskService(
     private fun carryOn(task: Task) {
         task.status = TaskStatus.RUNNING
         task.turnsSpent = 0
+        task.workedBeforeSeconds = task.workedBeforeSeconds?.plus(task.workedSeconds)
+        task.timesCarriedOn += 1
         task.workedSeconds = 0
         task.turnsAllowed = turnsFor(task.workspaceId)
         task.secondsAllowed = properties.workingTime.toSeconds()

@@ -96,9 +96,20 @@ class SlackHomeTest(
     /** Links Ada to alice and waits out the Home redraw a link makes by itself, so a test counts only what it asks for. */
     private fun linkAda() {
         slackLinks.link("alice", "T0TEAM001", "U0ADA0001", "ada", connectionId)
-        val until = System.currentTimeMillis() + 5_000
+        val until = System.currentTimeMillis() + 30_000
         while (published.isEmpty() && System.currentTimeMillis() < until) Thread.sleep(50)
         published.clear()
+    }
+
+    /**
+     * What Home shows once it was opened. Waited for: a redraw still on its way on another thread is newer than the
+     * one the test asked for, which is then dropped for it - the same view, a moment later. On a slow machine that
+     * left nothing published yet and failed the test.
+     */
+    private fun shownNow(): Map<String, String> {
+        val until = System.currentTimeMillis() + 30_000
+        while (published.isEmpty() && System.currentTimeMillis() < until) Thread.sleep(50)
+        return published.last()
     }
 
     private fun opened(tab: String = "home") = SlackHomeOpened(connectionId, workspaceId, "U0ADA0001", "T0TEAM001", tab)
@@ -130,7 +141,7 @@ class SlackHomeTest(
 
         home.onHomeOpened(opened())
 
-        val view = mapper.readTree(requireNotNull(published.single()["view"]))
+        val view = mapper.readTree(requireNotNull(shownNow()["view"]))
         assertThat(view.toString()).contains("Linked to Orknux", "*alice*", "/preferences#slack")
         // No Link my account for somebody linked. Every button is a plain link: installs, adding a server, and
         // Pair for each client not connected - which opens Orknux's Connected clients, and carries no pairing code.
@@ -157,7 +168,7 @@ class SlackHomeTest(
 
         home.onHomeOpened(opened())
 
-        val blocks = mapper.readTree(requireNotNull(published.single()["view"])).path("blocks")
+        val blocks = mapper.readTree(requireNotNull(shownNow()["view"])).path("blocks")
         val text: List<String> = (0 until blocks.size()).map { blocks.get(it).path("text").path("text").asString("") }
         fun said(start: String, also: String = "") = text.any { it.startsWith(start) && it.contains(also) }
         assertThat(said(":white_check_mark: *Chrome extension* - connected")).describedAs(text.joinToString("\n")).isTrue()

@@ -4643,6 +4643,15 @@ type Task {
     """
     workedSeconds: Int!
     secondsAllowed: Int!
+    """
+    Seconds worked over every run of the task. `workedSeconds` starts again
+    each time a task that has ended is asked to carry on, and `startedAt` to
+    `finishedAt` spans the days it lay finished in between. Null where the
+    earlier runs were not kept, which is so for tasks carried on before 1.8.2.
+    """
+    workedSecondsInAll: Int
+    "How often it was asked to carry on after it had ended."
+    timesCarriedOn: Int!
     "When a parked task gives up on being answered. Null unless it is waiting."
     waitingUntil: String
     "When a Queued task began waiting for a free place among the server's agent turns. Null otherwise."

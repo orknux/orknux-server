@@ -174,6 +174,13 @@ class GroupChatAPI(
         return chats.reads(group)
     }
 
+    /** How far the caller has read each thread of a channel: what says which replies are new to them. */
+    @QueryMapping
+    fun groupChatThreadReads(@Argument id: Long): GroupChatThreadReadsView {
+        val group = chats.requireMember(id)
+        return chats.threadReads(group, chats.currentUser())
+    }
+
     @QueryMapping
     @Transactional(readOnly = true)
     fun groupChatCandidates(@Argument workspaceId: Long): GroupChatCandidatesView {
@@ -446,6 +453,14 @@ class GroupChatAPI(
         return describe(group, unread = 0)
     }
 
+    /** Not transactional here: the row is written under the channel's lock, in a transaction of its own. */
+    @MutationMapping
+    fun markGroupChatThreadRead(@Argument id: Long, @Argument parentIndex: Int, @Argument through: Int): Boolean {
+        val group = chats.requireMember(id)
+        chats.readThread(group, chats.currentUser(), parentIndex, through)
+        return true
+    }
+
     @MutationMapping
     fun stopGroupChatAgent(@Argument id: Long, @Argument agentId: Long): Boolean {
         chats.requireMember(id)
@@ -545,6 +560,14 @@ data class GroupChatMemberView(
     val replies: GroupChatReplies?,
     val mention: String,
 )
+
+/** What says which replies in a channel's threads are new to one person: those from [from] on, past what they read of each thread. */
+data class GroupChatThreadReadsView(val from: Int, val threads: List<GroupChatThreadReadView>)
+
+data class GroupChatThreadReadView(val parentIndex: Int, val index: Int)
+
+/** What the `thread_read` frame carries, to [username]'s own pages. */
+data class GroupChatThreadReadFrame(val username: String, val parentIndex: Int, val index: Int)
 
 /**
  * How far one member has read, and when they got there; also what the `read`

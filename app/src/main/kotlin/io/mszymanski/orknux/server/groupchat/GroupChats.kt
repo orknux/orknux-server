@@ -111,6 +111,7 @@ class GroupChats(
     private val members: GroupChatMemberRepository,
     private val lines: GroupChatLineRepository,
     private val notices: GroupChatNoticeRepository,
+    private val threadReads: GroupChatThreadReadRepository,
     /** The emoji put on messages; see [react]. */
     private val reactionRows: GroupChatReactionRepository,
     private val history: ChatMemoryRepository,
@@ -307,7 +308,7 @@ class GroupChats(
         if (group.direct) throw DirectChatPeopleFixedException()
         // Somebody joining reads from now on, not the whole history as unread.
         val length = history.findByConversationId(group.conversationId).size
-        return members.save(GroupChatMember(groupChatId = groupId, userId = username, seen = length, addedBy = currentUser()))
+        return members.save(GroupChatMember(groupChatId = groupId, userId = username, seen = length, threadsFrom = length, addedBy = currentUser()))
     }
 
     fun addAgent(group: GroupChat, agentId: Long, replies: GroupChatReplies): GroupChatMember {
@@ -967,6 +968,38 @@ class GroupChats(
     /** Where every member of [group] has read up to, for the receipts under its messages. */
     fun reads(group: GroupChat): List<GroupChatReadView> = membersOf(requireNotNull(group.id)).mapNotNull(::readView)
 
+    /** How far [user] has read the threads of [group]: nobody else is told. */
+    fun threadReads(group: GroupChat, user: String): GroupChatThreadReadsView {
+        val id = requireNotNull(group.id)
+        return GroupChatThreadReadsView(
+            from = members.findByGroupChatIdAndUserId(id, user)?.threadsFrom ?: 0,
+            threads = threadReads.findByGroupChatIdAndUserIdOrderByRootIndexAsc(id, user).map { GroupChatThreadReadView(it.rootIndex, it.readIndex) },
+        )
+    }
+
+    /**
+     * [user] has read the thread of the message at [root] up to the one at
+     * [through] - what their page had, so a reply that arrived meanwhile is
+     * still new. Only ever forward, and told to their own other pages alone.
+     */
+    fun readThread(group: GroupChat, user: String, root: Int, through: Int) {
+        val id = requireNotNull(group.id)
+        val moved = synchronized(locks.computeIfAbsent(id) { Any() }) {
+            writing.execute {
+                // Nothing further than what was said: a place in the future would keep replies from ever being new.
+                val index = minOf(through, lines.lastIndex(id) ?: return@execute null)
+                val held = threadReads.findByGroupChatIdAndUserIdAndRootIndex(id, user, root)
+                when {
+                    lines.findByGroupChatIdAndMessageIndex(id, root) == null || index <= root -> null
+                    held == null -> threadReads.save(GroupChatThreadRead(groupChatId = id, userId = user, rootIndex = root, readIndex = index))
+                    held.readIndex >= index -> null
+                    else -> threadReads.save(held.apply { readIndex = index })
+                }
+            }
+        } ?: return
+        hub.post(id, THREAD_READ, GroupChatThreadReadFrame(user, moved.rootIndex, moved.readIndex))
+    }
+
     private fun readView(member: GroupChatMember): GroupChatReadView? {
         val index = member.readThrough ?: return null
         val person = member.userId
@@ -1029,6 +1062,9 @@ class GroupChats(
     companion object {
         /** Matches the column. */
         const val TITLE_LENGTH = 200
+
+        /** The frame a person's own pages hear when they read a thread. */
+        const val THREAD_READ = "thread_read"
 
         /** What the tracker is called where it speaks in a channel, and the most one of its lines says. */
         const val TRACKER_NAME = "Tracker"

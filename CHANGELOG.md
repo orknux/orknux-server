@@ -19,12 +19,14 @@ have failed.
 
 ### ✨ Added
 
+- **New replies in a thread are counted under its message:** a small coloured number beside "5 replies" says how many of them you have not read. Opening the thread clears it, in your other windows too; looking at the channel does not. Replies from before the upgrade are not counted as new.
 - **The desktop apps open the windows you had:** after a restart or an update every window comes back on its monitor, at its size, with its tabs, its splits and the page in each. A monitor that is gone or smaller now gets its windows whole on one that is there. They are kept for the server and the person signed in, and as you go, so a crash or a restart of Windows loses nothing older than a second. A window you close while others are open stays closed. The first start of this version still opens one window, as nothing was kept before it.
 - **Dictate a message in a channel:** the microphone a chat has is now in a channel's message box and in a thread's. The words appear in the box while you speak, in a chat too, where they used to come only after the recording; you read them and press Send. The transcription model is asked about once a second while somebody speaks, which counts where it is paid by use. It is there where the workspace has a transcription model.
 - **Boxes from an agent's tools:** `orknux_boxes` lists the boxes with the address each is called at and, for one that cannot be reached, why - refused, timed out, its token refused; `orknux_test_box` calls an address as a box; `orknux_update_box` moves a box to another port or path on the same host. Administrators only; the token is never answered, never sent to another host, and `orknux_update_box` starts switched off on every agent.
 
 ### 🔧 Changed
 
+- **A task says how long it really worked:** in the list, on its page and in `orknux_task` and `orknux_tasks`, over every time it was asked to carry on. Only its first start and last end were given before, and the days it lay finished in between read as work. For a task carried on before the upgrade the earlier time was not kept, and it says so.
 - An agent can offer to set up a connection of a type a plugin brings, such as AnkiConnect, and the card in the chat creates it as that type. It could offer only the built-in types, and the plugin's tools refused the plain HTTP connection that made.
 - **An agent uses the channels it is a member of:** from a chat, a task or a workflow, an agent with Orknux access lists them, reads them and posts there under its own name; before, every channel tool refused it. Channels it is not in stay out of its reach, and only a person makes a channel or changes who is in it. Anybody who can talk to an agent can have it read the channels it is in, so take it out of one that is not for them.
 - **A box that refuses its token is shown as down:** Admin → Boxes asked a remote box only whether it was up, so one refusing its token was drawn healthy while every session on it failed. It is now asked with its token too and says *The box refused the token*. Nothing to do on upgrade.
@@ -36,6 +38,7 @@ have failed.
 
 ### 🐛 Fixed
 
+- Dictation keeps to one language: it wrote words of another language into a sentence, and cut words at the ends of its pieces, because each piece was too short to tell the language by. Pieces are longer now and end in a pause.
 - **Tables in a narrow window:** a table whose columns do not fit now scrolls sideways inside its own card at any window width. Between about 900 and 1300 pixels Admin → Boxes had no box names to press and its Edit was cut off, and Models, Triggers, Actions, Sessions and others lost their last columns.
 - **A message and an agent's calls drawn twice in a chat:** something said in voice mode while the page was already showing an answer being written, or sent just as the server started a turn, had the page read that turn twice. It was stored, and reached the agent, once.
 - **Slack's Home tab left loading:** a view Slack did not take the first time was never sent again, so the tab stayed on Slack's loading state until it was opened again. It is now sent again, and says so where it cannot be loaded. Somebody not linked no longer waits for Slack to be asked their name first, and Slack events are no longer lost when Slack does not answer its ten-minute check of the bot's token.

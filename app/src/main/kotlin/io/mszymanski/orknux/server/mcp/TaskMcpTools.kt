@@ -58,7 +58,8 @@ class TaskMcpTools(
                 name = TASKS,
                 description =
                     "Lists and searches tasks in this workspace, newest first, with compact summaries so you " +
-                        "do not have to probe task IDs manually. Filter by status, issue number, agent name, or " +
+                        "do not have to probe task IDs manually. worked is how long a task really worked; startedAt to finishedAt " +
+                        "also spans the time it lay finished before it was carried on (carriedOn times). Filter by status, issue number, agent name, or " +
                         "a text query matching title, outcome, endedBecause, or open request.",
                 parameters = listOf(
                     ToolParameterSpec("status", "Optional status filter: QUEUED, RUNNING, WAITING, DONE, FAILED, or STOPPED.", required = false),
@@ -245,6 +246,8 @@ class TaskMcpTools(
                         "turns" to "${task.turnsSpent} of ${task.turnsAllowed}",
                         "startedAt" to task.startedAt,
                         "finishedAt" to task.finishedAt,
+                        "worked" to worked(task),
+                        "carriedOn" to task.timesCarriedOn,
                         "endedBecause" to task.endedBecause,
                         "waitingOn" to open?.asks?.take(200),
                         "url" to link("/workspace/${task.workspaceId}/tasks/${task.id}"),
@@ -347,6 +350,21 @@ class TaskMcpTools(
         return then(found)
     }
 
+    /**
+     * How long it worked, in words: the one answer to "how long did it take".
+     * From startedAt to finishedAt is not - it holds the days a task lay
+     * finished before it was asked to carry on, and was read as work. #147.
+     */
+    private fun worked(task: TaskView): String {
+        val seconds = task.workedSecondsInAll ?: task.workedSeconds
+        val said = when {
+            seconds < 60 -> "${seconds}s"
+            seconds < 3600 -> "${seconds / 60}m"
+            else -> "${seconds / 3600}h ${seconds % 3600 / 60}m"
+        }
+        return if (task.workedSecondsInAll == null) "$said since it was last asked to carry on; the time before that was not kept" else said
+    }
+
     private fun described(task: TaskView): String {
         val open = task.requests.lastOrNull { it.decision == null }
         val issue = task.issueId?.let { issues.findByIdOrNull(it) }
@@ -360,6 +378,8 @@ class TaskMcpTools(
                 "createdBy" to task.createdBy,
                 "startedAt" to task.startedAt,
                 "finishedAt" to task.finishedAt,
+                "worked" to worked(task),
+                "carriedOn" to task.timesCarriedOn,
                 "turns" to "${task.turnsSpent} of ${task.turnsAllowed}",
                 "endedBecause" to task.endedBecause,
                 "outcome" to task.outcome?.take(OUTCOME),

@@ -461,6 +461,8 @@ class TaskViews(
             roundsThisTurn = task.turnRounds,
             lastStepAt = session?.lastEventAt?.format(DateTimeFormatter.ISO_OFFSET_DATE_TIME),
             workedSeconds = task.workedSeconds.toInt(),
+            workedSecondsInAll = task.workedBeforeSeconds?.plus(task.workedSeconds)?.toInt(),
+            timesCarriedOn = task.timesCarriedOn,
             secondsAllowed = task.secondsAllowed.toInt(),
             waitingUntil = task.waitingUntil?.format(DateTimeFormatter.ISO_OFFSET_DATE_TIME),
             queuedAt = task.queuedAt.takeIf { task.status == TaskStatus.QUEUED }?.format(DateTimeFormatter.ISO_OFFSET_DATE_TIME),
@@ -578,6 +580,10 @@ data class TaskView(
     val turnsSpent: Int,
     val turnsAllowed: Int,
     val workedSeconds: Int,
+    /** Over every run of the task, or null where the earlier ones were not kept. Issue #147. */
+    val workedSecondsInAll: Int? = null,
+    /** How often it was asked to carry on after it had ended. */
+    val timesCarriedOn: Int = 0,
     val secondsAllowed: Int,
     val waitingUntil: String?,
     /** When it began waiting for a free place, while it is Queued for one. Issue #41. */
