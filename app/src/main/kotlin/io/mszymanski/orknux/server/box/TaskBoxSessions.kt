@@ -566,27 +566,60 @@ class TaskBoxSessions(
             printf '$HANDOVER_END\n'
         """.trimIndent()
 
-        /** Restores each bundle listed in `.orknux-restored/manifest.txt` into its original clone directory. */
+        /**
+         * Restores each bundle listed in `.orknux-restored/manifest.txt` into its
+         * original clone directory, verifies every clone's HEAD matches the
+         * manifest SHA, and reapplies any uncommitted worktree snapshot (modified,
+         * untracked, and binary files) while preserving HEAD. Fails non-zero on
+         * any target collision, checkout error, or SHA mismatch so the checkpoint
+         * remains retryable.
+         */
         private val RESTORE_BUNDLE_SCRIPT = """
             set -eu
-            manifest=".orknux-restored/manifest.txt"
+            root=${'$'}(pwd)
+            manifest="${'$'}root/.orknux-restored/manifest.txt"
             [ -s "${'$'}manifest" ]
+            restored_count=0
             while IFS=${'$'}(printf '\t') read -r c_f b_f h_f w_f a_f ch_f bn_f; do
+              [ -n "${'$'}c_f" ] || continue
               clone="${'$'}{c_f#clone=}"
               branch="${'$'}{b_f#branch=}"
               head="${'$'}{h_f#head=}"
               worktree="${'$'}{w_f#worktree=}"
-              bundle=".orknux-restored/${'$'}{bn_f#bundle=}"
+              bundle="${'$'}root/.orknux-restored/${'$'}{bn_f#bundle=}"
               target="${'$'}clone"
               [ "${'$'}target" = "." ] && target="restored-repo"
-              [ -e "${'$'}target" ] && continue
-              git clone "${'$'}bundle" "${'$'}target" >/dev/null 2>&1
-              if [ -n "${'$'}branch" ] && [ "${'$'}branch" != "detached" ]; then
-                git -C "${'$'}target" checkout -B "${'$'}branch" "${'$'}head" >/dev/null 2>&1 || true
+              if [ -e "${'$'}target" ]; then
+                echo "restore target already exists: ${'$'}target" >&2
+                exit 1
               fi
-              actual=${'$'}(git -C "${'$'}target" rev-parse HEAD 2>/dev/null || echo none)
+              git clone "${'$'}bundle" "${'$'}target" >/dev/null 2>&1
+              if [ -n "${'$'}head" ] && [ "${'$'}head" != "none" ]; then
+                if [ -n "${'$'}branch" ] && [ "${'$'}branch" != "detached" ]; then
+                  git -C "${'$'}target" checkout -B "${'$'}branch" "${'$'}head" >/dev/null 2>&1
+                else
+                  git -C "${'$'}target" checkout --detach "${'$'}head" >/dev/null 2>&1
+                fi
+                actual=${'$'}(git -C "${'$'}target" rev-parse HEAD)
+                if [ "${'$'}actual" != "${'$'}head" ]; then
+                  echo "HEAD mismatch for ${'$'}target: expected ${'$'}head, got ${'$'}actual" >&2
+                  exit 1
+                fi
+              else
+                actual="none"
+              fi
+              if [ -n "${'$'}worktree" ] && [ "${'$'}worktree" != "none" ]; then
+                git -C "${'$'}target" fetch "${'$'}bundle" "refs/orknux-handover/worktree:refs/orknux-handover/worktree" >/dev/null 2>&1
+                git -C "${'$'}target" checkout "${'$'}worktree" -- . >/dev/null 2>&1
+                if [ -n "${'$'}head" ] && [ "${'$'}head" != "none" ]; then
+                  git -C "${'$'}target" reset --mixed HEAD >/dev/null 2>&1
+                fi
+                git -C "${'$'}target" update-ref -d refs/orknux-handover/worktree >/dev/null 2>&1 || true
+              fi
+              restored_count=${'$'}((restored_count + 1))
               printf '$RESTORE_MARK\t%s\t%s\n' "${'$'}target" "${'$'}actual"
             done < "${'$'}manifest"
+            [ "${'$'}restored_count" -gt 0 ]
             printf '$RESTORE_END\n'
         """.trimIndent()
     }

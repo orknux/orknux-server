@@ -355,7 +355,8 @@ class TaskWorkCheckpointTest(
     fun `mid-task restart reconciles dead session, recovers same commit from live checkpoint, and resumes once without duplicate side effects`() {
         val oldSessionId = openSession()
         val bare = root.resolve("restart-remote.git").toAbsolutePath().toString()
-        // 1. Live task commits work in box session -> triggers automatic live checkpoint.
+        // 1. Live task commits work AND leaves modified, untracked, and binary files in the working tree
+        //    -> live checkpoint captures both commit SHA and worktree snapshot.
         val committed = call(
             BoxTools.EXEC,
             mapOf(
@@ -371,6 +372,9 @@ class TaskWorkCheckpointTest(
                     git add work.txt &&
                     git commit -m "mid-task commit" &&
                     git remote add origin "$bare" &&
+                    echo "uncommitted-edit" >> work.txt &&
+                    printf 'untracked-note\n' > extra.txt &&
+                    printf '\211PNG\r\n\032\n\000\001\002\377bin' > pic.bin &&
                     git rev-parse HEAD
                 """.trimIndent(),
             ),
@@ -426,20 +430,54 @@ class TaskWorkCheckpointTest(
         assertThat(reloadedDead.status).isEqualTo("stopped")
         assertThat(reloadedDead.closedAt).isNotNull()
 
-        // 3. Production orkbox_open automatically restores the checkpoint into the replacement box session ONCE.
+        // 3a. Verify a failed restore (target directory `app` already exists) returns null and leaves the
+        //     checkpoint retryable for the next production orkbox_open.
+        val localBox = requireNotNull(boxes.byId(dead.boxRef))
+        val rawClient = boxes.client(localBox)
+        val collidingRemote = rawClient.create(io.mszymanski.orknux.orkbox.model.CreateSessionRequest())
+        val collidingRow = sessions.save(
+            BoxSession(
+                workspaceId = workspaceId,
+                llmSessionId = conversation,
+                agentId = requireNotNull(agent.id),
+                agentName = agent.name,
+                boxKind = BoxKind.LOCAL,
+                boxName = "local",
+                remoteSessionId = collidingRemote.id,
+                status = collidingRemote.status,
+            ),
+        )
+        rawClient.write(collidingRemote.id, "app/blocker.txt", "collision".toByteArray(), null)
+        val failedRestore = taskBoxSessions.restoreLatestCheckpointOnRestart(conversation, rawClient, collidingRow)
+        assertThat(failedRestore).isNull()
+
+        // 3b. Production orkbox_open retries and automatically restores the checkpoint ONCE, preserving
+        //     both HEAD and all modified, untracked, and binary working-tree files.
         val reopened = call(BoxTools.OPEN, mapOf("box" to "local"))
         val resumedSessionId = reopened.path("session").asLong()
         assertThat(resumedSessionId).isPositive()
         assertThat(reopened.path("restoredCheckpoint").path("key").stringValue()).isEqualTo(checkpointKey)
         assertThat(reopened.path("restoredCheckpoint").path("commits").path("app").stringValue()).isEqualTo(expectedSha)
 
-        // Verify the restored clone inside the new box session already sits at the exact commit SHA.
-        val verifyHead = call(
+        val verifyRestored = call(
             BoxTools.EXEC,
-            mapOf("session" to resumedSessionId, "cwd" to "app", "command" to "git rev-parse HEAD"),
+            mapOf(
+                "session" to resumedSessionId,
+                "cwd" to "app",
+                "command" to """
+                    printf 'HEAD=%s\n' "$(git rev-parse HEAD)"
+                    printf 'WORK=%s\n' "$(tr '\n' '|' < work.txt)"
+                    printf 'EXTRA=%s\n' "$(cat extra.txt)"
+                    printf 'BIN_HEX=%s\n' "$(od -An -tx1 -v pic.bin | tr -d ' \n')"
+                """.trimIndent(),
+            ),
         )
-        assertThat(verifyHead.path("exitCode").asInt()).isEqualTo(0)
-        assertThat(verifyHead.path("stdout").stringValue().trim()).isEqualTo(expectedSha)
+        assertThat(verifyRestored.path("exitCode").asInt()).isEqualTo(0)
+        val out = verifyRestored.path("stdout").stringValue()
+        assertThat(out).contains("HEAD=$expectedSha")
+        assertThat(out).contains("WORK=checkpointed-work|uncommitted-edit|")
+        assertThat(out).contains("EXTRA=untracked-note")
+        assertThat(out).contains("BIN_HEX=89504e470d0a1a0a000102ff62696e")
 
         // Opening another box session does NOT duplicate automatic restoration for the same checkpoint.
         val secondOpen = call(BoxTools.OPEN, mapOf("box" to "local"))
