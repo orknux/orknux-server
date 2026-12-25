@@ -73,6 +73,29 @@ class NotificationAPI(
             .sumOf { desk.waiting(it, NewsReader(AssigneeKind.USER, me)).size }
     }
 
+    /** Authoritative unread notification counts by category across all visible workspaces, without the 50-item feed limit (#96). */
+    @QueryMapping
+    @Transactional(readOnly = true)
+    fun myNotificationCounts(): NotificationCountsView {
+        val me = whoever() ?: return NotificationCountsView(0, 0, 0)
+        val reader = NewsReader(AssigneeKind.USER, me)
+        var chatMentions = 0
+        var issuesAndTasks = 0
+        for (workspace in workspaces.findAll()) {
+            if (!access.canSee(workspace)) continue
+            val wsId = workspace.id ?: continue
+            for (item in desk.waiting(wsId, reader)) {
+                val isChat = (item.link?.startsWith("/chat") == true) || item.kind == IssueNewsKind.NOTE
+                if (isChat) chatMentions += 1 else issuesAndTasks += 1
+            }
+        }
+        return NotificationCountsView(
+            total = chatMentions + issuesAndTasks,
+            chatMentions = chatMentions,
+            issuesAndTasks = issuesAndTasks,
+        )
+    }
+
     /**
      * Says they have been seen.
      *
@@ -120,6 +143,12 @@ class NotificationAPI(
  * The subject is an issue or a task, and exactly one of the two pairs is filled
  * in. The bell reads whichever is there and links accordingly.
  */
+data class NotificationCountsView(
+    val total: Int,
+    val chatMentions: Int,
+    val issuesAndTasks: Int,
+)
+
 class NotificationView(item: IssueNewsItem, val unread: Boolean) {
     val id: Long = item.id ?: 0
     val workspaceId: Long = item.workspaceId
