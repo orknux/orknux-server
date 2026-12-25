@@ -15,7 +15,7 @@
  */
 const path = require('node:path');
 const { tabMenuTemplate } = require('./tab-menu');
-const { Menu, WebContentsView, clipboard } = require('electron');
+const { Menu, WebContentsView } = require('electron');
 const { stepped } = require('./links');
 const { Layout, canCut, dropAt } = require('./split');
 
@@ -224,7 +224,6 @@ class Tabs {
     Menu.buildFromTemplate(
       tabMenuTemplate({
         tab,
-        copyUrl: (url) => clipboard.writeText(url),
         canRight: canCut(rect, 'right'),
         canBottom: canCut(rect, 'bottom'),
         split: (which, side) => this.split(which, side),
