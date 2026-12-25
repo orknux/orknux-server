@@ -19,6 +19,7 @@ have failed.
 
 ### ✨ Added
 
+- **Dictate a message in a channel:** the microphone a chat has is now in a channel's message box and in a thread's. What you say is written into the box; you read it and press Send. It is there where the workspace has a transcription model.
 - **Boxes from an agent's tools:** `orknux_boxes` lists the boxes with the address each is called at and, for one that cannot be reached, why - refused, timed out, its token refused; `orknux_test_box` calls an address as a box; `orknux_update_box` moves a box to another port or path on the same host. Administrators only; the token is never answered, never sent to another host, and `orknux_update_box` starts switched off on every agent.
 
 ### 🔧 Changed
@@ -34,6 +35,7 @@ have failed.
 
 ### 🐛 Fixed
 
+- **Tables in a narrow window:** a table whose columns do not fit now scrolls sideways inside its own card at any window width. Between about 900 and 1300 pixels Admin → Boxes had no box names to press and its Edit was cut off, and Models, Triggers, Actions, Sessions and others lost their last columns.
 - **A message and an agent's calls drawn twice in a chat:** something said in voice mode while the page was already showing an answer being written, or sent just as the server started a turn, had the page read that turn twice. It was stored, and reached the agent, once.
 - **Slack's Home tab left loading:** a view Slack did not take the first time was never sent again, so the tab stayed on Slack's loading state until it was opened again. It is now sent again, and says so where it cannot be loaded. Somebody not linked no longer waits for Slack to be asked their name first, and Slack events are no longer lost when Slack does not answer its ten-minute check of the bot's token.
 
