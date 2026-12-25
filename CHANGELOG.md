@@ -31,15 +31,23 @@ have failed.
 - **No more automatic "On it - I am working on this" in a channel:** "is working" already says it. An agent still says what it took on when it has something to say. To have the server's line back, set *How long an agent works in a group chat before it is said to be on it* under Admin → Settings → Limits (`ORKNUX_TUNING_GROUP_CHAT_ACK_SECONDS`), which was 8 seconds; a value you set yourself is kept.
 - **A long channel opens quickly.** Every message was drawn before the first could be read, about two seconds at 2,000 messages. It now opens on the newest, and older ones are drawn as you scroll up.
 - **React, edit and delete in a thread are at a message's bottom right corner**, as in the channel. At its top they were out of sight once you had read a long message to its end.
-- **A merged pull request no longer closes its issue:** an issue in Review whose pull requests have all merged gets one comment naming them ("Merged: orknux-server #24") and stays in Review. Closed is for whoever tests the change; an issue reopened after a merge is no longer closed again ten minutes later. Nothing to do on upgrade; issues it already closed stay closed.
 
 ### 🐛 Fixed
 
 - **A message and an agent's calls drawn twice in a chat:** something said in voice mode while the page was already showing an answer being written, or sent just as the server started a turn, had the page read that turn twice. It was stored, and reached the agent, once.
+- **Slack's Home tab left loading:** a view Slack did not take the first time was never sent again, so the tab stayed on Slack's loading state until it was opened again. It is now sent again, and says so where it cannot be loaded. Somebody not linked no longer waits for Slack to be asked their name first, and Slack events are no longer lost when Slack does not answer its ten-minute check of the bot's token.
+
+## 1.8.1
+
+### 🔧 Changed
+
+- **A merged pull request no longer closes its issue:** an issue in Review whose pull requests have all merged gets one comment naming them ("Merged: orknux-server #24") and stays in Review. Closed is for whoever tests the change; an issue reopened after a merge is no longer closed again ten minutes later. Nothing to do on upgrade; issues it already closed stay closed.
+
+### 🐛 Fixed
+
 - **Security updates in the server:** jsoup 1.23.2 (memory exhaustion through deeply nested XML; a cleaner that could let markup through), Guava 33.7.2 (memory exhaustion while deserializing), PlantUML 1.2026.0 (script in an interactive attribute of a GraphViz diagram). Nothing to do on upgrade.
 - **Security updates in the interface:** PDF.js 6.5 (a crafted PDF could run JavaScript when opened; Orknux's content policy already refused it, and now the library does too), KaTeX 0.18, DOMPurify 3.5, react-router 7.18.8, vite 8.4 and parse5 8.1. The PDF reader and the math in messages work as before.
 - **Security updates in the desktop app:** Electron 44.13, and newer versions of the tools that build the packages. Update the desktop app or Orknux Client to get the new Electron.
-- **Slack's Home tab left loading:** a view Slack did not take the first time was never sent again, so the tab stayed on Slack's loading state until it was opened again. It is now sent again, and says so where it cannot be loaded. Somebody not linked no longer waits for Slack to be asked their name first, and Slack events are no longer lost when Slack does not answer its ten-minute check of the bot's token.
 - An agent could not push from a box it had opened with a shallow clone (`git_depth`): git answered only "HTTP 403", and the agent went looking for other ways to upload its work.
 - A task's turn that ran past the step timeout was started a second time while the first copy went on, and Stop reached only the second: the task kept working after it read Stopped, and could end as Done over the stop.
 
