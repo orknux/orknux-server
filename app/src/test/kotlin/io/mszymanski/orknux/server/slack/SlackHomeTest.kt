@@ -49,6 +49,12 @@ class SlackHomeTest(
     private var workspaceId = 0L
     private var connectionId = 0L
 
+    /**
+     * This test's own bot token. Connecting a client redraws Home on another thread, and a redraw the test before
+     * left behind reached this test's Slack and was counted as its own.
+     */
+    private val botToken = "xoxb-not-a-real-token-" + System.nanoTime()
+
     @BeforeEach
     fun arrange() {
         api = HttpServer.create(InetSocketAddress(InetAddress.getLoopbackAddress(), 0), 0)
@@ -57,7 +63,7 @@ class SlackHomeTest(
             val body = exchange.requestBody.readBytes().toString(StandardCharsets.UTF_8)
             val answer = when (method) {
                 "views.publish" -> {
-                    published += form(body)
+                    if (exchange.requestHeaders.getFirst("Authorization") == "Bearer $botToken") published += form(body)
                     """{"ok":true,"view":{"id":"V0HOME"}}"""
                 }
                 "users.info" -> """{"ok":true,"user":{"id":"U0ADA0001","name":"ada","real_name":"Ada Lovelace","profile":{"display_name":"ada"}}}"""
@@ -75,7 +81,7 @@ class SlackHomeTest(
 
         workspaceId = requireNotNull(workspaces.save(Workspace(name = "slack-home-" + System.nanoTime())).id)
         connectionId = graphQlTester.document(
-            """mutation { createWorkspaceConnection(input: { workspaceId: $workspaceId, name: "Bot", type: SLACK, secret: "xoxb-not-a-real-token" }) { id } }""",
+            """mutation { createWorkspaceConnection(input: { workspaceId: $workspaceId, name: "Bot", type: SLACK, secret: "$botToken" }) { id } }""",
         ).execute().path("createWorkspaceConnection.id").entity(Long::class.java).get()
     }
 
@@ -234,7 +240,7 @@ class SlackHomeTest(
             val body = exchange.requestBody.readBytes().toString(StandardCharsets.UTF_8)
             val (status, answer) = when (method) {
                 "views.publish" -> {
-                    published += form(body)
+                    if (exchange.requestHeaders.getFirst("Authorization") == "Bearer $botToken") published += form(body)
                     left.poll() ?: (200 to """{"ok":true}""")
                 }
                 "users.info" -> {
