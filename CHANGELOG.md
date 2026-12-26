@@ -15,7 +15,7 @@ released together, under one version, and a reader who has to hold two
 changelogs side by side to work out what a release contains is a reader we
 have failed.
 
-## Unreleased
+## 1.8.4
 
 ### ✨ Added
 
@@ -33,6 +33,7 @@ have failed.
 
 ### 🐛 Fixed
 
+- Changing an agent's settings in the middle of a chat sometimes made the model read the whole conversation again, a minute or more in a long chat on a local server. The change is now only told to it.
 - A dictated message is running text again, where a whisper.cpp server had put every sentence on a line of its own, one space too far right.
 - The **Notifications** tab beside *Chats* is about chats and channels only: its number, its list and *Mark all as read* leave issues and tasks to the bell at the top. The number and the list also agree now; the list left out unread ones older than the newest fifty, and reading one drew all of them as read.
 - An agent in a channel posted its answer twice when it had already said it in the same turn.
