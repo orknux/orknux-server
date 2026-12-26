@@ -645,6 +645,8 @@ class ChatService(
                     head += thoughtsPlaced(head.subList(since, head.size), reached)
                     since = head.size
                 }
+                /* An answer finished as something arrived: the thread's next answer opens with it, so it is not drawn twice. #161. */
+                line.role == AGENT_ROLE && toldIn(thread.drop(turn).firstOrNull { it.role == AGENT_ROLE }, line) -> Unit
                 /* A line only the session holds - an aside between calls - takes its time from there, or it is drawn with none. */
                 else -> head += ChatMessage(role = line.role, content = line.content, actor = line.actor, at = sentAtOf(line))
             }
@@ -761,7 +763,16 @@ class ChatService(
     private fun same(message: ChatMessage, line: RememberedTurn) =
         message.role == line.role &&
             (message.content == line.content ||
+                // An answer kept with the ones it was finished after: the session holds each on a line of its own. See [AgentConversation.answer].
+                (line.role == AGENT_ROLE && line.content.isNotBlank() && message.content.endsWith("\n\n" + line.content.trim())) ||
                 (line.role == USER_ROLE && message.content == io.mszymanski.orknux.server.attachment.ChatAttachmentShelf.personsPart(line.content)))
+
+    /** Whether [answer] holds [line] before its last part, as an answer finished when something arrived is kept. */
+    private fun toldIn(answer: ChatMessage?, line: RememberedTurn): Boolean {
+        val said = line.content.trim()
+        return answer != null && said.isNotEmpty() &&
+            (answer.content.startsWith(said + "\n\n") || answer.content.contains("\n\n" + said + "\n\n"))
+    }
 
     /**
      * Opens a chat, optionally continuing an LLM session.

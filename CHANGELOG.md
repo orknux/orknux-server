@@ -38,6 +38,7 @@ have failed.
 - **Ctrl+Z works after picking a mention:** a name, a command or a skill picked from a list emptied the box's undo history, so nothing typed before it could be taken back either.
 - Two issues filed in one workspace at the same moment could take the same number, and one of them failed.
 - At the foot of an agent's settings, the menu beside them slid out of view, with its search and first entries.
+- An answer the agent finished just as you accepted a tool request, or as something else arrived, is shown in the chat and read aloud in voice mode. Only what it said next was.
 
 ## 1.8.4
 
