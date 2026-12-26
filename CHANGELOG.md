@@ -24,7 +24,6 @@ have failed.
 - **Sprints in queries and for agents:** boards and automations understand `sprint = "1.8.4"`, `sprint = activeSprints()` and `sprint is EMPTY`. Agents see each project's sprints and can file into one or move an issue; only people make, start and close them.
 - **A shortcut for the microphone:** `Alt`+`R` starts and stops dictating into the message box you are typing in, in a chat, a channel or a thread. Choose another under Preferences.
 - **Who has seen the replies in a thread:** the last reply each member has read shows an eye, as a channel's own messages do. It is on in every channel, and any member can switch it off in the channel's members list; until now nobody could see which threads you had opened. An agent has seen a thread only where it was asked there.
-
 - **Advisors:** an agent can ask other agents for advice while it works. An advisor only answers, with no tools, and the agent still decides. You say when to ask each one, whether it sees the conversation, and whether the agent must ask before finishing a task or before opening a pull request. Find them on the agent's settings page.
 
 ### 🔧 Changed
@@ -35,6 +34,7 @@ have failed.
 
 - **Ctrl+Z works after picking a mention:** a name, a command or a skill picked from a list emptied the box's undo history, so nothing typed before it could be taken back either.
 - Two issues filed in one workspace at the same moment could take the same number, and one of them failed.
+- At the foot of an agent's settings, the menu beside them slid out of view, with its search and first entries.
 
 ## 1.8.4
 
