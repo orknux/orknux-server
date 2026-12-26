@@ -1,0 +1,72 @@
+# Sprints: a project's issues are listed under one, and an issue in none is in the
+# project's backlog. An issue is put in one with IssueInput.sprintId.
+
+extend type Query {
+    "A project's sprints: active ones first, then planned, then closed with the latest first."
+    issueSprints(projectId: ID!): [IssueSprint!]!
+}
+
+extend type Mutation {
+    "A new sprint, planned. Its name is its own among the project's open sprints."
+    createIssueSprint(projectId: ID!, input: IssueSprintInput!): IssueSprint!
+    "Changes its name, goal or dates; absent leaves a field alone, empty clears it."
+    updateIssueSprint(id: ID!, input: IssueSprintInput!): IssueSprint!
+    "Starts a planned sprint, or opens a closed one again. Several may be active."
+    startIssueSprint(id: ID!): IssueSprint!
+    "Closes it. moveTo, another open sprint of the project, is required with MOVE and ignored otherwise."
+    closeIssueSprint(id: ID!, unfinished: UnfinishedIssues!, moveTo: ID): IssueSprint!
+    "Deletes it; its issues go to the backlog."
+    deleteIssueSprint(id: ID!): Boolean!
+}
+
+enum IssueSprintState {
+    PLANNED
+    ACTIVE
+    CLOSED
+}
+
+"What becomes of a closing sprint's unfinished issues - those whose status does not count as closed."
+enum UnfinishedIssues {
+    "Into another open sprint."
+    MOVE
+    "Into no sprint."
+    BACKLOG
+    "Left in the closed sprint."
+    KEEP
+}
+
+type IssueSprint {
+    id: ID!
+    projectId: ID!
+    name: String!
+    goal: String
+    "ISO-8601 date. Shown only: nothing starts or closes by itself."
+    startsOn: String
+    "ISO-8601 date."
+    endsOn: String
+    state: IssueSprintState!
+    issues: Int!
+    "How many of them are in a status that counts as closed."
+    closedIssues: Int!
+    createdBy: String!
+    "ISO-8601 offset date-time."
+    createdAt: String!
+    startedAt: String
+    closedAt: String
+}
+
+"A sprint as an issue carries it."
+type IssueSprintRef {
+    id: ID!
+    name: String!
+    state: IssueSprintState!
+}
+
+input IssueSprintInput {
+    "Required when creating."
+    name: String
+    goal: String
+    "ISO-8601 date, 2026-12-31."
+    startsOn: String
+    endsOn: String
+}

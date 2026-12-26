@@ -138,6 +138,8 @@ class TaskWorker(
             blockedTools = agent?.blockedTools?.toMutableList() ?: mutableListOf(),
             connections = agent?.connections?.toMutableList() ?: mutableListOf(),
             agents = agent?.agents?.toMutableList() ?: mutableListOf(),
+            advisors = agent?.advisors?.toMutableList() ?: mutableListOf(),
+            maxAdvisorQuestions = agent?.maxAdvisorQuestions ?: 3,
             icon = agent?.icon,
             // The task's own turn, which asks through task_request_permission; see Agent.workingOnTask.
             workingOnTask = task.id,

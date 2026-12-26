@@ -380,7 +380,16 @@ class ChatAPI(
     fun chooseChatClaudeCode(@Argument id: Long): ChatSessionView {
         val session = chats.session(id) ?: throw ChatSessionNotFoundException(id)
         requireOwn(session)
-        return describe(chats.chooseClaudeCode(id))
+        return describe(chats.chooseOwn(id, io.mszymanski.orknux.server.claude.OwnAssistant.CLAUDE))
+    }
+
+    /** Hands the chat to the person's own Codex ("My GPT"), reached through the Orknux bridge on their computer; see [io.mszymanski.orknux.server.claude.CodexChats]. */
+    @MutationMapping
+    @Transactional
+    fun chooseChatCodex(@Argument id: Long): ChatSessionView {
+        val session = chats.session(id) ?: throw ChatSessionNotFoundException(id)
+        requireOwn(session)
+        return describe(chats.chooseOwn(id, io.mszymanski.orknux.server.claude.OwnAssistant.CODEX))
     }
 
     @MutationMapping
@@ -692,7 +701,7 @@ data class ChatSessionView(
     val reasoningEffort: String? = null,
     /** How the agent works here; see [ChatMode]. Issue #653. */
     val mode: ChatMode = ChatMode.DEFAULT,
-    /** CLAUDE_CODE for "My Claude Code", null for a chat a model or an agent answers. */
+    /** CLAUDE_CODE for "My Claude Code", CODEX for "My GPT", null for a chat a model or an agent answers. */
     val answeredBy: String? = null,
 )
 

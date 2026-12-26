@@ -132,6 +132,10 @@ class Issue(
     @Column(name = "project_id")
     var projectId: Long? = null,
 
+    /** The sprint of its project it is in, or null for the project's backlog; see [IssueSprints]. */
+    @Column(name = "sprint_id")
+    var sprintId: Long? = null,
+
     /** The username that filed it, kept as a name so it survives them. */
     @Column(nullable = false, length = 120)
     val reporter: String,
@@ -256,6 +260,11 @@ interface IssueRepository : JpaRepository<Issue, Long>, JpaSpecificationExecutor
     /** The highest number used here, so the next one follows it. */
     @Query("select coalesce(max(i.number), 0) from Issue i where i.workspaceId = :workspaceId")
     fun lastNumber(workspaceId: Long): Int
+
+    /** The workspace, held until the transaction ends, so that one filing at a time reads [lastNumber]. See [nextNumber]. */
+    @org.springframework.data.jpa.repository.Lock(jakarta.persistence.LockModeType.PESSIMISTIC_WRITE)
+    @Query("select w from Workspace w where w.id = :workspaceId")
+    fun holdNumbersOf(workspaceId: Long): io.mszymanski.orknux.server.workspace.Workspace?
 
     /**
      * The list, filtered the way the page asks.
@@ -386,6 +395,17 @@ interface IssueRepository : JpaRepository<Issue, Long>, JpaSpecificationExecutor
 }
 
 /**
+ * The number the next issue of a workspace gets, inside the transaction that saves it.
+ *
+ * Read under a lock on the workspace: two issues filed at the same moment both read
+ * the same highest number otherwise, and the unique index refuses the second.
+ */
+fun IssueRepository.nextNumber(workspaceId: Long): Int {
+    holdNumbersOf(workspaceId)
+    return lastNumber(workspaceId) + 1
+}
+
+/**
  * What a caller wants of the type: one of them, none of them, or never mind.
  *
  * Spelled out rather than left to a nullable id, because untyped is a state
@@ -403,6 +423,17 @@ data object Untyped : IssueTypeWanted
 
 /** Only the issues carrying this one. */
 data class OfType(val id: Long) : IssueTypeWanted
+
+/** Which sprint a list of issues is narrowed to. */
+sealed interface SprintWanted
+
+/** Only the issues in no sprint. */
+data object Backlog : SprintWanted
+
+/** Only the issues in one of these; none of them matches nothing. */
+data class InSprint(val ids: Collection<Long>) : SprintWanted {
+    constructor(id: Long) : this(listOf(id))
+}
 
 /**
  * The tracker filtered the way somebody asks for it, as one query.
@@ -449,6 +480,10 @@ fun issueFilter(
     type: IssueTypeWanted = AnyType,
     /** Only the issues in one of these projects, by id; null is every project, empty matches nothing. */
     projects: Collection<Long>? = null,
+    /** Only what is in this sprint, or in none; null is no filter. */
+    sprint: SprintWanted? = null,
+    /** Only the issues whose status is not one of these: the workspace's closed ones, where only unfinished work is wanted. */
+    withoutStatuses: Collection<String> = emptyList(),
 ): Specification<Issue> = Specification { root, query, builder ->
     val predicates = mutableListOf(builder.equal(root.get<Long>("workspaceId"), workspaceId))
 
@@ -456,7 +491,14 @@ fun issueFilter(
         predicates += if (held.isEmpty()) builder.disjunction() else root.get<Long>("projectId").`in`(held)
     }
 
+    when (sprint) {
+        null -> Unit
+        Backlog -> predicates += builder.isNull(root.get<Long>("sprintId"))
+        is InSprint -> predicates += if (sprint.ids.isEmpty()) builder.disjunction() else root.get<Long>("sprintId").`in`(sprint.ids)
+    }
+
     status?.let { predicates += builder.equal(root.get<String>("status"), it) }
+    if (withoutStatuses.isNotEmpty()) predicates += builder.not(root.get<String>("status").`in`(withoutStatuses))
 
     when (type) {
         AnyType -> Unit

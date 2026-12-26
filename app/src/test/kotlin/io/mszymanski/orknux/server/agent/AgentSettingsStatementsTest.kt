@@ -75,7 +75,10 @@ class AgentSettingsStatementsTest(
         grow(agentId, 27, "then")
         val many = counts(agentId)
 
-        assertThat(many).isEqualTo(few)
+        // By statement and not only by number, so a failure says which one was asked again.
+        val asked = many.mapValues { (page, statements) -> more(statements, few.getValue(page)) }.filterValues { it.isNotEmpty() }
+        assertThat(asked).describedAs("asked more often of thirty than of three").isEmpty()
+        assertThat(many.mapValues { it.value.size }).isEqualTo(few.mapValues { it.value.size })
         // And the answer is the thirty, not a cheaper wrong one.
         val published = graphQlTester.document(dependants(agentId)).execute()
             .path("componentDependants.entries[*].published").entityList(Boolean::class.java).get()
@@ -143,7 +146,7 @@ class AgentSettingsStatementsTest(
         assertThat(seen).noneMatch { it.contains("snapshot") }
     }
 
-    private fun counts(agentId: Long): Map<String, Int> = linkedMapOf(
+    private fun counts(agentId: Long): Map<String, List<String>> = linkedMapOf(
         "dependants" to count(dependants(agentId)),
         "revisions" to count(revisions(agentId)),
         "agents" to count(
@@ -161,8 +164,20 @@ class AgentSettingsStatementsTest(
         repeat(n) { workspaces.save(Workspace(name = "$label workspace $it")) }
     }
 
-    private fun count(document: String): Int =
-        SqlSeen.during { graphQlTester.document(document).execute().path("").hasValue() }.second.size
+    /**
+     * Less the module switches, which are read again every few seconds whatever is asked: that read fell into one
+     * of the two counts now and then, and the build was red over it.
+     */
+    private fun count(document: String): List<String> =
+        SqlSeen.during { graphQlTester.document(document).execute().path("").hasValue() }.second
+            .filterNot { "from installation_setting" in it && ".name like ?" in it }
+
+    /** What [many] holds beyond [few], each as often as it is there too often. A longer list of ids is the same statement. */
+    private fun more(many: List<String>, few: List<String>): List<String> {
+        fun List<String>.tally() = groupingBy { it.replace(IDS, "(?)") }.eachCount()
+        val before = few.tally()
+        return many.tally().filter { (sql, times) -> times > (before[sql] ?: 0) }.map { (sql, times) -> "$times for ${before[sql] ?: 0}: $sql" }
+    }
 
     private fun createAgent(name: String): Long = graphQlTester.document(
         """mutation { createAgent(input: { workspaceId: $workspaceId, name: "$name", type: LLM }) { id } }""",
@@ -219,6 +234,8 @@ class AgentSettingsStatementsTest(
     private fun AgentRepository.findByIdOrNull(id: Long): Agent? = findById(id).orElse(null)
 
     private companion object {
+        val IDS = Regex("\\((\\?,)*\\?\\)")
+
         /** The tables an agent's lists live in. */
         val LISTS = listOf(
             "agent_mcp_server", "agent_memory_catalog", "agent_skill_catalog", "agent_hidden_skill",

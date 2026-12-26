@@ -78,6 +78,12 @@ class IssueQuery private constructor(val where: Node?, val order: List<Pair<Stri
         /** The project id a word names - its key, its name or its id - or null. */
         fun project(word: String): Long? = null
 
+        /** The ids of the sprints a word names: a name may be used in more than one project. Empty where it names none. */
+        fun sprints(word: String): List<Long> = emptyList()
+
+        /** The sprints under way, which `activeSprints()` means. */
+        fun activeSprints(): List<Long> = emptyList()
+
         /** Who a name is, as the kind and id an assignee is stored as; empty where it matches nobody. */
         fun people(name: String): List<Pair<AssigneeKind, String>>
 
@@ -152,6 +158,27 @@ class IssueQuery private constructor(val where: Node?, val order: List<Pair<Stri
                 equality { word ->
                     val id = scope.project(word) ?: refuse("There is no project \"$word\" here")
                     builder.equal(root.get<Long>("projectId"), id)
+                }
+            }
+            "sprint" -> when {
+                // In no sprint is the backlog, as a page calls it.
+                emptiness -> nullity(op, root.get<Long>("sprintId"), builder, clause)
+                else -> {
+                    val ids = clause.values.flatMap { value ->
+                        when (value) {
+                            is Call -> if (value.name.equals("activeSprints", true)) scope.activeSprints() else refuse("${value.name}() is not a sprint")
+                            is Text -> scope.sprints(value.text).ifEmpty { refuse("There is no sprint \"${value.text}\" here") }
+                            Empty -> emptyList()
+                        }
+                    }
+                    val sprint = root.get<Long>("sprintId")
+                    val any = if (ids.isEmpty()) builder.disjunction() else sprint.`in`(ids)
+                    when (op) {
+                        "=", "in" -> any
+                        // Not in that sprint includes in none.
+                        "!=", "not in" -> builder.or(builder.not(any), builder.isNull(sprint))
+                        else -> refuse("sprint takes =, !=, in, not in or is EMPTY, not $op")
+                    }
                 }
             }
             "labels" -> when {
@@ -258,7 +285,7 @@ class IssueQuery private constructor(val where: Node?, val order: List<Pair<Stri
             }
             // Who acted belongs to an automation rule's event; a board has no event to ask.
             "actor" -> refuse("actor is only for an automation's conditions: a board has no event, so nobody acted")
-            else -> refuse("There is no field \"${clause.field}\"; try status, type, project, labels, assignee, reporter, text, number, created or updated")
+            else -> refuse("There is no field \"${clause.field}\"; try status, type, project, sprint, labels, assignee, reporter, text, number, created or updated")
         }
     }
 
@@ -327,7 +354,7 @@ class IssueQuery private constructor(val where: Node?, val order: List<Pair<Stri
     companion object {
         private val RELATIVE = Regex("([+-]?)(\\d+)([mhdwMHDW])")
         private val ALIASES = mapOf("label" to "labels", "priority" to "labels", "by" to "actor", "who" to "actor", "key" to "number", "id" to "number", "issue" to "number", "resolution" to "status")
-        private val FIELDS = setOf("status", "type", "project", "labels", "assignee", "reporter", "text", "title", "description", "number", "created", "updated", "commented", "actor")
+        private val FIELDS = setOf("status", "type", "project", "sprint", "labels", "assignee", "reporter", "text", "title", "description", "number", "created", "updated", "commented", "actor")
 
         /** Parses [text]; blank is every issue, newest first. */
         fun parse(text: String): IssueQuery = Parser(text).query()
@@ -389,7 +416,7 @@ class IssueQuery private constructor(val where: Node?, val order: List<Pair<Stri
                 val field = next() ?: fail("Expected a field, like status or assignee")
                 if (field.quoted) fail("Expected a field, like status or assignee, not \"${field.text}\"")
                 val name = field.text.lowercase().let { ALIASES[it] ?: it }
-                if (name !in FIELDS) fail("There is no field \"${field.text}\"; try status, type, project, labels, assignee, reporter, text, number, created or updated", field.at)
+                if (name !in FIELDS) fail("There is no field \"${field.text}\"; try status, type, project, sprint, labels, assignee, reporter, text, number, created or updated", field.at)
                 val op = operator()
                 // Where the value starts: what a word naming nothing is reported at.
                 val valueAt = peek()?.let { if (it.text == "(") tokens.getOrNull(at + 1)?.at ?: it.at else it.at } ?: text.length

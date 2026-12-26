@@ -38,6 +38,7 @@ class AutomationMatcher(
     private val agents: AgentRepository,
     private val models: ModelService,
     private val projects: IssueProjects,
+    private val sprints: io.mszymanski.orknux.server.issue.IssueSprints,
     private val installation: InstallationSettings,
     private val entities: EntityManager,
 ) {
@@ -71,6 +72,8 @@ class AutomationMatcher(
             override val workspaceId = workspaceId
             override val projectId = project.id
             override fun project(word: String) = projects.find(workspaceId, word)?.id
+            override fun sprints(word: String) = sprints.named(workspaceId, word)
+            override fun activeSprints() = sprints.active(workspaceId)
             override val zone: ZoneId = installation.workingZone()
             override val now: OffsetDateTime = OffsetDateTime.now()
             override fun status(word: String) =

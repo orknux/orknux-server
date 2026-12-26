@@ -1590,6 +1590,9 @@ class AgentRunTools(
         mcpServers = agent.mcpServers.toMutableList(),
         // The whole of the rule: nothing to ask, so nothing further to reach.
         agents = mutableListOf(),
+        // An opinion is not a chain: an advisor has none of its own, so an asked agent keeps its advisors.
+        advisors = agent.advisors.toMutableList(),
+        maxAdvisorQuestions = agent.maxAdvisorQuestions,
     )
 
     private fun refusal(said: String): String = mapper.writeValueAsString(mapOf("error" to said))

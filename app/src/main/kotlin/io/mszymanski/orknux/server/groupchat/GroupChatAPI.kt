@@ -174,6 +174,10 @@ class GroupChatAPI(
         return chats.reads(group)
     }
 
+    /** Who has read the threads of a channel, and how far; empty where the channel does not show it. */
+    @QueryMapping
+    fun groupChatThreadSeen(@Argument id: Long): List<GroupChatThreadSeenView> = chats.threadReceipts(chats.requireMember(id))
+
     /** How far the caller has read each thread of a channel: what says which replies are new to them. */
     @QueryMapping
     fun groupChatThreadReads(@Argument id: Long): GroupChatThreadReadsView {
@@ -271,6 +275,23 @@ class GroupChatAPI(
             audit.record(
                 group.workspaceId, WorkspaceAuditCategory.CHAT,
                 "A reply to an agent in group chat ${group.title} now ${if (on) "asks it to answer" else "wakes nobody without an @mention"}",
+            )
+            hub.post(id, "members", mapOf<String, Any>())
+        }
+        return describe(group)
+    }
+
+    /** Whether the threads of a channel show who has seen their replies. On by default; any member may change it. */
+    @MutationMapping
+    @Transactional
+    fun setGroupChatThreadReceipts(@Argument id: Long, @Argument on: Boolean): GroupChatView {
+        val group = chats.requireMember(id)
+        if (group.direct) throw DirectChatPeopleFixedException()
+        if (group.threadReceipts != on) {
+            chats.setThreadReceipts(group, on)
+            audit.record(
+                group.workspaceId, WorkspaceAuditCategory.CHAT,
+                "Threads in group chat ${group.title} ${if (on) "now show" else "no longer show"} who has seen their replies",
             )
             hub.post(id, "members", mapOf<String, Any>())
         }
@@ -514,6 +535,7 @@ class GroupChatAPI(
             direct = group.direct,
             groupMentionsAskAgents = group.groupMentionsAskAgents,
             repliesWakeAgents = group.repliesWakeAgents,
+            threadReceipts = group.threadReceipts,
             groupMentions = if (group.direct) emptyList() else GroupMention.entries.map { mention ->
                 val reach = chats.reachOf(group, mention, me, null)
                 GroupChatGroupMentionView(mention, reach.count { it.username != null }, reach.count { it.agentId != null })
@@ -552,6 +574,8 @@ data class GroupChatView(
     val groupMentionsAskAgents: Boolean = false,
     /** Whether a reply to an agent's message asks it to answer, as an @mention does. */
     val repliesWakeAgents: Boolean = true,
+    /** Whether its threads show who has seen their replies. */
+    val threadReceipts: Boolean = true,
     /** What @all and @online reach for the caller now; empty for a direct conversation, which has no group. */
     val groupMentions: List<GroupChatGroupMentionView> = emptyList(),
     /** Whether the tracker posts its lines here. */
@@ -572,6 +596,18 @@ data class GroupChatMemberView(
 data class GroupChatThreadReadsView(val from: Int, val threads: List<GroupChatThreadReadView>)
 
 data class GroupChatThreadReadView(val parentIndex: Int, val index: Int)
+
+/** How far one member has read one thread, and when; also what the `thread_seen` frame carries to a channel that shows it. */
+data class GroupChatThreadSeenView(
+    val parentIndex: Int,
+    val memberId: String,
+    val kind: GroupChatMemberKind,
+    val username: String?,
+    val agentId: String?,
+    val name: String,
+    val index: Int,
+    val at: String?,
+)
 
 /** What the `thread_read` frame carries, to [username]'s own pages. */
 data class GroupChatThreadReadFrame(val username: String, val parentIndex: Int, val index: Int)

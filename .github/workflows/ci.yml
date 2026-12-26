@@ -898,6 +898,16 @@ jobs:
 
       - run: npm ci --no-fund --no-audit
 
+      # The app's own tests, and My GPT's bridge against the real Codex, whose
+      # model is a script here: no account is used.
+      - name: Test the app and My GPT's bridge
+        env:
+          ORKNUX_CODEX_REQUIRED: ${{ runner.os == 'Linux' && 'true' || 'false' }}
+        run: |
+          if [ "$RUNNER_OS" = Linux ]; then npm install --global @openai/codex@0.179.0; fi
+          npm test
+          (cd ../orknux-codex && npm test)
+
       # Signed where a certificate is configured. Without one the installer
       # still works, and Windows SmartScreen warns on every install until it is.
       - name: Package

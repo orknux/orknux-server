@@ -704,6 +704,14 @@ class ComponentExporter(
             held.agents.distinct()
                 .mapNotNull { id -> agents.findByIdOrNull(id)?.takeIf { it.workspaceId == workspaceId && !it.temporary }?.name }
                 .forEach { agentRefs.add(it) }
+            // Its advisors by name too, with their terms; one that is gone is not carried.
+            val advisors = putArray("advisorRefs")
+            held.advisors.forEach { one ->
+                val advisor = agents.findByIdOrNull(one.advisorId)?.takeIf { it.workspaceId == workspaceId && !it.temporary } ?: return@forEach
+                advisors.addObject().put("agent", advisor.name).put("whenToAsk", one.whenToAsk)
+                    .put("seesConversation", one.seesConversation).put("mustAsk", one.mustAsk.name)
+            }
+            put("maxAdvisorQuestions", held.maxAdvisorQuestions)
             // What it must always carry and which skills it keeps out of sight, by name.
             val requiredTools = putArray("requiredTools")
             held.requiredTools.forEach { requiredTools.add(it) }

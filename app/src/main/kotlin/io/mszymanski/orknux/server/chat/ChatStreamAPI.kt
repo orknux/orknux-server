@@ -68,7 +68,8 @@ data class ChatStreamRequest @JsonCreator constructor(
 @RestController
 class ChatStreamAPI(
     /** "My Claude Code": a chat the person's own Claude Code answers, through the channel plugin. */
-    private val claudeCode: io.mszymanski.orknux.server.claude.ClaudeCodeChats,
+    /** The assistants of the person's own a chat may be answered by: their Claude Code, their Codex. */
+    private val own: io.mszymanski.orknux.server.claude.OwnAssistants,
     private val chats: ChatService,
     /** Only to cost an answer: the prices are the model's. */
     private val models: ModelService,
@@ -131,8 +132,9 @@ class ChatStreamAPI(
         requireOwn(session)
         shell?.takeIf { it.isNotBlank() }?.let { deviceLinks.claim(session.userId, io.mszymanski.orknux.server.device.DeviceKind.SHELL, id.toString(), it) }
 
-        // Answered by the person's own Claude Code: text in, text out, and no model of ours asked.
-        if (claudeCode.isClaudeCode(session)) {
+        // Answered by the person's own Claude Code or Codex: text in, text out, and no model of ours asked.
+        val assistant = own.of(session)
+        if (assistant != null) {
             /*
              * Files go as download links the plugin fetches with its own credential - only to a plugin that says it
              * does, and refused before anything is written to one that does not, so they stay in the composer. To a
@@ -142,10 +144,10 @@ class ChatStreamAPI(
             val files = if (request.attachmentIds.isEmpty()) {
                 emptyList()
             } else {
-                if (claudeCode.connected(session.userId) && !claudeCode.takesFiles(session.userId)) throw ChatClaudeCodeFilesException()
+                if (assistant.connected(session.userId) && !assistant.takesFiles(session.userId)) throw ChatClaudeCodeFilesException()
                 attachments.claimable(session, request.attachmentIds).onEach { settings.requireUploadable(it.filename, it.sizeBytes) }
             }
-            return claudeCodeAnswering(id, request.text, response, session, files)
+            return ownAnswering(assistant, id, request.text, response, session, files)
         }
 
         // A video the model may not be sent is refused before anything is claimed or written.
@@ -204,7 +206,8 @@ class ChatStreamAPI(
      * [ChatGeneration], as a model's turn is, so Stop stops the wait and a page
      * that comes back while it waits sees it arrive.
      */
-    private fun claudeCodeAnswering(
+    private fun ownAnswering(
+        assistant: io.mszymanski.orknux.server.claude.OwnAssistantChats,
         id: Long,
         text: String,
         response: HttpServletResponse,
@@ -215,12 +218,13 @@ class ChatStreamAPI(
         response.setHeader("X-Accel-Buffering", "no")
         // One turn at a time here too: a second message while Claude Code is still answering the first is refused before it is written.
         if (generations.answering(id)) throw ChatAnsweringException()
-        val started = claudeCode.inOrder(id) { chats.beginClaudeCode(id, text, files.mapNotNull { it.id }) }
-        return claudeCodeStream(id, started, text, response, session, files)
+        val started = assistant.inOrder(id) { chats.beginOwn(id, text, files.mapNotNull { it.id }) }
+        return ownStream(assistant, id, started, text, response, session, files)
     }
 
     /** Claude Code's answer, relayed as a model's is: the half a send and an "ask again" share. */
-    private fun claudeCodeStream(
+    private fun ownStream(
+        assistant: io.mszymanski.orknux.server.claude.OwnAssistantChats,
         id: Long,
         started: ChatSession,
         text: String,
@@ -239,19 +243,19 @@ class ChatStreamAPI(
                 return@StreamingResponseBody
             }
             (response as? McpChatResponse)?.claimed()
-            val worker = Thread.ofPlatform().name("chat-$id-claude-code").daemon().start {
+            val worker = Thread.ofPlatform().name("chat-$id-own-assistant").daemon().start {
                 SecurityContextHolder.setContext(asker)
                 val begun = System.currentTimeMillis()
                 try {
                     if (started.title != session.title) generation.post("titled", mapOf("title" to started.title))
-                    val answer = claudeCode.ask(started, text, generation.hangup, files)
+                    val answer = assistant.ask(started, text, generation.hangup, files)
                     // Never beside a reply or a message written into the thread at the same moment; see ClaudeCodeChats.inOrder.
-                    claudeCode.inOrder(id) { chats.finishSend(id, answer) }
+                    assistant.inOrder(id) { chats.finishSend(id, answer) }
                     generation.post("chunk", mapOf("text" to answer))
                     generation.post("answered", mapOf<String, Any>())
                     generation.post("done", mapOf("millis" to System.currentTimeMillis() - begun))
                 } catch (failure: Throwable) {
-                    log.warn("Chat {} could not reach Claude Code", id, failure)
+                    log.warn("Chat {} could not reach {}", id, assistant.assistant.program, failure)
                     runCatching { generation.post("error", mapOf("reason" to (failure.message ?: failure.javaClass.simpleName))) }
                 } finally {
                     generations.release(id, generation)
@@ -259,7 +263,7 @@ class ChatStreamAPI(
                 }
             }
             relay(stream, generation) {}
-            if (!worker.isAlive) log.debug("Chat {} heard from Claude Code before its reader left", id)
+            if (!worker.isAlive) log.debug("Chat {} heard from {} before its reader left", id, assistant.assistant.program)
         }
     }
 
@@ -276,15 +280,16 @@ class ChatStreamAPI(
         // A question still being answered is not one to answer twice at once.
         if (generations.answering(id)) throw ChatNothingToRegenerateException("This chat is answering already; wait for it, or stop it first")
 
-        // A chat answered by the person's own Claude Code asks it again, not a model.
-        if (claudeCode.isClaudeCode(session)) {
+        // A chat answered by the person's own assistant asks it again, not a model.
+        val assistant = own.of(session)
+        if (assistant != null) {
             response.setHeader("Cache-Control", "no-cache, no-transform")
             response.setHeader("X-Accel-Buffering", "no")
             // What came with the question goes again with it, and is refused, as a send is, to a plugin that takes no files.
             val files = chats.filesOfLastQuestion(id)
-            if (files.isNotEmpty() && claudeCode.connected(session.userId) && !claudeCode.takesFiles(session.userId)) throw ChatClaudeCodeFilesException()
-            val (started, question) = claudeCode.inOrder(id) { chats.beginClaudeCodeAgain(id) }
-            return claudeCodeStream(id, started, question, response, session, files)
+            if (files.isNotEmpty() && assistant.connected(session.userId) && !assistant.takesFiles(session.userId)) throw ChatClaudeCodeFilesException()
+            val (started, question) = assistant.inOrder(id) { chats.beginOwnAgain(id) }
+            return ownStream(assistant, id, started, question, response, session, files)
         }
         return answering(id, { chats.beginRegenerate(id) }, said = null, response = response, session = session, voice = voice) {
             chats.abandonRegenerate(id)
@@ -811,7 +816,7 @@ class ChatStreamAPI(
         val session = chats.session(id) ?: throw ChatSessionNotFoundException(id)
         // Claude Code's stream normally refuses a busy turn. Its page's
         // mid-turn send instead relays directly to that person's plugin.
-        if (claudeCode.isClaudeCode(session) && generations.answering(id) && chatApiPostDuringTurn(id, text, session)) {
+        if (own.of(session) != null && generations.answering(id) && chatApiPostDuringTurn(id, text, session)) {
             ready.complete(null)
             return ready
         }

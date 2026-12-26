@@ -36,6 +36,7 @@ import tools.jackson.databind.ObjectMapper
 @Service
 class ProjectBoardTools(
     private val projects: IssueProjects,
+    private val sprints: io.mszymanski.orknux.server.issue.IssueSprints,
     private val boards: IssueBoardRepository,
     private val issues: IssueRepository,
     private val statuses: IssueStatusCatalogue,
@@ -55,7 +56,7 @@ class ProjectBoardTools(
             ToolSpec(
                 name = PROJECTS,
                 description = "The projects this workspace's issues and boards belong to: key, name, description, how many issues " +
-                    "and boards each holds, and whether it is archived. A project's key is shown beside an issue's number (ORK #28).",
+                    "and boards each holds, whether it is archived, and its open sprints. A project's key is shown beside an issue's number (ORK #28).",
                 parameters = listOf(ToolParameterSpec("include_archived", "true to list archived projects too; false by default.", required = false)),
             ),
         )
@@ -196,6 +197,16 @@ class ProjectBoardTools(
                         "archived" to it.archived,
                         "issues" to (carried[it.id] ?: 0L),
                         "boards" to projects.boardCount(requireNotNull(it.id)),
+                        "sprints" to sprints.of(requireNotNull(it.id)).filter { sprint -> sprint.state != io.mszymanski.orknux.server.issue.IssueSprintState.CLOSED }.map { sprint ->
+                            mapOf(
+                                "name" to sprint.name,
+                                "state" to sprint.state.name,
+                                "goal" to sprint.goal,
+                                "starts_on" to sprint.startsOn?.toString(),
+                                "ends_on" to sprint.endsOn?.toString(),
+                            )
+                        },
+                        "new_issues_go_to" to (sprints.landing(it)?.let { id -> sprints.inWorkspace(scope.workspaceId, id)?.name } ?: "backlog"),
                     )
                 },
             ),

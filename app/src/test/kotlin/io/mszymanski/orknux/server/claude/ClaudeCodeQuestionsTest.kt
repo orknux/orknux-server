@@ -119,7 +119,7 @@ class ClaudeCodeQuestionsTest(
     private fun chat(owner: String = user): ChatSession {
         val made = chats.save(ChatSession(workspaceId = workspaceId, conversationId = UUID.randomUUID().toString(), title = "Plans", userId = owner))
         answeredIn += requireNotNull(made.id)
-        return service.chooseClaudeCode(requireNotNull(made.id))
+        return service.chooseOwn(requireNotNull(made.id), io.mszymanski.orknux.server.claude.OwnAssistant.CLAUDE)
     }
 
     /**
@@ -275,7 +275,7 @@ class ClaudeCodeQuestionsTest(
             val answer = CompletableFuture.supplyAsync { bridge.ask(chat, "set up the service", Hangup()) }.get(5, TimeUnit.SECONDS)
             assertThat(answer).isEmpty()
             val frames = generation.framesSoFar().map { it.event }
-            assertThat(frames).contains(ClaudeCodeChats.REQUESTED_EVENT, "session")
+            assertThat(frames).contains(OwnAssistantChats.REQUESTED_EVENT, "session")
         } finally {
             generations.release(chatId, generation)
         }
@@ -391,7 +391,7 @@ class ClaudeCodeQuestionsTest(
         val asked = ask(chat)
         val question = requireNotNull(second.get(5, TimeUnit.SECONDS))
         assertThat(question).isNotSameAs(reply)
-        assertThat(question.framesSoFar().map { it.event }).contains("session", ClaudeCodeChats.REQUESTED_EVENT)
+        assertThat(question.framesSoFar().map { it.event }).contains("session", OwnAssistantChats.REQUESTED_EVENT)
         assertThat((question.framesSoFar().first { it.event == "session" }.payload as Map<*, *>)["id"]).isEqualTo(asked.llmSessionId.toString())
     }
 
@@ -412,7 +412,7 @@ class ClaudeCodeQuestionsTest(
         val reply = requireNotNull(generations.awaitWoken(chatId, followed.wokenSeq) { false })
         assertThat(reply.framesSoFar().filter { it.event == "chunk" }.map { (it.payload as Map<*, *>)["text"] }).containsExactly("Question two:")
         val question = requireNotNull(generations.awaitWoken(chatId, reply.wokenSeq) { false })
-        assertThat(question.framesSoFar().map { it.event }).contains(ClaudeCodeChats.REQUESTED_EVENT)
+        assertThat(question.framesSoFar().map { it.event }).contains(OwnAssistantChats.REQUESTED_EVENT)
     }
 
     @Test

@@ -21,6 +21,7 @@ const { Tabs } = require('./tabs');
 const { addressOf, Notices, appUserModelId, tabShowing, pageOf, openOnScreen } = require('./notices');
 const { Opened, filesOf } = require('./opened');
 const { registerOpenWith } = require('./open-with');
+const { MyGpt, library, present } = require('./my-gpt');
 const { classify, linkMenu, shortcut, stepped, tabKeys, windowKeys, DEFAULT_TAB_KEYS, DEFAULT_WINDOW_KEYS } = require('./links');
 const windowState = require('./window-state');
 const { Arrangement, placed, pageToKeep, isGettingIn } = require('./arrangement');
@@ -91,6 +92,8 @@ let remote = null;
 let remoteTooOldForMenu = false;
 /** A newer package of this app, as the Updates page shows it; see package-update.js. */
 let packageUpdate = null;
+/** The person's own Codex on this computer, answering their chats (my-gpt.js); null until the server is known, and where it did not come with this copy. */
+let myGpt = null;
 /** The windows as they were left, for the next start: arrangement.js. */
 const arrangement = new Arrangement(data);
 /** Who is signed in to the interface, or null while nobody is known to be. What is kept is kept for them. */
@@ -351,6 +354,7 @@ async function start() {
     home = remote;
     title = `${APP_NAME} — ${new URL(remote).host}`;
     keepSignedIn(session.defaultSession, remote);
+    startMyGpt();
     const left = await leftBefore();
     if (left !== null) reopen(left, null);
     else createWindow(chatsWaiting.length > 0 ? chatAddress(remote, chatsWaiting.shift()) : remote);
@@ -415,6 +419,7 @@ async function start() {
     });
   }
   home = url;
+  startMyGpt();
   registerOpenWith({ client: false, log, packaged: app.isPackaged });
   const left = await leftBefore();
   if (left !== null && first() !== null) {
@@ -701,6 +706,23 @@ function wire(tab, tabs) {
   contents.ipc.on('desktop:package-update-install', () => {
     if (fromUs()) packageUpdate?.install();
   });
+  // My GPT, for Preferences: each answers the state after it, and a refusal reaches the page as the error it is.
+  contents.ipc.on('desktop:has-my-gpt', (event) => {
+    event.returnValue = fromUs() && myGpt !== null;
+  });
+  contents.ipc.handle('desktop:my-gpt', (_event, what, given) => {
+    if (!fromUs() || myGpt === null) return null;
+    switch (what) {
+      case 'state': return myGpt.look();
+      case 'connect': return myGpt.connect(given);
+      case 'disconnect': return myGpt.disconnect();
+      case 'choose-folder': return myGpt.chooseFolder();
+      case 'sign-in': return myGpt.signIn();
+      case 'sign-out': return myGpt.signOut();
+      case 'set': return myGpt.set(given);
+      default: return null;
+    }
+  });
   /*
    * Something new for the person, which the interface found and this says - in
    * the system's own notifications, once, and never for the page in front of
@@ -738,6 +760,47 @@ function wire(tab, tabs) {
   };
   contents.on('did-finish-load', remember);
   contents.on('did-navigate-in-page', remember);
+}
+
+/** My GPT's bridge, on the server this app shows, going on where the last start left it. */
+function startMyGpt() {
+  const from = library(app.isPackaged, process.resourcesPath);
+  if (myGpt !== null || !present(from)) return;
+  try {
+    myGpt = new MyGpt({
+      from,
+      dir: path.join(data, 'my-gpt'),
+      server: () => (home === null ? null : home.replace(/\/+$/, '')),
+      askFolder: askMyGptFolder,
+      browse: (url) => shell.openExternal(url),
+      // Electron's own: the proxy and the certificates this machine trusts, as the windows have. Without the window's session.
+      fetch: (url, options) => net.fetch(String(url), { ...options, credentials: 'omit' }),
+      log: (line) => log.note(`my gpt: ${line}`),
+    });
+  } catch (failure) {
+    log.note(`My GPT is not available: ${failure.message}`);
+    return;
+  }
+  myGpt.on('state', (state) => {
+    for (const tabs of windows.values()) for (const tab of tabs.list) if (!tab.contents.isDestroyed()) tab.contents.send('desktop:my-gpt-state', state);
+  });
+  myGpt.resume();
+}
+
+/** The folder Codex is to work in, asked in the app's own words: a page cannot answer for the person. */
+async function askMyGptFolder(server) {
+  const { response } = await dialog.showMessageBox(current(), {
+    type: 'question',
+    title: APP_NAME,
+    message: 'Let Codex on this computer answer your chats?',
+    detail: `Messages you send to My GPT on ${new URL(server).host} go to the Codex installed here, signed in as you. Choose the folder it may work in.`,
+    buttons: ['Choose folder…', 'Cancel'],
+    defaultId: 0,
+    cancelId: 1,
+  });
+  if (response !== 0) return null;
+  const chosen = await dialog.showOpenDialog(current(), { title: 'The folder Codex works in', properties: ['openDirectory', 'createDirectory'] });
+  return chosen.canceled ? null : chosen.filePaths[0] ?? null;
 }
 
 /**
@@ -1246,6 +1309,16 @@ function quit() {
 app.on('before-quit', (event) => {
   keepWindowsForGood();
   quitting = true;
+  // Its card in a chat is closed and Orknux told, but a server that has gone away does not hold the app open.
+  if (myGpt !== null) {
+    event.preventDefault();
+    const leaving = myGpt;
+    myGpt = null;
+    Promise.race([leaving.stop(), new Promise((resolve) => { setTimeout(resolve, 3_000); })])
+      .catch(() => undefined)
+      .finally(() => app.quit());
+    return;
+  }
   if (isClient && remote !== null && !cookiesFlushed) {
     event.preventDefault();
     cookiesFlushed = true;

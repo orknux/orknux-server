@@ -25,6 +25,7 @@ class IssueProjectAPI(
     private val service: IssueProjects,
     private val boards: IssueBoardRepository,
     private val issues: IssueRepository,
+    private val sprints: IssueSprints,
     private val access: WorkspaceAccess,
     private val audit: WorkspaceAuditRecorder,
 ) {
@@ -70,7 +71,15 @@ class IssueProjectAPI(
     @Transactional
     fun updateIssueProject(@Argument id: Long, @Argument input: IssueProjectInput): IssueProjectView {
         val held = projects.findByIdOrNull(id)?.takeIf { access.canSee(it.workspaceId) } ?: throw IssueProjectNotFoundException(id)
-        service.change(held, input.name, input.key, input.description, input.color, input.icon) { audit.record(held.workspaceId, WorkspaceAuditCategory.WORKSPACE, it) }
+        val said: (String) -> Unit = { audit.record(held.workspaceId, WorkspaceAuditCategory.WORKSPACE, it) }
+        input.newIssuesSprintId?.let { asked ->
+            val sprint = asked.trim().ifEmpty { null }?.let { sprints.forFiling(held, it.toLongOrNull() ?: throw IssueSprintNotFoundException(0)) }
+            if (sprint?.id != held.newIssuesSprintId) {
+                held.newIssuesSprintId = sprint?.id
+                said("New issues of project ${held.key} go to ${sprint?.let { "sprint ${it.name}" } ?: "the backlog"}")
+            }
+        }
+        service.change(held, input.name, input.key, input.description, input.color, input.icon, said)
         return describe(held, issues.countByProjectId(id))
     }
 
@@ -103,6 +112,7 @@ class IssueProjectAPI(
         archived = project.archived,
         issues = carried.toInt(),
         boards = boards.countByProjectId(requireNotNull(project.id)).toInt(),
+        newIssuesSprintId = sprints.landing(project),
         createdBy = project.createdBy,
         createdAt = project.createdAt.toString(),
     )
@@ -121,6 +131,7 @@ data class IssueProjectView(
     val archived: Boolean,
     val issues: Int,
     val boards: Int,
+    val newIssuesSprintId: Long?,
     val createdBy: String,
     val createdAt: String,
 )
@@ -141,4 +152,6 @@ data class IssueProjectInput(
     val description: String?,
     val color: String?,
     val icon: String?,
+    /** The sprint new issues land in; empty is the backlog, absent leaves it alone. */
+    val newIssuesSprintId: String? = null,
 )

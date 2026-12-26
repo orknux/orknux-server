@@ -285,6 +285,71 @@ class GroupChatReadTest(
         assertThat(threads(id)["from"]).isEqualTo(0)
     }
 
+    /** A channel that shows who has seen the replies in its threads (#160): on until a member turns it off, and then for nobody. */
+    @Test
+    fun `who has read a thread is told to the channel only where it shows that`() {
+        val id = create("Planning", people = listOf("bob"))
+        say(id, "what do we ship?")
+        reply(id, "the parser", to = 0)
+        assertThat(graphQlTester.document("""{ groupChat(id: $id) { threadReceipts } }""").execute().path("groupChat.threadReceipts").entity(Boolean::class.java).get()).isTrue()
+        receipts(id, false)
+        val frames = hub.follow(id)
+        asPerson("bob") { readThread(id, 0, through = 1) }
+        assertThat(threadSeen(id)).isEmpty()
+        assertThat(generateSequence { frames.poll(100, TimeUnit.MILLISECONDS) }.map { it.event }.toList()).doesNotContain("thread_seen")
+
+        receipts(id, true)
+        // What was read before counts too, with the time it was read.
+        assertThat(threadSeen(id).single()).containsEntry("username", "bob").containsEntry("parentIndex", 0).containsEntry("index", 1)
+        assertThat(threadSeen(id).single()["at"]).isNotNull()
+        reply(id, "and the notes", to = 0)
+        asPerson("bob") { readThread(id, 0, through = 2) }
+        val told = generateSequence { frames.poll(100, TimeUnit.MILLISECONDS) }.filter { it.event == "thread_seen" }.map { it.payload as GroupChatThreadSeenView }.toList()
+        hub.leave(id, frames)
+        assertThat(told.map { it.username to it.index }).containsExactly("bob" to 2)
+        asPerson("carol") {
+            graphQlTester.document("""{ groupChatThreadSeen(id: $id) { index } }""").execute().errors().satisfy {
+                assertThat(it.single().extensions["code"]).isEqualTo("GroupChatNotFound")
+            }
+        }
+
+        receipts(id, false)
+        assertThat(threadSeen(id)).isEmpty()
+        assertThat(audit.findAll().map { it.message }).contains(
+            "Threads in group chat Planning now show who has seen their replies",
+            "Threads in group chat Planning no longer show who has seen their replies",
+        )
+    }
+
+    /** Named in the channel, an agent is given the channel to read and no thread under it; named in a thread, that thread. */
+    @Test
+    fun `an agent has seen the replies of a thread only where it was asked there`() {
+        val endpoint = serve { "Here." }
+        val named = agent("Named", model(endpoint))
+        val id = create("Room", agents = listOf(named to "MENTIONED"))
+        say(id, "topic: the release plan")
+        reply(id, "a side remark", to = 0)
+
+        say(id, "@Named are you there?")
+        await().pollInSameThread().atMost(Duration.ofSeconds(15)).untilAsserted { assertThat(lines(id).count { it == "Here." }).isEqualTo(1) }
+        assertThat(reads(id).first { it["name"] == "Named" }["index"] as Int).isGreaterThan(1)
+        assertThat(threadSeen(id).filter { it["parentIndex"] == 0 }).isEmpty()
+
+        reply(id, "@Named what about the plan?", to = 0)
+        await().pollInSameThread().atMost(Duration.ofSeconds(15)).untilAsserted { assertThat(lines(id).count { it == "Here." }).isEqualTo(2) }
+        val seen = threadSeen(id).single { it["parentIndex"] == 0 }
+        assertThat(seen).containsEntry("name", "Named").containsEntry("kind", "AGENT").containsEntry("index", 4)
+    }
+
+    private fun receipts(id: Long, on: Boolean) {
+        graphQlTester.document("""mutation { setGroupChatThreadReceipts(id: $id, on: $on) { threadReceipts } }""").execute()
+            .path("setGroupChatThreadReceipts.threadReceipts").entity(Boolean::class.java).isEqualTo(on)
+    }
+
+    private fun threadSeen(id: Long): List<Map<String, Any?>> =
+        graphQlTester.document("""{ groupChatThreadSeen(id: $id) { parentIndex memberId kind username agentId name index at } }""").execute()
+            .path("groupChatThreadSeen").entityList(object : org.springframework.core.ParameterizedTypeReference<Map<String, Any?>>() {}).get()
+
     private fun threads(id: Long): Map<*, *> =
         graphQlTester.document("""{ groupChatThreadReads(id: $id) { from threads { parentIndex index } } }""").execute()
             .path("groupChatThreadReads").entity(Map::class.java).get()

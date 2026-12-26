@@ -651,6 +651,7 @@ class AgentConversation(
         @Suppress("NAME_SHADOWING")
         val reasoningEffort = reasoningEffort
             ?: agent.reasoningEffort?.let { own -> runCatching { catalogue.heldReasoningEffort(modelId, own) }.getOrNull() }
+        val finished = mutableListOf<String>()
         val run = {
             bulkheads.heapRefusal()?.let { refused(it) }
                 ?: held(
@@ -661,10 +662,18 @@ class AgentConversation(
                      * [io.mszymanski.orknux.server.flag.ConcealedTools].
                      */
                     io.mszymanski.orknux.server.flag.ConcealingWatch.of(watch),
-                    hangup, interjections, spoke, quiet, reasoningEffort, readOnly,
+                    hangup, interjections, spoke, quiet, reasoningEffort, readOnly, finished::add,
                 )
         }
-        return if (gated) bulkheads.turn(::refused, run) else run()
+        val answered = if (gated) bulkheads.turn(::refused, run) else run()
+        /*
+         * An answer the model had finished when something arrived - a tool request accepted, a reminder - is part
+         * of what this turn answered. Only the one after it came back, so a chat showed "Thanks, I have the tool
+         * now" and never the answer to what was asked, which the agent rightly said it had given (#161). A caller
+         * told of each piece as it is written puts them together itself.
+         */
+        if (spoke != null || finished.isEmpty() || answered !is ChatCompletion.Answered) return answered
+        return answered.copy(content = (finished + answered.content).filter { it.isNotBlank() }.joinToString("\n\n") { it.trim() })
     }
 
     private fun held(
@@ -680,6 +689,8 @@ class AgentConversation(
         quiet: Boolean,
         reasoningEffort: String?,
         readOnly: Boolean,
+        /** Told an answer the model had finished, where it is asked again because something arrived. */
+        finished: (String) -> Unit,
     ): ChatCompletion {
         /*
          * The agent's own ceiling, or none where the provider is handed every
@@ -1466,7 +1477,10 @@ class AgentConversation(
                         cached += answer.cachedInputTokens
                         written += answer.cacheWriteTokens
                         into?.let { sessions.agentSaid(it, agent.name, answer.content) }
-                        if (answer.content.isNotBlank()) spoke?.invoke(answer.content)
+                        if (answer.content.isNotBlank()) {
+                            finished(answer.content)
+                            spoke?.invoke(answer.content)
+                        }
                         conversation += ChatTurn(role = "assistant", content = answer.content)
                         arrived.forEach { conversation += ChatTurn(role = "user", content = it) }
                         return@repeat

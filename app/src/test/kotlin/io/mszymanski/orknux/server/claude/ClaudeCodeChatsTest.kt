@@ -121,7 +121,7 @@ class ClaudeCodeChatsTest(
 
     private fun chat(owner: String = user): ChatSession {
         val made = chats.save(ChatSession(workspaceId = workspaceId, conversationId = UUID.randomUUID().toString(), title = "New chat", userId = owner))
-        return service.chooseClaudeCode(requireNotNull(made.id))
+        return service.chooseOwn(requireNotNull(made.id), io.mszymanski.orknux.server.claude.OwnAssistant.CLAUDE)
     }
 
     private fun post(path: String, body: Any, bearer: String = token) =
@@ -218,18 +218,18 @@ class ClaudeCodeChatsTest(
     @Test
     fun `asking again after it was not connected sends the question once more, in place of that answer`() {
         val session = chat()
-        service.beginClaudeCode(requireNotNull(session.id), "hi")
+        service.beginOwn(requireNotNull(session.id), "hi")
         service.finishSend(requireNotNull(session.id), bridge.ask(session, "hi", Hangup()))
         assertThat(history.findByConversationId(session.conversationId)).hasSize(2)
 
-        val (again, question) = service.beginClaudeCodeAgain(requireNotNull(session.id))
+        val (again, question) = service.beginOwnAgain(requireNotNull(session.id))
         assertThat(question).isEqualTo("hi")
         assertThat(again.id).isEqualTo(session.id)
         // The chat ends on the question again; the not-connected answer comes off, to be replaced by the new one.
         assertThat(history.findByConversationId(session.conversationId).map { it.text }).containsExactly("hi")
 
         // And a chat that ends on the question is asked as it stands.
-        assertThat(service.beginClaudeCodeAgain(requireNotNull(session.id)).second).isEqualTo("hi")
+        assertThat(service.beginOwnAgain(requireNotNull(session.id)).second).isEqualTo("hi")
         assertThat(history.findByConversationId(session.conversationId)).hasSize(1)
     }
 
@@ -264,7 +264,7 @@ class ClaudeCodeChatsTest(
 
         bridge.forceAvailable = false
         val made = chats.save(ChatSession(workspaceId = workspaceId, conversationId = UUID.randomUUID().toString(), title = "x", userId = user))
-        assertThatThrownBy { service.chooseClaudeCode(requireNotNull(made.id)) }.isInstanceOf(ClaudeCodeUnavailableException::class.java)
+        assertThatThrownBy { service.chooseOwn(requireNotNull(made.id), io.mszymanski.orknux.server.claude.OwnAssistant.CLAUDE) }.isInstanceOf(ClaudeCodeUnavailableException::class.java)
         assertThat(chats.findById(requireNotNull(made.id)).get().answeredBy).isNotEqualTo(ANSWERED_BY_CLAUDE_CODE)
     }
 
@@ -351,7 +351,7 @@ class ClaudeCodeChatsTest(
         val chat = chat()
         val chatId = requireNotNull(chat.id)
         connect()
-        service.beginClaudeCode(chatId, "first")
+        service.beginOwn(chatId, "first")
         val generation = answering(chat)
         try {
             val waiting = CompletableFuture.supplyAsync { bridge.ask(chat, "first", Hangup()) }
@@ -538,7 +538,7 @@ class ClaudeCodeChatsTest(
         try {
             val waiting = CompletableFuture.supplyAsync { bridge.ask(chat, "are you there?", Hangup()) }
             awaitTurn(chat)
-            fun unread() = generation.framesSoFar().filter { it.event == ClaudeCodeChats.UNREAD_EVENT }.map { (it.payload as Map<*, *>)["unread"] }
+            fun unread() = generation.framesSoFar().filter { it.event == OwnAssistantChats.UNREAD_EVENT }.map { (it.payload as Map<*, *>)["unread"] }
 
             eventually("The page being told the message waits") { unread() == listOf(true) }
 

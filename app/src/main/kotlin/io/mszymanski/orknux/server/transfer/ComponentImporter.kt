@@ -1446,7 +1446,9 @@ class ComponentImporter(
                         .mapNotNull { externals.find(workspaceId, ExternalReference(ExternalKind.CONNECTION, it)) }
                         .distinct()
                         .toMutableList(),
-                    // The agents it may ask come after every agent is written; see wireAgents.
+                    maxAdvisorQuestions = node.path("maxAdvisorQuestions").takeIf { it.isIntegralNumber }?.asInt()
+                        ?.coerceIn(1, io.mszymanski.orknux.server.chat.AdvisorTools.MOST_QUESTIONS) ?: 3,
+                    // The agents it may ask, and its advisors, come after every agent is written; see wireAgents.
                     /*
                      * The Always marks. One on a tool of this workspace
                      * follows a rename as the grant does. Every other name is
@@ -1725,13 +1727,23 @@ class ComponentImporter(
     ) {
         imported.forEach { component ->
             val names = component.node.names("agentRefs")
-            if (names.isEmpty()) return@forEach
+            val advised = component.node.path("advisorRefs").values().toList()
+            if (names.isEmpty() && advised.isEmpty()) return@forEach
             val id = resolved[component.kind to component.name] ?: return@forEach
             val agent = agents.findById(id).orElse(null) ?: return@forEach
-            agent.agents = names.mapNotNull { name ->
-                resolved[ComponentKind.AGENT to name]
-                    ?: agents.findByWorkspaceIdAndName(workspaceId, name)?.takeIf { !it.temporary }?.id
-            }.distinct().toMutableList()
+            fun idOf(name: String): Long? = resolved[ComponentKind.AGENT to name]
+                ?: agents.findByWorkspaceIdAndName(workspaceId, name)?.takeIf { !it.temporary }?.id
+            agent.agents = names.mapNotNull(::idOf).distinct().toMutableList()
+            agent.advisors = advised.mapNotNull { one ->
+                val advisor = one.path("agent").takeIf { it.isString }?.stringValue()?.let(::idOf)?.takeIf { it != id } ?: return@mapNotNull null
+                io.mszymanski.orknux.server.agent.AgentAdvisor(
+                    advisor,
+                    one.path("whenToAsk").takeIf { it.isString }?.stringValue()?.take(1000),
+                    one.path("seesConversation").asBoolean(true),
+                    runCatching { io.mszymanski.orknux.server.agent.AdvisorMoment.valueOf(one.path("mustAsk").asString("")) }
+                        .getOrDefault(io.mszymanski.orknux.server.agent.AdvisorMoment.WHEN_IT_DECIDES),
+                )
+            }.distinctBy { it.advisorId }.toMutableList()
             agents.save(agent)
         }
     }

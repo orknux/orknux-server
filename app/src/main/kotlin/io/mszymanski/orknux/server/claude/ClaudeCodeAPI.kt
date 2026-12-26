@@ -36,6 +36,9 @@ data class ClaudeCodeChatStatus(val available: Boolean, val reason: String?, val
  */
 @RestController
 class ClaudeCodeAPI(
+    private val own: OwnAssistants,
+    /** The approvals a person's Codex wants, as cards in the chat. */
+    private val approvals: CodexApprovals,
     private val bridge: ClaudeCodeChats,
     /** The links a message's files go to the plugin with. */
     private val files: ClaudeCodeFiles,
@@ -53,14 +56,15 @@ class ClaudeCodeAPI(
      * Signed in as the plugin signs in for its messages; 404 where the chat is not one of the person's My Claude Code
      * chats, which is also what an older server answers for a door it does not have.
      */
-    @GetMapping("/api/claude/chats/{chatId}/messages")
+    @GetMapping("/api/{client:claude|codex}/chats/{chatId}/messages")
     fun messages(
+        @PathVariable client: String,
         @PathVariable chatId: String,
         @org.springframework.web.bind.annotation.RequestParam(required = false) before: Int?,
         @org.springframework.web.bind.annotation.RequestParam(required = false) limit: Int?,
     ): ResponseEntity<ClaudeCodeHistoryPage> {
         val id = chatId.trim().toLongOrNull() ?: return ResponseEntity.notFound().build()
-        val page = history.read(currentUser(), id, before, limit) ?: return ResponseEntity.notFound().build()
+        val page = history.read(currentUser(), id, before, limit, assistant(client)) ?: return ResponseEntity.notFound().build()
         return ResponseEntity.ok().header(HttpHeaders.CACHE_CONTROL, "no-store").body(page)
     }
 
@@ -72,8 +76,8 @@ class ClaudeCodeAPI(
      * link stays good for its person. 410 for that person's link used already
      * or run out, so the plugin can say the file came too late.
      */
-    @GetMapping("$FILES_PATH/{token}")
-    fun file(@PathVariable token: String): ResponseEntity<InputStreamResource> =
+    @GetMapping("/api/{client:claude|codex}/files/{token}")
+    fun file(@PathVariable client: String, @PathVariable token: String): ResponseEntity<InputStreamResource> =
         when (val taken = files.take(currentUser(), token)) {
             ClaudeCodeFileTaken.Unknown -> ResponseEntity.notFound().build()
             ClaudeCodeFileTaken.Gone -> ResponseEntity.status(HttpStatus.GONE).build()
@@ -91,11 +95,11 @@ class ClaudeCodeAPI(
         }
 
     /** `{"chat_id": "12", "text": "..."}` from the reply tool. */
-    @PostMapping("/api/claude/replies")
-    fun reply(@RequestBody body: JsonNode): ResponseEntity<Void> {
+    @PostMapping("/api/{client:claude|codex}/replies")
+    fun reply(@PathVariable client: String, @RequestBody body: JsonNode): ResponseEntity<Void> {
         val place = body.path("chat_id").asString("").trim().ifEmpty { return ResponseEntity.badRequest().build() }
         val text = body.path("text").asString("").take(TEXT_LENGTH)
-        val taken = bridge.reply(currentUser(), place, text)
+        val taken = own[assistant(client)].reply(currentUser(), place, text)
         return ResponseEntity.status(if (taken) HttpStatus.NO_CONTENT else HttpStatus.NOT_FOUND).build()
     }
 
@@ -138,7 +142,7 @@ class ClaudeCodeAPI(
     @PostMapping("/api/claude/permissions")
     fun permission(@RequestBody body: JsonNode): ResponseEntity<Void> {
         val id = body.path("request_id").asString("")
-        if (!ClaudeCodeChats.VERDICT.matches("yes $id")) return ResponseEntity.badRequest().build()
+        if (!OwnAssistantChats.VERDICT.matches("yes $id")) return ResponseEntity.badRequest().build()
         val request = ClaudeCodePermission(
             requestId = id,
             toolName = body.path("tool_name").asString("").take(200),
@@ -156,11 +160,11 @@ class ClaudeCodeAPI(
      * it knows which chat Claude Code is working for. 404 where no turn of the person's is waiting to show
      * it, which the hook ignores, as it ignores an older server that has no such door.
      */
-    @PostMapping("/api/claude/activity")
-    fun activity(@RequestBody body: JsonNode): ResponseEntity<Void> {
+    @PostMapping("/api/{client:claude|codex}/activity")
+    fun activity(@PathVariable client: String, @RequestBody body: JsonNode): ResponseEntity<Void> {
         val phase = body.path("phase").asString("")
-        if (phase !in ClaudeCodeChats.PHASES) return ResponseEntity.badRequest().build()
-        val shown = bridge.activity(
+        if (phase !in OwnAssistantChats.PHASES) return ResponseEntity.badRequest().build()
+        val shown = own[assistant(client)].activity(
             currentUser(),
             phase,
             toolUseId = body.path("id").asString("").take(200),
@@ -171,16 +175,45 @@ class ClaudeCodeAPI(
         return ResponseEntity.status(if (shown) HttpStatus.NO_CONTENT else HttpStatus.NOT_FOUND).build()
     }
 
+    /**
+     * Something the person's Codex may not do without their word:
+     * `{"chat_id": "12", "question": "...", "subject": "git push", "detail": "...", "rule": "git push.*"}`.
+     * Answers 201 `{"approval_id": "34"}` once the card is in the chat; what the person decides comes to the
+     * bridge as an `approval` command. 404 where `chat_id` is not one of their My GPT chats, and the bridge refuses.
+     */
+    @PostMapping("/api/codex/approvals")
+    fun approval(@RequestBody body: JsonNode): ResponseEntity<Map<String, String>> {
+        val place = body.path("chat_id").asString("").trim().ifEmpty { return ResponseEntity.badRequest().build() }
+        fun said(name: String, most: Int) = body.path(name).asString("").trim().take(most).ifEmpty { null }
+        val question = said("question", QUESTION_LENGTH) ?: return ResponseEntity.badRequest().build()
+        val asked = approvals.ask(
+            currentUser(), place,
+            CodexApproval(question, said("subject", SUBJECT_LENGTH), said("detail", QUESTION_LENGTH), said("rule", RULE_LENGTH)),
+        ) ?: return ResponseEntity.notFound().build()
+        return ResponseEntity.status(HttpStatus.CREATED).body(mapOf("approval_id" to asked.toString()))
+    }
+
+    /** `{"outcome": "Stopped"}`: approval [id] waits for nobody any more, so its card says so and takes no answer. */
+    @PostMapping("/api/codex/approvals/{id}/settled")
+    fun settled(@PathVariable id: Long, @RequestBody body: JsonNode): ResponseEntity<Void> {
+        val outcome = body.path("outcome").asString("").trim().take(LABEL_LENGTH).ifEmpty { "No longer needed" }
+        val done = approvals.settle(currentUser(), id, outcome)
+        return ResponseEntity.status(if (done) HttpStatus.NO_CONTENT else HttpStatus.NOT_FOUND).build()
+    }
+
+    private fun assistant(client: String): OwnAssistant = requireNotNull(OwnAssistant.ofDevice(client))
+
     private fun currentUser(): String =
         requireNotNull(SecurityContextHolder.getContext().authentication?.name) { "Nobody is signed in." }
 
     private companion object {
+        const val SUBJECT_LENGTH = 4_000
+        const val RULE_LENGTH = 1_000
         const val TEXT_LENGTH = 100_000
         const val SUMMARY_LENGTH = 500
         const val QUESTION_LENGTH = 2_000
         const val LABEL_LENGTH = 200
         const val DESCRIPTION_LENGTH = 500
-        const val FILES_PATH = ClaudeCodeFiles.PATH
     }
 }
 
@@ -193,6 +226,7 @@ data class ClaudeCodeAnswer(val answer: String)
 @Controller
 class ClaudeCodeStatusAPI(
     private val bridge: ClaudeCodeChats,
+    private val own: OwnAssistants,
     private val links: DeviceLinks,
     private val access: io.mszymanski.orknux.server.security.WorkspaceAccess,
 ) {
@@ -223,5 +257,14 @@ class ClaudeCodeStatusAPI(
         val user = SecurityContextHolder.getContext().authentication?.name
         val connected = user != null && links.presence(user, DeviceKind.CLAUDE) != null
         return ClaudeCodeChatStatus(availability.available, availability.reason, connected, user != null && bridge.takesFiles(user))
+    }
+
+    /** The same for My GPT, the person's own Codex. */
+    @QueryMapping
+    fun codexChat(): ClaudeCodeChatStatus {
+        val bridge = own[OwnAssistant.CODEX]
+        val availability = bridge.availability()
+        val user = SecurityContextHolder.getContext().authentication?.name
+        return ClaudeCodeChatStatus(availability.available, availability.reason, user != null && bridge.connected(user), user != null && bridge.takesFiles(user))
     }
 }

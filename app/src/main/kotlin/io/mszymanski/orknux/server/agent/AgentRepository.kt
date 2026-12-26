@@ -186,6 +186,13 @@ interface AgentRepository : JpaRepository<Agent, Long> {
             "where a.workspaceId = :workspaceId and a.temporary = false and g = :id order by a.name",
     )
     fun findAsking(@Param("workspaceId") workspaceId: Long, @Param("id") id: Long): List<AgentNamed>
+
+    /** The same, for the agents that have this one as an advisor. */
+    @Query(
+        "select new io.mszymanski.orknux.server.agent.AgentNamed(a.id, a.name) from Agent a join a.advisors g " +
+            "where a.workspaceId = :workspaceId and a.temporary = false and g.advisorId = :id order by a.name",
+    )
+    fun findAdvised(@Param("workspaceId") workspaceId: Long, @Param("id") id: Long): List<AgentNamed>
 }
 
 /** An agent by its id and name, and nothing else read. */

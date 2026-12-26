@@ -53,7 +53,7 @@ class ClaudeCodeMidTurnAPITest(
     fun `a message written mid-turn to a Claude Code that is not connected is refused with a code, and nothing is written`() {
         val workspaceId = requireNotNull(workspaces.save(Workspace(name = "claude-mid-turn-" + System.nanoTime())).id)
         val made = chats.save(ChatSession(workspaceId = workspaceId, conversationId = UUID.randomUUID().toString(), title = "New chat", userId = "alice"))
-        val chat = service.chooseClaudeCode(requireNotNull(made.id))
+        val chat = service.chooseOwn(requireNotNull(made.id), io.mszymanski.orknux.server.claude.OwnAssistant.CLAUDE)
         val chatId = requireNotNull(chat.id)
         val generation = ChatGeneration(durable = false)
         check(generations.registerIfIdle(chatId, generation))
@@ -75,7 +75,7 @@ class ClaudeCodeMidTurnAPITest(
     fun `with no turn running it is not taken, and the page sends it as a turn of its own`() {
         val workspaceId = requireNotNull(workspaces.save(Workspace(name = "claude-mid-turn-" + System.nanoTime())).id)
         val made = chats.save(ChatSession(workspaceId = workspaceId, conversationId = UUID.randomUUID().toString(), title = "New chat", userId = "alice"))
-        val chatId = requireNotNull(service.chooseClaudeCode(requireNotNull(made.id)).id)
+        val chatId = requireNotNull(service.chooseOwn(requireNotNull(made.id), io.mszymanski.orknux.server.claude.OwnAssistant.CLAUDE).id)
 
         graphQlTester.document("""mutation { postChatMessageDuringTurn(id: $chatId, text: "hello") }""")
             .execute().path("postChatMessageDuringTurn").entity(Boolean::class.java).isEqualTo(false)

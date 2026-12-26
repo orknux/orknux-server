@@ -11,6 +11,8 @@ type MyDevices {
     desktop: DeviceStatus!
     "The caller's Claude Code session, through the Orknux channel plugin."
     claude: DeviceStatus!
+    "Their Codex, which My GPT is answered by, connected through the desktop app or the Orknux bridge for Codex."
+    codex: DeviceStatus!
     "Every desktop connected now - Orknux for Windows and Orknux for Linux at once are two - each by its system in client."
     desktops: [DeviceStatus!]!
     "Whether My Claude Code is offered to the caller."

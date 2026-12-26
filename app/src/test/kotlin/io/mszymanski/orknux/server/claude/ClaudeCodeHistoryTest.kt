@@ -87,13 +87,13 @@ class ClaudeCodeHistoryTest(
 
     private fun chat(owner: String = user): ChatSession {
         val made = chats.save(ChatSession(workspaceId = workspaceId, conversationId = UUID.randomUUID().toString(), title = "New chat", userId = owner))
-        return service.chooseClaudeCode(requireNotNull(made.id))
+        return service.chooseOwn(requireNotNull(made.id), io.mszymanski.orknux.server.claude.OwnAssistant.CLAUDE)
     }
 
     /** [lines] said in [chat], the person and Claude Code by turns, as a chat with My Claude Code writes them. */
     private fun said(chat: ChatSession, vararg lines: String) {
         val id = requireNotNull(chat.id)
-        lines.forEachIndexed { at, line -> if (at % 2 == 0) service.beginClaudeCode(id, line) else service.finishSend(id, line) }
+        lines.forEachIndexed { at, line -> if (at % 2 == 0) service.beginOwn(id, line) else service.finishSend(id, line) }
     }
 
     private fun read(chatId: Any?, query: String = "", bearer: String = token) =
@@ -185,9 +185,9 @@ class ClaudeCodeHistoryTest(
         }
 
         // As the chat stream sends one: written into the thread, then asked.
-        val firstly = service.beginClaudeCode(id, "plan the foundry")
+        val firstly = service.beginOwn(id, "plan the foundry")
         service.finishSend(id, bridge.ask(firstly, "plan the foundry", Hangup()))
-        val secondly = service.beginClaudeCode(id, "proceed with the foundry")
+        val secondly = service.beginOwn(id, "proceed with the foundry")
         service.finishSend(id, bridge.ask(secondly, "proceed with the foundry", Hangup()))
 
         val messages = received.filter { it["action"] == "message" }.map {
@@ -195,8 +195,8 @@ class ClaudeCodeHistoryTest(
             it["arguments"] as Map<String, Any?>
         }
         assertThat(messages).hasSize(2)
-        assertThat(messages[0]).doesNotContainKey(ClaudeCodeChats.EARLIER)
-        assertThat(messages[1]).containsEntry(ClaudeCodeChats.EARLIER, "2")
+        assertThat(messages[0]).doesNotContainKey(OwnAssistantChats.EARLIER)
+        assertThat(messages[1]).containsEntry(OwnAssistantChats.EARLIER, "2")
     }
 
     private fun post(path: String, body: Any) =

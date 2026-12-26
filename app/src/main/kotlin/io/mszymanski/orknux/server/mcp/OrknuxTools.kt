@@ -622,6 +622,12 @@ class OrknuxTools(
                         "Only issues in this project, by key, name or id - `ORK`. `orknux_projects` lists them. Every project when absent.",
                         required = false,
                     ),
+                    ToolParameterSpec(
+                        "sprint",
+                        "Only issues in this sprint, by name; `backlog` for the ones in no sprint, `active` for the ones in any sprint " +
+                            "under way. `orknux_projects` lists each project's.",
+                        required = false,
+                    ),
                     ToolParameterSpec("search", "Words to look for in the title, the description or the labels.", required = false),
                     ToolParameterSpec(
                         "labels",
@@ -687,6 +693,11 @@ class OrknuxTools(
                             "project",
                             "The project to file it in, by key, name or id, from what `orknux_projects` lists. Left out, it goes " +
                                 "in the project last used - the only one, in a workspace with one.",
+                            required = false,
+                        ),
+                        ToolParameterSpec(
+                            "sprint",
+                            "The project's sprint to put it in, by name, or `backlog`. Left out, it goes where the project sends new issues.",
                             required = false,
                         ),
                         ToolParameterSpec(
@@ -780,7 +791,7 @@ class OrknuxTools(
                 ToolSpec(
                     name = UPDATE_ISSUE,
                     description =
-                        "Changes an issue's title, description, project, type, labels or who is on it, and adds " +
+                        "Changes an issue's title, description, project, sprint, type, labels or who is on it, and adds " +
                             "links to its Links - the pull request that fixes it, a dashboard, a page. " +
                             "What is left out is left alone.",
                     parameters = listOf(
@@ -790,6 +801,11 @@ class OrknuxTools(
                         ToolParameterSpec(
                             "project",
                             "Moves it to this project, by key, name or id. Its number stays; only the key drawn beside it changes.",
+                            required = false,
+                        ),
+                        ToolParameterSpec(
+                            "sprint",
+                            "Puts it in this open sprint of its project, by name; `backlog` takes it out of any. `orknux_projects` lists them.",
                             required = false,
                         ),
                         ToolParameterSpec(

@@ -312,6 +312,10 @@ class ChatMcpTools(
         const val STOP = "orknux_chat_stop"
         val WRITES = setOf(START, SAY, ANSWER, STOP)
         val NAMES = setOf(CHATS, START, SAY, MESSAGES, REQUESTS, ANSWER, STOP)
+        /**
+         * The cards a tool call may answer. Never a My GPT approval ([io.mszymanski.orknux.server.claude.CodexApprovals]): the Codex
+         * asking may hold these very tools, and could then allow its own command. That one is a person's, in the chat.
+         */
         val CARD_KINDS = setOf(GrantRequestTools.KIND, QuestionTools.KIND, ClaudeCodeQuestions.KIND)
         const val DEFAULT_WAIT = 60L
         const val MAX_WAIT = 120L

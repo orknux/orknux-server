@@ -50,9 +50,9 @@ import org.springframework.stereotype.Component
 @Component
 class AgentGrants(private val agents: AgentRepository) {
 
-    /** Which of the workspace's agents may ask this one - see `ask_agent`. */
+    /** Which of the workspace's agents may ask this one, for work or for advice - see `ask_agent` and `ask_advisor`. */
     fun toAgent(workspaceId: Long, id: Long): List<Dependant> =
-        agents.findAsking(workspaceId, id).map { asker ->
+        (agents.findAsking(workspaceId, id) + agents.findAdvised(workspaceId, id)).distinct().map { asker ->
             Dependant(
                 kind = DependencyKind.AGENT,
                 id = asker.id,

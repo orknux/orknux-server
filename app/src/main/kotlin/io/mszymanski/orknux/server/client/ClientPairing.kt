@@ -77,7 +77,7 @@ class ClientCredential(
     @Column(nullable = false, length = 200)
     val name: String,
 
-    /** Which kind of client: Chrome, Windows, ClaudeCode. */
+    /** Which kind of client: Chrome, Windows, ClaudeCode, Codex. */
     @Column(nullable = false, length = 40)
     val client: String,
 
@@ -262,7 +262,7 @@ class ClientPairings(
         private const val AUTHORITIES_LENGTH = 4000
 
         /** The doors a client credential opens: the clients' own, and the workspace MCP the Claude Code plugin calls. */
-        val CLIENT_PATHS = listOf(Regex("^/api/(browser|desktop|claude|terminal)(/.*)?$"), Regex("^/api/client/compatibility$"), Regex("^/mcp/\\d+$"))
+        val CLIENT_PATHS = listOf(Regex("^/api/(browser|desktop|claude|codex|terminal)(/.*)?$"), Regex("^/api/client/compatibility$"), Regex("^/mcp/\\d+$"))
 
         const val REFUSAL = "This is a client credential: it opens the doors of the Orknux clients and nothing else. Use an access token or sign in."
 

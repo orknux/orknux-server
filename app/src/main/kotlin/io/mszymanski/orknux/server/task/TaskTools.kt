@@ -54,6 +54,8 @@ class TaskTools(
     private val boxes: io.mszymanski.orknux.server.box.Boxes,
     /** What the agent could be granted, which a tool asked for has to be among. A provider: it reaches far. */
     private val grantables: org.springframework.beans.factory.ObjectProvider<io.mszymanski.orknux.server.chat.GrantRequestTools>,
+    /** Whether the worker has an advisor it must ask before it may finish. */
+    private val advisors: io.mszymanski.orknux.server.chat.AdvisorTools,
 ) {
 
     private val log = org.slf4j.LoggerFactory.getLogger(javaClass)
@@ -380,6 +382,7 @@ class TaskTools(
          * open for work that was handed over.
          */
         private fun finishing(call: ToolCall): String {
+            advisors.owed(agent, task.sessionId, io.mszymanski.orknux.server.agent.AdvisorMoment.BEFORE_FINISHING)?.let { return refuse(it) }
             val tree = runCatching { mapper.readTree(call.arguments) }.getOrNull()
             val node = tree?.path("delivered")
             val given = node != null && !node.isMissingNode && !node.isNull

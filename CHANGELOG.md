@@ -15,6 +15,32 @@ released together, under one version, and a reader who has to hold two
 changelogs side by side to work out what a release contains is a reader we
 have failed.
 
+## Unreleased
+
+### ✨ Added
+
+- **Sprints:** a project's *Issues* tab lists its issues under their sprint, and every issue in no sprint under *Backlog*. Drag an issue from one to another, or choose the *Sprint* on its page. Several can be active at once; the dates are only shown, and nothing starts or closes by itself. Closing one asks what happens to its unfinished issues.
+- **Where new issues go:** a project's settings say whether an issue filed without a sprint lands in the Backlog, as it does until you change it, or in a sprint. It holds for people, agents and automations alike.
+- **Sprints in queries and for agents:** boards and automations understand `sprint = "1.8.4"`, `sprint = activeSprints()` and `sprint is EMPTY`. Agents see each project's sprints and can file into one or move an issue; only people make, start and close them.
+- **A shortcut for the microphone:** `Alt`+`R` starts and stops dictating into the message box you are typing in, in a chat, a channel or a thread. Choose another under Preferences.
+- **Who has seen the replies in a thread:** the last reply each member has read shows an eye, as a channel's own messages do. It is on in every channel, and any member can switch it off in the channel's members list; until now nobody could see which threads you had opened. An agent has seen a thread only where it was asked there.
+- **Advisors:** an agent can ask other agents for advice while it works. An advisor only answers, with no tools, and the agent still decides. You say when to ask each one, whether it sees the conversation, and whether the agent must ask before finishing a task or before opening a pull request. Find them on the agent's settings page.
+
+- **My GPT:** pick it in a chat and your own Codex answers, on your computer, signed in with your ChatGPT account. Orknux never sees that sign-in, and only you reach it. The desktop app connects it under Preferences, *My GPT*; elsewhere it is one command. Codex reads files in the folder you choose and asks in the chat before anything else.
+- **Rules for what Codex may run:** *Always allow commands like this* keeps a regular expression you can change first, and Preferences lists them, with *Always ask me* for the ones that must not slip through. Or let Codex's own automatic review decide.
+
+### 🔧 Changed
+
+- **A project's Issues tab opens on everything not closed**, rather than on *Open* alone, so a sprint shows the work under way in it. The other statuses are a click away as before; *All issues* is unchanged.
+
+### 🐛 Fixed
+
+- **Ctrl+Z works after picking a mention:** a name, a command or a skill picked from a list emptied the box's undo history, so nothing typed before it could be taken back either.
+- Two issues filed in one workspace at the same moment could take the same number, and one of them failed.
+- At the foot of an agent's settings, the menu beside them slid out of view, with its search and first entries.
+- An answer the agent finished just as you accepted a tool request, or as something else arrived, is shown in the chat and read aloud in voice mode. Only what it said next was.
+- Scrolling up in a message box while the last dictated words are on their way keeps you there. The box could jump back to its end.
+
 ## 1.8.4
 
 ### ✨ Added

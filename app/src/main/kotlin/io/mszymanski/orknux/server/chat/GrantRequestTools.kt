@@ -866,6 +866,8 @@ class GrantRequestTools(
             append(" - as ${AgentRunTools.ASK} with {\"${AgentRunTools.AGENT}\": \"$first\", \"${AgentRunTools.QUESTION}\": \"...\"},")
             append(" through ${ToolRun.NAME} if ${AgentRunTools.ASK} is not among the tools you were given.")
         }
+        // Read last, it was answered as if it were the message: what the person had asked meanwhile went unanswered. #161.
+        append(" This is a note, not what the person said: anything they asked that you have not answered yet still wants its answer.")
     }
 
     /** Says no, and tells the agent, which then knows to carry on without them. */

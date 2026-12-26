@@ -112,6 +112,7 @@ class GroupChats(
     private val lines: GroupChatLineRepository,
     private val notices: GroupChatNoticeRepository,
     private val threadReads: GroupChatThreadReadRepository,
+    private val agentThreadReads: GroupChatAgentThreadReadRepository,
     /** The emoji put on messages; see [react]. */
     private val reactionRows: GroupChatReactionRepository,
     private val history: ChatMemoryRepository,
@@ -634,6 +635,12 @@ class GroupChats(
         return groups.save(group)
     }
 
+    /** Sets whether the threads of [group] show who has seen their replies. */
+    fun setThreadReceipts(group: GroupChat, on: Boolean): GroupChat {
+        group.threadReceipts = on
+        return groups.save(group)
+    }
+
     /**
      * Tells each person [said]'s group mention reached, as a mention tells the person it names: their bell, and the
      * mail or the phone where they chose those. Never the author. An agent reached gets no bell; whether it
@@ -969,7 +976,62 @@ class GroupChats(
     /** Where every member of [group] has read up to, for the receipts under its messages. */
     fun reads(group: GroupChat): List<GroupChatReadView> = membersOf(requireNotNull(group.id)).mapNotNull(::readView)
 
-    /** How far [user] has read the threads of [group]: nobody else is told. */
+    /**
+     * How far each member now in [group] - people and agents - has read each of its threads, for the receipts under
+     * the replies; empty where the channel does not show them.
+     */
+    fun threadReceipts(group: GroupChat): List<GroupChatThreadSeenView> {
+        if (!group.threadReceipts) return emptyList()
+        val id = requireNotNull(group.id)
+        val within = membersOf(id)
+        val people = within.filter { it.userId != null }.associateBy { it.userId }
+        val asked = within.filter { it.agentId != null }.associateBy { it.agentId }
+        return threadReads.findByGroupChatIdOrderByRootIndexAsc(id).mapNotNull { one -> people[one.userId]?.let { seenView(it, one.rootIndex, one.readIndex, one.readAt) } } +
+            agentThreadReads.findByGroupChatIdOrderByRootIndexAsc(id).mapNotNull { one -> asked[one.agentId]?.let { seenView(it, one.rootIndex, one.readIndex, one.readAt) } }
+    }
+
+    /** [member], an agent, has taken the thread of the message at [root] in, up to [through]: what its turn there was given to read. */
+    fun agentReadThread(group: GroupChat, member: GroupChatMember, root: Int, through: Int) {
+        val id = requireNotNull(group.id)
+        val agentId = requireNotNull(member.agentId)
+        if (through <= root) return
+        val moved = synchronized(locks.computeIfAbsent(id) { Any() }) {
+            writing.execute {
+                val held = agentThreadReads.findByGroupChatIdAndAgentIdAndRootIndex(id, agentId, root)
+                when {
+                    held == null -> agentThreadReads.save(
+                        GroupChatAgentThreadRead(groupChatId = id, agentId = agentId, rootIndex = root, readIndex = through, readAt = OffsetDateTime.now()),
+                    )
+                    held.readIndex >= through -> null
+                    else -> agentThreadReads.save(
+                        held.apply {
+                            readIndex = through
+                            readAt = OffsetDateTime.now()
+                        },
+                    )
+                }
+            }
+        } ?: return
+        if (group.threadReceipts) seenView(member, root, moved.readIndex, moved.readAt)?.let { hub.post(id, THREAD_SEEN, it) }
+    }
+
+    /** Null for an agent that is gone. */
+    private fun seenView(member: GroupChatMember, root: Int, index: Int, at: OffsetDateTime?): GroupChatThreadSeenView? {
+        val person = member.userId
+        val name = if (person != null) nameOf(person) else agents.findByIdOrNull(requireNotNull(member.agentId))?.name ?: return null
+        return GroupChatThreadSeenView(
+            parentIndex = root,
+            memberId = requireNotNull(member.id).toString(),
+            kind = if (person != null) GroupChatMemberKind.PERSON else GroupChatMemberKind.AGENT,
+            username = person,
+            agentId = member.agentId?.toString(),
+            name = name,
+            index = index,
+            at = at?.format(java.time.format.DateTimeFormatter.ISO_OFFSET_DATE_TIME),
+        )
+    }
+
+    /** How far [user] has read the threads of [group]: nobody else is told, but for the [threadReceipts] of a channel that shows them. */
     fun threadReads(group: GroupChat, user: String): GroupChatThreadReadsView {
         val id = requireNotNull(group.id)
         return GroupChatThreadReadsView(
@@ -981,7 +1043,8 @@ class GroupChats(
     /**
      * [user] has read the thread of the message at [root] up to the one at
      * [through] - what their page had, so a reply that arrived meanwhile is
-     * still new. Only ever forward, and told to their own other pages alone.
+     * still new. Only ever forward, and told to their own other pages alone - and to everybody's where the
+     * channel shows who has seen its replies.
      */
     fun readThread(group: GroupChat, user: String, root: Int, through: Int) {
         val id = requireNotNull(group.id)
@@ -992,13 +1055,21 @@ class GroupChats(
                 val held = threadReads.findByGroupChatIdAndUserIdAndRootIndex(id, user, root)
                 when {
                     lines.findByGroupChatIdAndMessageIndex(id, root) == null || index <= root -> null
-                    held == null -> threadReads.save(GroupChatThreadRead(groupChatId = id, userId = user, rootIndex = root, readIndex = index))
+                    held == null -> threadReads.save(GroupChatThreadRead(groupChatId = id, userId = user, rootIndex = root, readIndex = index, readAt = OffsetDateTime.now()))
                     held.readIndex >= index -> null
-                    else -> threadReads.save(held.apply { readIndex = index })
+                    else -> threadReads.save(
+                        held.apply {
+                            readIndex = index
+                            readAt = OffsetDateTime.now()
+                        },
+                    )
                 }
             }
         } ?: return
         hub.post(id, THREAD_READ, GroupChatThreadReadFrame(user, moved.rootIndex, moved.readIndex))
+        if (group.threadReceipts) {
+            members.findByGroupChatIdAndUserId(id, user)?.let { seenView(it, root, moved.readIndex, moved.readAt) }?.let { hub.post(id, THREAD_SEEN, it) }
+        }
     }
 
     private fun readView(member: GroupChatMember): GroupChatReadView? {
@@ -1066,6 +1137,9 @@ class GroupChats(
 
         /** The frame a person's own pages hear when they read a thread. */
         const val THREAD_READ = "thread_read"
+
+        /** Somebody read a thread, told to every page of a channel that shows it. Not [THREAD_READ], which a page takes for its own reader's. */
+        const val THREAD_SEEN = "thread_seen"
 
         /** What the tracker is called where it speaks in a channel, and the most one of its lines says. */
         const val TRACKER_NAME = "Tracker"

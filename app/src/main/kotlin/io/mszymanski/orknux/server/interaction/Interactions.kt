@@ -196,6 +196,20 @@ class Interactions(
         return requests.save(request)
     }
 
+    fun find(id: Long): InteractionRequest? = requests.findByIdOrNull(id)
+
+    /** Says [outcome] on [request] where nobody has answered it: whoever asked no longer waits for an answer. */
+    @Transactional
+    fun settle(request: InteractionRequest, outcome: String, by: String) {
+        val now = requests.findByIdOrNull(requireNotNull(request.id)) ?: return
+        if (now.chosen != null) return
+        now.outcome = outcome
+        now.chosen = SETTLED_ELSEWHERE
+        now.chosenBy = by
+        now.chosenAt = OffsetDateTime.now()
+        requests.save(now)
+    }
+
     /** Whether the person may close [request] without answering it. */
     fun dismissible(request: InteractionRequest): Boolean = byKind[request.kind]?.dismissible == true
 

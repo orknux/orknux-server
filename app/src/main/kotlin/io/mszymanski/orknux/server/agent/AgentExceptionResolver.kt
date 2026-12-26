@@ -62,6 +62,8 @@ class AgentExceptionResolver : DataFetcherExceptionResolverAdapter() {
             is AgentToolLimitUnusableException,
             is AgentUnreachableException,
             is AgentCannotAskItselfException,
+            is AgentAdvisorSentenceTooLongException,
+            is AgentAdvisorQuestionsInvalidException,
             is AgentConnectionUnusableException,
             -> ErrorType.BAD_REQUEST
 

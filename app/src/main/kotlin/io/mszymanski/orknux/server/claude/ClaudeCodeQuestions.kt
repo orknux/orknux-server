@@ -63,7 +63,7 @@ class ClaudeCodeQuestions(
     fun ask(user: String, place: String, question: ClaudeCodeQuestion): Long? {
         val chatId = place.toLongOrNull() ?: return null
         val chat = chats.findById(chatId).orElse(null) ?: return null
-        if (chat.userId != user || !bridge.isClaudeCode(chat)) return null
+        if (chat.userId != user || !bridge.answers(chat)) return null
         val session = service.questionSession(chatId) ?: return null
         val asked = interactions.getObject().ask(
             workspaceId = chat.workspaceId,

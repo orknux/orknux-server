@@ -64,6 +64,7 @@ class ChatInSessionTest(
     @Autowired val audit: WorkspaceAuditRepository,
     @Autowired val streaming: ChatStreamAPI,
     @Autowired val chatService: ChatService,
+    @Autowired val inbox: io.mszymanski.orknux.server.llm.SessionInbox,
     @Autowired val titles: ChatTitles,
     @Autowired val transactions: org.springframework.transaction.PlatformTransactionManager,
     @Autowired val address: io.mszymanski.orknux.server.security.InstallationAddress,
@@ -1076,6 +1077,46 @@ class ChatInSessionTest(
             Thread.sleep(50)
         }
         assertThat(received.last()).contains("alice wrote this while you were working")
+    }
+
+    /**
+     * And the answer it had finished is not lost (#161): a request for a tool
+     * accepted while the agent wrote its answer had it asked again, and the
+     * chat was handed only the words about the tool.
+     */
+    @Test
+    fun `an answer finished as something arrived is shown with the one that follows it`() = finishedAnswerKept { chatId ->
+        val session = requireNotNull(chats.findById(chatId).orElseThrow().llmSessionId)
+        inbox.post(session, io.mszymanski.orknux.server.llm.SessionEventKind.ANSWER, "alice granted you web_fetch for good.")
+    }
+
+    @Test
+    fun `an answer finished as the person wrote is shown once with the one that follows it`() = finishedAnswerKept { chatId ->
+        chatService.postDuringTurn(chatId, "alice", "alice granted you web_fetch for good.")
+    }
+
+    private fun finishedAnswerKept(arrives: (Long) -> Unit) {
+        var chatId = 0L
+        val endpoint = serve { body ->
+            if (!body.contains("granted you web_fetch")) {
+                arrives(chatId)
+                """{"choices":[{"message":{"role":"assistant","content":"The capital is Paris."}}],"usage":{"prompt_tokens":9,"completion_tokens":1}}"""
+            } else {
+                """{"choices":[{"message":{"role":"assistant","content":"Thanks for the tool."}}],"usage":{"prompt_tokens":9,"completion_tokens":2}}"""
+            }
+        }
+        val catalogId = catalog("Reviews")
+        skill("codeReview", catalogId, "Read the diff twice before commenting.")
+        chatId = startChat(llmSessionId = null, agentId = agent("Reviewer", model(endpoint), granted = "Reviews"))
+
+        val response = org.springframework.mock.web.MockHttpServletResponse()
+        streaming.stream(chatId, ChatStreamRequest("What is the capital of France?"), response).writeTo(response.outputStream)
+
+        assertThat(response.contentAsString).contains("The capital is Paris.").contains("Thanks for the tool.")
+        val thread = graphQlTester.document("{ chatMessages(id: $chatId) { role content } }")
+            .execute().path("chatMessages[*].content").entityList(String::class.java).get()
+        assertThat(thread.filter { it.contains("The capital is Paris.") }).describedAs("shown once: %s", thread).hasSize(1)
+        assertThat(thread.filter { it.contains("Thanks for the tool.") }).describedAs("shown once: %s", thread).hasSize(1)
     }
 
     /** With no turn running there is nothing to write into: the page sends it as a turn of its own. */

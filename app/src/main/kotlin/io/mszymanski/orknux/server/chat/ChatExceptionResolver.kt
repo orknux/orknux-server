@@ -22,6 +22,7 @@ class ChatExceptionResolver : DataFetcherExceptionResolverAdapter() {
             is io.mszymanski.orknux.server.claude.ClaudeCodeUnavailableException,
             is ChatClaudeCodeFilesException,
             is ChatClaudeCodeNotConnectedException,
+            is ChatCodexNotConnectedException,
             is ChatCannotBeToldMidTurnException,
             is ChatModelUnusableException,
             is ChatAgentUnusableException,

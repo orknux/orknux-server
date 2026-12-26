@@ -9,6 +9,8 @@
  */
 const { contextBridge, ipcRenderer } = require('electron');
 
+const askMyGpt = (what, given) => ipcRenderer.invoke('desktop:my-gpt', what, given);
+
 contextBridge.exposeInMainWorld('orknuxDesktop', {
   tabShortcuts: (next, previous) => ipcRenderer.send('desktop:tab-shortcuts', String(next), String(previous)),
   windowShortcuts: (next, previous) => ipcRenderer.send('desktop:window-shortcuts', String(next), String(previous)),
@@ -54,6 +56,27 @@ contextBridge.exposeInMainWorld('orknuxDesktop', {
       return () => ipcRenderer.removeListener('desktop:package-update-state', heard);
     },
   },
+  /*
+   * My GPT (my-gpt.js): the person's own Codex on this computer. A page asks;
+   * connecting and the folder are confirmed in the app's own dialog. Absent
+   * where this copy came without it. Plain data both ways, never a credential.
+   */
+  ...(ipcRenderer.sendSync('desktop:has-my-gpt') && {
+    myGpt: {
+      state: () => askMyGpt('state'),
+      connect: (link) => askMyGpt('connect', String(link)),
+      disconnect: () => askMyGpt('disconnect'),
+      chooseFolder: () => askMyGpt('choose-folder'),
+      signIn: () => askMyGpt('sign-in'),
+      signOut: () => askMyGpt('sign-out'),
+      set: (changes) => askMyGpt('set', JSON.parse(JSON.stringify(changes))),
+      onState: (listener) => {
+        const heard = (_event, state) => listener(state);
+        ipcRenderer.on('desktop:my-gpt-state', heard);
+        return () => ipcRenderer.removeListener('desktop:my-gpt-state', heard);
+      },
+    },
+  }),
 });
 
 /*

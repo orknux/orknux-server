@@ -62,13 +62,13 @@ class ClaudeCodeFiles(
     private val grants = ConcurrentHashMap<String, Grant>()
 
     /** Links for [files], each good once and only for [user]; in the order given. */
-    fun offer(user: String, files: List<ChatAttachment>): List<ClaudeCodeFile> {
+    fun offer(user: String, files: List<ChatAttachment>, path: String = PATH): List<ClaudeCodeFile> {
         forget()
         val until = clock.instant().plusSeconds(tuning[Tunable.CLAUDE_CODE_FILE_MINUTES].toLong() * 60)
         return files.map { file ->
             val token = token()
             grants[token] = Grant(user, file, until)
-            ClaudeCodeFile(file.filename, file.contentType, file.sizeBytes, "$PATH/$token")
+            ClaudeCodeFile(file.filename, file.contentType, file.sizeBytes, "$path/$token")
         }
     }
 
