@@ -15,6 +15,13 @@ files:
 # Outside the asar on purpose: the JVM reads the jar and its runtime from disk,
 # and a file inside an asar is not a file to a process that is not Electron.
 extraResources:
+  # My GPT's bridge to the Codex on this computer (src/my-gpt.js).
+  - from: ../orknux-codex
+    to: orknux-codex
+    filter:
+      - package.json
+      - lib/**
+      - LICENSE
   - from: resources/server
     to: server
   - from: resources/jre

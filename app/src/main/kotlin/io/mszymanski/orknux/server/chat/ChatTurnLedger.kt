@@ -239,7 +239,7 @@ class ChatTurnSweeper(
     private val wake: ChatWake,
     private val tuning: Tuning,
     @param:Lazy private val quickChats: io.mszymanski.orknux.server.mcp.QuickChatAsks,
-    private val claudeCode: org.springframework.beans.factory.ObjectProvider<io.mszymanski.orknux.server.claude.ClaudeCodeChats>,
+    private val own: org.springframework.beans.factory.ObjectProvider<io.mszymanski.orknux.server.claude.OwnAssistants>,
     @param:Value("\${orknux.chat.resume.enabled:true}") private val enabled: Boolean,
     transactions: PlatformTransactionManager,
     /** Which replica sweeps; alone where nothing says otherwise. */
@@ -294,7 +294,7 @@ class ChatTurnSweeper(
                 continue
             }
             val chat = chats.findById(id).orElse(null)
-            if (chat == null || claudeCode.getIfAvailable()?.isClaudeCode(chat) == true) {
+            if (chat == null || own.getIfAvailable()?.of(chat) != null) {
                 writing.executeWithoutResult { turns.deleteById(id) }
                 continue
             }

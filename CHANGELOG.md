@@ -26,6 +26,9 @@ have failed.
 - **Who has seen the replies in a thread:** the last reply each member has read shows an eye, as a channel's own messages do. It is on in every channel, and any member can switch it off in the channel's members list; until now nobody could see which threads you had opened. An agent has seen a thread only where it was asked there.
 - **Advisors:** an agent can ask other agents for advice while it works. An advisor only answers, with no tools, and the agent still decides. You say when to ask each one, whether it sees the conversation, and whether the agent must ask before finishing a task or before opening a pull request. Find them on the agent's settings page.
 
+- **My GPT:** pick it in a chat and your own Codex answers, on your computer, signed in with your ChatGPT account. Orknux never sees that sign-in, and only you reach it. The desktop app connects it under Preferences, *My GPT*; elsewhere it is one command. Codex reads files in the folder you choose and asks in the chat before anything else.
+- **Rules for what Codex may run:** *Always allow commands like this* keeps a regular expression you can change first, and Preferences lists them, with *Always ask me* for the ones that must not slip through. Or let Codex's own automatic review decide.
+
 ### 🔧 Changed
 
 - **A project's Issues tab opens on everything not closed**, rather than on *Open* alone, so a sprint shows the work under way in it. The other statuses are a click away as before; *All issues* is unchanged.

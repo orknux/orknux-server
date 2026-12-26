@@ -26,7 +26,7 @@ type ClientCredential {
     id: ID!
     "What the client called itself."
     name: String!
-    "Chrome, Windows, ClaudeCode."
+    "Chrome, Windows, ClaudeCode, Codex."
     client: String!
     createdAt: String!
     lastUsedAt: String

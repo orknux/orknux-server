@@ -345,6 +345,9 @@ class ChatClaudeCodeFilesException : RuntimeException(
  */
 class ChatClaudeCodeNotConnectedException : RuntimeException(io.mszymanski.orknux.server.claude.ClaudeCodeChats.NOT_CONNECTED)
 
+/** The same for My GPT: no Codex is connected to take what was written, or answered. */
+class ChatCodexNotConnectedException : RuntimeException(io.mszymanski.orknux.server.claude.CodexChats.NOT_CONNECTED)
+
 class ChatDisabledException : RuntimeException("Chat is turned off for this installation")
 
 /** A video sent to a model whose Takes video switch is off. */
@@ -424,3 +427,6 @@ const val OPENED_IN_SHELL = "SHELL"
 
 /** [ChatSession.answeredBy] for "My Claude Code". */
 const val ANSWERED_BY_CLAUDE_CODE = "CLAUDE_CODE"
+
+/** [ChatSession.answeredBy] for "My GPT", the person's own Codex. */
+const val ANSWERED_BY_CODEX = "CODEX"

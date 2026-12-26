@@ -42,6 +42,12 @@ enum class DeviceKind(val path: String, val said: String, val howToConnect: Stri
         "Start Claude Code with the Orknux channel plugin and it connects to this server; a chat with My Claude Code works while it runs.",
         "https://github.com/orknux/orknux-claude",
     ),
+    CODEX(
+        "codex",
+        "Codex",
+        "Connect it in the Orknux app under Preferences, My GPT, or start the Orknux bridge for Codex in a terminal; a chat with My GPT works while it runs.",
+        "https://orknux.ai/install/codex",
+    ),
     SHELL(
         "terminal",
         "terminal",

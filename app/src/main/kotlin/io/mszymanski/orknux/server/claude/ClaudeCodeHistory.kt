@@ -1,6 +1,5 @@
 package io.mszymanski.orknux.server.claude
 
-import io.mszymanski.orknux.server.chat.ANSWERED_BY_CLAUDE_CODE
 import io.mszymanski.orknux.server.chat.ChatService
 import io.mszymanski.orknux.server.chat.ChatSession
 import io.mszymanski.orknux.server.chat.ChatSessionRepository
@@ -60,9 +59,9 @@ class ClaudeCodeHistory(
      * [user]'s My Claude Code chats, which the door answers as not found,
      * whatever the reason, so nobody learns which chats exist.
      */
-    fun read(user: String, chatId: Long, before: Int?, limit: Int?): ClaudeCodeHistoryPage? {
+    fun read(user: String, chatId: Long, before: Int?, limit: Int?, assistant: OwnAssistant = OwnAssistant.CLAUDE): ClaudeCodeHistoryPage? {
         val chat = chats.findById(chatId).orElse(null) ?: return null
-        if (chat.userId != user || chat.answeredBy != ANSWERED_BY_CLAUDE_CODE) return null
+        if (chat.userId != user || chat.answeredBy != assistant.key) return null
         val said = service.messages(chat).filter { it.role in SAID }
         val most = tuning[Tunable.CLAUDE_CODE_HISTORY_MESSAGES].coerceAtLeast(1)
         val count = (limit ?: most).coerceIn(1, most)

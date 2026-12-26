@@ -107,7 +107,7 @@ class ClaudeCodeFilesTest(
 
     private fun chat(): ChatSession {
         val made = chats.save(ChatSession(workspaceId = workspaceId, conversationId = UUID.randomUUID().toString(), title = "New chat", userId = user))
-        return service.chooseClaudeCode(requireNotNull(made.id))
+        return service.chooseOwn(requireNotNull(made.id), io.mszymanski.orknux.server.claude.OwnAssistant.CLAUDE)
     }
 
     private fun attachment(name: String, type: String, bytes: ByteArray): ChatAttachment =

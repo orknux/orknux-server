@@ -115,6 +115,20 @@ answers one. Within these it is offered to everybody, on every server.
 Its check:
 `orknux-claude/test/run.sh`.
 
+**My GPT is that door for Codex**, `orknux-codex`, which is in this repository and
+not a submodule: a plain Node bridge that long-polls `/api/codex/next`, drives the
+`codex app-server` on the person's computer, and posts what it says back. The
+desktop app runs it (`desktop/src/my-gpt.js`), and it runs on its own as
+`npx @orknux/codex`. `CodexChats` is the server's half; what it shares with Claude
+Code is `OwnAssistantChats`. The two rules above hold for it word for word, about a
+ChatGPT credential: Codex signs in, on the person's computer, and nothing here
+reads, holds or forwards that. **A rule that allows a command lives in the bridge,
+never on the server**, has to match the whole of every command in it, and every
+doubt in `rules.js` ends in asking; loosening that needs a test of what it lets
+through. An approval is answered by its owner in the interface and by nothing
+else: `ChatMcpTools` leaves the kind out on purpose. Its check:
+`cd orknux-codex && npm test`, against the real Codex with a scripted model.
+
 **Orknux for Windows is the same idea for the desktop**, `orknux-windows`: a
 .NET tray app that long-polls `/api/desktop/next` and drives Windows through UI
 Automation (FlaUI). Both clients share one door, `DeviceAPI`, one broker,

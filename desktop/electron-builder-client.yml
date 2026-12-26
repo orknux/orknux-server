@@ -24,6 +24,13 @@ extraMetadata:
     selfUpdate: false
 
 extraResources:
+  # My GPT's bridge to the Codex on this computer (src/my-gpt.js).
+  - from: ../orknux-codex
+    to: orknux-codex
+    filter:
+      - package.json
+      - lib/**
+      - LICENSE
   - from: resources/tray
     to: tray
 

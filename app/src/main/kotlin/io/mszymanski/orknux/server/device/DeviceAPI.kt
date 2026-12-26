@@ -37,7 +37,7 @@ class DeviceAPI(
     private val uses: ClientUses,
 ) {
 
-    @GetMapping("/api/{device:browser|desktop|claude|terminal}/hello")
+    @GetMapping("/api/{device:browser|desktop|claude|codex|terminal}/hello")
     fun hello(@PathVariable device: String): DeviceHello {
         kindOf(device)
         return DeviceHello(currentUser())
@@ -47,7 +47,7 @@ class DeviceAPI(
      * The next command for this person's device: 200 with it, or 204 when none
      * came within [wait] seconds - the client asks again either way.
      */
-    @GetMapping("/api/{device:browser|desktop|claude|terminal}/next")
+    @GetMapping("/api/{device:browser|desktop|claude|codex|terminal}/next")
     fun next(
         @PathVariable device: String,
         @RequestParam(required = false) wait: Int?,
@@ -82,7 +82,7 @@ class DeviceAPI(
      * so it shows as gone at once rather than when its wait would have run
      * out. Its own credential; nothing about anybody else's client.
      */
-    @PostMapping("/api/{device:browser|desktop|claude|terminal}/bye")
+    @PostMapping("/api/{device:browser|desktop|claude|codex|terminal}/bye")
     fun bye(
         @PathVariable device: String,
         @RequestParam(required = false) client: String?,
@@ -97,7 +97,7 @@ class DeviceAPI(
      * `{"error": "why"}`. 410 where the call has stopped waiting, so the
      * client can say the agent gave up on it.
      */
-    @PostMapping("/api/{device:browser|desktop|claude|terminal}/answers/{id}")
+    @PostMapping("/api/{device:browser|desktop|claude|codex|terminal}/answers/{id}")
     fun answer(@PathVariable device: String, @PathVariable id: String, @RequestBody body: JsonNode): ResponseEntity<Void> {
         val error = body.path("error").takeIf { it.isTextual }?.stringValue()?.take(ERROR_LENGTH)
         val result = body.get("result")

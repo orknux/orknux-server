@@ -18,6 +18,8 @@ data class MyDevices(
     val browser: DeviceStatus,
     val desktop: DeviceStatus,
     val claude: DeviceStatus,
+    /** The person's Codex, behind My GPT. */
+    val codex: DeviceStatus,
     /**
      * Every desktop connected now, each by its own system: Orknux for Windows
      * and Orknux for Linux at once is two, and the corner draws a pill for each
@@ -63,6 +65,7 @@ class DeviceStatusAPI(
             of(DeviceKind.BROWSER),
             of(DeviceKind.DESKTOP),
             of(DeviceKind.CLAUDE),
+            of(DeviceKind.CODEX),
             user?.let { u ->
                 links.computers(u, DeviceKind.DESKTOP).map { DeviceStatus(true, it.system, null, DeviceKind.DESKTOP.installUrl, it.name) }
             }.orEmpty(),

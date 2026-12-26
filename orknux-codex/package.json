@@ -1,0 +1,11 @@
+{
+  "name": "@orknux/codex",
+  "version": "1.0.0",
+  "description": "My GPT in Orknux: carries a person's Orknux chats to the Codex on their own computer.",
+  "license": "Apache-2.0",
+  "main": "lib/bridge.js",
+  "bin": { "orknux-codex": "bin/orknux-codex.js" },
+  "files": ["bin", "lib", "README.md"],
+  "engines": { "node": ">=20" },
+  "scripts": { "test": "node --test test/*.test.js" }
+}

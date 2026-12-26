@@ -1,5 +1,6 @@
 package io.mszymanski.orknux.server.chat
 
+import io.mszymanski.orknux.server.claude.OwnAssistant
 import io.mszymanski.orknux.server.usage.PromptSource
 import io.mszymanski.orknux.server.usage.Prompter
 import io.mszymanski.orknux.server.usage.Prompting
@@ -49,7 +50,7 @@ import java.util.UUID
 @Service
 class ChatService(
     /** The person's own Claude Code, for a chat handed to it; lazily, because it writes answers through this. */
-    private val claudeCode: org.springframework.beans.factory.ObjectProvider<io.mszymanski.orknux.server.claude.ClaudeCodeChats>,
+    private val own: org.springframework.beans.factory.ObjectProvider<io.mszymanski.orknux.server.claude.OwnAssistants>,
     private val sessions: ChatSessionRepository,
     private val history: ChatMemoryRepository,
     private val takes: ChatAnswerTakeRepository,
@@ -121,9 +122,9 @@ class ChatService(
      */
     fun postDuringTurn(id: Long, saidBy: String, text: String, attachmentIds: List<Long> = emptyList()) {
         val session = sessions.findByIdOrNull(id) ?: throw ChatSessionNotFoundException(id)
-        if (session.answeredBy == ANSWERED_BY_CLAUDE_CODE) {
-            val bridge = claudeCode.getObject()
-            if (!bridge.connected(session.userId)) throw ChatClaudeCodeNotConnectedException()
+        val bridge = own.getObject().of(session)
+        if (bridge != null) {
+            if (!bridge.connected(session.userId)) throw bridge.notConnectedException()
             // Files go as links to a plugin that downloads them, and are refused before anything is sent to one that does not.
             val files = if (attachmentIds.isEmpty()) {
                 emptyList()
@@ -132,7 +133,7 @@ class ChatService(
                 attaching.claimable(session, attachmentIds)
             }
             if (text.isBlank() && files.isEmpty()) throw ChatMessageEmptyException()
-            if (!bridge.relay(session, text, files)) throw ChatClaudeCodeNotConnectedException()
+            if (!bridge.relay(session, text, files)) throw bridge.notConnectedException()
             return
         }
         if (session.agentId == null && !modelChats.onModel(session)) throw ChatCannotBeToldMidTurnException()
@@ -805,9 +806,9 @@ class ChatService(
          * conversation it had never been part of. Where that agent is gone,
          * switched off or has no model, the usual choice applies.
          */
-        // My Claude Code where it carries on from the last chat, or where nothing else could answer.
-        val claude = agentId == null && modelId == null && llmSessionId == null && claudeCodeNext(workspaceId, userId)
-        val answering = if (claude) null else when {
+        // My Claude Code or My GPT where it carries on from the last chat, or where nothing else could answer.
+        val theirs = if (agentId == null && modelId == null && llmSessionId == null) ownNext(workspaceId, userId) else null
+        val answering = if (theirs != null) null else when {
             agentId != null -> answering(workspaceId, agentId)
             modelId != null -> Answering(requireNotNull(modelChats.usable(workspaceId, modelId).id), null)
             else -> llmSessionId?.let { spokeIn(workspaceId, it) } ?: lastUsed(workspaceId, userId)
@@ -821,7 +822,7 @@ class ChatService(
                 userId = userId,
                 modelId = answering?.modelId,
                 agentId = answering?.agentId,
-                answeredBy = if (claude) ANSWERED_BY_CLAUDE_CODE else null,
+                answeredBy = theirs?.key,
                 openedIn = openedIn,
                 llmSessionId = llmSessionId,
                 createdAt = OffsetDateTime.now(),
@@ -890,17 +891,17 @@ class ChatService(
         useClaudeCode: Boolean = false,
     ): List<ChatSession> {
         if (imported.isEmpty()) throw ChatImportEmptyException()
-        val claude = when {
+        val theirs = when {
             useClaudeCode -> {
-                if (!claudeCode.getObject().availability().available) {
+                if (!own.getObject()[OwnAssistant.CLAUDE].availability().available) {
                     throw io.mszymanski.orknux.server.claude.ClaudeCodeUnavailableException()
                 }
-                true
+                OwnAssistant.CLAUDE
             }
-            agentId != null || modelId != null -> false
-            else -> claudeCodeNext(workspaceId, userId)
+            agentId != null || modelId != null -> null
+            else -> ownNext(workspaceId, userId)
         }
-        val answering = if (claude) null else when {
+        val answering = if (theirs != null) null else when {
             agentId != null -> answering(workspaceId, agentId)
             modelId != null -> Answering(requireNotNull(modelChats.usable(workspaceId, modelId).id), null)
             else -> lastUsed(workspaceId, userId)
@@ -916,7 +917,7 @@ class ChatService(
                     userId = userId,
                     modelId = answering?.modelId,
                     agentId = answering?.agentId,
-                    answeredBy = if (claude) ANSWERED_BY_CLAUDE_CODE else null,
+                    answeredBy = theirs?.key,
                     createdAt = conv.createdAt ?: now,
                     lastMessageAt = conv.updatedAt ?: conv.createdAt ?: now,
                     readAnswers = assistantCount,
@@ -1051,17 +1052,17 @@ class ChatService(
      * which is a better answer than a conversation nothing can reply to.
      */
     /**
-     * Whether a new chat goes to the person's own Claude Code: where their
-     * last chat here was one, or where no agent of the workspace could answer
-     * it and their Claude Code is connected to.
+     * The assistant of the person's own a new chat goes to - their Claude Code,
+     * their Codex: the one their last chat here was with, or where no agent of
+     * the workspace could answer it, one that is connected. Null for neither.
      */
-    private fun claudeCodeNext(workspaceId: Long, userId: String): Boolean {
-        val bridge = claudeCode.getObject()
-        if (!bridge.availability().available) return false
+    private fun ownNext(workspaceId: Long, userId: String): OwnAssistant? {
+        val bridges = own.getObject()
         val last = sessions(workspaceId, userId).maxByOrNull { it.lastMessageAt ?: it.createdAt }
-        if (last?.answeredBy == ANSWERED_BY_CLAUDE_CODE) return true
-        // Only where their Claude Code is there to answer: otherwise "add an agent" is the truer thing to say.
-        return bridge.connected(userId) && agents.findByWorkspaceId(workspaceId, Sort.by("name")).none { it.enabled && it.modelId != null }
+        val next = OwnAssistant.ofKey(last?.answeredBy)
+            // Only where one is there to answer: otherwise "add an agent" is the truer thing to say.
+            ?: bridges.connected(userId)?.takeIf { agents.findByWorkspaceId(workspaceId, Sort.by("name")).none { it.enabled && it.modelId != null } }
+        return next?.takeIf { bridges[it].availability().available }
     }
 
     private fun lastUsed(workspaceId: Long, userId: String): Answering {
@@ -1203,22 +1204,22 @@ class ChatService(
         else -> null
     }
 
-    /** The chat answered by the person's own Claude Code from now on; refused where it is not offered. */
+    /** The chat answered by [assistant] of the person's own from now on; refused where it is not offered. */
     @Transactional
-    fun chooseClaudeCode(id: Long): ChatSession {
+    fun chooseOwn(id: Long, assistant: OwnAssistant): ChatSession {
         val session = sessions.findByIdOrNull(id) ?: throw ChatSessionNotFoundException(id)
-        if (!claudeCode.getObject().availability().available) throw io.mszymanski.orknux.server.claude.ClaudeCodeUnavailableException()
-        session.answeredBy = ANSWERED_BY_CLAUDE_CODE
+        if (!own.getObject()[assistant].availability().available) throw io.mszymanski.orknux.server.claude.ClaudeCodeUnavailableException()
+        session.answeredBy = assistant.key
         session.agentId = null
         return session
     }
 
     /**
-     * What the person said to their Claude Code, written into the chat's
+     * What the person said to an assistant of their own, written into the chat's
      * history as any message is. No model is asked here and nothing is recorded
-     * in an LLM session: the answer is Claude Code's, which keeps its own.
+     * in an LLM session: the answer is the assistant's, which keeps its own.
      */
-    fun beginClaudeCode(
+    fun beginOwn(
         id: Long,
         text: String,
         /** Files sent with it, already checked by the caller: tied to the chat and placed under this message. */
@@ -1806,7 +1807,7 @@ class ChatService(
     }
 
     @Transactional
-    fun beginClaudeCodeAgain(id: Long): Pair<ChatSession, String> {
+    fun beginOwnAgain(id: Long): Pair<ChatSession, String> {
         val session = sessions.findByIdOrNull(id) ?: throw ChatSessionNotFoundException(id)
         val thread = history.findByConversationId(session.conversationId)
         val last = thread.lastOrNull() ?: throw ChatNothingToRegenerateException("Nothing has been said in this chat yet")
