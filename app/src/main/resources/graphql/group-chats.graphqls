@@ -56,7 +56,7 @@ extend type Mutation {
     "Sets whether a person's reply to an agent's message in a channel asks that agent to answer. On by default; off, only an @mention does. Any member may change it."
     setGroupChatRepliesWakeAgents(id: ID!, on: Boolean!): GroupChat!
 
-    "Sets whether the threads of a channel show who has seen their replies. Off by default. Any member may change it."
+    "Sets whether the threads of a channel show who has seen their replies. On by default. Any member may change it."
     setGroupChatThreadReceipts(id: ID!, on: Boolean!): GroupChat!
 
     "Deletes a group chat and everything said in it: for whoever started it, or a workspace administrator."

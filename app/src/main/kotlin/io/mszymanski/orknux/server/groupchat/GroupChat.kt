@@ -76,11 +76,11 @@ class GroupChat(
     var repliesWakeAgents: Boolean = true,
 
     /**
-     * Whether its threads show who has seen their replies, as the channel's messages do. V792. Off: which threads
-     * somebody opened is theirs alone to know.
+     * Whether its threads show who has seen their replies, as the channel's messages do. V792, on since V793. Off: which
+     * threads somebody opened is theirs alone to know.
      */
     @Column(name = "thread_receipts", nullable = false)
-    var threadReceipts: Boolean = false,
+    var threadReceipts: Boolean = true,
 
     /**
      * Whether this channel is where the tracker talks: a claim, a filing and a

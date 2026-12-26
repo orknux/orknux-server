@@ -285,12 +285,14 @@ class GroupChatReadTest(
         assertThat(threads(id)["from"]).isEqualTo(0)
     }
 
-    /** A channel that shows who has seen the replies in its threads (#160): off until a member asks for it, and then for everybody. */
+    /** A channel that shows who has seen the replies in its threads (#160): on until a member turns it off, and then for nobody. */
     @Test
     fun `who has read a thread is told to the channel only where it shows that`() {
         val id = create("Planning", people = listOf("bob"))
         say(id, "what do we ship?")
         reply(id, "the parser", to = 0)
+        assertThat(graphQlTester.document("""{ groupChat(id: $id) { threadReceipts } }""").execute().path("groupChat.threadReceipts").entity(Boolean::class.java).get()).isTrue()
+        receipts(id, false)
         val frames = hub.follow(id)
         asPerson("bob") { readThread(id, 0, through = 1) }
         assertThat(threadSeen(id)).isEmpty()
@@ -325,7 +327,6 @@ class GroupChatReadTest(
         val endpoint = serve { "Here." }
         val named = agent("Named", model(endpoint))
         val id = create("Room", agents = listOf(named to "MENTIONED"))
-        receipts(id, true)
         say(id, "topic: the release plan")
         reply(id, "a side remark", to = 0)
 

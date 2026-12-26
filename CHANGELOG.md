@@ -23,7 +23,7 @@ have failed.
 - **Where new issues go:** a project's settings say whether an issue filed without a sprint lands in the Backlog, as it does until you change it, or in a sprint. It holds for people, agents and automations alike.
 - **Sprints in queries and for agents:** boards and automations understand `sprint = "1.8.4"`, `sprint = activeSprints()` and `sprint is EMPTY`. Agents see each project's sprints and can file into one or move an issue; only people make, start and close them.
 - **A shortcut for the microphone:** `Alt`+`R` starts and stops dictating into the message box you are typing in, in a chat, a channel or a thread. Choose another under Preferences.
-- **Who has seen the replies in a thread:** a channel can show it under its threads, as it does under its own messages. Any member switches it on in the channel's members list; it is off to begin with, and shows what was read before too. An agent has seen a thread only where it was asked there.
+- **Who has seen the replies in a thread:** the last reply each member has read shows an eye, as a channel's own messages do. It is on in every channel, and any member can switch it off in the channel's members list; until now nobody could see which threads you had opened. An agent has seen a thread only where it was asked there.
 
 ### 🔧 Changed
 

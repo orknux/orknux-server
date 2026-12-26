@@ -281,7 +281,7 @@ class GroupChatAPI(
         return describe(group)
     }
 
-    /** Whether the threads of a channel show who has seen their replies. Off by default; any member may change it. */
+    /** Whether the threads of a channel show who has seen their replies. On by default; any member may change it. */
     @MutationMapping
     @Transactional
     fun setGroupChatThreadReceipts(@Argument id: Long, @Argument on: Boolean): GroupChatView {
@@ -575,7 +575,7 @@ data class GroupChatView(
     /** Whether a reply to an agent's message asks it to answer, as an @mention does. */
     val repliesWakeAgents: Boolean = true,
     /** Whether its threads show who has seen their replies. */
-    val threadReceipts: Boolean = false,
+    val threadReceipts: Boolean = true,
     /** What @all and @online reach for the caller now; empty for a direct conversation, which has no group. */
     val groupMentions: List<GroupChatGroupMentionView> = emptyList(),
     /** Whether the tracker posts its lines here. */
