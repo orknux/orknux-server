@@ -85,8 +85,9 @@ type Query {
     """
     What has happened that concerns you, newest first, across every workspace you can see: the newest 50 at most.
     With [unread] true only what you have not read, however old, up to 500 - what myNotificationCount counts.
+    With [chat] true only what is about chats and channels, with false only what is about issues and tasks.
     """
-    myNotifications(limit: Int, unread: Boolean): [Notification!]!
+    myNotifications(limit: Int, unread: Boolean, chat: Boolean): [Notification!]!
     "How many are waiting, which is all the bell needs to know."
     myNotificationCount: Int!
     "Authoritative unread counts by category across every workspace you can see, without the 50-item feed cap (#96)."
@@ -1659,8 +1660,8 @@ type Mutation {
     first message is what makes the chat.
     """
     attachToChat(chatId: ID!, attachmentIds: [ID!]!): [ChatAttachment!]!
-    "Says the notifications waiting have been seen, and answers how many that was."
-    readMyNotifications: Int!
+    "Says the notifications waiting have been seen, and answers how many that was. With [chat] true only those about chats and channels, with false only the others."
+    readMyNotifications(chat: Boolean): Int!
     "Says one of the caller's notifications has been opened, leaving the rest as they are; false for one that is not theirs."
     readMyNotification(id: ID!): Boolean!
     "Marks unread notifications for a viewed issue, task, or seen channel messages as read (#85, #128)."

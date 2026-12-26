@@ -137,6 +137,9 @@ class GroupChatAgents(
         /** Whether the turn has said anything in the channel yet, through chat_say or the server's own acknowledgement. */
         @Volatile var posted = false
 
+        /** What the turn said through chat_say, so an answer in the same words is not posted after it. */
+        val said: MutableList<GroupSaid> = java.util.concurrent.CopyOnWriteArrayList()
+
         /** Whether the turn is over, so nothing is posted on its behalf any more. Guarded by the turn itself. */
         @Volatile var finished = false
 
@@ -552,6 +555,16 @@ class GroupChatAgents(
                     hub.post(groupId, "passed", mapOf("agentId" to agentId.toString(), "name" to agent.name))
                     return
                 }
+                /*
+                 * Told that its answer is posted by itself, a model still says it with chat_say first and then
+                 * answers in the same words: twice the same message (#156). The one that is there is the answer,
+                 * so the people an answer is told to are told of that one.
+                 */
+                val already = working.said.lastOrNull { sameWords(it.content, text) }
+                if (already != null) {
+                    tell(groupId, already, groupMention = false)
+                    return
+                }
                 // In the thread of the message it answers (and quoting it), with what it said along the way.
                 val said = chats.sayAsAgent(groupId, agent, text, replyTo = working.asked, inThread = working.under)
                 told(groupId, said)
@@ -599,6 +612,7 @@ class GroupChatAgents(
             if (turn.finished) return null
             turn.posted = true
             chats.sayAsAgent(groupId, agent, text, replyTo = turn.asked, inThread = turn.under).also { said ->
+                turn.said += said
                 // Told before it is drawn, as in [told].
                 try {
                     chats.group(groupId)?.let { chats.notifyGroupMention(it, said) }
@@ -629,8 +643,8 @@ class GroupChatAgents(
         heard(groupId, said)
     }
 
-    /** The people [said] concerns, told in their bell and wherever else they chose. */
-    private fun tell(groupId: Long, said: GroupSaid) {
+    /** The people [said] concerns, told in their bell and wherever else they chose; [groupMention] off where @all and @online were told already. */
+    private fun tell(groupId: Long, said: GroupSaid, groupMention: Boolean = true) {
         // An agent that writes @all or @online notifies the people it reaches, as a person's does.
         chats.group(groupId)?.let {
             chats.notifyMentioned(it, said)
@@ -638,7 +652,7 @@ class GroupChatAgents(
             // @online in the same message already told them: nobody is told twice.
             val quotedUser = said.quote?.userId
             if (quotedUser == null || said.reached.none { who -> who.username.equals(quotedUser, ignoreCase = true) }) chats.notifyQuoted(it, said)
-            chats.notifyGroupMention(it, said)
+            if (groupMention) chats.notifyGroupMention(it, said)
             chats.notifyThread(it, said)
         }
     }
@@ -967,6 +981,13 @@ class GroupChatAgents(
 
         /** Whether an answer is the agent passing: the word alone, give or take its punctuation and case. */
         fun passes(text: String): Boolean = text.trim().trim('.', '!', '*', '"', '\'', '`', ' ').equals(PASS, ignoreCase = true)
+
+        /** Whether two messages say the same, give or take case and spacing. */
+        fun sameWords(one: String, other: String): Boolean = plain(one).equals(plain(other), ignoreCase = true)
+
+        private fun plain(text: String): String = text.trim().replace(SPACES, " ")
+
+        private val SPACES = Regex("\\s+")
 
         fun readingView(reading: Reading) = mapOf(
             "agentId" to reading.agentId.toString(),

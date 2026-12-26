@@ -119,6 +119,19 @@ class NotificationCountsTest(
         result.path("myNotificationCounts.chatMentions").entity(Int::class.java).isEqualTo(1)
         result.path("myNotificationCounts.chatMessagesOrMentions").entity(Int::class.java).isEqualTo(1)
         result.path("myNotificationCounts.issuesAndTasks").entity(Int::class.java).isEqualTo(1)
+
+        // The chat page's list is about chats alone, and the tracker's fifty newer ones do not push its own out (#155).
+        fun kinds(asked: String) = graphQlTester.document("{ myNotifications($asked) { kind } }").execute()
+            .path("myNotifications[*].kind").entityList(String::class.java).get()
+        assertThat(kinds("chat: true")).containsExactly("NOTE")
+        assertThat(kinds("chat: true, unread: true")).containsExactly("NOTE")
+        assertThat(kinds("chat: false, unread: true")).containsExactly("COMMENT")
+
+        // And its Mark all as read leaves the issue's waiting in the bell.
+        graphQlTester.document("mutation { readMyNotifications(chat: true) }").execute().path("readMyNotifications").entity(Int::class.java).isEqualTo(1)
+        val left = graphQlTester.document("{ myNotificationCounts { chatMentions issuesAndTasks } }").execute()
+        left.path("myNotificationCounts.chatMentions").entity(Int::class.java).isEqualTo(0)
+        left.path("myNotificationCounts.issuesAndTasks").entity(Int::class.java).isEqualTo(1)
     }
 
     @Test
