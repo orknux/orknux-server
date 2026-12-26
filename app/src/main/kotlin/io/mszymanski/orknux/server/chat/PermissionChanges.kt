@@ -121,6 +121,11 @@ class PermissionChanges(
         named("creatableModelIds", "models to create agents with (${TemporaryAgentTools.CREATE})") { id ->
             id.toLongOrNull()?.let { models.model(it)?.let { model -> "${model.name} (modelId $id)" } } ?: id
         }
+        // By who they are: a change to when one is asked is read from the briefing of the next conversation.
+        val advisors = { from: JsonNode -> from.path("advisors").values().mapNotNull { it.path("agentId").takeIf { id -> id.isNumber }?.asLong() }.toSet() }
+        val (had, has) = advisors(before) to advisors(after)
+        val advisor = { id: Long -> agents.findByIdOrNull(id)?.name ?: "#$id" }
+        said("advisors (${AdvisorTools.ASK})", (has - had).map(advisor), (had - has).map(advisor))
         named("agentIds", "agents to ask (${AgentRunTools.ASK})") { id -> id.toLongOrNull()?.let { agents.findByIdOrNull(it)?.name } ?: id }
 
         if (added.isEmpty() && removed.isEmpty()) return Kept(null)

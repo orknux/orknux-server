@@ -44,6 +44,7 @@ class SessionSheds(
     private val temporaryAgents: TemporaryAgentTools,
     private val goals: GoalTools,
     private val notifications: io.mszymanski.orknux.server.notify.PersonNotifications,
+    private val advisors: AdvisorTools,
 ) {
 
     /**
@@ -86,8 +87,10 @@ class SessionSheds(
         temporaryAgents.shed(agent, session),
         // And a goal it sets itself in a chat, reviewed by an agent made for it, with the same grant.
         goals.shed(agent, session),
-        // And telling the person it works for something, now or later: their bell, their phone, their mail. Newest, so last.
+        // And telling the person it works for something, now or later: their bell, their phone, their mail.
         notifications.shed(agent, session),
+        // And asking an advisor for its opinion, where it was given one. Newest, so last.
+        advisors.shed(agent, session),
     )
 
     /**

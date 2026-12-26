@@ -596,7 +596,8 @@ class LlmSessionRecorder(
      * the two readings are two methods rather than one with a flag, and only
      * this one puts the calls back.
      *
-     * Nothing from here is ever put in front of a model. A [RememberedTurn]
+     * Nothing from here is ever put in front of a model as turns - an advisor
+     * is given it as text to read, see [io.mszymanski.orknux.server.chat.AdvisorTools]. A [RememberedTurn]
      * that is [RememberedTurn.called] has no result threaded to it and never
      * had one; it is a line to read.
      *

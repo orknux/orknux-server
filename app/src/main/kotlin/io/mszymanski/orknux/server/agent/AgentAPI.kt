@@ -431,6 +431,7 @@ class AgentAPI(
         val previousTools = (agent.tools + BuiltInTools.grantedTo(agent)).distinct()
         val previousConnections = agent.connections.toList()
         val previousAgents = agent.agents.toList()
+        val previousAdvisors = agent.advisors.map { it.copy() }
         val previousShare = agent.memoryShare
         val previousBoxLabels = agent.boxLabels
         val previousDelegated = agent.delegatedTools.toList()
@@ -774,6 +775,24 @@ class AgentAPI(
                 reachable
             }.toMutableList()
         }
+        if (input.advisors != null) {
+            // The rules of the agents it may ask, above: not itself, and only this workspace's.
+            agent.advisors = input.advisors.distinctBy { it.agentId }.filter { one ->
+                if (one.agentId == agent.id) throw AgentCannotAskItselfException(agent.name)
+                val reachable = agents.findByIdOrNull(one.agentId)?.let { it.workspaceId == agent.workspaceId && !it.temporary } == true
+                if (!reachable && previousAdvisors.none { it.advisorId == one.agentId }) throw AgentUnreachableException(one.agentId)
+                reachable
+            }.map { one ->
+                val sentence = one.whenToAsk?.trim()?.ifEmpty { null }
+                if (sentence != null && sentence.length > ADVISOR_SENTENCE_LENGTH) throw AgentAdvisorSentenceTooLongException(ADVISOR_SENTENCE_LENGTH)
+                AgentAdvisor(one.agentId, sentence, one.seesConversation ?: true, one.mustAsk ?: AdvisorMoment.WHEN_IT_DECIDES)
+            }.toMutableList()
+        }
+        if (input.maxAdvisorQuestions != null) {
+            val most = io.mszymanski.orknux.server.chat.AdvisorTools.MOST_QUESTIONS
+            if (input.maxAdvisorQuestions !in 1..most) throw AgentAdvisorQuestionsInvalidException(most)
+            agent.maxAdvisorQuestions = input.maxAdvisorQuestions
+        }
         loaded.keepUnchanged(agent)
         agent.lastModifiedAt = OffsetDateTime.now()
         agent.lastModifiedBy = currentUser()
@@ -814,6 +833,16 @@ class AgentAPI(
         }
         (previousBlocked - agent.blockedTools.toSet()).forEach { tool ->
             auditRecorder.record(agent.workspaceId, WorkspaceAuditCategory.AGENT, "Agent ${agent.name}: $tool unblocked")
+        }
+        // What an advisor is shown is where the conversation goes, so a change to its terms is recorded as well.
+        if (agent.advisors.toList() != previousAdvisors) {
+            val named = agent.advisors.joinToString(", ") { one ->
+                (agents.findByIdOrNull(one.advisorId)?.name ?: "#${one.advisorId}") + if (one.seesConversation) " (sees the conversation)" else ""
+            }
+            auditRecorder.record(
+                agent.workspaceId, WorkspaceAuditCategory.AGENT,
+                if (named.isEmpty()) "Agent ${agent.name} advisors cleared" else "Agent ${agent.name} advisors set to $named",
+            )
         }
         (agent.creatableModelIds - previousCreatable.toSet()).forEach { id ->
             auditRecorder.record(
@@ -1474,6 +1503,10 @@ data class UpdateAgentInput(
     val connectionIds: List<Long>? = null,
     /** Which other agents it may put a question to; null leaves the grant alone. */
     val agentIds: List<Long>? = null,
+    /** The agents it may ask for advice, the whole list; null leaves it alone, an empty list clears it. */
+    val advisors: List<AgentAdvisorInput>? = null,
+    /** How many questions it may put to them in one turn; null leaves it alone. */
+    val maxAdvisorQuestions: Int? = null,
     /** How many tools it carries at once; null leaves it alone. See #372. */
     val maxTools: Int? = null,
     /** True clears [maxTools]: every granted tool, up to the provider's cap. Wins over [maxTools]. */
@@ -1562,6 +1595,9 @@ data class AgentView(
     val connectionIds: List<Long>,
     /** Which other agents it may put a question to; see `ask_agent`. */
     val agentIds: List<Long>,
+    /** The agents it may ask for advice, and on what terms; see `ask_advisor`. */
+    val advisors: List<AgentAdvisorView>,
+    val maxAdvisorQuestions: Int,
     /** How many tools it carries at once; null is the provider's own ceiling. */
     val maxTools: Int?,
     /** Which granted tools always travel rather than being found. */
@@ -1630,6 +1666,8 @@ data class AgentView(
             ).distinct().filterNot { it in withheld },
         connectionIds = agent.connections.toList(),
         agentIds = agent.agents.toList(),
+        advisors = agent.advisors.map { AgentAdvisorView(it.advisorId, it.whenToAsk, it.seesConversation, it.mustAsk) },
+        maxAdvisorQuestions = agent.maxAdvisorQuestions,
         maxTools = agent.maxTools,
         requiredTools = agent.requiredTools.filterNot { it in withheld },
         delegatedTools = agent.delegatedTools.toList(),
@@ -1714,7 +1752,7 @@ private class AgentLists(private val loaded: List<Pair<KMutableProperty1<Agent, 
             Agent::mcpServers, Agent::memoryCatalogs, Agent::secretCatalogs, Agent::variableCatalogs, Agent::recipeVariables,
             Agent::skillCatalogs, Agent::hiddenSkills,
             Agent::requiredSkills, Agent::embeddedSkills, Agent::tools, Agent::requiredTools, Agent::hiddenTools,
-            Agent::connections, Agent::agents, Agent::delegatedTools, Agent::blockedTools, Agent::creatableModelIds,
+            Agent::connections, Agent::agents, Agent::advisors, Agent::delegatedTools, Agent::blockedTools, Agent::creatableModelIds,
         ) as List<KMutableProperty1<Agent, MutableList<*>>>
 
         fun of(agent: Agent) = AgentLists(LISTS.map { it to it.get(agent) })
@@ -1722,6 +1760,18 @@ private class AgentLists(private val loaded: List<Pair<KMutableProperty1<Agent, 
 }
 
 /** One thing an agent could be shown as something to ask for: its name as `tools_ungranted` says it, its kind, and what it does. */
+
+data class AgentAdvisorView(val agentId: Long, val whenToAsk: String?, val seesConversation: Boolean, val mustAsk: AdvisorMoment)
+
+data class AgentAdvisorInput(
+    val agentId: Long,
+    val whenToAsk: String? = null,
+    val seesConversation: Boolean? = null,
+    val mustAsk: AdvisorMoment? = null,
+)
+
+/** As the column is wide. */
+private const val ADVISOR_SENTENCE_LENGTH = 1000
 
 data class AgentPage(
     val content: List<AgentView>,
@@ -1884,6 +1934,18 @@ class AgentUnreachableException(id: Long) : RuntimeException(
 class AgentCannotAskItselfException(name: String) : RuntimeException(
     "$name cannot be given itself to ask.",
 )
+
+class AgentAdvisorSentenceTooLongException(val most: Int) : RuntimeException(
+    "When to ask an advisor can be at most $most characters.",
+), io.mszymanski.orknux.server.graphql.Refusal {
+    override val arguments: Map<String, Any?> get() = mapOf("most" to most)
+}
+
+class AgentAdvisorQuestionsInvalidException(val most: Int) : RuntimeException(
+    "Questions to advisors in one turn must be between 1 and $most.",
+), io.mszymanski.orknux.server.graphql.Refusal {
+    override val arguments: Map<String, Any?> get() = mapOf("most" to most)
+}
 
 /**
  * A share of a context window that could not work, refused where it was set.

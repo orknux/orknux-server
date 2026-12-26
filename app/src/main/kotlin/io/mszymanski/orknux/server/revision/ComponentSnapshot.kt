@@ -191,6 +191,10 @@ object ComponentSnapshot {
              * the tool lists by name, the same.
              */
             "agentIds" to agent.agents.toList(),
+            "advisors" to agent.advisors.map {
+                mapOf("agentId" to it.advisorId, "whenToAsk" to it.whenToAsk, "seesConversation" to it.seesConversation, "mustAsk" to it.mustAsk.name)
+            },
+            "maxAdvisorQuestions" to agent.maxAdvisorQuestions,
             "hiddenSkills" to agent.hiddenSkills.toList(),
             "requiredSkills" to agent.requiredSkills.toList(),
             "embeddedSkills" to agent.embeddedSkills.toList(),
@@ -512,6 +516,16 @@ object ComponentSnapshot {
                 .filter { it != agent.id }
                 .toMutableList()
         }
+        if (held.has("advisors")) {
+            agent.advisors = held.path("advisors").values().mapNotNull { one ->
+                val id = one.path("agentId").takeIf { it.isNumber }?.asLong()?.takeIf { it != agent.id } ?: return@mapNotNull null
+                io.mszymanski.orknux.server.agent.AgentAdvisor(
+                    id, one.path("whenToAsk").takeIf { it.isString }?.stringValue(), one.path("seesConversation").asBoolean(true),
+                    enumOf(one, "mustAsk", io.mszymanski.orknux.server.agent.AdvisorMoment.WHEN_IT_DECIDES),
+                )
+            }.toMutableList()
+        }
+        if (held.has("maxAdvisorQuestions")) agent.maxAdvisorQuestions = number(held, "maxAdvisorQuestions")?.toInt() ?: 3
         if (held.has("hiddenSkills")) agent.hiddenSkills = names(held, "hiddenSkills")
         if (held.has("requiredSkills")) agent.requiredSkills = names(held, "requiredSkills")
         if (held.has("embeddedSkills")) agent.embeddedSkills = names(held, "embeddedSkills")

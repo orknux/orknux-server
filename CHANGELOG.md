@@ -25,6 +25,8 @@ have failed.
 - **A shortcut for the microphone:** `Alt`+`R` starts and stops dictating into the message box you are typing in, in a chat, a channel or a thread. Choose another under Preferences.
 - **Who has seen the replies in a thread:** the last reply each member has read shows an eye, as a channel's own messages do. It is on in every channel, and any member can switch it off in the channel's members list; until now nobody could see which threads you had opened. An agent has seen a thread only where it was asked there.
 
+- **Advisors:** an agent can ask other agents for advice while it works. An advisor only answers, with no tools, and the agent still decides. You say when to ask each one, whether it sees the conversation, and whether the agent must ask before finishing a task or before opening a pull request. Find them on the agent's settings page.
+
 ### 🔧 Changed
 
 - **A project's Issues tab opens on everything not closed**, rather than on *Open* alone, so a sprint shows the work under way in it. The other statuses are a click away as before; *All issues* is unchanged.

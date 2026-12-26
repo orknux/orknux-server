@@ -813,6 +813,9 @@ interface LlmSessionEventRepository : JpaRepository<LlmSessionEvent, Long> {
     )
     fun latestResults(sessionId: Long, kind: LlmSessionEventKind, page: Pageable): List<LlmSessionEvent>
 
+    /** Every line of one kind by one actor: the calls made to one tool, say. */
+    fun findBySessionIdAndKindAndActorOrderByIdAsc(sessionId: Long, kind: LlmSessionEventKind, actor: String): List<LlmSessionEvent>
+
     /**
      * The calls made inside a stretch of a session, and the thinking between
      * them, oldest first.

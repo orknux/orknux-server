@@ -60,6 +60,12 @@ class AgentCopyGrantsTest(
                 mcpServers = mutableListOf("Jira MCP"),
                 connections = mutableListOf(slack),
                 agents = mutableListOf(helper),
+                advisors = mutableListOf(
+                    io.mszymanski.orknux.server.agent.AgentAdvisor(
+                        helper, "Before a migration", seesConversation = false, mustAsk = io.mszymanski.orknux.server.agent.AdvisorMoment.BEFORE_FINISHING,
+                    ),
+                ),
+                maxAdvisorQuestions = 7,
                 tools = mutableListOf("forecast"),
                 // An `orknux_*` tool and an MCP server's among them: neither is a component a copy carries.
                 requiredTools = mutableListOf("forecast", "orknux_issues", "jira_search"),
@@ -79,6 +85,13 @@ class AgentCopyGrantsTest(
         assertThat(copy.mcpServers).containsExactly("Jira MCP")
         assertThat(copy.connections).containsExactly(connections.findByWorkspaceIdAndName(ws, "Slack outbound")?.id)
         assertThat(copy.agents).containsExactly(agents.findByWorkspaceIdAndName(ws, "Helper")?.id)
+        assertThat(copy.advisors).containsExactly(
+            io.mszymanski.orknux.server.agent.AgentAdvisor(
+                requireNotNull(agents.findByWorkspaceIdAndName(ws, "Helper")?.id), "Before a migration", false,
+                io.mszymanski.orknux.server.agent.AdvisorMoment.BEFORE_FINISHING,
+            ),
+        )
+        assertThat(copy.maxAdvisorQuestions).isEqualTo(7)
         assertThat(copy.tools).contains("forecast")
         assertThat(copy.requiredTools).containsExactly("forecast", "orknux_issues", "jira_search")
         assertThat(copy.hiddenSkills).containsExactly("escalating")
@@ -136,7 +149,7 @@ class AgentCopyGrantsTest(
             "recipeVariables", "recipeMarks", "hiddenSkills", "requiredSkills", "embeddedSkills", "tools", "requiredTools", "hiddenTools", "delegatedTools",
             // What it is never shown to ask for, by the names tools_ungranted uses.
             "blockedTools",
-            "creatableModelIds", "connections", "agents", "icon",
+            "creatableModelIds", "connections", "agents", "advisors", "maxAdvisorQuestions", "icon",
         )
         // Who and when, and what made a temporary agent: about the original, not the copy.
         val left = setOf(

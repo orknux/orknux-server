@@ -72,6 +72,33 @@ data class AgentRecipeVariable(
     }
 }
 
+/** When an agent has to ask an advisor, whatever it thinks: a moment this server sees itself. [said] is how the agent is told. */
+enum class AdvisorMoment(val said: String) {
+    /** Never made to: the person's sentence guides it. */
+    WHEN_IT_DECIDES(""),
+    BEFORE_FINISHING("finishing a task"),
+    BEFORE_PULL_REQUEST("pushing or opening a pull request from a box"),
+}
+
+/** One agent this agent may ask for advice, and on what terms; see [Agent.advisors]. */
+@jakarta.persistence.Embeddable
+data class AgentAdvisor(
+    @Column(name = "advisor_id", nullable = false)
+    var advisorId: Long = 0,
+
+    /** When to ask it, in a person's words; null for whenever the agent thinks a second opinion helps. */
+    @Column(name = "when_to_ask", length = 1000)
+    var whenToAsk: String? = null,
+
+    /** Whether it is given the conversation with the question, or the question alone. */
+    @Column(name = "sees_conversation", nullable = false)
+    var seesConversation: Boolean = true,
+
+    @Enumerated(EnumType.STRING)
+    @Column(name = "must_ask", nullable = false, length = 24)
+    var mustAsk: AdvisorMoment = AdvisorMoment.WHEN_IT_DECIDES,
+)
+
 /**
  * This agent's own mark on one recipe of one box, over the box's; see [Agent.recipeMarks].
  * By the box's ref (`local`, or its row id) and the recipe's id, as the box's own
@@ -617,6 +644,23 @@ class Agent(
     @OrderColumn(name = "position")
     @Column(name = "granted_id", nullable = false)
     var agents: MutableList<Long> = mutableListOf(),
+
+    /**
+     * The agents this one may ask for advice while it works. Issue #87.
+     *
+     * Beside [agents] and not a kind of it: one of those is given work and
+     * does it with its own tools, an advisor answers one question and does
+     * nothing. By id, as they are. See [io.mszymanski.orknux.server.chat.AdvisorTools].
+     */
+    @ElementCollection(fetch = FetchType.EAGER)
+    @Fetch(FetchMode.SELECT)
+    @CollectionTable(name = "agent_advisor", joinColumns = [JoinColumn(name = "agent_id")])
+    @OrderColumn(name = "position")
+    var advisors: MutableList<AgentAdvisor> = mutableListOf(),
+
+    /** How many questions it may put to its advisors in one turn. */
+    @Column(name = "max_advisor_questions", nullable = false)
+    var maxAdvisorQuestions: Int = 3,
 
     /**
      * Which icon a node drawn from this starts with.

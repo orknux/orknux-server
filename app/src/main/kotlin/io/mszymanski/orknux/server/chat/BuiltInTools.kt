@@ -116,6 +116,9 @@ enum class BuiltInGovernance {
      */
     CREATABLE_MODELS,
 
+    /** Offered while the agent has an advisor it can ask: `ask_advisor`. See [AdvisorTools]. */
+    ADVISORS,
+
     /**
      * Offered while the agent holds any IMAP connection: the mail_* tools that
      * read it. A grant of a mailbox is a grant of reading it, so the
@@ -197,6 +200,7 @@ class BuiltInTools(
         GrantRequestTools.SPECS.forEach { add(BuiltInTool(it.name, BuiltInGovernance.MAY_ASK_FOR_TOOLS)) }
         TemporaryAgentTools.SPECS.forEach { add(BuiltInTool(it.name, BuiltInGovernance.CREATABLE_MODELS)) }
         GoalTools.SPECS.forEach { add(BuiltInTool(it.name, BuiltInGovernance.CREATABLE_MODELS)) }
+        add(BuiltInTool(AdvisorTools.ASK, BuiltInGovernance.ADVISORS))
         io.mszymanski.orknux.server.mail.MailboxTools.SPECS.forEach { add(BuiltInTool(it.name, BuiltInGovernance.MAIL_CONNECTIONS)) }
         io.mszymanski.orknux.server.sms.SmsTools.SPECS.forEach { add(BuiltInTool(it.name, BuiltInGovernance.SMS_CONNECTIONS)) }
     }

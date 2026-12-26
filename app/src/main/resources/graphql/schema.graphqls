@@ -4013,6 +4013,13 @@ type Agent {
     """
     agentIds: [ID!]!
     """
+    The agents this one may ask for advice while it works, with ask_advisor. An
+    advisor answers the question and does nothing else: no tools, no advisors.
+    """
+    advisors: [AgentAdvisor!]!
+    "How many questions it may put to its advisors in one turn, 1 to 20."
+    maxAdvisorQuestions: Int!
+    """
     Which boxes this agent may open a sandbox session on, by label. Empty is
     none, which is what every agent starts with - the local box included.
     """
@@ -5543,6 +5550,10 @@ input UpdateAgentInput {
     connectionIds: [ID!]
     "Which other agents it may put a question to; null leaves the grant alone."
     agentIds: [ID!]
+    "The agents it may ask for advice, the whole list; null leaves it alone, an empty list clears it."
+    advisors: [AgentAdvisorInput!]
+    "How many questions it may put to its advisors in one turn, 1 to 20; null leaves it alone."
+    maxAdvisorQuestions: Int
     "Which boxes it may use, by label; null leaves the grant alone, an empty list clears it."
     boxLabels: [String!]
     "How many tools it carries at once, 0 to 1024; null leaves it alone. A new agent starts at 0."
@@ -7896,6 +7907,8 @@ enum BuiltInToolGovernance {
     ADMIN_WORKSPACE
     "Any model the agent may create agents with: agent_create and agent_dismiss."
     CREATABLE_MODELS
+    "Any advisor the agent may ask: ask_advisor."
+    ADVISORS
     "Any IMAP connection granted: the mail_* tools that read it."
     MAIL_CONNECTIONS
     "Any SMPP connection granted: sms_send, which texts a phone through it."
@@ -11710,4 +11723,32 @@ type FileSecrets {
 type ChatFailure {
     reason: String!
     at: String!
+}
+
+"One agent another may ask for advice, and on what terms."
+type AgentAdvisor {
+    agentId: ID!
+    "When to ask it, in a person's words. The agent reads it; nothing enforces it."
+    whenToAsk: String
+    "Whether it is given the conversation with the question, or the question alone."
+    seesConversation: Boolean!
+    mustAsk: AdvisorMoment!
+}
+
+input AgentAdvisorInput {
+    agentId: ID!
+    whenToAsk: String
+    "Left out, it sees the conversation."
+    seesConversation: Boolean
+    "Left out, WHEN_IT_DECIDES."
+    mustAsk: AdvisorMoment
+}
+
+"When an agent has to ask an advisor, whatever it thinks. The server refuses that step until it has."
+enum AdvisorMoment {
+    WHEN_IT_DECIDES
+    "Before a task is marked done."
+    BEFORE_FINISHING
+    "Before a push or a pull request made from a box."
+    BEFORE_PULL_REQUEST
 }

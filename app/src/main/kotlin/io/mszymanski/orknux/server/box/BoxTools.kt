@@ -109,6 +109,8 @@ class BoxTools(
     private val local: LocalBox,
     /** Persists validated live handover checkpoints while a box session is still running (#107). */
     private val taskBoxSessions: TaskBoxSessions,
+    /** Whether the agent has an advisor it must ask before it pushes. */
+    private val advisors: io.mszymanski.orknux.server.chat.AdvisorTools,
 ) {
 
     /** Offered while the agent holds any box label. */
@@ -692,6 +694,7 @@ class BoxTools(
         val command = args.text("command")
         val argv = args.strings("argv")?.takeIf { it.isNotEmpty() }
         if ((command == null) == (argv == null)) throw Refused("Give either command or argv, not both and not neither")
+        advised(agent, sessionId, listOfNotNull(command, argv?.joinToString(" "), args.rawText("stdin")))
         val wait = args.bool("wait") ?: true
         val handed = handed(agent, args, held.row.boxRef)
         // Before the command starts, so output it prints straight away is masked too.
@@ -856,9 +859,21 @@ class BoxTools(
         )
     }
 
+    /**
+     * Refuses a push, or opening a pull request, while the agent still has to
+     * ask an advisor first. Read off the command as it was written: a reminder
+     * an agent cannot forget, not a fence - a script of its own that pushes is
+     * not looked into.
+     */
+    private fun advised(agent: Agent, sessionId: Long?, written: List<String>) {
+        if (written.none { GIT_PUSH_PATTERN.containsMatchIn(it) || PULL_REQUEST_PATTERN.containsMatchIn(it) }) return
+        advisors.owed(agent, sessionId, io.mszymanski.orknux.server.agent.AdvisorMoment.BEFORE_PULL_REQUEST)?.let { throw Refused(it) }
+    }
+
     private fun stdin(agent: Agent, args: JsonNode, sessionId: Long?): String {
         val held = held(agent, args, sessionId)
         val text = args.rawText("text") ?: throw Refused("Say what text to send")
+        advised(agent, sessionId, listOf(text))
         val close = args.bool("close") ?: false
         held.client.stdin(held.row.remoteSessionId, executionOf(args), text, close)
         touch(held)
@@ -1910,6 +1925,9 @@ class BoxTools(
 
         /** Matches a shell invocation containing `git ... push` so exit-0 pushes are verified against the remote. */
         private val GIT_PUSH_PATTERN = Regex("""(^|[;&|\s])git(\s+-[^\s]+(\s+[^\s]+)?)*\s+push(\s|$)""")
+
+        /** Opening a pull request from a command: GitHub's and GitLab's own clients. */
+        private val PULL_REQUEST_PATTERN = Regex("""(^|[;&|\s])(gh\s+pr|glab\s+mr)\s+create(\s|$)""")
 
         /** Matches a shell invocation containing `git ... commit` so live checkpoints are persisted while the box is up. */
         private val GIT_COMMIT_PATTERN = Regex("""(^|[;&|\s])git(\s+-[^\s]+(\s+[^\s]+)?)*\s+commit(\s|$)""")
