@@ -17,6 +17,7 @@ import io.mszymanski.orknux.server.issue.IssueObserverRepository
 import io.mszymanski.orknux.server.issue.IssueRelationRepository
 import io.mszymanski.orknux.server.issue.IssueRelations
 import io.mszymanski.orknux.server.issue.IssueRepository
+import io.mszymanski.orknux.server.issue.nextNumber
 import io.mszymanski.orknux.server.issue.IssueStatusCatalogue
 import io.mszymanski.orknux.server.issue.IssueStatusUnknownException
 import io.mszymanski.orknux.server.issue.IssueType
@@ -90,6 +91,8 @@ class IssueTools(
     private val statuses: IssueStatusCatalogue,
     /** Which project an issue is in; the same rules as the page's. */
     private val projects: io.mszymanski.orknux.server.issue.IssueProjects,
+    /** Which sprint of its project an issue is in; the same rules as the page's. */
+    private val sprints: io.mszymanski.orknux.server.issue.IssueSprints,
     private val workspaces: io.mszymanski.orknux.server.workspace.WorkspaceRepository,
     /** What a deleted issue was carrying, so the bytes go with the rows. Issue #478. */
     private val attachments: io.mszymanski.orknux.server.issue.IssueAttachmentRepository,
@@ -275,6 +278,15 @@ class IssueTools(
                 return refuse(unknown.message.orEmpty())
             }
         }
+        val inSprint = text(arguments, "sprint")?.trim()?.let { asked ->
+            when {
+                backlog(asked) -> io.mszymanski.orknux.server.issue.Backlog
+                asked.equals("active", ignoreCase = true) -> io.mszymanski.orknux.server.issue.InSprint(sprints.active(scope.workspaceId))
+                else -> io.mszymanski.orknux.server.issue.InSprint(
+                    sprints.named(scope.workspaceId, asked).ifEmpty { return refuse("There is no sprint called $asked in this workspace. orknux_projects lists them") },
+                )
+            }
+        }
         val search = text(arguments, "search").orEmpty()
         /*
          * Every one of them, not any: "p1, slack" asks for the urgent Slack
@@ -296,17 +308,20 @@ class IssueTools(
                 assignedTo = assignee?.let { assignedTo(scope, it) },
                 type = type,
                 projects = inProject,
+                sprint = inSprint,
             ),
             newestFirst,
         )
         val found = page.content
 
         val keys = projects.of(scope.workspaceId).associate { it.id to it.key }
+        val sprintNames = found.mapNotNull { it.sprintId }.distinct().associateWith { sprints.inWorkspace(scope.workspaceId, it)?.name }
         val answer = mutableMapOf<String, Any?>(
             "issues" to found.map {
                 mapOf(
                     "number" to it.number,
                     "project" to keys[it.projectId],
+                    "sprint" to it.sprintId?.let(sprintNames::get),
                     "title" to it.title,
                     "status" to it.status,
                     "type" to it.type?.name,
@@ -390,6 +405,16 @@ class IssueTools(
         )
     }
 
+    /** What an agent says for "in no sprint". */
+    private fun backlog(word: String): Boolean = word.equals("backlog", ignoreCase = true) || nobody(word)
+
+    /** The open sprint of [project] a word names, or null for the backlog; a refusal for anything else. */
+    private fun sprintNamed(project: io.mszymanski.orknux.server.issue.IssueProject, word: String): Long? =
+        if (backlog(word)) null else sprints.forFiling(project, requireNotNull(sprints.match(requireNotNull(project.id), word).id)).id
+
+    private fun sprintRefusal(thrown: RuntimeException): Boolean =
+        thrown is io.mszymanski.orknux.server.issue.IssueSprintUnknownException || thrown is io.mszymanski.orknux.server.issue.IssueSprintClosedException
+
     /** The type this workspace calls that, however it was capitalised. */
     private fun typeNamed(scope: OrknuxScope, name: String): IssueType? =
         types.named(scope.workspaceId, name)
@@ -441,6 +466,7 @@ class IssueTools(
             mapOf(
                 "number" to held.number,
                 "project" to held.projectId?.let { projects.inWorkspace(scope.workspaceId, it)?.key },
+                "sprint" to held.sprintId?.let { sprints.inWorkspace(scope.workspaceId, it)?.name },
                 "title" to held.title,
                 "description" to description,
                 "status" to held.status,
@@ -528,6 +554,16 @@ class IssueTools(
             return refuse(refused.message.orEmpty())
         }
 
+        val sprint = try {
+            when (val asked = text(arguments, "sprint")?.trim()) {
+                null -> sprints.landing(project)
+                else -> sprintNamed(project, asked)
+            }
+        } catch (refused: RuntimeException) {
+            if (!sprintRefusal(refused)) throw refused
+            return refuse(refused.message.orEmpty())
+        }
+
         /*
          * Looked for before anything is written: two sessions filed the same thing in the same minute (#44, #45),
          * and the second one is better told than obeyed. Said back as the issues themselves, so the caller can
@@ -577,12 +613,13 @@ class IssueTools(
         val made = issues.save(
             Issue(
                 workspaceId = scope.workspaceId,
-                number = issues.lastNumber(scope.workspaceId) + 1,
+                number = issues.nextNumber(scope.workspaceId),
                 title = title,
                 description = text(arguments, "description")?.trim(),
                 status = statuses.initialOf(scope.workspaceId),
                 type = type,
                 projectId = project.id,
+                sprintId = sprint,
                 reporter = currentUser(scope),
                 labels = labels,
                 lastModifiedBy = currentUser(scope),
@@ -924,7 +961,23 @@ class IssueTools(
             }
         }
 
+        // A sprint is one project's, so an issue moved to another arrives in the backlog unless the caller names one there.
+        val sprintWas = held.sprintId?.let { sprints.inWorkspace(scope.workspaceId, it) }
+        val sprintNow = try {
+            val asked = text(arguments, "sprint")?.trim()
+            val home = movedTo ?: projectWas
+            when {
+                asked != null && home != null -> if (sprintWas != null && movedTo == null && sprintWas.name.equals(asked, true)) sprintWas.id else sprintNamed(home, asked)
+                movedTo != null && movedTo.id != projectWas?.id -> null
+                else -> held.sprintId
+            }
+        } catch (refused: RuntimeException) {
+            if (!sprintRefusal(refused)) throw refused
+            return refuse("${refused.message.orEmpty()}. Nothing was changed.")
+        }
+
         movedTo?.let { held.projectId = it.id }
+        held.sprintId = sprintNow
         handing?.let { held.assignee = handedTo }
         typing?.let { held.type = typedAs }
         text(arguments, "title")?.let { held.title = it.trim() }
@@ -961,6 +1014,7 @@ class IssueTools(
         // a history whose gaps line up with the work nobody watched is worse
         // than none.
         history.typeChanged(held, typeWas, held.type?.name, currentUser(scope))
+        history.sprintChanged(held, sprintWas?.name, sprintNow?.let { sprints.inWorkspace(scope.workspaceId, it)?.name }, currentUser(scope))
         if (movedTo != null && movedTo.id != projectWas?.id) {
             history.projectChanged(held, projectWas?.key, movedTo.key, currentUser(scope))
             audited(scope, scope.workspaceId, "Issue #${held.number} moved to project ${movedTo.key}")
@@ -992,6 +1046,7 @@ class IssueTools(
                 "title" to held.title,
                 "type" to held.type?.name,
                 "project" to held.projectId?.let { projects.inWorkspace(scope.workspaceId, it)?.key },
+                "sprint" to held.sprintId?.let { sprints.inWorkspace(scope.workspaceId, it)?.name },
                 "labels" to held.labels.sorted(),
                 "assignee" to nameOf(held),
                 "url" to issueLink(scope.workspaceId, held.number),

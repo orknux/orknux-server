@@ -84,6 +84,8 @@ class IssueAPI(
     private val statuses: IssueStatusCatalogue,
     /** Which project an issue is in, and the rules for putting it in one. */
     private val projects: IssueProjects,
+    /** Which sprint of its project an issue is in, or its backlog. */
+    private val sprints: IssueSprints,
     /** Where a deleted issue is written down, files and all, before it goes. */
     private val issueBin: IssueBin? = null,
     /** Claiming an issue so that two cannot; see [claimIssue]. */
@@ -134,6 +136,10 @@ class IssueAPI(
          * than answered with nothing, for the reason an unknown type is.
          */
         @Argument projectIds: List<Long>?,
+        /** Which sprint, spelled the way the type is: absent is every issue, an empty string is the backlog, an id is that sprint. */
+        @Argument sprintId: String?,
+        /** True for only the issues whose status does not count as closed; absent or false is no filter. */
+        @Argument unfinished: Boolean?,
         @Argument page: Int?,
         @Argument size: Int?,
         @Argument order: IssueOrder?,
@@ -191,6 +197,14 @@ class IssueAPI(
                 search = search,
                 labels = labels.orEmpty().map { it.trim() }.filter { it.isNotEmpty() },
                 type = typeWanted(workspaceId, typeId),
+                sprint = sprintId?.let { asked ->
+                    if (asked.isBlank()) {
+                        Backlog
+                    } else {
+                        InSprint(requireNotNull(asked.toLongOrNull()?.let { sprints.inWorkspace(workspaceId, it) } ?: throw IssueSprintNotFoundException(asked.toLongOrNull() ?: 0)).id!!)
+                    }
+                },
+                withoutStatuses = if (unfinished == true) statuses.of(workspaceId).filter { it.closed }.map { it.key } else emptyList(),
                 projects = projectIds?.map { projects.inWorkspace(workspaceId, it)?.id ?: throw IssueProjectNotFoundException(it) },
             ),
             asked,
@@ -298,12 +312,13 @@ class IssueAPI(
         val made = issues.save(
             Issue(
                 workspaceId = workspaceId,
-                number = issues.lastNumber(workspaceId) + 1,
+                number = issues.nextNumber(workspaceId),
                 title = title,
                 description = input.description?.trim()?.takeIf { it.isNotEmpty() },
                 status = input.status?.let { statuses.resolve(workspaceId, it).key } ?: statuses.initialOf(workspaceId),
                 type = typeFrom(workspaceId, input.typeId),
                 projectId = project.id,
+                sprintId = sprintFor(project, input.sprintId),
                 reporter = currentUser(),
                 assignee = assigneeFrom(workspaceId, input),
                 labels = cleanLabels(input.labels),
@@ -327,6 +342,13 @@ class IssueAPI(
          */
         history.labelsChanged(made, emptySet(), made.labels.toSet(), currentUser())
         return describe(made)
+    }
+
+    /** The sprint asked for on a filing or a save: absent is where the project sends new issues, empty is the backlog. */
+    private fun sprintFor(project: IssueProject, asked: String?): Long? = when {
+        asked == null -> sprints.landing(project)
+        asked.isBlank() -> null
+        else -> sprints.forFiling(project, asked.toLongOrNull() ?: throw IssueSprintNotFoundException(0)).id
     }
 
     /** What the tracker calls whoever acted in a line: the name on their card. */
@@ -396,8 +418,17 @@ class IssueAPI(
          * number. An archived project is not filed into; staying in one is fine.
          */
         val projectWas = held.projectId?.let { projects.inWorkspace(held.workspaceId, it) }
+        val sprintWas = held.sprintId?.let { sprints.inWorkspace(held.workspaceId, it) }
         input.projectId?.toLongOrNull()?.takeIf { it != held.projectId }?.let { wanted ->
             held.projectId = projects.forFiling(held.workspaceId, wanted).id
+            // A sprint is one project's, so it stays behind; the issue arrives in the backlog unless the caller names one.
+            held.sprintId = null
+        }
+        input.sprintId?.let { asked ->
+            // Staying in a closed sprint is fine; being put in one is not.
+            if (asked.toLongOrNull() != held.sprintId || asked.isBlank()) {
+                held.sprintId = if (asked.isBlank()) null else held.projectId?.let { projects.inWorkspace(held.workspaceId, it) }?.let { sprintFor(it, asked) }
+            }
         }
         val statusWas = held.status
         var statusChanged = false
@@ -442,6 +473,9 @@ class IssueAPI(
         if (projectNow != null && projectNow.id != projectWas?.id) {
             audit.record(saved.workspaceId, WorkspaceAuditCategory.WORKSPACE, "Issue #${saved.number} moved to project ${projectNow.key}")
             history.projectChanged(saved, projectWas?.key, projectNow.key, currentUser())
+        }
+        if (saved.sprintId != sprintWas?.id) {
+            history.sprintChanged(saved, sprintWas?.name, saved.sprintId?.let { sprints.inWorkspace(saved.workspaceId, it)?.name }, currentUser())
         }
         if (handedOver) newsDesk.assigned(saved, currentUser())
         if (statusChanged) newsDesk.statusChanged(saved, currentUser())
@@ -713,6 +747,7 @@ class IssueAPI(
             project = issue.projectId?.let { projects.inWorkspace(issue.workspaceId, it) }?.let {
                 IssueProjectRef(requireNotNull(it.id), it.key, it.name, it.color, it.icon, it.archived)
             },
+            sprint = issue.sprintId?.let { sprints.inWorkspace(issue.workspaceId, it) }?.let { IssueSprintRef(requireNotNull(it.id), it.name, it.state) },
             title = issue.title,
             description = issue.description,
             status = issue.status,
@@ -1339,6 +1374,8 @@ data class IssueView(
     val number: Int,
     /** The project it is in: its key is drawn beside the number, `ORK #28`. */
     val project: IssueProjectRef?,
+    /** The sprint it is in, or null for its project's backlog. */
+    val sprint: IssueSprintRef?,
     val title: String,
     val description: String?,
     /** The key of one of the workspace's statuses; the page reads its label off the definitions. */
@@ -1517,6 +1554,11 @@ data class IssueInput(
      * it is and an id moves it, keeping its number.
      */
     val projectId: String? = null,
+    /**
+     * The sprint, one of the project's and not closed. Empty is the backlog. Absent
+     * leaves it alone, and on creation files it where the project sends new issues.
+     */
+    val sprintId: String? = null,
 )
 
 /**

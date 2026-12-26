@@ -45,6 +45,10 @@ type Query {
         labels: [String!],
         "Only the issues in these projects, by id; absent is every project of the workspace."
         projectIds: [ID!],
+        "Which sprint: absent is every issue, an empty string is the ones in no sprint - the backlog - and an id is that sprint."
+        sprintId: ID,
+        "True for only the issues whose status does not count as closed."
+        unfinished: Boolean,
         page: Int,
         size: Int,
         "Newest first when absent."
@@ -11220,6 +11224,8 @@ type Issue {
     number: Int!
     "The project it belongs to; its key is drawn beside the number, ORK #3. Every issue has one."
     project: IssueProjectRef
+    "The sprint it is in, or null for its project's backlog."
+    sprint: IssueSprintRef
     title: String!
     description: String
     "The key of one of the workspace's statuses; issueStatuses says what it is called and whether it counts as closed."
@@ -11322,6 +11328,8 @@ enum IssueEventKind {
     COMMENT_REMOVED
     "It was moved to another project; both sides are the project keys at the time."
     PROJECT
+    "It was put in a sprint or taken out of one; both sides are the sprint names at the time, and null is the backlog."
+    SPRINT
 }
 
 type IssueEvent {
@@ -11381,6 +11389,12 @@ input IssueInput {
     an id moves it - the number stays. An archived project is not filed into.
     """
     projectId: ID
+    """
+    The sprint: one of the project's, not closed. Empty is the backlog. Absent
+    leaves it alone, and on creation files it where the project sends new issues.
+    Moved to another project without one, an issue arrives in the backlog.
+    """
+    sprintId: ID
 }
 
 "One tool the MCP endpoint can offer."

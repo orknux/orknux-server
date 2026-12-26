@@ -15,6 +15,23 @@ released together, under one version, and a reader who has to hold two
 changelogs side by side to work out what a release contains is a reader we
 have failed.
 
+## Unreleased
+
+### ✨ Added
+
+- **Sprints:** a project's *Issues* tab lists its issues under their sprint, and every issue in no sprint under *Backlog*. Drag an issue from one to another, or choose the *Sprint* on its page. Several can be active at once; the dates are only shown, and nothing starts or closes by itself. Closing one asks what happens to its unfinished issues.
+- **Where new issues go:** a project's settings say whether an issue filed without a sprint lands in the Backlog, as it does until you change it, or in a sprint. It holds for people, agents and automations alike.
+- **Sprints in queries and for agents:** boards and automations understand `sprint = "1.8.4"`, `sprint = activeSprints()` and `sprint is EMPTY`. Agents see each project's sprints and can file into one or move an issue; only people make, start and close them.
+
+### 🔧 Changed
+
+- **A project's Issues tab opens on everything not closed**, rather than on *Open* alone, so a sprint shows the work under way in it. The other statuses are a click away as before; *All issues* is unchanged.
+
+### 🐛 Fixed
+
+- **Ctrl+Z works after picking a mention:** a name, a command or a skill picked from a list emptied the box's undo history, so nothing typed before it could be taken back either.
+- Two issues filed in one workspace at the same moment could take the same number, and one of them failed.
+
 ## 1.8.4
 
 ### ✨ Added

@@ -79,6 +79,13 @@ class IssueExceptionResolver : DataFetcherExceptionResolverAdapter() {
             is IssueProjectNoneOpenException,
             is IssueProjectLastException,
             is IssueProjectInUseException,
+            is IssueSprintUnknownException,
+            is IssueSprintNameInvalidException,
+            is IssueSprintNameTakenException,
+            is IssueSprintDatesException,
+            is IssueSprintDateInvalidException,
+            is IssueSprintClosedException,
+            is IssueSprintMoveToMissingException,
             is IssueQueryInvalidException,
             is IssueBoardNameInvalidException,
             is IssueBoardPositionInvalidException,
@@ -109,6 +116,7 @@ class IssueExceptionResolver : DataFetcherExceptionResolverAdapter() {
             is IssueStatusNotFoundException,
             is IssueBoardNotFoundException,
             is IssueProjectNotFoundException,
+            is IssueSprintNotFoundException,
             -> ErrorType.NOT_FOUND
 
             else -> return null

@@ -34,6 +34,7 @@ import java.time.temporal.ChronoUnit
 class IssueBoardAPI(
     private val boards: IssueBoardRepository,
     private val projects: IssueProjects,
+    private val sprints: IssueSprints,
     private val issues: IssueRepository,
     private val types: IssueTypeRepository,
     private val statuses: IssueStatusCatalogue,
@@ -505,6 +506,8 @@ class IssueBoardAPI(
             override val workspaceId = workspaceId
             override val projectId = boardProject
             override fun project(word: String) = projects.find(workspaceId, word)?.id
+            override fun sprints(word: String) = sprints.named(workspaceId, word)
+            override fun activeSprints() = sprints.active(workspaceId)
             override val zone = installation.workingZone()
             override val now: OffsetDateTime = OffsetDateTime.now()
             override fun status(word: String) =

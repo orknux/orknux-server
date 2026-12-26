@@ -104,6 +104,8 @@ enum class IssueEventKind {
      */
     PROJECT,
 
+    /** It was put in a sprint, or taken out of one. Both sides are the sprint's name at the time; null is the backlog. */
+    SPRINT,
 }
 
 /**
@@ -260,6 +262,12 @@ class IssueHistoryRecorder(private val events: IssueEventRepository) {
     fun projectChanged(issue: Issue, was: String?, became: String?, actor: String) {
         if (was == became) return
         write(issue, IssueEventKind.PROJECT, actor, was, became)
+    }
+
+    /** It went from one sprint to another; both sides are names, and null is the backlog. */
+    fun sprintChanged(issue: Issue, was: String?, became: String?, actor: String) {
+        if (was == became) return
+        write(issue, IssueEventKind.SPRINT, actor, was, became)
     }
 
     /**

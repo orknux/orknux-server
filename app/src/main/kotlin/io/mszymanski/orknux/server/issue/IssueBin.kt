@@ -35,6 +35,7 @@ class IssueBin(
     private val events: IssueEventRepository,
     private val statuses: IssueStatusCatalogue,
     private val projects: IssueProjects,
+    private val sprints: IssueSprints,
     private val workspaces: io.mszymanski.orknux.server.workspace.WorkspaceRepository,
     private val store: AttachmentStore,
     private val recycleBin: RecycleBin,
@@ -56,6 +57,7 @@ class IssueBin(
             "description" to issue.description,
             "status" to issue.status,
             "project" to issue.projectId?.let { projects.inWorkspace(issue.workspaceId, it)?.key },
+            "sprintId" to issue.sprintId?.toString(),
             "type" to issue.type?.name,
             "reporter" to issue.reporter,
             "assigneeKind" to issue.assignee?.kind?.name,
@@ -130,10 +132,16 @@ class IssueBin(
         val decoder = Base64.getDecoder()
         val asked = tree.path("number").asInt(0)
         val number = asked.takeIf { it > 0 && issues.findByWorkspaceIdAndNumber(workspaceId, it) == null }
-            ?: (issues.lastNumber(workspaceId) + 1)
+            ?: issues.nextNumber(workspaceId)
         val status = tree.text("status")?.takeIf { key -> statuses.of(workspaceId).any { it.key == key } }
             ?: statuses.initialOf(workspaceId)
         val assigneeKind = tree.text("assigneeKind")?.let { name -> AssigneeKind.entries.firstOrNull { it.name == name } }
+
+        // Its project where that still exists and is open to filing; otherwise where a new issue would go.
+        val project = tree.text("project")?.let { projects.find(workspaceId, it) }?.takeUnless { it.archived }
+            ?: projects.forFiling(workspaceId, workspaces.findById(workspaceId).map { it.name }.orElse("Workspace"))
+        // And its sprint where that is still one of that project's, closed or not: it is put back where it was.
+        val sprint = tree.text("sprintId")?.toLongOrNull()?.let { sprints.inWorkspace(workspaceId, it) }?.takeIf { it.projectId == project.id }
 
         val issue = issues.saveAndFlush(
             Issue(
@@ -142,9 +150,8 @@ class IssueBin(
                 title = tree.path("title").asString(),
                 description = tree.text("description"),
                 status = status,
-                // Its project where that still exists and is open to filing; otherwise where a new issue would go.
-                projectId = (tree.text("project")?.let { projects.find(workspaceId, it) }?.takeUnless { it.archived }
-                    ?: projects.forFiling(workspaceId, workspaces.findById(workspaceId).map { it.name }.orElse("Workspace"))).id,
+                projectId = project.id,
+                sprintId = sprint?.id,
                 type = tree.text("type")?.let { types.named(workspaceId, it) },
                 reporter = tree.text("reporter") ?: "system",
                 assignee = assigneeKind?.let { Assignee(it, tree.text("assigneeId")) },

@@ -125,6 +125,9 @@ class IssueMoveAPI(
         held.projectId = (held.projectId?.let { projects.inWorkspace(held.workspaceId, it) }?.let { projects.find(requireNotNull(destination.id), it.key) }
             ?.takeUnless { it.archived } ?: projects.forFiling(requireNotNull(destination.id), destination.name)).id
 
+        // A sprint is one project's and stays where it was; the issue arrives in the backlog.
+        held.sprintId = null
+
         val was = held.number
         val files = attachments.findByIssueIdOrderByUploadedAtAsc(requireNotNull(held.id))
         carry(files, requireNotNull(destination.id))
@@ -141,7 +144,7 @@ class IssueMoveAPI(
          * issue already carrying the destination's id would be counted among
          * the issues there and hand itself the number after its own.
          */
-        val given = issues.lastNumber(requireNotNull(destination.id)) + 1
+        val given = issues.nextNumber(requireNotNull(destination.id))
 
         held.workspaceId = requireNotNull(destination.id)
         held.number = given

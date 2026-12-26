@@ -58,6 +58,10 @@ class IssueProject(
     @Column(nullable = false)
     var archived: Boolean = false,
 
+    /** Where an issue filed here without a sprint lands: that sprint, or the backlog when null. */
+    @Column(name = "new_issues_sprint_id")
+    var newIssuesSprintId: Long? = null,
+
     @Column(name = "created_by", nullable = false, length = 120)
     val createdBy: String,
 
