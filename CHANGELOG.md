@@ -39,6 +39,7 @@ have failed.
 - Two issues filed in one workspace at the same moment could take the same number, and one of them failed.
 - At the foot of an agent's settings, the menu beside them slid out of view, with its search and first entries.
 - An answer the agent finished just as you accepted a tool request, or as something else arrived, is shown in the chat and read aloud in voice mode. Only what it said next was.
+- Scrolling up in a message box while the last dictated words are on their way keeps you there. The box could jump back to its end.
 
 ## 1.8.4
 
