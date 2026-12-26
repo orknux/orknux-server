@@ -54,6 +54,7 @@ class GroupChatAckThreadTest(
     @Autowired val tools: io.mszymanski.orknux.server.chat.AgentTools,
     @Autowired val sayTools: GroupChatSayTools,
     @Autowired val tuning: Tunables,
+    @Autowired val news: io.mszymanski.orknux.server.issue.IssueNewsRepository,
 ) {
 
     private var workspaceId: Long = 0
@@ -135,6 +136,35 @@ class GroupChatAckThreadTest(
         assertThat(events.indexOf("idle")).isGreaterThan(events.indexOf("working"))
         // It was told when and how to use it, and it was offered it to load in its group chat.
         assertThat(asked.first()).contains("chat_say (load it first)", "first call chat_say with one line")
+    }
+
+    /** A model that says its answer with chat_say and then answers in the same words: alice saw it twice (#156). */
+    @Test
+    fun `an answer already said with chat_say in the same turn is not posted again, and still told to whoever asked`() {
+        news.deleteAll()
+        val answers = java.util.concurrent.atomic.AtomicReference("@alice Doing well,  thanks!\\n")
+        val endpoint = serve { body ->
+            if (!body.contains("tool_call_id")) {
+                """{"role":"assistant","content":"","tool_calls":[{"id":"call_1","type":"function","function":{"name":"chat_say","arguments":"{\"message\":\"@alice Doing well, thanks!\"}"}}]}"""
+            } else {
+                """{"role":"assistant","content":"${answers.get()}"}"""
+            }
+        }
+        val helper = agent("Helper", model(endpoint))
+        val id = create("Room", people = listOf("bob"), agents = listOf(helper to "MENTIONED"))
+        val frames = hub.follow(id)
+        say(id, "@Helper how are you?")
+        val events = mutableListOf<String>()
+        await().pollInSameThread().atMost(Duration.ofSeconds(15)).untilAsserted {
+            generateSequence { frames.poll(50, TimeUnit.MILLISECONDS) }.forEach { events += it.event }
+            assertThat(events).contains("idle")
+        }
+        hub.leave(id, frames)
+        await().pollInSameThread().atMost(Duration.ofSeconds(5)).untilAsserted {
+            assertThat(news.findAll().filter { it.audienceName.equals("alice", ignoreCase = true) }).hasSize(1)
+        }
+        Thread.sleep(500)
+        assertThat(thread(id).map { it["content"] }).containsExactly("@Helper how are you?", "@alice Doing well, thanks!")
     }
 
     /** "On it - I am working on this", quoting every request, was clutter beside "is working" (alice, #120). */

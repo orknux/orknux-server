@@ -26,6 +26,7 @@ have failed.
 
 ### 🔧 Changed
 
+- **OpenAI, Anthropic and Google are drawn as a letter of ours, no longer with their logos:** each asks for permission before its logo is shown. Claude Code has a mark of ours too. Every provider keeps a colour of its own, so a list still reads at a glance.
 - **A task says how long it really worked:** in the list, on its page and in `orknux_task` and `orknux_tasks`, over every time it was asked to carry on. Only its first start and last end were given before, and the days it lay finished in between read as work. For a task carried on before the upgrade the earlier time was not kept, and it says so.
 - **An agent uses the channels it is a member of:** from a chat, a task or a workflow, an agent with Orknux access lists them, reads them and posts there under its own name; before, every channel tool refused it. Channels it is not in stay out of its reach, and only a person makes a channel or changes who is in it. Anybody who can talk to an agent can have it read the channels it is in, so take it out of one that is not for them.
 - **What an agent is doing, newest first:** the panel opened from "is working…" in a channel has the latest step at the top and keeps it in view; *Newest first* in its header turns the order round, and the browser remembers it.
@@ -33,7 +34,8 @@ have failed.
 ### 🐛 Fixed
 
 - A dictated message is running text again, where a whisper.cpp server had put every sentence on a line of its own, one space too far right.
-- The number on a chat's **Notifications** tab and the list under it agree: the list left out news about issues and tasks, and unread ones older than the newest fifty, and reading one drew all of them as read.
+- The **Notifications** tab beside *Chats* is about chats and channels only: its number, its list and *Mark all as read* leave issues and tasks to the bell at the top. The number and the list also agree now; the list left out unread ones older than the newest fifty, and reading one drew all of them as read.
+- An agent in a channel posted its answer twice when it had already said it in the same turn.
 - A channel could be marked read before the messages it had missed while hidden were there.
 - The canvas of a wireframe moved down as the first shape was drawn in it, so that shape came out shorter than it was drawn.
 - A notification is cleared once its person has seen what caused it: the message in a channel, the reply in its thread, the issue or its comment. They stayed in the bell until all were marked read. A channel in front of somebody in one window no longer sends a desktop notice from another.

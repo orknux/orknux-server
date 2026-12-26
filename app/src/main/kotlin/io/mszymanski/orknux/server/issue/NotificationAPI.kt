@@ -39,7 +39,7 @@ class NotificationAPI(
 
     @QueryMapping
     @Transactional(readOnly = true)
-    fun myNotifications(@Argument limit: Int?, @Argument unread: Boolean? = null): List<NotificationView> {
+    fun myNotifications(@Argument limit: Int?, @Argument unread: Boolean? = null, @Argument chat: Boolean? = null): List<NotificationView> {
         val me = whoever() ?: return emptyList()
         val mine = workspaces.findAll().filter { access.canSee(it) }.mapNotNull { it.id }
 
@@ -48,6 +48,7 @@ class NotificationAPI(
         if (unread == true) {
             return mine
                 .flatMap { desk.waiting(it, NewsReader(AssigneeKind.USER, me)) }
+                .filter { chat == null || fromChat(it) == chat }
                 .sortedByDescending { it.id ?: 0 }
                 .take((limit ?: MANY_UNREAD).coerceIn(1, MANY_UNREAD))
                 .map { NotificationView(it, true) }
@@ -73,6 +74,8 @@ class NotificationAPI(
                 val (told, readTo) = desk.history(workspaceId, NewsReader(AssigneeKind.USER, me))
                 told.map { it to ((it.id ?: 0) > readTo && !it.opened) }
             }
+            // Before the newest fifty are taken: a busy tracker would otherwise leave the chat page's list empty.
+            .filter { chat == null || fromChat(it.first) == chat }
             .sortedByDescending { it.first.id ?: 0 }
             .take((limit ?: MANY).coerceIn(1, MANY))
             .map { (item, fresh) -> NotificationView(item, fresh) }
@@ -107,8 +110,7 @@ class NotificationAPI(
                 channelUnreadTotal += (range.last - range.first + 1)
             }
             for (item in desk.waiting(wsId, reader)) {
-                val isChat = (item.link?.startsWith("/chat") == true) || item.kind == IssueNewsKind.NOTE
-                if (isChat) {
+                if (fromChat(item)) {
                     chatMentions += 1
                     val covered = parseChannelMessageLink(item.link)?.let { (gid, idx) ->
                         unreadRanges[gid]?.contains(idx) == true
@@ -128,6 +130,9 @@ class NotificationAPI(
         )
     }
 
+    /** Whether [item] is about a chat or a channel, rather than an issue or a task: what the chat page lists and counts. */
+    private fun fromChat(item: IssueNewsItem): Boolean = item.link?.startsWith("/chat") == true || item.kind == IssueNewsKind.NOTE
+
     private fun parseChannelMessageLink(link: String?): Pair<Long, Int>? {
         if (link == null || !link.startsWith("/chat/group/")) return null
         val rest = link.removePrefix("/chat/group/")
@@ -144,15 +149,23 @@ class NotificationAPI(
      * who opens the panel has looked at it, and leaving one behind as unread
      * because it arrived while they were reading would make the number lie in
      * the other direction.
+     *
+     * With [chat], only what is about chats, or only what is not: the chat page's own list, whose button must not
+     * clear issue news that page never showed (#155). Those are marked one by one, since the mark a reader keeps is
+     * a place in the whole feed and cannot step over the others.
      */
     @MutationMapping
     @Transactional
-    fun readMyNotifications(): Int {
+    fun readMyNotifications(@Argument chat: Boolean? = null): Int {
         val me = whoever() ?: return 0
         val reader = NewsReader(AssigneeKind.USER, me)
-        return workspaces.findAll()
-            .filter { access.canSee(it) }
-            .mapNotNull { it.id }
+        val mine = workspaces.findAll().filter { access.canSee(it) }.mapNotNull { it.id }
+        if (chat != null) {
+            return mine.sumOf { workspaceId ->
+                desk.waiting(workspaceId, reader).filter { fromChat(it) == chat }.onEach { it.opened = true }.size
+            }
+        }
+        return mine
             // All of them, and not the panel's fifty: those are the oldest, and the rest came back unread (alice #1176).
             .sumOf { desk.unread(it, reader, Int.MAX_VALUE).size }
     }
