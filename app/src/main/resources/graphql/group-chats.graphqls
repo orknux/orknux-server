@@ -27,6 +27,9 @@ extend type Query {
     "How far the caller has read each thread of a channel, which says which replies are new to them. Their own reading only."
     groupChatThreadReads(id: ID!): GroupChatThreadReads!
 
+    "Who has read the threads of a channel, and how far. Empty where the channel's threadReceipts is off."
+    groupChatThreadSeen(id: ID!): [GroupChatThreadSeen!]!
+
     "The people and agents that may be put in a group chat of this workspace."
     groupChatCandidates(workspaceId: ID!): GroupChatCandidates!
 
@@ -52,6 +55,9 @@ extend type Mutation {
 
     "Sets whether a person's reply to an agent's message in a channel asks that agent to answer. On by default; off, only an @mention does. Any member may change it."
     setGroupChatRepliesWakeAgents(id: ID!, on: Boolean!): GroupChat!
+
+    "Sets whether the threads of a channel show who has seen their replies. Off by default. Any member may change it."
+    setGroupChatThreadReceipts(id: ID!, on: Boolean!): GroupChat!
 
     "Deletes a group chat and everything said in it: for whoever started it, or a workspace administrator."
     deleteGroupChat(id: ID!): Boolean!
@@ -125,6 +131,8 @@ type GroupChat {
     groupMentionsAskAgents: Boolean!
     "Whether a person's reply to an agent's message asks that agent to answer; on unless the channel says otherwise."
     repliesWakeAgents: Boolean!
+    "Whether its threads show who has seen their replies, as the channel's messages do."
+    threadReceipts: Boolean!
     "What @all and @online reach in this channel now, for the caller, who is never counted: people and agents each. Empty for a direct conversation."
     groupMentions: [GroupChatGroupMention!]!
     "Whether the tracker posts a line here for a claim, a filing and a status change. Issue #47."
@@ -275,6 +283,23 @@ type GroupChatThreadReads {
     "Where counting begins: a reply before it is not new, whether its thread was opened or not."
     from: Int!
     threads: [GroupChatThreadRead!]!
+}
+
+"How far one member has read one thread of a channel. An agent reads a thread by taking a turn in it."
+type GroupChatThreadSeen {
+    "The place of the message that opened the thread."
+    parentIndex: Int!
+    memberId: ID!
+    kind: GroupChatMemberKind!
+    "A person's username; null for an agent."
+    username: String
+    "An agent's id; null for a person."
+    agentId: ID
+    name: String!
+    "The place of the newest message of it they have read."
+    index: Int!
+    "When they read it; null where that is not known."
+    at: String
 }
 
 type GroupChatThreadRead {

@@ -76,6 +76,13 @@ class GroupChat(
     var repliesWakeAgents: Boolean = true,
 
     /**
+     * Whether its threads show who has seen their replies, as the channel's messages do. V792. Off: which threads
+     * somebody opened is theirs alone to know.
+     */
+    @Column(name = "thread_receipts", nullable = false)
+    var threadReceipts: Boolean = false,
+
+    /**
      * Whether this channel is where the tracker talks: a claim, a filing and a
      * status change in the workspace each post one short line here. V779.
      */
@@ -205,6 +212,10 @@ class GroupChatThreadRead(
     /** The place of the newest message of it they have read. */
     @Column(name = "read_index", nullable = false)
     var readIndex: Int,
+
+    /** When they read it; null for what was read before this was kept. V792. */
+    @Column(name = "read_at")
+    var readAt: OffsetDateTime? = null,
 )
 
 /**
@@ -496,7 +507,42 @@ interface GroupChatMemberRepository : JpaRepository<GroupChatMember, Long> {
     fun findByUserId(userId: String): List<GroupChatMember>
 }
 
+/**
+ * How far one agent has read one thread of a channel: a turn asked under a message takes that thread in, and no other.
+ * No foreign key to the agent - one deleted is no member any more, and only members are shown.
+ */
+@Entity
+@Table(name = "group_chat_agent_thread_read")
+class GroupChatAgentThreadRead(
+    @Id
+    @GeneratedValue(strategy = GenerationType.IDENTITY)
+    val id: Long? = null,
+
+    @Column(name = "group_chat_id", nullable = false)
+    val groupChatId: Long,
+
+    @Column(name = "agent_id", nullable = false)
+    val agentId: Long,
+
+    @Column(name = "root_index", nullable = false)
+    val rootIndex: Int,
+
+    @Column(name = "read_index", nullable = false)
+    var readIndex: Int,
+
+    @Column(name = "read_at", nullable = false)
+    var readAt: OffsetDateTime,
+)
+
+interface GroupChatAgentThreadReadRepository : JpaRepository<GroupChatAgentThreadRead, Long> {
+    fun findByGroupChatIdOrderByRootIndexAsc(groupChatId: Long): List<GroupChatAgentThreadRead>
+
+    fun findByGroupChatIdAndAgentIdAndRootIndex(groupChatId: Long, agentId: Long, rootIndex: Int): GroupChatAgentThreadRead?
+}
+
 interface GroupChatThreadReadRepository : JpaRepository<GroupChatThreadRead, Long> {
+    fun findByGroupChatIdOrderByRootIndexAsc(groupChatId: Long): List<GroupChatThreadRead>
+
     fun findByGroupChatIdAndUserIdOrderByRootIndexAsc(groupChatId: Long, userId: String): List<GroupChatThreadRead>
     fun findByGroupChatIdAndUserIdAndRootIndex(groupChatId: Long, userId: String, rootIndex: Int): GroupChatThreadRead?
 }

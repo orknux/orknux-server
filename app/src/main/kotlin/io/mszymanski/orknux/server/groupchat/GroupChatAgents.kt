@@ -481,6 +481,8 @@ class GroupChatAgents(
         chats.read(member, thread.last().index)
         val asker = SecurityContextHolder.getContext().authentication?.name
         val prompter = asker?.let { Prompter(PromptSource.ORKNUX, it) } ?: Prompter.NOBODY
+        // Asked in a thread, that thread is what it is given to read; asked in the channel, no thread is.
+        readsThread(group, member, thread, ask.thread)
         if (!ask.named && !ask.woken) {
             val judging = Reading(agentId, agent.name)
             reading[groupId] = judging
@@ -517,6 +519,7 @@ class GroupChatAgents(
         val working = Working(agentId, agent.name, session)
         working.asked = askedOf(thread, agentId, ask)
         working.under = if (group.direct) null else ask.thread ?: working.asked
+        readsThread(group, member, thread, working.under)
         val round = round(groupId)
         synchronized(round) { round.working[lane] = working }
         hub.post(groupId, "working", workingView(working))
@@ -574,6 +577,12 @@ class GroupChatAgents(
             is ChatCompletion.CalledTools ->
                 hub.post(groupId, "failed", mapOf("agentId" to agentId.toString(), "reason" to "The model asked for a tool that could not be run"))
         }
+    }
+
+    /** [member], an agent, is given the thread of the message at [root] to read, as [thread] - the whole channel - has it now. */
+    private fun readsThread(group: GroupChat, member: GroupChatMember, thread: List<GroupSaid>, root: Int?) {
+        if (root == null) return
+        thread.lastOrNull { it.parentIndex == root }?.let { chats.agentReadThread(group, member, root, it.index) }
     }
 
     /**
