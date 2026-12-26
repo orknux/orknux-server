@@ -151,7 +151,8 @@ class WatcherTest(
     }
 
     private fun notes(): List<String> =
-        lines.findAll().filter { it.sessionId == session && it.kind == LlmSessionEventKind.SYSTEM }.mapNotNull { it.content }
+        // In the order they were written: findAll promises none, and last() once was the first.
+        lines.findAll().filter { it.sessionId == session && it.kind == LlmSessionEventKind.SYSTEM }.sortedBy { it.id }.mapNotNull { it.content }
 
     @Test
     fun `the four tools are built-ins every agent holds, an existing one included`() {

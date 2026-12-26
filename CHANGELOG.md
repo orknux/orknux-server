@@ -23,7 +23,6 @@ have failed.
 - **How hard a model thinks, chosen for each task:** the Tasks page and an issue's Start by AI have a *Reasoning effort* beside the agent, on the agent's own level to begin with. The task keeps it to its end, and its page and the list show it. An agent that starts a task with `orknux_start_task` or `orknux_start_issue_task` has to say which, in the new `thinking`; `default` is the agent's own.
 - **The levels a model really has:** list them on its page, least thinking first - `low, high, max` - and only those are offered for it, in chats, on agents, for tasks and to agents. Without a list everything stays as it was. Worth doing for GLM, whose server takes any level it does not know as the longest thinking.
 - **New replies in a thread are counted under its message:** a small coloured number beside "5 replies" says how many of them you have not read. Opening the thread clears it, in your other windows too; looking at the channel does not. Replies from before the upgrade are not counted as new.
-- **The desktop apps open the windows you had:** after a restart or an update every window comes back on its monitor, at its size, with its tabs, its splits and the page in each. A monitor that is gone or smaller now gets its windows whole on one that is there. They are kept for the server and the person signed in, and as you go, so a crash or a restart of Windows loses nothing older than a second. A window you close while others are open stays closed. The first start of this version still opens one window, as nothing was kept before it.
 
 ### 🔧 Changed
 
@@ -33,14 +32,35 @@ have failed.
 
 ### 🐛 Fixed
 
+- A dictated message is running text again, where a whisper.cpp server had put every sentence on a line of its own, one space too far right.
 - The number on a chat's **Notifications** tab and the list under it agree: the list left out news about issues and tasks, and unread ones older than the newest fifty, and reading one drew all of them as read.
-- A finished task's **Delete** stood past the end of its row in a narrow window.
 - A channel could be marked read before the messages it had missed while hidden were there.
+- The canvas of a wireframe moved down as the first shape was drawn in it, so that shape came out shorter than it was drawn.
 - A notification is cleared once its person has seen what caused it: the message in a channel, the reply in its thread, the issue or its comment. They stayed in the bell until all were marked read. A channel in front of somebody in one window no longer sends a desktop notice from another.
-- Boards: a card can be dropped at any height of a column, not only right below its last card; the sideways scrollbar is at the very bottom of the window, where it no longer covers a card; and the card that is open no longer looks like a selected one.
 - Dictation keeps to one language: it wrote words of another language into a sentence, and cut words at the ends of its pieces, because each piece was too short to tell the language by. Pieces are longer now and end in a pause.
 - **A message and an agent's calls drawn twice in a chat:** something said in voice mode while the page was already showing an answer being written, or sent just as the server started a turn, had the page read that turn twice. It was stored, and reached the agent, once.
 - **Slack's Home tab left loading:** a view Slack did not take the first time was never sent again, so the tab stayed on Slack's loading state until it was opened again. It is now sent again, and says so where it cannot be loaded. Somebody not linked no longer waits for Slack to be asked their name first, and Slack events are no longer lost when Slack does not answer its ten-minute check of the bot's token.
+
+## 1.8.3
+
+### ✨ Added
+
+- **The desktop apps open the windows you had:** after a restart or an update every window comes back on its monitor, at its size, with its tabs, its splits and the page in each. A monitor that is gone or smaller now gets its windows whole on one that is there. They are kept for the server and the person signed in, and as you go, so a crash or a restart of Windows loses nothing older than a second. A window you close while others are open stays closed. The first start of this version still opens one window, as nothing was kept before it.
+- **Quote a message in a thread:** *Reply* beside a message in a thread quotes it above your answer, as in the channel, and pressing the quote goes to what it answers.
+- **Share a document, a sheet or a wireframe:** *Share* in its editor copies the link to it.
+
+### 🔧 Changed
+
+- **A wide board's sideways scrollbar is always in view**, at the very bottom of the window, however long its columns are.
+- **A task's work outlives its box:** committed work that was not pushed is kept before the box is cleaned up or lost in a restart, and put back into the next box the task opens. A push made from a box is checked against what the remote really has.
+
+### 🐛 Fixed
+
+- **Pages stopped loading with several chats or channels open:** a browser keeps six connections to one server, and every open tab held one. Tabs you are not looking at now give theirs up, and catch up when you return to them.
+- A message written to a chat could be saved although the change it belonged to was undone.
+- Boards: a card can be dropped at any height of a column, not only right below its last card, and the card that is open no longer looks like a selected one.
+- A long message being dictated scrolls with the words, unless you scrolled up to read or edit.
+- A finished task's **Delete** stood past the end of its row in a narrow window.
 
 ## 1.8.2
 

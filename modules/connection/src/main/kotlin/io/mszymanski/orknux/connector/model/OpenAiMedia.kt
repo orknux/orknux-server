@@ -219,7 +219,7 @@ class OpenAiMedia(private val clients: ModelClients, private val probe: ModelPro
         val answer = clients.again { client.audio().transcriptions().create(
             TranscriptionCreateParams.builder().model(model.modelId).file(recording).build(),
         ) }
-        return Heard.Words(answer.asTranscription().text())
+        return Heard.Words(answer.asTranscription().text().replace(SPOKEN_ON, " "))
     }
 
     /** What listening produced. */
@@ -234,6 +234,13 @@ class OpenAiMedia(private val clients: ModelClients, private val probe: ModelPro
     }
 
     private companion object {
+        /**
+         * Where whisper.cpp went on to its next piece of speech: a line of its own, begun with the space that belongs
+         * between the two words. Drawn as it came, a dictated message was a column of lines, each a space too far
+         * right. A line break with no space after it is the server's own and is kept.
+         */
+        val SPOKEN_ON = Regex("[ \\t]*\\R[ \\t]+")
+
         /** For a speech model saved before its own voice could be set. */
         const val LAST_RESORT_VOICE = "alloy"
     }

@@ -139,6 +139,9 @@ class TemporalTaskRecoveryTest {
                     val until = System.nanoTime() + java.time.Duration.ofSeconds(10).toNanos()
                     while (!hangup.hungUp && System.nanoTime() < until) Thread.sleep(20)
                     firstHungUp.set(hangup.hungUp)
+                    // Still closing when Temporal's own clock runs out, a moment after the hang-up. One that ended in
+                    // between was a turn that finished in time, with nothing written off to note.
+                    Thread.sleep(700)
                     TaskTurn.Working
                 } else {
                     TaskTurn.Over
