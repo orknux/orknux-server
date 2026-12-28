@@ -28,6 +28,7 @@ have failed.
 
 - **My GPT:** pick it in a chat and your own Codex answers, on your computer, signed in with your ChatGPT account. Orknux never sees that sign-in, and only you reach it. The desktop app connects it under Preferences, *My GPT*; elsewhere it is one command. Codex reads files in the folder you choose and asks in the chat before anything else.
 - **Rules for what Codex may run:** *Always allow commands like this* keeps a regular expression you can change first, and Preferences lists them, with *Always ask me* for the ones that must not slip through. Or let Codex's own automatic review decide.
+- **Plugin actions in project automations:** *Then…* offers the actions of the workspace's plugins, with a field for each thing the action takes. A step can use another connection or variable of the workspace than the plugin's own settings name.
 
 ### 🔧 Changed
 
