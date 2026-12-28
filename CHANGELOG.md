@@ -41,6 +41,9 @@ have failed.
 - At the foot of an agent's settings, the menu beside them slid out of view, with its search and first entries.
 - An answer the agent finished just as you accepted a tool request, or as something else arrived, is shown in the chat and read aloud in voice mode. Only what it said next was.
 - Scrolling up in a message box while the last dictated words are on their way keeps you there. The box could jump back to its end.
+- Voice mode no longer sends what you say in the middle of a long sentence.
+- Voice mode goes back to listening when an answer has been read out. It could stay on *Speaking* until you clicked it.
+- A project's *Automation* tab fits a phone: the rule is under the list instead of past the edge of the screen.
 
 ## 1.8.4
 
