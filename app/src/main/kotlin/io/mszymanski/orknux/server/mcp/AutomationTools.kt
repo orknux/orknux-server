@@ -135,8 +135,9 @@ class AutomationTools(
             "actions",
             "A JSON array, in order. Each is {\"kind\":\"run_workflow\",\"workflow\":\"name or id\",\"input_mapping\":{\"extra\":\"{{issue.title}}\"}} or " +
                 "{\"kind\":\"run_action\",\"action\":\"name or id\",\"input_mapping\":{\"message\":\"{{issue.title}}\"}}, whose input_mapping gives the action's own parameters, or " +
+                "{\"kind\":\"plugin_action\",\"plugin_key\":\"slack\",\"plugin_action\":\"post\",\"input_mapping\":{\"text\":\"{{issue.title}}\"},\"plugin_settings\":{\"connection\":{\"connectionId\":1}}}, or " +
                 "{\"kind\":\"send_http\",\"connection\":\"name or id\",\"method\":\"POST\",\"path\":\"/hooks/release\",\"headers\":{\"x-event\":\"{{event.kind}}\"},\"body\":\"{\\\"text\\\":\\\"{{issue.title}}\\\"}\"}. " +
-                "A credential is never typed into a rule: send_http goes through a workspace connection, or takes a `url` for a call with none.",
+                "A credential is never typed into a rule: send_http goes through a workspace connection, or takes a `url` for a call with none, and plugin_settings only references workspace connections or variables by id.",
             required = nameRequired,
         ),
     )
@@ -292,6 +293,9 @@ class AutomationTools(
                 kind = item.path("kind").asString(""),
                 workflow = scalar(item, "workflow"),
                 action = scalar(item, "action"),
+                pluginKey = scalar(item, "plugin_key") ?: scalar(item, "pluginKey"),
+                pluginAction = scalar(item, "plugin_action") ?: scalar(item, "pluginAction"),
+                pluginSettings = pluginSettings(item),
                 inputMapping = strings(item, "input_mapping") ?: strings(item, "inputMapping"),
                 connection = scalar(item, "connection"),
                 method = scalar(item, "method"),
@@ -310,6 +314,14 @@ class AutomationTools(
         if (held.isMissingNode || held.isNull) return null
         if (!held.isObject) throw AutomationInvalidException("$name is a JSON object of names to text")
         return held.properties().associate { (key, value) -> key to value.asString() }
+    }
+
+    private fun pluginSettings(node: JsonNode): Map<String, io.mszymanski.orknux.server.plugin.PluginSettingOverride>? {
+        val raw = listOf("plugin_settings", "pluginSettings")
+            .map { node.path(it) }
+            .firstOrNull { !it.isMissingNode && !it.isNull } ?: return null
+        val json = if (raw.isString) raw.stringValue() else mapper.writeValueAsString(raw)
+        return json.takeIf { it.isNotBlank() }?.let { views.pluginSettingsMap(it) }
     }
 
     private fun link(scope: OrknuxScope, project: IssueProject): String =
@@ -360,7 +372,7 @@ class AutomationTools(
         private const val TRIGGERS = "Triggers: issue_created; status_changed (from and to are a status, or any); comment_added (by person, agent or any)."
         private val CONDITIONS = "Conditions use the board's query language, plus `actor` - who did it: a name, or person, agent or system. " +
             "Fields: ${AutomationConditions.FIELDS.joinToString(", ")}."
-        private val ACTIONS = "Actions: run_workflow starts a workflow with {issue, event} as its input; run_action runs one of the workspace's actions by itself; send_http calls a URL through a connection. " +
+        private val ACTIONS = "Actions: run_workflow starts a workflow with {issue, event} as its input; run_action runs one of the workspace's actions by itself; plugin_action runs a plugin's declared action with optional workspace-object setting overrides; send_http calls a URL through a connection. " +
             "Templates may use {{${AutomationContext.FIELDS.take(3).joinToString("}}, {{")}}} and the other issue.* and event.* fields."
     }
 }

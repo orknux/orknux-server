@@ -9,6 +9,10 @@ import io.mszymanski.orknux.server.issue.IssueProject
 import io.mszymanski.orknux.server.issue.IssueProjects
 import io.mszymanski.orknux.server.issue.IssueQueryInvalidException
 import io.mszymanski.orknux.server.issue.IssueStatusCatalogue
+import io.mszymanski.orknux.server.plugin.PluginActions
+import io.mszymanski.orknux.server.plugin.PluginParameters
+import io.mszymanski.orknux.server.plugin.PluginRepository
+import io.mszymanski.orknux.server.plugin.PluginSettingOverride
 import io.mszymanski.orknux.server.workflow.Placeholders
 import io.mszymanski.orknux.server.workflow.WorkspaceWorkflowRepository
 import org.springframework.data.domain.PageRequest
@@ -35,6 +39,11 @@ data class ActionInput(
     val workflow: String? = null,
     /** run_action: a workspace action, by name or id; [inputMapping] is then what its parameters are given. */
     val action: String? = null,
+    /** plugin_action: the plugin key (e.g. "slack", "orknux") and its declared action name. */
+    val pluginKey: String? = null,
+    val pluginAction: String? = null,
+    /** plugin_action: optional per-rule overrides of plugin parameters referencing workspace objects. */
+    val pluginSettings: Map<String, PluginSettingOverride>? = null,
     val inputMapping: Map<String, String>? = null,
     val connection: String? = null,
     val method: String? = null,
@@ -58,6 +67,9 @@ class IssueAutomations(
     /** The workspace's own actions, and what each takes: what run_action names. */
     private val actions: WorkflowActionRepository,
     private val parameters: ActionParameters,
+    private val plugins: PluginRepository,
+    private val pluginActions: PluginActions,
+    private val pluginParameters: PluginParameters,
     private val rules: IssueAutomationRepository,
     private val firings: IssueAutomationFiringRepository,
     private val projects: IssueProjects,
@@ -230,7 +242,7 @@ class IssueAutomations(
 
     private fun action(project: IssueProject, at: Int, input: ActionInput): IssueAutomationAction {
         val kind = AutomationActionKind.parse(input.kind)
-            ?: throw AutomationInvalidException("Action ${at + 1}: there is no action \"${input.kind}\"; use run_workflow, run_action or send_http")
+            ?: throw AutomationInvalidException("Action ${at + 1}: there is no action \"${input.kind}\"; use run_workflow, run_action, plugin_action or send_http")
         return when (kind) {
             AutomationActionKind.RUN_WORKFLOW -> {
                 val asked = input.workflow?.trim()?.takeIf { it.isNotEmpty() }
@@ -262,6 +274,66 @@ class IssueAutomations(
                     kind = kind,
                     actionId = action.id,
                     inputMapping = given.takeIf { it.isNotEmpty() }?.let { mapper.writeValueAsString(it) },
+                )
+            }
+            AutomationActionKind.PLUGIN_ACTION -> {
+                val key = input.pluginKey?.trim()?.takeIf { it.isNotEmpty() }
+                    ?: throw AutomationInvalidException("Action ${at + 1}: which plugin? Give its key")
+                val name = input.pluginAction?.trim()?.takeIf { it.isNotEmpty() }
+                    ?: throw AutomationInvalidException("Action ${at + 1}: which plugin action? Give its name")
+                val plugin = if (key == PluginActions.BUILT_IN_KEY) {
+                    null
+                } else {
+                    val found = plugins.findByKey(key)
+                        ?: throw AutomationInvalidException("Action ${at + 1}: there is no plugin \"$key\" installed")
+                    if (!found.enabled) {
+                        throw AutomationInvalidException("Action ${at + 1}: the ${found.name} plugin is switched off")
+                    }
+                    found
+                }
+                val declared = if (plugin == null) {
+                    pluginActions.declared(PluginActions.BUILT_IN_KEY, name)
+                } else {
+                    pluginActions.declared(plugin, name)
+                } ?: throw AutomationInvalidException("Action ${at + 1}: plugin \"$key\" has no action \"$name\"")
+
+                val given = input.inputMapping.orEmpty().filterValues { it.isNotBlank() }
+                val takes = declared.parameters.map { it.name }
+                given.keys.firstOrNull { it !in takes }?.let {
+                    throw AutomationInvalidException(
+                        "Action ${at + 1}: ${declared.label} takes no \"$it\"; it takes ${takes.ifEmpty { listOf("nothing") }.joinToString(", ")}",
+                    )
+                }
+                declared.parameters.firstOrNull { it.required && it.name !in given }?.let {
+                    throw AutomationInvalidException("Action ${at + 1}: ${declared.label} requires \"${it.name}\"")
+                }
+                given.values.forEach { checkTemplate(at, it) }
+
+                val overrides = input.pluginSettings.orEmpty()
+                if (overrides.isNotEmpty()) {
+                    if (plugin == null) {
+                        throw AutomationInvalidException("Action ${at + 1}: built-in action \"${declared.label}\" has no plugin settings to override")
+                    }
+                    pluginParameters.resolveOverrides(plugin, project.workspaceId, overrides, withCredentials = false).problem?.let {
+                        throw AutomationInvalidException("Action ${at + 1}: $it")
+                    }
+                }
+                val encodedSettings = overrides.takeIf { it.isNotEmpty() }?.let { map ->
+                    val node = mapper.createObjectNode()
+                    map.forEach { (param, ref) ->
+                        val entry = node.putObject(param)
+                        ref.connectionId?.let { entry.put("connectionId", it) }
+                        ref.variableId?.let { entry.put("variableId", it) }
+                    }
+                    mapper.writeValueAsString(node)
+                }
+                IssueAutomationAction(
+                    position = at,
+                    kind = kind,
+                    pluginKey = key,
+                    pluginAction = name,
+                    inputMapping = given.takeIf { it.isNotEmpty() }?.let { mapper.writeValueAsString(it) },
+                    pluginSettings = encodedSettings,
                 )
             }
             AutomationActionKind.SEND_HTTP -> {

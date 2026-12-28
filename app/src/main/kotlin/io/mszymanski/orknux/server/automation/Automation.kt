@@ -82,6 +82,9 @@ enum class AutomationActionKind {
 
     /** Runs one of the workspace's own actions, by itself, with the rule filling in what it takes. */
     RUN_ACTION,
+
+    /** Runs a plugin's declared action directly, with optional workspace-object setting overrides (#93). */
+    PLUGIN_ACTION,
     SEND_HTTP,
     ;
 
@@ -91,6 +94,7 @@ enum class AutomationActionKind {
             return entries.firstOrNull { it.name == wanted }
                 ?: when (wanted) {
                     "WORKFLOW", "RUN", "RUNWORKFLOW" -> RUN_WORKFLOW
+                    "PLUGIN", "RUN_PLUGIN_ACTION", "PLUGINACTION" -> PLUGIN_ACTION
                     "HTTP", "REQUEST", "SEND_REQUEST", "SENDHTTP" -> SEND_HTTP
                     else -> null
                 }
@@ -190,6 +194,21 @@ class IssueAutomationAction(
     /** RUN_ACTION: the workspace action to run. No key, as [workflowId] has none: gone, the firing says so. */
     @Column(name = "action_id")
     var actionId: Long? = null,
+
+    /** PLUGIN_ACTION: the plugin key (e.g. "slack", "orknux") declaring the action. */
+    @Column(name = "plugin_key", length = 120)
+    var pluginKey: String? = null,
+
+    /** PLUGIN_ACTION: the declared action name on [pluginKey]. */
+    @Column(name = "plugin_action", length = 120)
+    var pluginAction: String? = null,
+
+    /**
+     * PLUGIN_ACTION: optional JSON object overriding plugin parameters with workspace object references
+     * (`{"paramName": {"connectionId": 1}}` or `{"paramName": {"variableId": 2}}`), never raw credentials.
+     */
+    @Column(name = "plugin_settings", columnDefinition = "text")
+    var pluginSettings: String? = null,
 
     /**
      * RUN_WORKFLOW: extra input, a JSON object whose string values are templates

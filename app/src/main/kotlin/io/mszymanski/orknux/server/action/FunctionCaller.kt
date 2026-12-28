@@ -295,6 +295,7 @@ class FunctionCaller(
         context: String,
         workspaceId: Long,
         origin: ScriptOrigin = ScriptOrigin(),
+        insteadOfSettings: Map<String, String> = emptyMap(),
     ): ScriptResult {
         if (!plugin.enabled) {
             return ScriptResult.Failed(
@@ -303,7 +304,7 @@ class FunctionCaller(
             )
         }
 
-        val missing = pluginParameters.missingFor(plugin, workspaceId)
+        val missing = pluginParameters.missingFor(plugin, workspaceId, insteadOfSettings.keys)
         if (missing.isNotEmpty()) {
             return ScriptResult.Failed(
                 "cannot run: the ${plugin.key} plugin has not been told " + missing.joinToString(", ") +
@@ -316,7 +317,7 @@ class FunctionCaller(
             pluginSources.sourceOf(plugin),
             actionName,
             listOf(input, context),
-            pluginParameters.settingsFor(plugin, workspaceId),
+            pluginParameters.settingsFor(plugin, workspaceId, insteadOfSettings),
             pluginPermissions.grantedTo(plugin),
             pluginCapabilities.grantedTo(plugin),
             on = workspaceId,

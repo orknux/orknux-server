@@ -54,14 +54,21 @@ type IssueAutomationTrigger {
 }
 
 type IssueAutomationAction {
-    "run_workflow, run_action or send_http."
+    "run_workflow, run_action, plugin_action or send_http."
     kind: String!
     workflowId: ID
     workflowName: String
     "run_action: the workspace action it runs."
     actionId: ID
     actionName: String
-    "run_workflow: a JSON object of extra input; run_action: what the action's parameters are given. String values are templates."
+    "plugin_action: the plugin key and declared action name it runs."
+    pluginKey: String
+    pluginName: String
+    pluginAction: String
+    pluginActionLabel: String
+    "plugin_action: optional JSON object of plugin setting overrides referencing workspace objects ({param: {connectionId|variableId}})."
+    pluginSettings: String
+    "run_workflow: a JSON object of extra input; run_action/plugin_action: what the action's parameters are given. String values are templates."
     inputMapping: String
     connectionId: ID
     connectionName: String
@@ -104,6 +111,9 @@ type IssueAutomationPlanned {
     summary: String!
     workflowName: String
     actionName: String
+    pluginKey: String
+    pluginAction: String
+    pluginActionLabel: String
     "The JSON the workflow would be handed, or what the action's parameters would be given."
     input: String
     method: String
@@ -164,7 +174,12 @@ input IssueAutomationActionInput {
     workflow: String
     "run_action: a workspace action by name or id - one that performs something, not one that waits or speaks."
     action: String
-    "run_workflow: a JSON object of extra input; run_action: a value for each parameter the action takes. String values are templates."
+    "plugin_action: the plugin key (e.g. slack, orknux) and declared action name."
+    pluginKey: String
+    pluginAction: String
+    "plugin_action: optional JSON object of workspace-object overrides ({param: {connectionId|variableId}})."
+    pluginSettings: String
+    "run_workflow: a JSON object of extra input; run_action/plugin_action: a value for each parameter the action takes. String values are templates."
     inputMapping: String
     "send_http: a workspace connection by name or id; its credential is used, never typed here."
     connection: String
