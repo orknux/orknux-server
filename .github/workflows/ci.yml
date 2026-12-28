@@ -326,6 +326,7 @@ jobs:
         run: |
           docker run -d --name orknux-one-suite \
             -p ${{ env.PORT }}:8080 \
+            -e ORKNUX_TUNING_GROUP_CHAT_ACK_SECONDS=8 \
             -v orknux-one-suite-data:/var/lib/orknux \
             orknux-one:suite
           for _ in $(seq 1 90); do
