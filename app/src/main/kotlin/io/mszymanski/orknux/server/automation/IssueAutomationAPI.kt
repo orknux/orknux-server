@@ -8,6 +8,9 @@ import io.mszymanski.orknux.server.issue.IssueProject
 import io.mszymanski.orknux.server.issue.IssueProjectNotFoundException
 import io.mszymanski.orknux.server.issue.IssueProjectRepository
 import io.mszymanski.orknux.server.issue.IssueQueryInvalidException
+import io.mszymanski.orknux.server.plugin.PluginActions
+import io.mszymanski.orknux.server.plugin.PluginRepository
+import io.mszymanski.orknux.server.plugin.PluginSettingOverride
 import io.mszymanski.orknux.server.security.WorkspaceAccess
 import io.mszymanski.orknux.server.workflow.WorkspaceWorkflowRepository
 import io.mszymanski.orknux.server.workspace.WorkspaceAuditCategory
@@ -187,6 +190,11 @@ data class ActionView(
     val workflowName: String?,
     val actionId: Long?,
     val actionName: String?,
+    val pluginKey: String?,
+    val pluginName: String?,
+    val pluginAction: String?,
+    val pluginActionLabel: String?,
+    val pluginSettings: String?,
     val inputMapping: String?,
     val connectionId: Long?,
     val connectionName: String?,
@@ -223,6 +231,9 @@ data class PlannedView(
     val summary: String,
     val workflowName: String?,
     val actionName: String?,
+    val pluginKey: String?,
+    val pluginAction: String?,
+    val pluginActionLabel: String?,
     val input: String?,
     val method: String?,
     val url: String?,
@@ -243,6 +254,8 @@ class AutomationViews(
     private val projects: IssueProjectRepository,
     private val assignments: WorkspaceWorkflowRepository,
     private val catalogue: io.mszymanski.orknux.server.action.WorkflowActionRepository,
+    private val plugins: PluginRepository,
+    private val pluginActions: PluginActions,
     private val connections: WorkspaceConnectionRepository,
     private val mapper: ObjectMapper,
 ) {
@@ -262,21 +275,36 @@ class AutomationViews(
         updatedAt = rule.updatedAt.toString(),
     )
 
-    fun of(action: IssueAutomationAction) = ActionView(
-        kind = action.kind.name.lowercase(),
-        workflowId = action.workflowId,
-        workflowName = action.workflowId?.let { id -> assignments.findAll().firstOrNull { it.workflow.id == id }?.workflow?.name },
-        actionId = action.actionId,
-        actionName = action.actionId?.let { catalogue.findByIdOrNull(it)?.name },
-        inputMapping = action.inputMapping,
-        connectionId = action.connectionId,
-        connectionName = action.connectionId?.let { connections.findByIdOrNull(it)?.name },
-        method = action.method,
-        url = action.url,
-        path = action.path,
-        headers = action.headers,
-        body = action.body,
-    )
+    fun of(action: IssueAutomationAction): ActionView {
+        val declared = if (action.pluginKey != null && action.pluginAction != null) {
+            pluginActions.declared(action.pluginKey!!, action.pluginAction!!)
+        } else {
+            null
+        }
+        val pluginName = declared?.pluginName ?: action.pluginKey?.let { key ->
+            if (key == PluginActions.BUILT_IN_KEY) "Orknux" else plugins.findByKey(key)?.name
+        }
+        return ActionView(
+            kind = action.kind.name.lowercase(),
+            workflowId = action.workflowId,
+            workflowName = action.workflowId?.let { id -> assignments.findAll().firstOrNull { it.workflow.id == id }?.workflow?.name },
+            actionId = action.actionId,
+            actionName = action.actionId?.let { catalogue.findByIdOrNull(it)?.name },
+            pluginKey = action.pluginKey,
+            pluginName = pluginName,
+            pluginAction = action.pluginAction,
+            pluginActionLabel = declared?.label,
+            pluginSettings = action.pluginSettings,
+            inputMapping = action.inputMapping,
+            connectionId = action.connectionId,
+            connectionName = action.connectionId?.let { connections.findByIdOrNull(it)?.name },
+            method = action.method,
+            url = action.url,
+            path = action.path,
+            headers = action.headers,
+            body = action.body,
+        )
+    }
 
     fun of(firing: IssueAutomationFiring) = FiringView(
         id = requireNotNull(firing.id),
@@ -306,6 +334,9 @@ class AutomationViews(
                 summary = it.summary,
                 workflowName = it.workflowName,
                 actionName = it.actionName,
+                pluginKey = it.pluginKey,
+                pluginAction = it.pluginAction,
+                pluginActionLabel = it.pluginActionLabel,
                 input = it.input,
                 method = it.method,
                 url = it.url,
@@ -362,6 +393,9 @@ class AutomationViews(
                 kind = (it["kind"] as? String).orEmpty(),
                 workflow = it["workflow"] as? String,
                 action = it["action"] as? String,
+                pluginKey = it["pluginKey"] as? String,
+                pluginAction = it["pluginAction"] as? String,
+                pluginSettings = (it["pluginSettings"] as? String)?.takeIf { s -> s.isNotBlank() }?.let { s -> pluginSettingsMap(s) },
                 inputMapping = (it["inputMapping"] as? String)?.takeIf { s -> s.isNotBlank() }?.let { s -> stringMap(s, "inputMapping") },
                 connection = it["connection"] as? String,
                 method = it["method"] as? String,
@@ -378,6 +412,28 @@ class AutomationViews(
         val node = runCatching { mapper.readTree(json) }.getOrNull()?.takeIf { it.isObject }
             ?: throw AutomationInvalidException("$what is a JSON object of names to text")
         return node.properties().associate { (name, value) -> name to value.asString() }
+    }
+
+    fun pluginSettingsMap(json: String): Map<String, PluginSettingOverride> {
+        val node = runCatching { mapper.readTree(json) }.getOrNull()?.takeIf { it.isObject }
+            ?: throw AutomationInvalidException("pluginSettings is a JSON object of setting names to workspace object references ({connectionId} or {variableId})")
+        val out = linkedMapOf<String, PluginSettingOverride>()
+        node.properties().forEach { (name, value) ->
+            if (!value.isObject) {
+                throw AutomationInvalidException("pluginSettings.$name must be an object with connectionId or variableId")
+            }
+            val connectionId = parseId(value.get("connectionId"), "pluginSettings.$name.connectionId")
+            val variableId = parseId(value.get("variableId"), "pluginSettings.$name.variableId")
+            out[name] = PluginSettingOverride(connectionId = connectionId, variableId = variableId)
+        }
+        return out
+    }
+
+    private fun parseId(node: tools.jackson.databind.JsonNode?, field: String): Long? {
+        if (node == null || node.isNull || node.isMissingNode) return null
+        val text = node.asString().trim()
+        if (text.isEmpty()) return null
+        return text.toLongOrNull() ?: throw AutomationInvalidException("$field must be a numeric id")
     }
 }
 

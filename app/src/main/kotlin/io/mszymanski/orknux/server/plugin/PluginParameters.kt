@@ -80,12 +80,73 @@ class PluginParameters(
      * plugin will not receive, and saying it is set would be saying something
      * untrue about what will happen when it runs.
      */
-    fun missingFor(plugin: Plugin, workspaceId: Long): List<String> {
+    fun missingFor(plugin: Plugin, workspaceId: Long, insteadNames: Set<String> = emptySet()): List<String> {
         val stored = byName(plugin, workspaceId)
         return declarations.readParameters(plugin.declaredParameters)
             .filter { it.required }
+            .filter { it.name !in insteadNames }
             .filter { parameter -> resolved(parameter, stored[parameter.name]) == null && onlyOwn(plugin, parameter, workspaceId) == null }
             .map { it.name }
+    }
+
+    /**
+     * Resolves per-rule workspace-object overrides (connections or variables/secrets, never raw values) for a
+     * plugin's declared parameters. Used by project automations (#93) to bind workspace objects per step.
+     */
+    fun resolveOverrides(
+        plugin: Plugin,
+        workspaceId: Long,
+        overrides: Map<String, PluginSettingOverride>,
+        withCredentials: Boolean = true,
+    ): ResolvedOverrides {
+        if (overrides.isEmpty()) return ResolvedOverrides()
+        val declared = declarations.readParameters(plugin.declaredParameters).associateBy { it.name }
+        val ownKinds = declarations.readConnectionTypes(plugin.declaredConnectionTypes, plugin.key, plugin.name)
+            .map { it.id }
+            .toSet()
+        val opened = if (withCredentials) Opened(workspaceId, ownKinds) else null
+        val resolved = linkedMapOf<String, String>()
+        for ((name, override) in overrides) {
+            val parameter = declared[name]
+                ?: return ResolvedOverrides(problem = "${plugin.name} has no setting \"$name\"")
+            val hasConnection = override.connectionId != null
+            val hasVariable = override.variableId != null
+            if (hasConnection == hasVariable) {
+                return ResolvedOverrides(problem = "Setting \"$name\" must reference either a workspace connection or a workspace variable")
+            }
+            if (parameter.type.equals(PluginDeclarations.CONNECTION, ignoreCase = true)) {
+                val connectionId = override.connectionId
+                    ?: return ResolvedOverrides(problem = "Setting \"$name\" expects a workspace connection, not a variable")
+                val connection = connections.workspaceConnection(connectionId)
+                if (connection == null || !sharing.connectionUsable(workspaceId, connectionId, connection.workspaceId)) {
+                    return ResolvedOverrides(problem = "Connection #$connectionId for setting \"$name\" is not available in this workspace")
+                }
+                if (!ofKind(plugin.key, parameter.connectionType, connection.type.name, connection.pluginType)) {
+                    return ResolvedOverrides(problem = "Connection \"${connection.name}\" is not of the kind ${plugin.name} expects for \"$name\"")
+                }
+                val handle = handleOf(connection, opened)
+                    ?: return ResolvedOverrides(problem = "Connection #$connectionId for setting \"$name\" is not available in this workspace")
+                resolved[name] = handle
+            } else {
+                val variableId = override.variableId
+                    ?: return ResolvedOverrides(problem = "Setting \"$name\" expects a workspace variable, not a connection")
+                val variable = variables.findByIdOrNull(variableId)
+                if (variable == null || !sharing.usable(workspaceId, variable)) {
+                    return ResolvedOverrides(problem = "Variable #$variableId for setting \"$name\" is not available in this workspace")
+                }
+                if (withCredentials) {
+                    val value = asJson(parameter.type, variable.value)
+                        ?: return ResolvedOverrides(problem = "Variable \"${variable.name}\" cannot be read as ${parameter.type.lowercase()} for setting \"$name\"")
+                    resolved[name] = value
+                } else {
+                    if (asJson(parameter.type, variable.value) == null) {
+                        return ResolvedOverrides(problem = "Variable \"${variable.name}\" cannot be read as ${parameter.type.lowercase()} for setting \"$name\"")
+                    }
+                    resolved[name] = "null"
+                }
+            }
+        }
+        return ResolvedOverrides(values = resolved)
     }
 
     /** The plugin, its parameters and what they are set to, as one workspace sees it. */
@@ -720,3 +781,9 @@ sealed interface ConnectionArguments {
     data class Handed(val arguments: List<String>) : ConnectionArguments
     data class Refused(val reason: String) : ConnectionArguments
 }
+
+/** A per-rule override of a plugin setting pointing at a workspace object (never a raw secret). */
+data class PluginSettingOverride(val connectionId: Long? = null, val variableId: Long? = null)
+
+/** Resolved JSON values for plugin parameter overrides, or why one could not be resolved. */
+data class ResolvedOverrides(val values: Map<String, String> = emptyMap(), val problem: String? = null)
