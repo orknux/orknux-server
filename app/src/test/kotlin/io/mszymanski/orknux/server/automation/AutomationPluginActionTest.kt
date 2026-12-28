@@ -16,6 +16,7 @@ import io.mszymanski.orknux.server.variable.VariableKind
 import io.mszymanski.orknux.server.variable.WorkspaceVariable
 import io.mszymanski.orknux.server.variable.WorkspaceVariableRepository
 import io.mszymanski.orknux.server.workspace.Workspace
+import io.mszymanski.orknux.server.workspace.WorkspaceAuditRepository
 import io.mszymanski.orknux.server.workspace.WorkspaceRepository
 import org.assertj.core.api.Assertions.assertThat
 import org.junit.jupiter.api.AfterEach
@@ -49,6 +50,7 @@ class AutomationPluginActionTest(
     @Autowired val connections: WorkspaceConnectionRepository,
     @Autowired val catalogs: VariableCatalogRepository,
     @Autowired val variables: WorkspaceVariableRepository,
+    @Autowired val audit: WorkspaceAuditRepository,
     @Autowired val mapper: ObjectMapper,
 ) {
 
@@ -111,6 +113,18 @@ class AutomationPluginActionTest(
                   });
                   if (res.status >= 400) throw new Error('HTTP ' + res.status);
                   return { sent: true };
+                }
+              },
+              {
+                name: 'explode',
+                label: 'Explode with secrets',
+                description: 'Throws an error containing resolved secrets to verify redaction.',
+                parameters: [
+                  { name: 'title', type: 'string', required: true }
+                ],
+                outputs: [],
+                run: (input, context) => {
+                  throw new Error('boom ' + context.settings.endpoint.secret + ' ' + context.settings.prefix);
                 }
               }
             ];
@@ -317,5 +331,49 @@ class AutomationPluginActionTest(
             ),
         )
         assertThat(missingRequired.path("error").asString()).contains("requires \"title\"")
+    }
+
+    @Test
+    fun `failed plugin action does not persist resolved secrets into firing history or audit`() {
+        val connSecret = "conn-sentinel-secret-93"
+        val varSecret = "var-sentinel-secret-93"
+        val connId = makeConnection(workspaceId, "Explode Hook", connSecret)
+        val varId = makeSecretVariable(workspaceId, "EXPLODE_SECRET", varSecret)
+
+        val created = call(
+            "orknux_create_automation",
+            mapOf(
+                "project" to "AUT",
+                "name" to "Exploding plugin",
+                "trigger" to "issue_created",
+                "actions" to listOf(
+                    mapOf(
+                        "kind" to "plugin_action",
+                        "plugin_key" to "notifier93",
+                        "plugin_action" to "explode",
+                        "input_mapping" to mapOf("title" to "{{issue.title}}"),
+                        "plugin_settings" to mapOf(
+                            "endpoint" to mapOf("connectionId" to connId),
+                            "prefix" to mapOf("variableId" to varId),
+                        ),
+                    ),
+                ),
+            ),
+        )
+        assertThat(created.path("id").asLong()).isGreaterThan(0)
+
+        call("orknux_open_issue", mapOf("title" to "Trigger failure"))
+
+        val history = call("orknux_automation_history", mapOf("project" to "AUT", "rule" to "Exploding plugin"))
+        val firings = history.path("firings").values().toList()
+        assertThat(firings).hasSize(1)
+        assertThat(firings.single().path("outcome").asString()).isEqualTo("failed")
+        val historyJson = mapper.writeValueAsString(history)
+        assertThat(historyJson).doesNotContain(connSecret)
+        assertThat(historyJson).doesNotContain(varSecret)
+
+        val auditLines = audit.findAll().filter { it.workspaceId == workspaceId }.joinToString("\n") { it.message }
+        assertThat(auditLines).doesNotContain(connSecret)
+        assertThat(auditLines).doesNotContain(varSecret)
     }
 }

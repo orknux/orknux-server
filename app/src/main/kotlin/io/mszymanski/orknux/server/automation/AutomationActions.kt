@@ -339,7 +339,7 @@ class AutomationActions(
             ),
         )
         return when (
-            val result = caller.callPluginAction(
+            caller.callPluginAction(
                 plugin,
                 name,
                 inputJson,
@@ -349,7 +349,8 @@ class AutomationActions(
             )
         ) {
             is ScriptResult.Returned -> ActionResult(planned.kind, true, "Ran ${plugin.name}: $label")
-            is ScriptResult.Failed -> ActionResult(planned.kind, false, "${plugin.name} $label ${result.reason}")
+            // Never persist raw guest exception text into firing history or audit: a plugin could echo resolved secrets.
+            is ScriptResult.Failed -> ActionResult(planned.kind, false, "${plugin.name}: $label failed")
         }
     }
 
@@ -433,8 +434,8 @@ class AutomationActions(
             }
             AutomationActionKind.PLUGIN_ACTION -> try {
                 runPluginAction(planned, workspaceId)
-            } catch (failure: Exception) {
-                ActionResult(planned.kind, false, "${planned.pluginActionLabel ?: planned.pluginAction}: ${failure.message ?: failure::class.simpleName}")
+            } catch (_: Exception) {
+                ActionResult(planned.kind, false, "${planned.pluginActionLabel ?: planned.pluginAction} failed")
             }
             AutomationActionKind.SEND_HTTP -> try {
                 val answer = mapper.readTree(http.request(requireNotNull(planned.url), requireNotNull(planned.method), planned.body, planned.headers))
