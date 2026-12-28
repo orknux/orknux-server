@@ -326,6 +326,7 @@ jobs:
         run: |
           docker run -d --name orknux-one-suite \
             -p ${{ env.PORT }}:8080 \
+            -e ORKNUX_TUNING_GROUP_CHAT_ACK_SECONDS=8 \
             -v orknux-one-suite-data:/var/lib/orknux \
             orknux-one:suite
           for _ in $(seq 1 90); do
@@ -418,6 +419,15 @@ jobs:
             browser-suite-progress-s${{ matrix.shard }}-${{ github.ref_name }}-${{ github.sha }}-
             browser-suite-progress-s${{ matrix.shard }}-${{ github.ref_name }}-
 
+      # Start the scripted model stubs (`scripts/suite/*-stub.py`) and the
+      # GreenMail IMAP container so checks that depend on them can run in CI
+      # instead of staying `ci: false` and going stale (issue #111).
+      - name: Start scripted stubs and GreenMail
+        env:
+          ORKNUX_STUB_HOST: 172.17.0.1
+          STATE_DIR: /tmp/orknux-browser-stubs-${{ github.run_id }}-${{ github.run_attempt }}-s${{ matrix.shard }}
+        run: bash scripts/start-browser-stubs.sh start
+
       # 4 parallel shards x `--jobs 2` (= 8 effective browser lanes across 4
       # runners, keeping each 7GB runner at 2 Chromium workers so it never swaps).
       # When the pinned orknux-ui submodule includes scripts/suite/plan.mjs
@@ -457,6 +467,12 @@ jobs:
         with:
           path: orknux-ui/scripts/suite/results/progress.json
           key: browser-suite-progress-s${{ matrix.shard }}-${{ github.ref_name }}-${{ github.sha }}-${{ github.run_id }}
+
+      - name: Stop scripted stubs and GreenMail
+        if: always()
+        env:
+          STATE_DIR: /tmp/orknux-browser-stubs-${{ github.run_id }}-${{ github.run_attempt }}-s${{ matrix.shard }}
+        run: bash scripts/start-browser-stubs.sh stop
 
       # Reports matter most when the job failed, which is when the step above
       # stopped it - the same reason the server's suite uploads its own.
