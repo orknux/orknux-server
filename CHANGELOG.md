@@ -43,6 +43,7 @@ have failed.
 - Scrolling up in a message box while the last dictated words are on their way keeps you there. The box could jump back to its end.
 - Voice mode no longer sends what you say in the middle of a long sentence.
 - Voice mode goes back to listening when an answer has been read out. It could stay on *Speaking* until you clicked it.
+- On a phone, a list's filter stays inside its card. The Models list's *Provider* filter ran past the edge when a provider had a long name.
 - A project's *Automation* tab fits a phone: the rule is under the list instead of past the edge of the screen.
 
 ## 1.8.4
