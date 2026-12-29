@@ -33,6 +33,7 @@ class CodeRunTest(
     @Autowired val tuning: io.mszymanski.orknux.server.tuning.Tuning,
     @Autowired val tunables: io.mszymanski.orknux.server.tuning.Tunables,
     @Autowired val settingsRepo: io.mszymanski.orknux.server.attachment.InstallationSettingRepository,
+    @Autowired val audits: io.mszymanski.orknux.server.workspace.WorkspaceAuditRepository,
 ) {
 
     private var session: Long = 0
@@ -99,6 +100,51 @@ class CodeRunTest(
         // Without an agent - a function, a tool, a plugin - there is nobody's tools to call.
         assertThat(run("def main():\n    return orknux.tools.call('date_today', {})\n").path("error").stringValue())
             .contains("only a program an agent runs with code_run")
+    }
+
+    /**
+     * #166: on production an agent's program called `orknux_keep_file` and was
+     * answered "No authenticated user to attribute this change to", while the
+     * same call made by the agent itself worked. The program runs on the
+     * sandbox's thread, where nobody is signed in and no workspace is granted,
+     * and the file tools' audit line needed one or the other. A program's call
+     * is the agent's call: with nobody signed in it names the agent, and with a
+     * person signed in on the round it names that person.
+     */
+    @Test
+    fun `a program keeps a file as the agent would, named for whoever the round runs as`() {
+        val agent = agents.save(
+            io.mszymanski.orknux.server.agent.Agent(
+                workspaceId = workspaceId, name = "keeper-${System.nanoTime()}", type = io.mszymanski.orknux.server.agent.AgentType.LLM,
+                orknuxAccess = true,
+            ),
+        )
+        val program = { name: String ->
+            "def main():\n    return orknux.tools.call('orknux_keep_file', {'filename': '$name', 'text': 'sign C-8'})\n"
+        }
+        fun auditedAs(file: String): List<String> = audits.findByWorkspaceId(workspaceId, org.springframework.data.domain.PageRequest.of(0, 200))
+            .content.filter { it.message.startsWith("Kept $file ") }.map { it.userId }
+
+        // Nobody signed in, as in a task or a Slack thread.
+        val alone = run(program("alone.txt"), agent = agent)
+        assertThat(alone.path("returned").path("error").isMissingNode).describedAs(alone.toString()).isTrue()
+        assertThat(alone.path("returned").path("contentKey").stringValue()).describedAs(alone.toString()).isNotBlank()
+        assertThat(auditedAs("alone.txt")).containsExactly(agent.name)
+
+        // A person signed in on the round's thread, as in a chat.
+        val context = org.springframework.security.core.context.SecurityContextHolder.getContext()
+        val held = context.authentication
+        context.authentication = org.springframework.security.authentication.UsernamePasswordAuthenticationToken.authenticated(
+            "pat-${System.nanoTime()}", null, emptyList(),
+        )
+        val person = context.authentication!!.name
+        try {
+            val chatting = run(program("chatting.txt"), agent = agent)
+            assertThat(chatting.path("returned").path("contentKey").stringValue()).describedAs(chatting.toString()).isNotBlank()
+        } finally {
+            context.authentication = held
+        }
+        assertThat(auditedAs("chatting.txt")).containsExactly(person)
     }
 
     /**

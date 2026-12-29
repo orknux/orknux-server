@@ -6,6 +6,7 @@ import io.mszymanski.orknux.connector.model.ToolSpec
 import io.mszymanski.orknux.connector.model.ToolCall
 import io.mszymanski.orknux.server.agent.Agent
 import io.mszymanski.orknux.server.llm.LlmSessionRepository
+import io.mszymanski.orknux.server.security.ActingIn
 import io.mszymanski.orknux.server.tuning.Tunable
 import io.mszymanski.orknux.server.tuning.Tuning
 import io.mszymanski.orknux.workflow.execution.StepInterrupts
@@ -15,6 +16,8 @@ import io.mszymanski.orknux.workflow.script.ScriptRunner
 import io.mszymanski.orknux.workflow.script.ScriptToolDoor
 import org.springframework.beans.factory.ObjectProvider
 import org.springframework.data.repository.findByIdOrNull
+import org.springframework.security.core.context.SecurityContext
+import org.springframework.security.core.context.SecurityContextHolder
 import org.springframework.stereotype.Service
 import tools.jackson.databind.ObjectMapper
 
@@ -196,6 +199,12 @@ class CodeRunTools(
         val most = tuning[Tunable.CODE_RUN_TOOL_CALLS]
         // Taken now, on the round's thread: the program itself runs on the sandbox's.
         val round = ROUND.get()
+        // Who the round runs as, for the same reason: a tool the program calls is called as the agent would call it,
+        // and the sandbox's thread has nobody signed in and no workspace granted - so an orknux_* tool that writes an
+        // audit line answered "No authenticated user to attribute this change to" there and nowhere else.
+        val signedIn = SecurityContextHolder.getContext()
+        val grantedIn = ActingIn.workspace()
+        val actor = ActingIn.actor()
         var made = 0
         return ScriptToolDoor { name, arguments ->
             when {
@@ -208,13 +217,24 @@ class CodeRunTools(
                     called.merge(name, 1, Int::plus)
                     val call = ToolCall("code-run-$made", name, arguments)
                     // The round's own road where there is one, so a lent tool - zip_files, chat_attach_file - is reached too.
-                    round?.invoke(call) ?: agentTools.getObject().run(agent, call, session)
+                    asTheRound(signedIn, grantedIn, actor) { round?.invoke(call) ?: agentTools.getObject().run(agent, call, session) }
                 }
             }
         }
     }
 
     private fun refusal(said: String): String = mapper.writeValueAsString(mapOf("error" to said))
+
+    /** [block] with the round's sign-in and workspace grant on this thread, and this thread's own put back after. */
+    private fun <T> asTheRound(signedIn: SecurityContext, grantedIn: Long?, actor: String?, block: () -> T): T {
+        val before = SecurityContextHolder.getContext()
+        SecurityContextHolder.setContext(signedIn)
+        try {
+            return if (grantedIn != null) ActingIn.run(grantedIn, actor, block) else block()
+        } finally {
+            SecurityContextHolder.setContext(before)
+        }
+    }
 
     companion object {
         const val RUN = "code_run"
