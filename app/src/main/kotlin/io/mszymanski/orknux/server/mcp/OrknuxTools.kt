@@ -1478,7 +1478,8 @@ class OrknuxTools(
             } else if (diagramTools.handles(name)) {
                 access.actingIn(scope.workspaceId, scope.actor) { diagramTools.run(scope, name, arguments) }
             } else if (fileTools.handles(name)) {
-                fileTools.run(scope, name, arguments)
+                // Its audit line names somebody, and an agent in a task, a Slack thread or a code_run program has no session to name.
+                access.actingIn(scope.workspaceId, scope.actor) { fileTools.run(scope, name, arguments) }
             } else if (channelTools.handles(name)) {
                 // No ActingIn: a channel is a signed-in person's own, never an unattended agent's synthetic actor.
                 channelTools.run(scope, name, arguments)

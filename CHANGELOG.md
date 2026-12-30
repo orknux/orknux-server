@@ -36,6 +36,7 @@ have failed.
 
 ### 🐛 Fixed
 
+- An agent can keep a file with `orknux_keep_file` from inside `code_run`, a task or a Slack conversation. It used to answer "No authenticated user to attribute this change to" wherever nobody was signed in, and a program an agent runs now calls every tool as the agent itself would.
 - **Ctrl+Z works after picking a mention:** a name, a command or a skill picked from a list emptied the box's undo history, so nothing typed before it could be taken back either.
 - Two issues filed in one workspace at the same moment could take the same number, and one of them failed.
 - At the foot of an agent's settings, the menu beside them slid out of view, with its search and first entries.
