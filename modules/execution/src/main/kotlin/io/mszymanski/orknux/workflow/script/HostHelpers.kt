@@ -1053,14 +1053,27 @@ internal object HostHelpers {
             return typeof content === 'string' && content.charCodeAt(0) === 0xfeff ? content.slice(1) : content;
           },
 
-          /** Creates a scratchpad or replaces the whole of one; description is optional. */
-          write(name, content, description) {
-            return this.__call({
+          /**
+           * Creates a scratchpad or replaces the whole of one. The third argument is
+           * its description, or an options object { description, contentType } -
+           * which is what Python's keyword arguments arrive as. With a contentType
+           * that is not text, the content is base64 and the pad holds the file it
+           * stands for: dropped, a program's xlsx was kept as a page of base64 text
+           * and attached as that, six times (session 115).
+           */
+          write(name, content, description, options) {
+            const given = description !== null && typeof description === 'object' ? description
+              : options !== null && typeof options === 'object' ? options : {};
+            const said = typeof description === 'string' ? description
+              : typeof given.description === 'string' ? given.description : null;
+            const request = {
               op: 'write',
               name: String(name),
               content: content === undefined || content === null ? '' : String(content),
-              description: description === undefined ? null : description,
-            });
+              description: said,
+            };
+            if (typeof given.contentType === 'string' && given.contentType !== '') request.contentType = given.contentType;
+            return this.__call(request);
           },
 
           /** Adds text to the end of a scratchpad. */

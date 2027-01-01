@@ -244,10 +244,15 @@ class SessionScratchpadService(
         return ScratchpadResult.Ok(saved, ownedHere = true)
     }
 
-    /** Replaces a pad's whole content. */
+    /**
+     * Replaces a pad's whole content - and, where [contentType] is given, what it
+     * holds: a file of that type, the content its base64. A pad written as text
+     * and written again as a file is the file from then on, or the type said the
+     * second time was lost and the bytes were read as text.
+     */
     @Transactional
-    fun write(sessionId: Long, name: String, content: String): ScratchpadResult =
-        edit(sessionId, name) { content }
+    fun write(sessionId: Long, name: String, content: String, contentType: String? = null): ScratchpadResult =
+        edit(sessionId, name, contentType?.trim()?.ifEmpty { null }) { content }
 
     /**
      * Adds to the end of a pad.
@@ -474,15 +479,16 @@ class SessionScratchpadService(
         return (if (from > 0) "…" else "") + line.substring(from, to) + (if (to < line.length) "…" else "")
     }
 
-    private fun edit(sessionId: Long, name: String, change: (String) -> String): ScratchpadResult {
+    private fun edit(sessionId: Long, name: String, retype: String? = null, change: (String) -> String): ScratchpadResult {
         val found = resolve(sessionId, name) ?: return missing(name)
         val pad = found.first
         val next = change(pad.content)
         val added = next.toByteArray(Charsets.UTF_8).size
         val was = pad.content.toByteArray(Charsets.UTF_8).size
-        if (pad.contentType == null) {
+        if ((retype ?: pad.contentType) == null) {
             overBudget(pad.sessionId, added = added, replacing = was)?.let { return ScratchpadResult.No(it) }
         }
+        retype?.let { pad.contentType = it }
         pad.content = next
         pad.updatedAt = OffsetDateTime.now()
         return ScratchpadResult.Ok(pads.save(pad), found.second)

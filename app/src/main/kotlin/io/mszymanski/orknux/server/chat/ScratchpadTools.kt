@@ -409,6 +409,12 @@ class ScratchpadTools(
              * right thing with it.
              */
             val type = text(args, CONTENT_TYPE)?.trim()?.ifEmpty { null }
+            if (type != null && !isBase64(content)) {
+                return refusal(
+                    "With a $CONTENT_TYPE the content is the file's bytes as base64, and this is not base64. " +
+                        "Nothing was written. Leave $CONTENT_TYPE out to keep text.",
+                )
+            }
             /*
              * A file this session can see is a file this session writes.
              * Issue #497.
@@ -434,7 +440,7 @@ class ScratchpadTools(
             val result = if (existing == null) {
                 pads.create(session, name, description, content, type)
             } else {
-                val written = pads.write(session, name, content)
+                val written = pads.write(session, name, content, type)
                 if (written is ScratchpadResult.Ok && description != null) {
                     pads.describe(session, name, description)
                 } else {
@@ -654,4 +660,12 @@ class ScratchpadTools(
         const val SHARED = "shared"
         const val KEY = "key"
     }
+}
+
+/** Whether [content] is base64, line breaks and all, as a file pad's content has to be. */
+private fun isBase64(content: String): Boolean {
+    val bare = content.filterNot { it.isWhitespace() }
+    if (bare.isEmpty()) return true
+    return runCatching { java.util.Base64.getDecoder().decode(bare) }.isSuccess ||
+        runCatching { java.util.Base64.getUrlDecoder().decode(bare) }.isSuccess
 }
