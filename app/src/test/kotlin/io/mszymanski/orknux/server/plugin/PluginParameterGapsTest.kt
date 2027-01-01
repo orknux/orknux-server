@@ -36,8 +36,9 @@ class PluginParameterGapsTest(
     @BeforeEach
     fun arrange() {
         plugins.deleteAll()
-        set = requireNotNull(workspaces.save(Workspace(name = "gaps-set-" + System.nanoTime())).id)
-        unset = requireNotNull(workspaces.save(Workspace(name = "gaps-unset-" + System.nanoTime())).id)
+        // First by name: the report names twenty pairs, alphabetically, and the suite leaves workspaces of its own behind.
+        set = requireNotNull(workspaces.save(Workspace(name = "0-gaps-set-" + System.nanoTime())).id)
+        unset = requireNotNull(workspaces.save(Workspace(name = "0-gaps-unset-" + System.nanoTime())).id)
         val source = """
             export default class Wiki extends OrknuxPlugin {
               id() { return 'wiki'; }
