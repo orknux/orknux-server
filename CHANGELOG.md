@@ -29,6 +29,7 @@ have failed.
 - **My GPT:** pick it in a chat and your own Codex answers, on your computer, signed in with your ChatGPT account. Orknux never sees that sign-in, and only you reach it. The desktop app connects it under Preferences, *My GPT*; elsewhere it is one command. Codex reads files in the folder you choose and asks in the chat before anything else.
 - **Rules for what Codex may run:** *Always allow commands like this* keeps a regular expression you can change first, and Preferences lists them, with *Always ask me* for the ones that must not slip through. Or let Codex's own automatic review decide.
 - **Plugin actions in project automations:** *Then…* offers the actions of the workspace's plugins, with a field for each thing the action takes. A step can use another connection or variable of the workspace than the plugin's own settings name.
+- **Your Chrome over MCP:** a client connected to Orknux's MCP endpoint, such as Claude Code or Codex, is offered the `browser_*` tools and drives your own Chrome through the Orknux extension, as an agent in your chat does. It reaches only the browser of the person whose token it holds. A read-only token can only read pages and take screenshots, and a screenshot comes back as a picture.
 
 ### 🔧 Changed
 

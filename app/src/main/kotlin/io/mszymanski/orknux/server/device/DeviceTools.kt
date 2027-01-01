@@ -151,96 +151,121 @@ abstract class DeviceTools(protected val parts: DeviceToolsParts, val kind: Devi
             error(refused.message)
         }
 
-        private fun answer(call: ToolCall): String {
-            val user = session?.let { personOf(it, workspaceId) } ?: throw DeviceNobodyException(kind)
-            val arguments = (runCatching { parts.mapper.readTree(call.arguments.ifBlank { "{}" }) }.getOrNull() as? ObjectNode)
-                ?: parts.mapper.createObjectNode()
-            refusedArguments(call.name, arguments)?.let { return error(it) }
-            if (call.name in textTools) {
-                val most = parts.tuning[Tunable.DEVICE_SNAPSHOT_CHARACTERS]
-                val asked = arguments.path("maxCharacters").asInt(most)
-                arguments.put("maxCharacters", asked.coerceIn(500, most))
-            }
-            if (chooses) return chosen(user, call, arguments)
-            val answered = parts.links.call(user, kind, actionOf(call.name, arguments), arguments, waitSeconds(), session?.let(::chatOf))
-            answered.error?.let { return error(it) }
-            val result = answered.result ?: parts.mapper.createObjectNode()
-            if (call.name == listTool && result is ObjectNode) {
-                parts.links.presence(user, kind)?.client?.let { result.put("system", it) }
-            }
-            return if (call.name == screenshotTool) kept(result) else parts.mapper.writeValueAsString(result)
-        }
+        private fun answer(call: ToolCall): String =
+            this@DeviceTools.answer(session?.let { personOf(it, workspaceId) } ?: throw DeviceNobodyException(kind), session, call)
+    }
 
-        /**
-         * A call on one of the person's computers: the one it names, or else the one
-         * this conversation used last, or else the one connected last. The list of
-         * windows, asked with two or more connected and none named, is every
-         * computer's, each under its name - which is how the agent learns them.
-         */
-        private fun chosen(user: String, call: ToolCall, arguments: ObjectNode): String {
-            val asked = arguments.remove(COMPUTER)?.let { if (it.isString) it.stringValue() else it.toString() }?.trim()?.ifEmpty { null }
-            val connected = parts.links.computers(user, kind)
-            if (connected.isEmpty()) throw DeviceNotConnectedException(kind)
-            val action = actionOf(call.name, arguments)
-            if (call.name == listTool && asked == null && connected.size > 1) {
-                val each = connected.map { one ->
-                    val answered = runCatching { parts.links.call(user, kind, action, arguments.deepCopy(), waitSeconds(), null, one.name) }
-                    linkedMapOf<String, Any?>(COMPUTER to one.name, "system" to one.system).apply {
-                        val got = answered.getOrNull()
-                        when {
-                            got == null -> put("error", answered.exceptionOrNull()?.message)
-                            got.error != null -> put("error", got.error)
-                            else -> got.result?.properties()?.forEach { (k, v) -> put(k, v) }
-                        }
+    /**
+     * A call made by [user] themselves, with no conversation behind it: the MCP
+     * door, whose token is theirs, so the device is theirs and nobody else's.
+     * A screenshot, having no store to be kept in, is answered as the picture.
+     */
+    fun runFor(user: String, call: ToolCall): String = try {
+        if (call.name !in names) error("There is no tool called ${call.name}") else answer(user, null, call)
+    } catch (refused: DeviceNotConnectedException) {
+        error("${refused.message} Install it from ${installLink()} and pair it from ${link("/preferences#clients")}, then call again.")
+    } catch (refused: DeviceElsewhereException) {
+        error(refused.message)
+    } catch (refused: DeviceUnansweredException) {
+        error(refused.message)
+    }
+
+    private fun answer(user: String, session: Long?, call: ToolCall): String {
+        val arguments = (runCatching { parts.mapper.readTree(call.arguments.ifBlank { "{}" }) }.getOrNull() as? ObjectNode)
+            ?: parts.mapper.createObjectNode()
+        refusedArguments(call.name, arguments)?.let { return error(it) }
+        if (call.name in textTools) {
+            val most = parts.tuning[Tunable.DEVICE_SNAPSHOT_CHARACTERS]
+            val asked = arguments.path("maxCharacters").asInt(most)
+            arguments.put("maxCharacters", asked.coerceIn(500, most))
+        }
+        if (chooses) return chosen(user, session, call, arguments)
+        val answered = parts.links.call(user, kind, actionOf(call.name, arguments), arguments, waitSeconds(), session?.let(::chatOf))
+        answered.error?.let { return error(it) }
+        val result = answered.result ?: parts.mapper.createObjectNode()
+        if (call.name == listTool && result is ObjectNode) {
+            parts.links.presence(user, kind)?.client?.let { result.put("system", it) }
+        }
+        return if (call.name == screenshotTool) kept(result, session) else parts.mapper.writeValueAsString(result)
+    }
+
+    /**
+     * A call on one of the person's computers: the one it names, or else the one
+     * this conversation used last, or else the one connected last. The list of
+     * windows, asked with two or more connected and none named, is every
+     * computer's, each under its name - which is how the agent learns them.
+     */
+    private fun chosen(user: String, session: Long?, call: ToolCall, arguments: ObjectNode): String {
+        val asked = arguments.remove(COMPUTER)?.let { if (it.isString) it.stringValue() else it.toString() }?.trim()?.ifEmpty { null }
+        val connected = parts.links.computers(user, kind)
+        if (connected.isEmpty()) throw DeviceNotConnectedException(kind)
+        val action = actionOf(call.name, arguments)
+        if (call.name == listTool && asked == null && connected.size > 1) {
+            val each = connected.map { one ->
+                val answered = runCatching { parts.links.call(user, kind, action, arguments.deepCopy(), waitSeconds(), null, one.name) }
+                linkedMapOf<String, Any?>(COMPUTER to one.name, "system" to one.system).apply {
+                    val got = answered.getOrNull()
+                    when {
+                        got == null -> put("error", answered.exceptionOrNull()?.message)
+                        got.error != null -> put("error", got.error)
+                        else -> got.result?.properties()?.forEach { (k, v) -> put(k, v) }
                     }
                 }
-                return parts.mapper.writeValueAsString(
-                    mapOf(
-                        "computers" to each,
-                        "note" to "${connected.size} of the person's computers are connected. Window ids are each " +
-                            "computer's own: name the computer in every call that is not to go to " +
-                            "\"${lastComputer[session] ?: connected.first().name}\".",
-                    ),
-                )
             }
-            val target = if (asked != null) {
-                match(asked, connected) ?: return error(
-                    "No computer of the person's is called \"$asked\". Connected now: " +
-                        connected.joinToString(", ") { "\"${it.name}\"" } + ".",
-                )
-            } else {
-                connected.firstOrNull { it.name == session?.let(lastComputer::get) } ?: connected.first()
-            }
-            val answered = parts.links.call(user, kind, action, arguments, waitSeconds(), null, target.name)
-            session?.let { lastComputer[it] = target.name }
-            answered.error?.let { return error(it) }
-            val result = (answered.result as? ObjectNode) ?: parts.mapper.createObjectNode()
-            result.put(COMPUTER, target.name)
-            target.system?.let { result.put("system", it) }
-            return if (call.name == screenshotTool) kept(result) else parts.mapper.writeValueAsString(result)
-        }
-
-        /** The computer [said] means: its name, ignoring case; or the one name containing it; or the one of that system. */
-        private fun match(said: String, connected: List<Computer>): Computer? =
-            connected.firstOrNull { it.name.equals(said, ignoreCase = true) }
-                ?: connected.filter { it.name.contains(said, ignoreCase = true) }.singleOrNull()
-                ?: connected.filter { it.system.equals(said, ignoreCase = true) }.singleOrNull()
-
-        /** A screenshot kept in the session's store, and its key handed back in place of the bytes. */
-        private fun kept(result: JsonNode): String {
-            val data = result.path("data").stringValue(null) ?: return error("The ${kind.said} sent no picture.")
-            val type = result.path("mimeType").stringValue(null) ?: "image/png"
-            val key = "picture." + kind.path + java.lang.Long.toString(System.nanoTime(), 36)
-            val refused = parts.scratch.put(requireNotNull(session), key, parts.mapper.writeValueAsString(data), StoredKind(type, true))
-            if (refused != null) return error("The screenshot could not be kept: $refused")
-            val described = (result as? ObjectNode)?.deepCopy()?.apply { remove("data"); remove("mimeType") }
             return parts.mapper.writeValueAsString(
-                linkedMapOf<String, Any?>("contentKey" to key).apply {
-                    described?.properties()?.forEach { (name, value) -> put(name, value) }
-                    put("note", "Kept under contentKey $key - picture_view shows it to you, and any tool that uploads a file takes the key.")
+                mapOf(
+                    "computers" to each,
+                    "note" to "${connected.size} of the person's computers are connected. Window ids are each " +
+                        "computer's own: name the computer in every call that is not to go to " +
+                        "\"${session?.let(lastComputer::get) ?: connected.first().name}\".",
+                ),
+            )
+        }
+        val target = if (asked != null) {
+            match(asked, connected) ?: return error(
+                "No computer of the person's is called \"$asked\". Connected now: " +
+                    connected.joinToString(", ") { "\"${it.name}\"" } + ".",
+            )
+        } else {
+            connected.firstOrNull { it.name == session?.let(lastComputer::get) } ?: connected.first()
+        }
+        val answered = parts.links.call(user, kind, action, arguments, waitSeconds(), null, target.name)
+        session?.let { lastComputer[it] = target.name }
+        answered.error?.let { return error(it) }
+        val result = (answered.result as? ObjectNode) ?: parts.mapper.createObjectNode()
+        result.put(COMPUTER, target.name)
+        target.system?.let { result.put("system", it) }
+        return if (call.name == screenshotTool) kept(result, session) else parts.mapper.writeValueAsString(result)
+    }
+
+    /** The computer [said] means: its name, ignoring case; or the one name containing it; or the one of that system. */
+    private fun match(said: String, connected: List<Computer>): Computer? =
+        connected.firstOrNull { it.name.equals(said, ignoreCase = true) }
+            ?: connected.filter { it.name.contains(said, ignoreCase = true) }.singleOrNull()
+            ?: connected.filter { it.system.equals(said, ignoreCase = true) }.singleOrNull()
+
+    /** A screenshot kept in the session's store, and its key handed back in place of the bytes. */
+    private fun kept(result: JsonNode, session: Long?): String {
+        val data = result.path("data").stringValue(null) ?: return error("The ${kind.said} sent no picture.")
+        val type = result.path("mimeType").stringValue(null) ?: "image/png"
+        if (session == null) {
+            // Nowhere to keep it: the picture itself, which the MCP door hands a client as an image.
+            return parts.mapper.writeValueAsString(
+                linkedMapOf<String, Any?>("picture" to data, "contentType" to type).apply {
+                    (result as? ObjectNode)?.properties()?.forEach { (name, value) -> if (name != "data" && name != "mimeType") put(name, value) }
                 },
             )
         }
+        val key = "picture." + kind.path + java.lang.Long.toString(System.nanoTime(), 36)
+        val refused = parts.scratch.put(session, key, parts.mapper.writeValueAsString(data), StoredKind(type, true))
+        if (refused != null) return error("The screenshot could not be kept: $refused")
+        val described = (result as? ObjectNode)?.deepCopy()?.apply { remove("data"); remove("mimeType") }
+        return parts.mapper.writeValueAsString(
+            linkedMapOf<String, Any?>("contentKey" to key).apply {
+                described?.properties()?.forEach { (name, value) -> put(name, value) }
+                put("note", "Kept under contentKey $key - picture_view shows it to you, and any tool that uploads a file takes the key.")
+            },
+        )
     }
 
     /**
