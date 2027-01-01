@@ -80,12 +80,20 @@ class LlmSessionScratchpads(
         val name = name(node)
         val content = text(node, "content").orEmpty()
         val description = text(node, "description")
+        // A file rather than text, as scratchpad_write keeps one: the content is its base64 (issue #169).
+        val type = text(node, "contentType")?.trim()?.ifEmpty { null }
+        if (type != null) {
+            val bare = content.filterNot { it.isWhitespace() }
+            if (runCatching { java.util.Base64.getDecoder().decode(bare) }.isFailure) {
+                return error("With a contentType the content is the file's bytes as base64, and this is not base64. Nothing was written.")
+            }
+        }
         val existing = pads.find(session, name)
         // A pad this session can see is one it writes, as the write tool does since #497 - not a second copy.
         val result = if (existing == null) {
-            pads.create(session, name, description, content)
+            pads.create(session, name, description, if (type != null) content.filterNot { it.isWhitespace() } else content, type)
         } else {
-            val written = pads.write(session, name, content)
+            val written = pads.write(session, name, if (type != null) content.filterNot { it.isWhitespace() } else content, type)
             if (written is ScratchpadResult.Ok && description != null) pads.describe(session, name, description) else written
         }
         return reported(result)

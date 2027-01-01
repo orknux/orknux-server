@@ -97,6 +97,39 @@ class ChatToolReachTest(
     }
 
     @Test
+    fun `a program's spreadsheet reaches the chat as its bytes, once, and base64 text under its name is refused`() {
+        val xlsx = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+        val program = """
+            import base64
+            def main():
+                first = base64.b64encode(b'PK\x03\x04' + b'a' * 40).decode()
+                second = base64.b64encode(b'PK\x03\x04' + b'b' * 60).decode()
+                orknux.session.store.put('as_text', first, {'contentType': 'text/plain'})
+                refused = orknux.tools.call('chat_attach_file', {'contentKey': 'as_text', 'name': 'Timesheet.xlsx'})
+                orknux.scratchpad.write('Timesheet.xlsx', first, contentType='$xlsx')
+                kept = orknux.tools.call('scratchpad_keep', {'name': 'Timesheet.xlsx', 'key': 'from_pad'})
+                one = orknux.tools.call('chat_attach_file', {'contentKey': 'from_pad', 'name': 'Timesheet.xlsx'})
+                orknux.session.store.put('as_bytes', second, {'contentType': '$xlsx', 'binary': True})
+                two = orknux.tools.call('chat_attach_file', {'contentKey': 'as_bytes', 'name': 'Timesheet.xlsx'})
+                return {'refused': refused, 'kept': kept, 'one': one, 'two': two}
+        """.trimIndent()
+        val chatId = chatWith(agent(model(serve(mapper.writeValueAsString(mapOf("code" to program))))))
+
+        send(chatId, "Make the timesheet")
+
+        val toolMessage = mapper.readTree(received.last()).path("messages").last { it.path("role").asString() == "tool" }
+        val result = mapper.readTree(toolMessage.path("content").asString()).path("returned")
+        assertThat(result.path("refused").path("error").asString()).contains("holds base64 text").contains("binary")
+        assertThat(result.path("one").path("contentType").asString()).isEqualTo(xlsx)
+        assertThat(result.path("one").path("bytes").asLong()).isEqualTo(44)
+        assertThat(result.path("two").path("note").asString()).contains("replaced")
+        val filed = attachments.findByChatSessionIdOrderByUploadedAtAsc(chatId).filter { it.filename == "Timesheet.xlsx" }
+        assertThat(filed).hasSize(1)
+        assertThat(filed.single().sizeBytes).isEqualTo(64)
+        assertThat(filed.single().contentType).isEqualTo(xlsx)
+    }
+
+    @Test
     fun `with attachments off, a search finds chat_attach_file and says who turns it on, and it does not run`() {
         settings.setAttachmentsEnabled(false, "test")
         val chat = chats.save(ChatSession(workspaceId = workspaceId, conversationId = UUID.randomUUID().toString(), title = "Off", userId = "alice"))

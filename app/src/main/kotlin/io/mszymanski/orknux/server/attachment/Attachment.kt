@@ -39,11 +39,12 @@ class ChatAttachment(
     @Column(nullable = false, length = 255)
     val filename: String,
 
+    // These three change where an agent attaches a file again under the same name in the same answer: ChatFileTools.
     @Column(name = "content_type", nullable = false, length = 120)
-    val contentType: String,
+    var contentType: String,
 
     @Column(name = "size_bytes", nullable = false)
-    val sizeBytes: Long,
+    var sizeBytes: Long,
 
     /**
      * Where the bytes are, as the storage that wrote them understands it.
@@ -53,7 +54,7 @@ class ChatAttachment(
      * the sort of thing that invites somebody to ask for a different one.
      */
     @Column(name = "location", nullable = false, length = 1000)
-    val location: String,
+    var location: String,
 
     @Column(name = "uploaded_at", nullable = false)
     val uploadedAt: OffsetDateTime = OffsetDateTime.now(),

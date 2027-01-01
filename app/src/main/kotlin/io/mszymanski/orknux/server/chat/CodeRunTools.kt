@@ -85,7 +85,10 @@ class CodeRunTools(
                 "scratchpads and session keys directly, so the data never passes through you: " +
                 "orknux.scratchpad.text(name) is a pad's whole text, orknux.scratchpad.write(name, text) creates or " +
                 "replaces one, orknux.scratchpad.list() lists them, and orknux.session.store.get(key) is what a key " +
-                "holds (an attached CSV's text; base64 for a binary file). orknux.tools.call(name, arguments) calls " +
+                "holds (an attached CSV's text; base64 for a binary file). A file a program makes - an xlsx, a PDF, a " +
+                "picture - goes under a key as its bytes: orknux.session.store.put(key, base64, {'contentType': " +
+                "'application/pdf', 'binary': True}), then hand that key to chat_attach_file or any tool that takes one; " +
+                "written into a pad as plain text, base64 stays text. orknux.tools.call(name, arguments) calls " +
                 "any tool you could call yourself this turn - an MCP query, a lookup, zip_files, chat_attach_file - and answers what it answered, so a program can " +
                 "query a hundred ids at a time in a loop and join the answers itself, in one call of this. " +
                 "Python either defines main() and returns the answer, or is a plain script that sets result to it; " +

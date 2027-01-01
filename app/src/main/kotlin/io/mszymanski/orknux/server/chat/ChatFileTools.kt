@@ -82,13 +82,23 @@ class ChatFileTools(
         val key = text(asked, KEY) ?: return refuse("Give the $KEY of the file to attach.")
         val held = held(chat, key) ?: return refuse(nothingUnder(chat, key))
         val name = text(asked, NAME)?.substringAfterLast('/')?.substringAfterLast('\\') ?: key
+        base64Problem(key, name, held)?.let { return refuse(it) }
+        val before = earlier(chat, name)?.id
         val filed = file(chat, name, held.bytes, AttachmentTypes.of(name, held.contentType), watch)
             ?: return refuse(tooLarge(name))
+        val replaced = before != null && before == filed.id
         return mapper.writeValueAsString(
             linkedMapOf(
                 "attached" to filed.filename,
                 "contentType" to filed.contentType,
-                "note" to "The file is under your answer in this conversation, where the person can open, play or " +
+                "bytes" to filed.sizeBytes,
+                "note" to (
+                    if (replaced) {
+                        "This replaced the file of that name you attached earlier in this answer; the person sees one. "
+                    } else {
+                        ""
+                    }
+                    ) + "The file is under your answer in this conversation, where the person can open, play or " +
                     "download it. Do not paste a link to it; say what it is.",
             ),
         )
@@ -156,10 +166,62 @@ class ChatFileTools(
         return scratch.nothingUnder(session, key, "Nothing in this conversation is kept under \"$key\".")
     }
 
-    /** [bytes] as an attachment of the answer being written, told to whoever is watching; null where too large. */
+    /**
+     * Why [held] is not the file [name] says it is, or null: base64 text kept as
+     * text, under a name whose type is bytes. Attached as it is, the person
+     * downloads a spreadsheet that is a page of letters - session 115 attached
+     * six such "Timesheet 2.0.xlsx" before anything said so. The model is told
+     * how to keep the bytes instead, rather than the text being decoded on a
+     * guess.
+     */
+    private fun base64Problem(key: String, name: String, held: Held): String? {
+        val type = held.contentType?.substringBefore(';')?.trim()?.lowercase()
+        if (type != null && !type.startsWith("text/")) return null
+        val extension = name.substringAfterLast('.', "").lowercase()
+        if (extension !in BINARY_EXTENSIONS) return null
+        if (held.bytes.size < 16) return null
+        val text = String(held.bytes, Charsets.US_ASCII)
+        if (!text.all { it.isLetterOrDigit() || it == '+' || it == '/' || it == '=' || it == '-' || it == '_' || it.isWhitespace() }) return null
+        val shown = AttachmentTypes.of(name, null).takeUnless { it == "application/octet-stream" } ?: "the file's type"
+        return "\"$key\" holds base64 text, not the .$extension file it stands for, so the person would get a page of " +
+            "letters. Nothing was attached. Keep the bytes under a key first: in code_run, " +
+            "orknux.session.store.put('$key', theBase64, {contentType: '$shown', binary: true}) - in Python " +
+            "orknux.session.store.put('$key', the_base64, {'contentType': '$shown', 'binary': True}) - or " +
+            "orknux.scratchpad.write(name, theBase64, {contentType: '$shown'}) and scratchpad_keep. Then attach that key."
+    }
+
+    /** The file of this name already attached to the answer being written, by this same round's agent. */
+    private fun earlier(chat: ChatSession, name: String): ChatAttachment? {
+        val chatId = chat.id ?: return null
+        val place = chats.answerPlace(chatId)
+        val filename = name.takeLast(MOST_NAME)
+        return attachments.findByChatSessionIdOrderByUploadedAtAsc(chatId)
+            .lastOrNull { it.messageIndex == place && it.filename == filename && it.groupChatId == null }
+    }
+
+    /**
+     * [bytes] as an attachment of the answer being written, told to whoever is
+     * watching; null where too large. A file of the same name already attached
+     * to this answer is replaced rather than joined: an agent that attaches,
+     * finds it wrong and attaches again means the second, and the person was
+     * left choosing among six files of one name.
+     */
     private fun file(chat: ChatSession, name: String, bytes: ByteArray, contentType: String, watch: RoundWatch): ChatAttachment? {
         if (bytes.size > settings.maxFileSizeMb() * 1024L * 1024L) return null
         val chatId = requireNotNull(chat.id)
+        earlier(chat, name)?.let { held ->
+            val was = held.location
+            held.location = store.put(chat.workspaceId, name, bytes)
+            held.contentType = contentType
+            held.sizeBytes = bytes.size.toLong()
+            held.audioLocation?.let { runCatching { store.remove(it) } }
+            held.audioLocation = null
+            val saved = attachments.save(held)
+            runCatching { store.remove(was) }
+            auditRecorder.record(chat.workspaceId, WorkspaceAuditCategory.CHAT, "An agent replaced ${saved.filename} in a chat")
+            watch.filed(requireNotNull(saved.id), saved.filename, saved.contentType, saved.sizeBytes)
+            return saved
+        }
         val saved = attachments.save(
             ChatAttachment(
                 workspaceId = chat.workspaceId,
@@ -203,6 +265,13 @@ class ChatFileTools(
         private const val RENDERED = "mp3"
 
         private const val MOST_NAME = 255
+
+        /** Names whose file is bytes, never text: where base64 text under one is a mistake, not a file. */
+        private val BINARY_EXTENSIONS = setOf(
+            "xlsx", "xls", "ods", "docx", "doc", "odt", "pptx", "ppt", "odp", "pdf", "zip", "gz", "7z",
+            "png", "jpg", "jpeg", "gif", "webp", "bmp", "ico", "mp3", "wav", "flac", "ogg", "oga", "m4a",
+            "aac", "mid", "midi", "mp4", "webm", "mov", "sqlite", "sqlite3", "db", "epub",
+        )
 
         val ATTACHING = ToolSpec(
             name = ATTACH,
