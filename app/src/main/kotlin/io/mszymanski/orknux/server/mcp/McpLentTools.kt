@@ -41,6 +41,11 @@ import org.springframework.stereotype.Component
  * A token that may not write is offered only what reads: memory_search, and the
  * tools that say they only read.
  *
+ * And the browser: the `browser_*` tools drive the Chrome of the person the
+ * token belongs to, through the Orknux extension they connected - the same
+ * person an agent in their own chat would reach, and never anybody else. Only
+ * where somebody is signed in, and a read-only token only reads with them.
+ *
  * Left out on purpose: tools that only mean something inside an agent's loop
  * (finishing a round, its own to-dos, timers that wake it), tools that keep
  * files in a conversation's store, and fetching from the web or searching it,
@@ -59,6 +64,8 @@ class McpLentTools(
     private val workspaceTools: AgentToolRepository,
     private val pluginTools: PluginToolCaller,
     private val mcpTools: McpToolCaller,
+    /** The person's own Chrome, through the Orknux extension: lent to the person behind the token and to nobody else. */
+    private val browser: ObjectProvider<io.mszymanski.orknux.server.browser.BrowserTools>,
 ) {
 
     /**
@@ -112,8 +119,19 @@ class McpLentTools(
         val servers = mcpServers.findByWorkspaceId(workspaceId, Sort.by("name")).map { server ->
             ToolSpec(name = McpToolCaller.slug(server) + "__*", description = "Every tool the MCP server ${server.name} offers.", readOnly = false)
         }
-        return own + servers
+        return own + browser.getObject().specs + servers
     }
+
+    /** The browser tools for [who], held to reading where the caller may not write; none where nobody is signed in. */
+    private fun browsing(who: String, mayWrite: Boolean): List<ToolSpec> =
+        if (who.isBlank()) {
+            emptyList()
+        } else {
+            browser.getObject().specs.filter { mayWrite || it.readOnly }.map {
+                // Over MCP there is no store to keep it in, so the client is handed the picture.
+                if (it.name == io.mszymanski.orknux.server.browser.BrowserTools.SCREENSHOT) it.copy(description = SCREENSHOT_HERE) else it
+            }
+        }
 
     /** What needs a workspace and nothing else: the same for every workspace and every caller. */
     fun specs(): List<ToolSpec> =
@@ -125,7 +143,7 @@ class McpLentTools(
     fun specs(workspaceId: Long, who: String, mayWrite: Boolean): List<ToolSpec> {
         val plain = specs()
         val taken = plain.map { it.name }.toSet()
-        return plain + reaching(workspaceId, who, mayWrite).second.filterNot { it.name in taken }
+        return plain + (reaching(workspaceId, who, mayWrite).second + browsing(who, mayWrite)).filterNot { it.name in taken }
     }
 
     fun handles(name: String): Boolean = specs().any { it.name == name }
@@ -139,6 +157,12 @@ class McpLentTools(
         name == AgentTools.VALIDATE -> validator.check(arguments)
         name == LinkTools.LINK -> links.shed().run(ToolCall("mcp", name, arguments))
         lentEmbedded(name) -> embedded.getObject().run(name, arguments, workspaceId, sessionId = null)
+        name in browser.getObject().names ->
+            if (browsing(who, mayWrite).none { it.name == name }) {
+                """{"error":"There is no tool called $name"}"""
+            } else {
+                browser.getObject().runFor(who, ToolCall("mcp", name, arguments))
+            }
         else -> {
             val (agent, offered) = reaching(workspaceId, who, mayWrite)
             if (offered.none { it.name == name }) {
@@ -147,5 +171,10 @@ class McpLentTools(
                 agentTools.getObject().run(agent, ToolCall("mcp", name, arguments), sessionId = sessionId)
             }
         }
+    }
+
+    private companion object {
+        const val SCREENSHOT_HERE = "Takes a picture of what a tab of your Chrome shows and answers it as an image. For " +
+            "seeing the page as it is drawn; browser_snapshot is cheaper for finding and using controls."
     }
 }
