@@ -84,6 +84,10 @@ class ChannelMcpTools(
     @param:Lazy private val hub: GroupChatHub,
     /** For an agent added to a channel by its name rather than by its id. */
     private val agents: AgentRepository,
+    /** The rows of what was sent to a channel, for [ATTACHMENT]. */
+    private val attachmentRows: io.mszymanski.orknux.server.attachment.ChatAttachmentRepository,
+    /** Where those files' bytes are, for [ATTACHMENT]. */
+    private val stored: io.mszymanski.orknux.server.attachment.AttachmentStore,
 ) {
 
     fun handles(name: String): Boolean = name in NAMES
@@ -123,6 +127,25 @@ class ChannelMcpTools(
                     ToolParameterSpec("channel", "The channel's id, or its name.", required = true),
                     ToolParameterSpec("query", "The text to search for.", required = true),
                     ToolParameterSpec("limit", "At most this many matches, $SOME by default and $MOST at most.", required = false),
+                ),
+                readOnly = true,
+            ),
+        )
+        add(
+            ToolSpec(
+                name = ATTACHMENT,
+                description = "Reads a file sent in a channel you are in, by the attachment id $READ shows beside its " +
+                    "message. A text file - CSV, JSON, a log, Markdown - answers its text, in windows of max_chars: when " +
+                    "nextOffset is set, pass it as offset to read on. A picture answers as the picture where the caller " +
+                    "can be shown one. Any other file, and any file given a key, is kept by reference in your own value " +
+                    "store under that key (attachment.<id> by default), for a tool that reads its type to be handed. " +
+                    "A file whose message was deleted is not read.",
+                parameters = listOf(
+                    ToolParameterSpec("channel", "The channel's id, or its name.", required = true),
+                    ToolParameterSpec("attachment", "The attachment's id, from the message's attachments.", required = true),
+                    ToolParameterSpec("offset", "Where to start reading the text, from nextOffset; 0 by default.", required = false),
+                    ToolParameterSpec("max_chars", "The most characters of text to answer, $WINDOW by default and $MOST_CHARS at most.", required = false),
+                    ToolParameterSpec("key", "Also keep the file in your value store under this key, for another tool.", required = false),
                 ),
                 readOnly = true,
             ),
@@ -296,6 +319,7 @@ class ChannelMcpTools(
         return when (name) {
             READ -> read(requireNotNull(group), args)
             SEARCH -> search(requireNotNull(group), args)
+            ATTACHMENT -> attachmentRead(scope, requireNotNull(group), args, scope.session ?: mcpFiles.sessionOf(scope.workspaceId, chats.currentUser(), create = true), pictures = true)
             SEND -> send(scope, requireNotNull(group), args)
             REACT -> react(requireNotNull(group), args)
             MARK_READ -> markRead(requireNotNull(group))
@@ -402,6 +426,8 @@ class ChannelMcpTools(
                     ),
                 )
             }
+            // An agent's store is its conversation's; working where there is none - a workflow step - a file is read as text only.
+            ATTACHMENT -> attachmentRead(scope, group, args, scope.session, pictures = false)
             MARK_READ -> {
                 chats.lastIndex(id)?.let { chats.read(member, it) }
                 json(mapOf("channel" to id, "url" to link("/chat/group/$id"), "unread" to 0))
@@ -536,6 +562,64 @@ class ChannelMcpTools(
         // @all / @online: which, and who it reached when it was said - names, people and agents apart.
         "reached" to reachedOf(message.groupMention, message.reached),
     )
+
+    /**
+     * A file sent in [group], read for the caller: its text in windows, a picture as a picture where one
+     * can be shown, and anything else kept by reference in [session]'s store for a tool that reads it.
+     *
+     * Only a file one of the channel's messages still carries: an attachment of another channel is as
+     * absent as the channel, and one whose message was deleted is gone from the page, so it is gone here.
+     * The caller's membership was asked before this, by whichever door they came through. Issue #172:
+     * an agent shown a CSV's name, type and link could not see a byte of it.
+     */
+    private fun attachmentRead(scope: OrknuxScope, group: GroupChat, args: JsonNode, session: Long?, pictures: Boolean): String {
+        val channel = requireNotNull(group.id)
+        val wanted = number(args, "attachment") ?: return refuse("attachment is the attachment's id, as $READ shows it")
+        val carrying = chats.views(group).firstOrNull { view -> view.attachments.any { it.id == wanted } }
+        val file = attachmentRows.findByIdOrNull(wanted)?.takeIf { it.groupChatId == channel && carrying != null && !carrying.deleted }
+            ?: return refuse("There is no attachment $wanted in ${group.title}: $READ lists what each message came with")
+        if (!stored.exists(file.location)) return refuse("${file.filename} could not be read from storage")
+        val type = io.mszymanski.orknux.server.attachment.AttachmentTypes.of(file.filename, file.contentType)
+        val text = io.mszymanski.orknux.server.attachment.ChatAttachmentShelf.isText(type)
+        val described = linkedMapOf<String, Any?>(
+            "id" to wanted, "filename" to file.filename, "contentType" to type, "size" to file.sizeBytes,
+            "message" to carrying?.index, "url" to link("/api/attachments/$wanted"),
+        )
+        val picture = pictures && type.startsWith("image/") && !type.startsWith("image/svg") && file.sizeBytes <= MOST_PICTURE
+        val asked = text(args, "key")?.trim()
+        // Kept where it was asked for, and wherever nothing else here can hand it over.
+        val key = asked ?: if (!text && !picture) "${io.mszymanski.orknux.server.attachment.ChatAttachmentShelf.KEY_PREFIX}$wanted" else null
+        val keeping = key?.let {
+            val store = session ?: return refuse(
+                "${file.filename} is $type, which is not read as text, and this conversation has no value store to keep it in " +
+                    "for a tool that reads it. Fetch it from ${link("/api/attachments/$wanted")} instead",
+            )
+            kept.putAttachment(store, it, wanted, io.mszymanski.orknux.workflow.script.StoredKind(type, !text))?.let { why ->
+                return refuse("${file.filename} could not be kept under $it: $why")
+            }
+            it
+        }
+        val answer = linkedMapOf<String, Any?>("attachment" to described)
+        if (keeping != null) answer["key"] = keeping
+        when {
+            text -> {
+                val whole = stored.open(file.location).use { String(it.readAllBytes(), Charsets.UTF_8) }
+                val from = (number(args, "offset") ?: 0L).coerceIn(0L, whole.length.toLong()).toInt()
+                val most = (number(args, "max_chars") ?: WINDOW.toLong()).coerceIn(1L, MOST_CHARS.toLong()).toInt()
+                val end = (from + most).coerceAtMost(whole.length)
+                answer["text"] = whole.substring(from, end)
+                answer["offset"] = from
+                answer["length"] = whole.length
+                answer["nextOffset"] = if (end < whole.length) end else null
+            }
+            picture -> {
+                answer["picture"] = stored.open(file.location).use { java.util.Base64.getEncoder().encodeToString(it.readAllBytes()) }
+                answer["contentType"] = type
+            }
+            else -> answer["note"] = "Kept under $keeping in your value store by reference: hand that key to a tool that reads $type."
+        }
+        return json(answer)
+    }
 
     private fun attachment(id: Long, filename: String, contentType: String, size: Long): Map<String, Any?> = linkedMapOf(
         "id" to id,
@@ -905,13 +989,21 @@ class ChannelMcpTools(
         const val CREATE = "orknux_channel_create"
         const val ADD_MEMBER = "orknux_channel_add_member"
         const val REMOVE_MEMBER = "orknux_channel_remove_member"
+        const val ATTACHMENT = "orknux_channel_attachment_read"
+
+        /** How much of a text file one read answers by default, and at most. */
+        const val WINDOW = 20_000
+        const val MOST_CHARS = 100_000
+
+        /** The largest picture answered as a picture; a larger one is kept by key like any other file. */
+        private const val MOST_PICTURE = 5L * 1024 * 1024
 
         /** Agents starting, thinking and stopping: a page draws it live, and to an agent waiting it is noise - its own turn most of all. */
         private val WORK_EVENTS = setOf("working", "work", "reading", "queued", "idle", "passed", "read")
 
         /** Which calls change a channel, and so need a conversation that may write. */
         val WRITES = setOf(SEND, REACT, MARK_READ, CREATE, ADD_MEMBER, REMOVE_MEMBER)
-        val NAMES = setOf(READ, SEARCH, SEND, CHANNELS, WAIT) + WRITES
+        val NAMES = setOf(READ, SEARCH, ATTACHMENT, SEND, CHANNELS, WAIT) + WRITES
 
         /** How long a wait sits by default, and at most. Longer than a chat's wait: an agent in a channel
          * may be queued behind another's turn. */

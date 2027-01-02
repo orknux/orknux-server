@@ -46,7 +46,7 @@ class SvgCapability(
             name = DRAW,
             readOnly = true,
             // The front of it is what survives in a long tool list, so the not-a-mockup half is up there.
-            summary = "Pictures in SVG, not screen mockups",
+            summary = "SVG pictures, not mockups",
             description = "Draws SVG markup you write and answers it as a picture you can look at or send. " +
                 "Start with <svg xmlns=\"http://www.w3.org/2000/svg\" width=\"…\" height=\"…\" viewBox=\"…\">. " +
                 "Colour with fill and stroke: names (teal), #hex, rgb() and hsl() with alpha, fill-opacity, and " +
