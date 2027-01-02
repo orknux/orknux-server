@@ -398,6 +398,64 @@ class ChannelMcpToolsTest(
     }
 
     @Test
+    fun `a file sent in a channel is read - text in windows, a picture as a picture, the rest by key - and only there`() {
+        val id = create("Files", people = listOf("bob"), agents = listOf(mapOf("agent" to "Echo")))
+        val other = create("Elsewhere", people = listOf("bob"))
+        val csv = "name,hours\n" + (1..3000).joinToString("\n") { "person$it,$it" }
+        val png = java.util.Base64.getDecoder().decode("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==")
+        val sent = rpc(ChannelMcpTools.SEND, mapOf("channel" to id, "message" to "the timesheet", "attachments" to listOf(
+            mapOf("base64" to java.util.Base64.getEncoder().encodeToString(csv.toByteArray()), "filename" to "hours.csv", "contentType" to "text/csv"),
+            mapOf("base64" to java.util.Base64.getEncoder().encodeToString(png), "filename" to "dot.png", "contentType" to "image/png"),
+            mapOf("base64" to java.util.Base64.getEncoder().encodeToString(byteArrayOf(80, 75, 3, 4, 1, 2, 3)), "filename" to "book.xlsx", "contentType" to "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"),
+        )))
+        assertThat(sent.has("error")).describedAs(sent.toString()).isFalse()
+        val files = read(id).path("messages").values().single().path("attachments").values().associate { it.path("filename").stringValue() to it.path("id").asLong() }
+        rpc(ChannelMcpTools.SEND, mapOf("channel" to other, "message" to "not here", "attachments" to listOf(
+            mapOf("base64" to java.util.Base64.getEncoder().encodeToString("secret".toByteArray()), "filename" to "other.txt", "contentType" to "text/plain"),
+        )))
+        val elsewhere = read(other).path("messages").values().single().path("attachments").values().single().path("id").asLong()
+
+        // The CSV whole, window after window, to the last byte.
+        val first = rpc(ChannelMcpTools.ATTACHMENT, mapOf("channel" to id, "attachment" to files.getValue("hours.csv"), "max_chars" to 10_000))
+        assertThat(first.path("attachment").path("contentType").stringValue()).isEqualTo("text/csv")
+        assertThat(first.path("length").asInt()).isEqualTo(csv.length)
+        var text = first.path("text").stringValue()
+        var next = first.path("nextOffset")
+        while (!next.isNull) {
+            val more = rpc(ChannelMcpTools.ATTACHMENT, mapOf("channel" to id, "attachment" to files.getValue("hours.csv"), "offset" to next.asInt(), "max_chars" to 10_000))
+            text += more.path("text").stringValue()
+            next = more.path("nextOffset")
+        }
+        assertThat(text).isEqualTo(csv)
+
+        // A picture comes back as MCP image content.
+        val body = mapper.valueToTree<JsonNode>(mapOf("jsonrpc" to "2.0", "id" to 1, "method" to "tools/call",
+            "params" to mapOf("name" to ChannelMcpTools.ATTACHMENT, "arguments" to mapOf("channel" to id, "attachment" to files.getValue("dot.png")))))
+        val content = mapper.valueToTree<JsonNode>(mcp.rpc(workspaceId, body, MockHttpServletRequest()).get(30, TimeUnit.SECONDS).body).path("result").path("content")
+        assertThat(content.values().map { it.path("type").stringValue() }).contains("image")
+        assertThat(content.values().first { it.path("type").stringValue() == "image" }.path("data").stringValue())
+            .isEqualTo(java.util.Base64.getEncoder().encodeToString(png))
+
+        // A spreadsheet is kept by key, for a tool that reads one.
+        val book = rpc(ChannelMcpTools.ATTACHMENT, mapOf("channel" to id, "attachment" to files.getValue("book.xlsx")))
+        assertThat(book.path("key").stringValue()).isEqualTo("attachment.${files.getValue("book.xlsx")}")
+        assertThat(book.has("text")).isFalse()
+
+        // An agent in the channel reads the CSV as well; a file of a channel neither is reading is absent.
+        val echoed = asEcho(ChannelMcpTools.ATTACHMENT, mapOf("channel" to "Files", "attachment" to files.getValue("hours.csv"), "max_chars" to 20))
+        assertThat(echoed.path("text").stringValue()).isEqualTo(csv.take(20))
+        assertThat(rpc(ChannelMcpTools.ATTACHMENT, mapOf("channel" to id, "attachment" to elsewhere)).path("error").stringValue())
+            .contains("There is no attachment $elsewhere in Files")
+        assertThat(asEcho(ChannelMcpTools.ATTACHMENT, mapOf("channel" to "Elsewhere", "attachment" to elsewhere)).path("error").stringValue())
+            .contains("no channel Elsewhere you are a member of")
+
+        // Deleted with its message, it is gone here too.
+        graph.document("""mutation { deleteGroupChatMessage(id: $id, index: 0) { index } }""").execute().errors().verify()
+        assertThat(rpc(ChannelMcpTools.ATTACHMENT, mapOf("channel" to id, "attachment" to files.getValue("hours.csv"))).path("error").stringValue())
+            .contains("There is no attachment")
+    }
+
+    @Test
     fun `an agent lists, reads and posts in the channel it is in, as itself, from anywhere it works`() {
         val id = create("Design", people = listOf("bob"), agents = listOf(mapOf("agent" to "Echo")))
         val closed = create("Closed", people = listOf("bob"))

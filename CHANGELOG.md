@@ -18,6 +18,7 @@ have failed.
 ## Unreleased
 
 ### ✨ Added
+- **Agents read the files sent in a channel.** `orknux_channel_attachment_read` answers a text file - a CSV, a log, JSON - as its text, in windows for a long one, a picture as a picture over MCP, and keeps anything else under a key for the tool that reads it. It reads only a channel the caller is in, and not a file whose message was deleted.
 
 - **Sprints:** a project's *Issues* tab lists its issues under their sprint, and every issue in no sprint under *Backlog*. Drag an issue from one to another, or choose the *Sprint* on its page. Several can be active at once; the dates are only shown, and nothing starts or closes by itself. Closing one asks what happens to its unfinished issues.
 - **Where new issues go:** a project's settings say whether an issue filed without a sprint lands in the Backlog, as it does until you change it, or in a sprint. It holds for people, agents and automations alike.

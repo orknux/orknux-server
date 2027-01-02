@@ -374,28 +374,7 @@ class McpAPI(
                 scope.workspaceId, name, arguments?.let(mapper::writeValueAsString) ?: "{}", signedIn(), scope.mayWrite,
                 sessionId = files.sessionOf(scope.workspaceId, signedIn(), create = false),
             )
-            val read = runCatching { mapper.readTree(answer) }.getOrNull()
-            val refused = read?.has("error") == true
-            /*
-             * A drawing comes back as a picture a client can show, not as base64
-             * inside text: with no conversation to keep it in, the tool answers
-             * the bytes themselves, which a client would otherwise paste as a
-             * page of letters.
-             */
-            val picture = read?.path("picture")?.takeIf { it.isTextual }?.stringValue()
-            if (!refused && picture != null && read is tools.jackson.databind.node.ObjectNode) {
-                val rest = read.deepCopy().apply { remove("picture") }
-                return CompletableFuture.completedFuture(
-                    mapOf(
-                        "content" to listOf(
-                            mapOf("type" to "image", "data" to picture, "mimeType" to (read.path("contentType").stringValue(null) ?: "image/png")),
-                            mapOf("type" to "text", "text" to mapper.writeValueAsString(rest)),
-                        ),
-                        "isError" to false,
-                    ),
-                )
-            }
-            return CompletableFuture.completedFuture(content(answer, failed = refused))
+            return CompletableFuture.completedFuture(answered(answer))
         }
         if (!tools.handles(name)) {
             return CompletableFuture.completedFuture(content("There is no tool called $name", failed = true))
@@ -407,9 +386,33 @@ class McpAPI(
             // are the tool's answer, not a transport failure, but the client
             // should still see them as an error rather than as a result to act
             // on.
-            val refused = runCatching { mapper.readTree(answer).has("error") }.getOrDefault(false)
-            content(answer, failed = refused)
+            answered(answer)
         }
+    }
+
+    /**
+     * A tool's answer as MCP content. A picture comes back as a picture a client
+     * can show, not as base64 inside text: with no conversation to keep it in,
+     * the tool answers the bytes themselves - a drawing, a screenshot, a picture
+     * sent in a channel - which a client would otherwise paste as a page of
+     * letters. A refusal is `{"error": ...}`: the tool's answer, not a transport
+     * failure, but one the client should still see as an error.
+     */
+    private fun answered(answer: String): Map<String, Any> {
+        val read = runCatching { mapper.readTree(answer) }.getOrNull()
+        val refused = read?.has("error") == true
+        val picture = read?.path("picture")?.takeIf { it.isTextual }?.stringValue()
+        if (!refused && picture != null && read is tools.jackson.databind.node.ObjectNode) {
+            val rest = read.deepCopy().apply { remove("picture") }
+            return mapOf(
+                "content" to listOf(
+                    mapOf("type" to "image", "data" to picture, "mimeType" to (read.path("contentType").stringValue(null) ?: "image/png")),
+                    mapOf("type" to "text", "text" to mapper.writeValueAsString(rest)),
+                ),
+                "isError" to false,
+            )
+        }
+        return content(answer, failed = refused)
     }
 
     private fun content(text: String, failed: Boolean): Map<String, Any> = mapOf(
