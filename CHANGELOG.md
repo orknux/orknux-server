@@ -36,6 +36,7 @@ have failed.
 - **A project's Issues tab opens on everything not closed**, rather than on *Open* alone, so a sprint shows the work under way in it. The other statuses are a click away as before; *All issues* is unchanged.
 
 ### 🐛 Fixed
+- **In voice mode, nothing you say in a row is lost.** Something said while the agent was thinking waited for the next turn, but talking over the answer that followed threw it away, so only the second thing reached the agent. Both go now, the first one first. A picture sent with no words in voice mode, which used to go nowhere, is sent as well.
 
 - **A file an agent makes reaches you as the file.** A spreadsheet or PDF built in `code_run` could arrive as a page of base64 text under its name. The agent is now refused with the way to keep the bytes instead. Attaching again under the same name in the same answer replaces the file rather than adding another, so you no longer get six copies to choose from.
 - An agent can keep a file with `orknux_keep_file` from inside `code_run`, a task or a Slack conversation. It used to answer "No authenticated user to attribute this change to" wherever nobody was signed in, and a program an agent runs now calls every tool as the agent itself would.
